@@ -1,0 +1,28 @@
+# Byte-code files
+*.pyc
+__pycache__/
+
+# Virtual environment
+venv/
+.venv/
+env/
+
+# Database files
+*.db
+*.sqlite
+/instance/
+
+# Editor backup files
+*~
+*.bak
+
+# Environment variables
+.env
+.flaskenv
+
+# Logs
+*.log
+
+# Specific to Flask
+/static/dist/  # If you have client-side built assets in backend
+/media/        # If you're uploading files
