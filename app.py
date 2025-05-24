@@ -7,7 +7,10 @@ from dotenv import load_dotenv
 
 
 app = Flask(__name__)
-CORS(app)
+CORS(app, origins=[
+    "http://localhost:4200",
+    "https://legislative-recall-frontend.netlify.app"
+])
 
 load_dotenv()
 
