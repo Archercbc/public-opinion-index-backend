@@ -1,6 +1,6 @@
 import os
 import json
-from backend.asseccerios import db
+from asseccerios import db
 
 CLS_DATA_DIR = os.path.join(os.path.dirname(__file__), 'crawler', 'cls_data')
 EMOTION_LABELS = ["anger", "joy", "sadness", "surprise", "disgust", "fear", "trust", "anticipation"]
