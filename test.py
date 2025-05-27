@@ -1,4 +1,4 @@
-from backend.asseccerios import *
+from asseccerios import *
 
 target = '羅智強'
 

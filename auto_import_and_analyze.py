@@ -1,5 +1,5 @@
 import json
-from backend.asseccerios import db, get_legislator_data
+from asseccerios import db, get_legislator_data
 
 # 1. 讀取立委基本資料
 with open('./data/now_legislator_info.json', 'r', encoding='utf-8') as f:

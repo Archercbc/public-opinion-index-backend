@@ -5,8 +5,8 @@ from flask_cors import CORS
 from src.legislator import legislator_app
 from dotenv import load_dotenv
 from config import get_config
-from backend.crawler_data import import_to_mongo
-
+from asseccerios import get_legislator_by_name
+from cls_data_to_mongo import main as cls_data_to_mongo
 load_dotenv()
 
 app = Flask(__name__)
