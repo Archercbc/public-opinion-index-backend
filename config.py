@@ -1,4 +1,7 @@
 import os
+from dotenv import load_dotenv
+
+load_dotenv()
 
 class Config:
     SECRET_KEY = os.environ.get('SECRET_KEY', 'your-default-secret-key')
@@ -19,4 +22,10 @@ def get_config():
     env = os.environ.get('FLASK_ENV', 'development')
     if env == 'production':
         return ProductionConfig
-    return DevelopmentConfig 
+    return DevelopmentConfig
+
+def get_mongo_config():
+    return {
+        'MONGODB_URI': os.getenv('MONGODB_URI'),
+        'MONGODB_DBNAME': os.getenv('MONGODB_DBNAME')
+    } 

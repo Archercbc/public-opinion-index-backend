@@ -5,6 +5,7 @@ from flask_cors import CORS
 from src.legislator import legislator_app
 from dotenv import load_dotenv
 from config import get_config
+from backend.crawler_data import import_to_mongo
 
 load_dotenv()
 
@@ -16,6 +17,11 @@ CORS(app, origins=[
 ])
 
 app.register_blueprint(legislator_app, url_prefix='/api/legislators')
+
+@app.route('/api/import_crawler_data', methods=['POST'])
+def import_crawler_data():
+    result = import_to_mongo()
+    return jsonify(result)
 
 if __name__ == '__main__':
     app.run(debug=app.config['DEBUG'], port=5001)
