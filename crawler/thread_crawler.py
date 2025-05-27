@@ -20,15 +20,14 @@ from webdriver_manager.chrome import ChromeDriverManager
 from bs4 import BeautifulSoup
 import re
 
-
 THREADS_EMAIL = os.environ.get('THREADS_EMAIL')
 THREADS_PASSWORD = os.environ.get('THREADS_PASSWORD')
 
 def initialize_driver(headless=True):
     options = Options()
     if headless:
-        options.add_argument('--headless')
         options.add_argument('--mute-audio')
+        options.add_argument('--headless') # 確保無頭模式被正確設置
     try:
         service = Service(ChromeDriverManager().install())
         driver = webdriver.Chrome(service=service, options=options)
@@ -131,6 +130,53 @@ def fetch_times(driver):
 def clean_comments1(comments):
     return [comment.replace('\xa0', ' ').replace('\n', ' ').replace('翻譯', '') for comment in comments]
 
+# --- 新增的時間轉換函式 ---
+def convert_relative_time_to_datetime(relative_time_str, current_scrape_time):
+    """
+    將相對時間字串（例如「3小時」、「17分鐘」、「1天」）
+    轉換為基於抓取時間的實際 datetime 物件。
+    """
+    relative_time_str = relative_time_str.strip()
+
+    if "秒" in relative_time_str:
+        value = int(re.search(r'(\d+)', relative_time_str).group(1))
+        return current_scrape_time - timedelta(seconds=value)
+    elif "分鐘" in relative_time_str:
+        value = int(re.search(r'(\d+)', relative_time_str).group(1))
+        return current_scrape_time - timedelta(minutes=value)
+    elif "小時" in relative_time_str:
+        value = int(re.search(r'(\d+)', relative_time_str).group(1))
+        return current_scrape_time - timedelta(hours=value)
+    elif "天" in relative_time_str:
+        value = int(re.search(r'(\d+)', relative_time_str).group(1))
+        return current_scrape_time - timedelta(days=value)
+    elif "週" in relative_time_str:
+        value = int(re.search(r'(\d+)', relative_time_str).group(1))
+        return current_scrape_time - timedelta(weeks=value)
+    elif "月" in relative_time_str: # 處理「X個月」或「X月」
+        value = int(re.search(r'(\d+)', relative_time_str).group(1))
+        return current_scrape_time - timedelta(days=value * 30) # 簡化為30天
+    elif "年" in relative_time_str:
+        value = int(re.search(r'(\d+)', relative_time_str).group(1))
+        return current_scrape_time - timedelta(days=value * 365) # 簡化為365天
+    else:
+        # 如果是明確的日期格式，例如 "5月26日" 或 "2025年5月26日"
+        # 這裡可以根據需要擴展，但通常Threads的舊貼文會顯示完整日期
+        try:
+            # 嘗試解析可能是 "MM月DD日" 的格式
+            if "月" in relative_time_str and "日" in relative_time_str and "年" not in relative_time_str:
+                month, day = map(int, re.findall(r'(\d+)[月日]', relative_time_str))
+                # 假設是今年
+                return datetime(current_scrape_time.year, month, day, 0, 0, 0)
+            # 嘗試解析可能是 "YYYY年MM月DD日" 的格式
+            elif "年" in relative_time_str and "月" in relative_time_str and "日" in relative_time_str:
+                year, month, day = map(int, re.findall(r'(\d+)[年月]', relative_time_str))
+                return datetime(year, month, day, 0, 0, 0)
+        except ValueError:
+            pass # 解析失敗則返回原始字串
+        return relative_time_str # 無法轉換則返回原始字串
+# --- 時間轉換函式結束 ---
+
 def save_to_json(user_list, time_list, content_list, reply_users, reply_comments, reply_likes, reply_times, file_name):
     main_post = {
         "用戶": user_list[0] if user_list else '',
@@ -177,24 +223,41 @@ def crawl_single_url(driver, url, cookies):
     max_retries = 3
     while retry_count < max_retries:
         try:
-            print(f'Thread {threading.get_ident()}: 開始 driver.get({url})')
             driver.get(url)
-            print(f'Thread {threading.get_ident()}: driver.get({url}) 完成')
             WebDriverWait(driver, 20).until(EC.presence_of_element_located((By.CSS_SELECTOR, '.x6s0dn4.x78zum5.x1q0g3np')))
             time.sleep(random.uniform(2, 4))
+
+            # 在這裡獲取爬取當下時間作為基準
+            current_scrape_time = datetime.now()
+
             unique_users = fetch_users(driver)
             unique_article = fetch_comments(driver)
             likes = fetch_likes(driver)
             unique_times = fetch_times(driver)
+
             final_likes = [likes[i] if i < len(likes) else 0 for i in range(len(unique_article))]
             user_comments = clean_comments1(unique_article)
+
+            # 為確保用戶列表與評論匹配，如果用戶列表不足，補齊空字串
             for i in range(len(user_comments)):
                 if i >= len(unique_users):
                     unique_users.append('')
+
+            # --- 時間轉換應用於抓取到的數據 ---
+            converted_main_post_time = convert_relative_time_to_datetime(unique_times[0] if unique_times else '', current_scrape_time)
+            main_post_formatted_time = converted_main_post_time.strftime("%Y-%m-%d") if isinstance(converted_main_post_time, datetime) else converted_main_post_time
+
+            converted_reply_times = []
+            for i in range(1, len(unique_times)): # 從第二個時間（回覆時間）開始
+                converted_time = convert_relative_time_to_datetime(unique_times[i], current_scrape_time)
+                formatted_time = converted_time.strftime("%Y-%m-%d") if isinstance(converted_time, datetime) else converted_time
+                converted_reply_times.append(formatted_time)
+            # --- 時間轉換結束 ---
+
             post_data = {
                 "主貼文": {
                     "用戶": unique_users[0] if unique_users else '',
-                    "時間": unique_times[0] if unique_times else '',
+                    "時間": main_post_formatted_time, # 使用轉換後的格式化時間
                     "內容": user_comments[0] if user_comments else ''
                 },
                 "回覆": [
@@ -202,7 +265,7 @@ def crawl_single_url(driver, url, cookies):
                         "用戶": unique_users[i+1] if i + 1 < len(unique_users) else '',
                         "留言": user_comments[i+1],
                         "按讚數": final_likes[i+1] if i + 1 < len(final_likes) else 0,
-                        "時間": unique_times[i+1] if i + 1 < len(unique_times) else ''
+                        "時間": converted_reply_times[i] if i < len(converted_reply_times) else '' # 使用轉換後的格式化時間
                     } for i in range(len(user_comments) - 1)
                 ]
             }
@@ -212,9 +275,7 @@ def crawl_single_url(driver, url, cookies):
                 return post_data, None
             break
         except TimeoutException as te:
-            print(f'Thread {threading.get_ident()}: driver.get({url}) 超時: {te}')
             retry_count += 1
-            print(f'Thread {threading.get_ident()}: 嘗試重啟 driver 並重試 ({retry_count}/{max_retries})')
             driver.quit()
             driver = initialize_driver(True)
             if driver is not None:
@@ -222,7 +283,6 @@ def crawl_single_url(driver, url, cookies):
                 set_cookies_to_driver(driver, cookies)
             time.sleep(5)
         except Exception as e:
-            print(f'Thread {threading.get_ident()}: 爬取 {url} 時發生其他錯誤: {e}')
             break
     return None, f"重試{max_retries}次失敗"
 
@@ -264,7 +324,6 @@ def crawl_worker(url_queue, cookies, headless, result_list, lock, failed_log_pat
                 print(f'Thread {threading.get_ident()}: {url} 失敗，原因: {error}')
                 if failed_log_path is not None:
                     with lock:
-                        # 讀取現有失敗紀錄
                         if os.path.exists(failed_log_path):
                             with open(failed_log_path, 'r', encoding='utf-8') as f:
                                 try:
@@ -282,7 +341,7 @@ def crawl_worker(url_queue, cookies, headless, result_list, lock, failed_log_pat
             driver.quit()
             url_queue.task_done()
 
-def multi_thread_crawl_posts(post_urls, cookies, output_path, headless=True, num_threads=4, name=None):
+def multi_thread_crawl_posts(post_urls, cookies, output_path, headless=True, num_threads=1, name=None):
     results = []
     lock = threading.Lock()
     url_queue = queue.Queue()
@@ -328,7 +387,7 @@ def crawl_threads_all_in_one(
             set_cookies_to_driver(driver, ext_cookies)
         else:
             login_to_threads(driver, THREADS_EMAIL, THREADS_PASSWORD)
-            time.sleep(10)
+            time.sleep(10) # 給予足夠時間登入完成
         search_in_threads(driver, name)
         post_urls = scrape_post_urls(driver, max_scroll_attempts=10)
         # 儲存 post_urls 到 href/threads
@@ -345,4 +404,5 @@ def crawl_threads_all_in_one(
             driver.quit()
 
 if __name__ == '__main__':
-    crawl_threads_all_in_one('謝國樑')
+    # 設置為單執行緒以方便調試，如果需要多執行緒，請將 num_threads 改回你想要的值
+    crawl_threads_all_in_one('謝國樑', num_threads=4)
