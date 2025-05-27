@@ -12,7 +12,7 @@ from selenium.webdriver.chrome.options import Options
 from webdriver_manager.chrome import ChromeDriverManager
 import json
 from pymongo import MongoClient
-from backend.config import get_mongo_config
+from config import get_mongo_config
 import os
 
 mongo_conf = get_mongo_config()

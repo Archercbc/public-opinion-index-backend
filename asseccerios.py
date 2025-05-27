@@ -1,6 +1,6 @@
 import os
 from pymongo import MongoClient
-from backend.config import get_mongo_config
+from config import get_mongo_config
 from datetime import datetime
 
 mongo_conf = get_mongo_config()
