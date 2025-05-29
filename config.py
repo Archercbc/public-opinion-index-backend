@@ -26,37 +26,42 @@ def get_config():
 
 def get_mongo_config():
     """
-    獲取 MongoDB 配置，提供默認值以防環境變數未設置
+    獲取 MongoDB 配置，支持 MongoDB Atlas 和本地 MongoDB
     優先順序：
-    1. 明確設置的 MONGODB_DBNAME 環境變數
-    2. 從 MONGODB_URI 中提取的數據庫名稱
-    3. 默認數據庫名稱
+    1. 環境變數 MONGODB_URI（用於 Atlas 或其他雲端服務）
+    2. 本地 MongoDB 連接（開發環境）
     """
     mongodb_uri = os.getenv('MONGODB_URI')
-    mongodb_dbname = os.getenv('MONGODB_DBNAME')
+    mongodb_dbname = os.getenv('MONGODB_DBNAME', 'legislator_recall')
 
-    # 如果沒有設置 URI，提供默認值
+    # 如果沒有設置 URI，根據環境提供默認值
     if not mongodb_uri:
-        mongodb_uri = 'mongodb://localhost:27017/social_media_analyze'
+        env = os.getenv('FLASK_ENV', 'development')
+        if env == 'production':
+            # 生產環境必須設置 MONGODB_URI
+            raise ValueError("MONGODB_URI environment variable is required in production")
+        else:
+            # 開發環境使用本地 MongoDB
+            mongodb_uri = 'mongodb://localhost:27017'
 
-    # 數據庫名稱的優先順序處理
-    if not mongodb_dbname:
-        # 嘗試從 URI 中提取數據庫名稱
-        extracted_dbname = None
-        if mongodb_uri and '/' in mongodb_uri:
-            # 從 URI 中提取數據庫名稱（最後一個 / 後面的部分）
-            parts = mongodb_uri.rstrip('/').split('/')
-            if len(parts) > 3:  # mongodb://host:port/dbname
-                extracted_dbname = parts[-1]
-                # 移除查詢參數
-                if '?' in extracted_dbname:
-                    extracted_dbname = extracted_dbname.split('?')[0]
-                # 確保提取的名稱不為空
-                if not extracted_dbname:
-                    extracted_dbname = None
+    # 對於 MongoDB Atlas URI，數據庫名稱通常在 URI 中指定
+    if 'mongodb+srv://' in mongodb_uri or 'mongodb://' in mongodb_uri:
+        # 檢查 URI 中是否已包含數據庫名稱
+        if '/' in mongodb_uri and '?' in mongodb_uri:
+            # 格式：mongodb+srv://user:pass@cluster.mongodb.net/dbname?options
+            uri_parts = mongodb_uri.split('/')
+            if len(uri_parts) > 3:
+                db_part = uri_parts[3].split('?')[0]
+                if db_part and db_part != '':
+                    mongodb_dbname = db_part
+        elif not mongodb_uri.endswith('/'):
+            # 如果 URI 沒有指定數據庫，添加默認數據庫名稱
+            separator = '/' if not mongodb_uri.endswith('/') else ''
+            mongodb_uri = f"{mongodb_uri}{separator}{mongodb_dbname}"
 
-        # 使用提取的名稱或默認名稱
-        mongodb_dbname = extracted_dbname or 'social_media_analyze'
+    print(f"MongoDB Configuration:")
+    print(f"  URI: {mongodb_uri}")
+    print(f"  Database: {mongodb_dbname}")
 
     return {
         'MONGODB_URI': mongodb_uri,
