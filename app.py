@@ -10,12 +10,32 @@ load_dotenv()
 
 app = Flask(__name__)
 app.config.from_object(get_config())
-CORS(app, origins=[
-    "http://localhost:4200",
-    "https://legislative-recall-frontend.netlify.app"
-])
+CORS(app,
+     origins=[
+         "http://localhost:4200",
+         "https://legislative-recall-frontend.netlify.app"
+     ],
+     methods=['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+     allow_headers=['Content-Type', 'Authorization'],
+     supports_credentials=True)
 
 app.register_blueprint(legislator_app, url_prefix='/api/legislators')
+
+@app.route('/')
+def health_check():
+    return jsonify({
+        "status": "healthy",
+        "message": "Legislative Recall Backend API is running",
+        "endpoints": {
+            "legislators": "/api/legislators",
+            "legislator_detail": "/api/legislators/<name>",
+            "recall_list": "/api/legislators/recall"
+        }
+    })
+
+@app.route('/health')
+def health():
+    return jsonify({"status": "healthy"})
 
 if __name__ == '__main__':
     app.run(debug=app.config['DEBUG'], port=5001)
