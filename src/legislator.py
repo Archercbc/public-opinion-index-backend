@@ -73,46 +73,65 @@ def get_legislators():
     可選擇是否包含情感分析數據。
     路由: /legislators?county=xxx&party=yyy&include_analysis=true
     """
-    county = request.args.get('county') # 從查詢參數獲取縣市
-    party = request.args.get('party') # 從查詢參數獲取黨派
-    # 判斷是否需要包含分析數據，預設為 false
-    include_analysis = request.args.get('include_analysis', 'false').lower() == 'true'
-    legislators_col = db['legislators'] # 獲取 legislators 集合的引用
-    query = {} # 初始化查詢條件字典
+    try:
+        print(f"GET /legislators - Query params: {request.args}")
 
-    # 根據縣市篩選：使用正則表達式進行不區分大小寫的部分匹配
-    if county:
-        query['constituency'] = {'$regex': county, '$options': 'i'}
-    # 根據黨派篩選：使用正則表達式進行不區分大小寫的部分匹配
-    if party:
-        query['party'] = {'$regex': party, '$options': 'i'}
+        county = request.args.get('county') # 從查詢參數獲取縣市
+        party = request.args.get('party') # 從查詢參數獲取黨派
+        # 判斷是否需要包含分析數據，預設為 false
+        include_analysis = request.args.get('include_analysis', 'false').lower() == 'true'
 
-    # 根據 include_analysis 決定要返回哪些欄位 (投影)
-    if include_analysis:
-        # 如果需要分析數據，則包含所有相關分析欄位
-        projection = {
-            '_id': 1, 'id': 1, 'name': 1, 'party': 1, 'constituency': 1, 'image_url': 1,
-            '情感分析': 1, '情緒分析': 1, '留言數': 1, '用戶數': 1, # 之前 Python 分析腳本新增的字段
-            'positive_count': 1, 'negative_count': 1, 'emotion': 1, 'top_words': 1, # 可能用於舊版或其他用途的字段
-            'recall_data': 1 # 罷免數據
-        }
-    else:
-        # 否則只返回基本資訊 (姓名、照片、選區資訊、調查數據)
-        projection = {'_id': 1, 'id': 1, 'name': 1, 'image_url': 1, 'constituency': 1}
+        if db is None:
+            print("Database connection is None")
+            return jsonify({"error": "Database connection not available"}), 500
 
-    # 執行 MongoDB 查詢，返回符合條件的立委列表
-    legislators = list(legislators_col.find(query, projection))
+        legislators_col = db['legislators'] # 獲取 legislators 集合的引用
+        query = {} # 初始化查詢條件字典
 
-    # 處理每個立委數據，使其可 JSON 序列化，並為列表視圖添加簡化選區資訊
-    for legislator in legislators:
-        serialize_legislator_data(legislator)
+        print(f"County filter: {county}, Party filter: {party}, Include analysis: {include_analysis}")
 
-        # 如果不包含分析數據（即用於列表視圖），則提取簡化選區並移除原始選區陣列
-        if not include_analysis and 'constituency' in legislator:
-            legislator['district'] = extract_district_from_constituency(legislator['constituency'])
-            del legislator['constituency'] # 移除完整的 constituency 陣列以保持響應簡潔
+        # 根據縣市篩選：使用正則表達式進行不區分大小寫的部分匹配
+        if county:
+            query['constituency'] = {'$regex': county, '$options': 'i'}
+        # 根據黨派篩選：使用正則表達式進行不區分大小寫的部分匹配
+        if party:
+            query['party'] = {'$regex': party, '$options': 'i'}
 
-    return jsonify(legislators) # 返回 JSON 格式的立委列表
+        print(f"MongoDB query: {query}")
+
+        # 根據 include_analysis 決定要返回哪些欄位 (投影)
+        if include_analysis:
+            # 如果需要分析數據，則包含所有相關分析欄位
+            projection = {
+                '_id': 1, 'id': 1, 'name': 1, 'party': 1, 'constituency': 1, 'image_url': 1,
+                '情感分析': 1, '情緒分析': 1, '留言數': 1, '用戶數': 1, # 之前 Python 分析腳本新增的字段
+                'positive_count': 1, 'negative_count': 1, 'emotion': 1, 'top_words': 1, # 可能用於舊版或其他用途的字段
+                'recall_data': 1 # 罷免數據
+            }
+        else:
+            # 否則只返回基本資訊 (姓名、照片、選區資訊、調查數據)
+            projection = {'_id': 1, 'id': 1, 'name': 1, 'image_url': 1, 'constituency': 1}
+
+        # 執行 MongoDB 查詢，返回符合條件的立委列表
+        legislators = list(legislators_col.find(query, projection))
+        print(f"Found {len(legislators)} legislators")
+
+        # 處理每個立委數據，使其可 JSON 序列化，並為列表視圖添加簡化選區資訊
+        for legislator in legislators:
+            serialize_legislator_data(legislator)
+
+            # 如果不包含分析數據（即用於列表視圖），則提取簡化選區並移除原始選區陣列
+            if not include_analysis and 'constituency' in legislator:
+                legislator['district'] = extract_district_from_constituency(legislator['constituency'])
+                del legislator['constituency'] # 移除完整的 constituency 陣列以保持響應簡潔
+
+        return jsonify(legislators) # 返回 JSON 格式的立委列表
+
+    except Exception as e:
+        print(f"Error in get_legislators: {e}")
+        import traceback
+        traceback.print_exc()
+        return jsonify({"error": f"Internal server error: {str(e)}"}), 500
 
 @legislator_app.route('/<identifier>', methods=['GET'])
 def get_legislator_detail(identifier):
@@ -121,19 +140,35 @@ def get_legislator_detail(identifier):
     優先順序：姓名 -> 自訂 ID -> MongoDB _id。
     路由: /legislators/<identifier>
     """
-    legislators_col = db['legislators']
-    legislator_data = None
+    try:
+        print(f"GET /legislators/{identifier}")
 
-    # 首先嘗試以姓名查詢 (最常見的查詢方式)
-    legislator_data = legislators_col.find_one({'name': identifier})
+        if db is None:
+            print("Database connection is None")
+            return jsonify({"error": "Database connection not available"}), 500
 
-    if legislator_data:
-        # 序列化數據以便 JSON 響應
-        serialized_data = serialize_legislator_data(legislator_data)
-        return jsonify(serialized_data)
-    else:
-        # 如果找不到立委，返回 404 錯誤
-        return jsonify({"error": f"Legislator not found with identifier: {identifier}"}), 404
+        legislators_col = db['legislators']
+        legislator_data = None
+
+        # 首先嘗試以姓名查詢 (最常見的查詢方式)
+        legislator_data = legislators_col.find_one({'name': identifier})
+        print(f"Found legislator data: {legislator_data is not None}")
+
+        if legislator_data:
+            # 序列化數據以便 JSON 響應
+            serialized_data = serialize_legislator_data(legislator_data)
+            print(f"Returning data for {identifier}")
+            return jsonify(serialized_data)
+        else:
+            # 如果找不到立委，返回 404 錯誤
+            print(f"Legislator not found: {identifier}")
+            return jsonify({"error": f"Legislator not found with identifier: {identifier}"}), 404
+
+    except Exception as e:
+        print(f"Error in get_legislator_detail: {e}")
+        import traceback
+        traceback.print_exc()
+        return jsonify({"error": f"Internal server error: {str(e)}"}), 500
 
 
 

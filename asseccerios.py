@@ -30,7 +30,7 @@ except Exception as e:
 
     # 使用備用配置
     fallback_uri = 'mongodb://localhost:27017'
-    fallback_db = 'social_media_analyze'
+    fallback_db = 'legislators'
 
     try:
         client = MongoClient(fallback_uri)
