@@ -4,64 +4,70 @@ from dotenv import load_dotenv
 load_dotenv()
 
 class Config:
-    SECRET_KEY = os.environ.get('SECRET_KEY', 'your-default-secret-key')
-    #MONGODB_URI = os.environ.get('MONGODB_URI', 'mongodb://localhost:27017/yourdb')
+    """基礎配置類"""
+    SECRET_KEY = os.environ.get('SECRET_KEY')
     GEMINI_API_KEY = os.environ.get('GEMINI_API_KEY')
     NEWSAPI_KEY = os.environ.get('NEWSAPI_KEY')
-    # 其他共用設定
 
 class DevelopmentConfig(Config):
+    """開發環境配置"""
     DEBUG = True
     ENV = 'development'
+    # 開發環境使用本地 MongoDB
+    MONGODB_URI = 'mongodb://localhost:27017'
+    MONGODB_DBNAME = 'legislator_recall'
 
 class ProductionConfig(Config):
+    """生產環境配置"""
     DEBUG = False
     ENV = 'production'
 
+    @property
+    def MONGODB_URI(self):
+        uri = os.environ.get('MONGODB_URI')
+        if not uri:
+            raise ValueError("MONGODB_URI environment variable is required in production")
+        return uri
+
+    @property
+    def MONGODB_DBNAME(self):
+        return os.environ.get('MONGODB_DBNAME', 'legislator_recall')
+
 def get_config():
-    env = os.environ.get('FLASK_ENV', 'development')
+    """根據環境變數自動選擇配置 - 只有開發和生產兩種環境"""
+    env = os.environ.get('FLASK_ENV', 'development').lower()
+
     if env == 'production':
-        return ProductionConfig
-    return DevelopmentConfig
+        config_class = ProductionConfig
+    else:
+        # 預設使用開發環境配置
+        config_class = DevelopmentConfig
+
+    return config_class
 
 def get_mongo_config():
     """
-    獲取 MongoDB 配置，支持 MongoDB Atlas 和本地 MongoDB
-    優先順序：
-    1. 環境變數 MONGODB_URI（用於 Atlas 或其他雲端服務）
-    2. 本地 MongoDB 連接（開發環境）
+    根據當前配置獲取 MongoDB 連接資訊
+    自動根據環境選擇本地或雲端數據庫
     """
-    mongodb_uri = os.getenv('MONGODB_URI')
-    mongodb_dbname = os.getenv('MONGODB_DBNAME', 'legislator_recall')
+    config = get_config()()  # 獲取配置實例
 
-    # 如果沒有設置 URI，根據環境提供默認值
-    if not mongodb_uri:
-        env = os.getenv('FLASK_ENV', 'development')
-        if env == 'production':
-            # 生產環境必須設置 MONGODB_URI
-            raise ValueError("MONGODB_URI environment variable is required in production")
-        else:
-            # 開發環境使用本地 MongoDB
-            mongodb_uri = 'mongodb://localhost:27017'
+    mongodb_uri = config.MONGODB_URI
+    mongodb_dbname = config.MONGODB_DBNAME
 
-    # 對於 MongoDB Atlas URI，數據庫名稱通常在 URI 中指定
-    if 'mongodb+srv://' in mongodb_uri or 'mongodb://' in mongodb_uri:
-        # 檢查 URI 中是否已包含數據庫名稱
-        if '/' in mongodb_uri and '?' in mongodb_uri:
-            # 格式：mongodb+srv://user:pass@cluster.mongodb.net/dbname?options
-            uri_parts = mongodb_uri.split('/')
-            if len(uri_parts) > 3:
-                db_part = uri_parts[3].split('?')[0]
-                if db_part and db_part != '':
-                    mongodb_dbname = db_part
-        elif not mongodb_uri.endswith('/'):
-            # 如果 URI 沒有指定數據庫，添加默認數據庫名稱
-            separator = '/' if not mongodb_uri.endswith('/') else ''
-            mongodb_uri = f"{mongodb_uri}{separator}{mongodb_dbname}"
-
-    print(f"MongoDB Configuration:")
-    print(f"  URI: {mongodb_uri}")
-    print(f"  Database: {mongodb_dbname}")
+    # 對於 Atlas URI，確保包含數據庫名稱
+    if mongodb_uri and 'mongodb+srv://' in mongodb_uri:
+        if not mongodb_uri.count('/') >= 3 or '?' in mongodb_uri.split('/')[-1]:
+            # 如果 URI 沒有指定數據庫名稱，添加它
+            if '?' in mongodb_uri:
+                base_uri, params = mongodb_uri.split('?', 1)
+                if not base_uri.endswith('/'):
+                    base_uri += '/'
+                mongodb_uri = f"{base_uri}{mongodb_dbname}?{params}"
+            else:
+                if not mongodb_uri.endswith('/'):
+                    mongodb_uri += '/'
+                mongodb_uri += mongodb_dbname
 
     return {
         'MONGODB_URI': mongodb_uri,
