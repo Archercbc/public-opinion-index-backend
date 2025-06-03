@@ -9,7 +9,9 @@ from cls_data_to_mongo import main as cls_data_to_mongo
 load_dotenv()
 
 app = Flask(__name__)
-app.config.from_object(get_config())
+config_class = get_config()
+app.config.from_object(config_class)
+
 CORS(app,
      origins=[
          "http://localhost:4200",

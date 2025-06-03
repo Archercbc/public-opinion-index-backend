@@ -1,6 +1,6 @@
 import json
 import os
-from asseccerios import db, get_legislator_data, update_legislator_analysis
+from asseccerios import db, get_Crawler_data, update_legislator_analysis
 from datetime import datetime
 from collections import Counter
 import jieba
@@ -169,7 +169,7 @@ def auto_import_and_analyze_main():
     for name in legislator_names_in_db:
         print(f"Analyzing data for {name}...")
         # Get all raw data for this legislator from Crawler_data
-        raw_data = get_legislator_data(name)
+        raw_data = get_Crawler_data(name)
 
         if raw_data:
             # Perform analysis
