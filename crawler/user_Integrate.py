@@ -72,7 +72,7 @@ def consolidate_comments_from_files_by_user_parsed():
                 }
                 
                 # 將這個留言字典添加到該用戶的留言列表中
-                user_comments_for_legislator[user].append(comment_data)
+                user_comments_for_legislator[user].append(comment_data) 
 
             # 將處理好的用戶留言列表添加到總輸出中
             consolidated_output_for_all[legislator_name] = dict(user_comments_for_legislator)
