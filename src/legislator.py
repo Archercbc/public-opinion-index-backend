@@ -33,7 +33,6 @@ def load_stopwords():
                 line = line.strip()
                 if line and not line.startswith('#'):  # 忽略空行和註釋
                     stopwords.add(line)
-        print(f"✅ 成功載入 {len(stopwords)} 個停用詞")
     except FileNotFoundError:
         print(f"⚠️ 停用詞文件未找到: {stopwords_file}")
         # 使用基本停用詞作為後備
@@ -56,7 +55,6 @@ def initialize_jieba():
         user_dict_file = os.path.join(os.path.dirname(__file__), '..', 'data', 'user_dict.txt')
         if os.path.exists(user_dict_file):
             jieba.load_userdict(user_dict_file)
-            print(f"✅ 成功載入自定義詞典: {user_dict_file}")
         else:
             print(f"⚠️ 自定義詞典未找到: {user_dict_file}")
 
@@ -65,12 +63,8 @@ def initialize_jieba():
             import platform
             if platform.system() != 'Windows':
                 jieba.enable_parallel(4)  # 只在非Windows系統啟用並行
-                print("✅ Jieba並行模式已啟用")
         except Exception as e:
             print(f"⚠️ Jieba並行模式啟用失敗: {e}")
-
-        print("✅ Jieba初始化完成")
-
     except Exception as e:
         print(f"❌ Jieba初始化失敗: {e}")
 
@@ -149,9 +143,6 @@ def ensure_database_indexes():
         crawler_col = db['Crawler_data']
         legislators_col = db['legislators']
 
-        # 為Crawler_data集合創建高效索引
-        print("🔧 正在創建數據庫索引...")
-
         # 單字段索引
         crawler_col.create_index([("name", 1)], background=True)
         crawler_col.create_index([("日期", 1)], background=True)
@@ -163,8 +154,6 @@ def ensure_database_indexes():
 
         # 為legislators集合創建索引
         legislators_col.create_index([("name", 1)], background=True)
-
-        print("✅ 數據庫索引創建完成")
     except Exception as e:
         print(f"⚠️ 數據庫索引創建失敗: {e}")
 
@@ -518,8 +507,6 @@ def generate_time_series_chart(time_series_data, start_date, end_date):
 
     target_points, interval_days = calculate_optimal_points(total_days)
 
-    print(f"📊 時間序列配置: {total_days}天 → {target_points}個點，間隔{interval_days}天")
-
     labels = []
     support_data = []
     oppose_data = []
@@ -627,6 +614,8 @@ def get_recall_list():
             recall_item['image_url'] = legislator.get('image_url', '')
             recall_item['party'] = legislator.get('party', '')
             recall_item['constituency'] = legislator.get('constituency', '')
+            # 添加 status 字段（從 recall_data.狀態 提取）
+            recall_item['status'] = recall_item.get('狀態', '網路聲量調查')
             recall_list.append(recall_item)
 
     # 序列化每個項目以便 JSON 響應
@@ -638,8 +627,6 @@ def get_recall_list():
 def get_legislator_time_series(identifier):
     """API1：初始載入 - 返回全時間範圍數據"""
     try:
-        print(f"🚀 GET /legislators/{identifier}/time-series (全時間範圍)")
-
         if db is None:
             return jsonify({"error": "Database connection not available"}), 500
 
@@ -662,8 +649,6 @@ def get_legislator_time_series(identifier):
             "name": identifier,
             "日期": {"$exists": True, "$ne": None, "$ne": "", "$type": "string"}
         }).sort("日期", 1))  # 按日期正序排列
-
-        print(f"📊 處理全部數據: {len(recent_data)} 筆記錄")
 
         # 生成詞雲 - 使用改進的中文分詞
         word_cloud = []
@@ -756,9 +741,6 @@ def get_legislator_time_series(identifier):
                 elif sentiment in ['POSITIVE', 'positive']:
                     time_series_data[record_date]['oppose'] += 1
 
-        print(f"📅 實際數據日期範圍: {min(actual_dates) if actual_dates else 'None'} ~ {max(actual_dates) if actual_dates else 'None'}")
-        print(f"📊 有數據的日期數量: {len(actual_dates)}")
-
         # 修復：根據時間範圍長短決定統計間隔，避免重複標籤
         if actual_dates:
             sorted_dates = sorted(list(actual_dates))
@@ -826,8 +808,6 @@ def get_legislator_time_series(identifier):
 
             # 生成時間間隔
             intervals, labels = generate_time_intervals(total_days)
-
-            print(f"📊 時間序列統計: {total_days}天 → {len(intervals)}個間隔")
 
             # 統計每個間隔的數據
             support_data = []
@@ -922,8 +902,6 @@ def get_legislator_time_series(identifier):
                 "end_date": date_range['end_date']
             }
         }
-
-        print(f"✅ 簡化時間序列數據: {len(recent_data)} 筆記錄, {len(labels)} 個時間點")
         return jsonify(result)
 
     except Exception as e:
@@ -1061,10 +1039,6 @@ def get_legislator_date_range_data(identifier):
             "name": identifier,
             "日期": {"$exists": True, "$ne": None, "$ne": "", "$type": "string"}
         }).limit(5))
-        print(f"📋 有效日期數據樣本 ({len(sample_docs)} 筆):")
-        for i, doc in enumerate(sample_docs):
-            print(f"  {i+1}. 日期: {doc.get('日期')} (類型: {type(doc.get('日期'))})")
-
         # 使用聚合查詢快速獲取最小和最大日期，只查詢有效的字符串日期
         pipeline = [
             {"$match": {
@@ -1099,8 +1073,6 @@ def get_legislator_date_range_data(identifier):
             end_date_str = end_date
         else:
             end_date_str = end_date.strftime('%Y-%m-%d') if end_date else None
-
-        print(f"✅ 日期範圍查詢完成: {total_records} 筆記錄, {start_date_str} ~ {end_date_str}")
 
         return {
             "start_date": start_date_str,
@@ -1140,9 +1112,6 @@ def get_legislator_time_range_data_api(identifier):
     try:
         start_date = request.args.get('start_date')
         end_date = request.args.get('end_date')
-
-        print(f"🚀 GET /legislators/{identifier}/time-range?start_date={start_date}&end_date={end_date}")
-
         # 簡化：直接返回基本響應，避免複雜處理
         if db is None:
             return jsonify({"error": "Database connection not available"}), 500
@@ -1167,8 +1136,6 @@ def get_legislator_time_range_data_api(identifier):
                 "total_records": 0,
                 "date_range": {"start_date": start_date, "end_date": end_date}
             }
-
-        print(f"✅ 時間範圍數據: {total_records} 筆記錄")
         return jsonify(result)
 
     except Exception as e:
@@ -1242,8 +1209,6 @@ def analyze_time_range_data(filtered_data, start_date, end_date):
         labels = []
         support_data = []
         oppose_data = []
-
-        print(f"📊 時間序列決策: {total_days}天")
 
         if total_days <= 7:
             # 7天以內：每天一個點
@@ -1383,9 +1348,6 @@ def process_time_range_data(identifier, start_date=None, end_date=None):
             if end_date > date_range['end_date']:
                 end_date = date_range['end_date']
                 print(f"⚠️ 結束日期超出範圍，調整為: {end_date}")
-
-        print(f"🔍 處理時間範圍數據: {identifier}, {start_date} ~ {end_date}")
-
         # 使用優化的查詢函數獲取數據
         all_data = get_crawler_data_optimized(identifier, limit=50000)
 
@@ -1406,9 +1368,6 @@ def process_time_range_data(identifier, start_date=None, end_date=None):
 
         # 直接從數據庫查詢篩選後的數據
         filtered_data = list(crawler_col.find(date_query).limit(50000))
-
-        print(f"📊 篩選後數據量: {len(filtered_data)} 筆")
-
         if not filtered_data:
             return {
                 "word_cloud": [],
@@ -1433,12 +1392,8 @@ def process_time_range_data(identifier, start_date=None, end_date=None):
         import traceback
         traceback.print_exc()
         return None
-
-# 在模塊載入時初始化
-print("🚀 正在初始化文本處理模塊...")
 try:
     initialize_jieba()
     ensure_database_indexes()
-    print("✅ 文本處理模塊初始化完成")
 except Exception as e:
     print(f"⚠️ 初始化過程中出現警告: {e}")
