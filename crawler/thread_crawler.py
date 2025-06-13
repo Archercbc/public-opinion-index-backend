@@ -210,11 +210,36 @@ def get_logged_in_cookies(driver):
     return driver.get_cookies()
 
 def set_cookies_to_driver(driver, cookies):
-    driver.get("https://www.threads.net/")
+    try:
+        driver.get("https://www.threads.net")
+    except Exception:
+        pass
     for cookie in cookies:
-        driver.add_cookie(cookie)
-    driver.refresh()
-    time.sleep(2)
+        try:
+            driver.add_cookie(cookie)
+        except Exception:
+            pass
+    try:
+        driver.refresh()
+        time.sleep(2)
+    except Exception:
+        pass
+        
+def extract_post_id_from_url(url):
+    """
+    從 Threads 的 URL 中提取貼文 ID
+    
+    參數:
+        url: Threads 貼文的完整 URL
+    
+    返回:
+        貼文 ID 字串或 None
+    """
+    # Threads URL 格式通常是 https://www.threads.net/@username/post/ID
+    match = re.search(r'/post/([^/?]+)', url)
+    if match:
+        return match.group(1)
+    return None
 
 def crawl_single_url(driver, url, cookies):
     driver.set_page_load_timeout(30)
@@ -229,6 +254,9 @@ def crawl_single_url(driver, url, cookies):
 
             # 在這裡獲取爬取當下時間作為基準
             current_scrape_time = datetime.now()
+            
+            # 提取貼文 ID
+            post_id = extract_post_id_from_url(url)
 
             unique_users = fetch_users(driver)
             unique_article = fetch_comments(driver)
@@ -253,21 +281,33 @@ def crawl_single_url(driver, url, cookies):
                 formatted_time = converted_time.strftime("%Y-%m-%d") if isinstance(converted_time, datetime) else converted_time
                 converted_reply_times.append(formatted_time)
             # --- 時間轉換結束 ---
+            
+            # 為每個回覆生成唯一 ID
+            replies_with_ids = []
+            for i in range(len(user_comments) - 1):
+                reply_id = None
+                if post_id and unique_users[i+1] and i < len(converted_reply_times):
+                    # 創建唯一 ID：貼文ID-用戶名-時間戳
+                    reply_id = f"{post_id}-{unique_users[i+1]}-{converted_reply_times[i]}"
+                
+                replies_with_ids.append({
+                    "threads_comment_id": reply_id,
+                    "用戶": unique_users[i+1] if i + 1 < len(unique_users) else '',
+                    "留言": user_comments[i+1],
+                    "按讚數": final_likes[i+1] if i + 1 < len(final_likes) else 0,
+                    "時間": converted_reply_times[i] if i < len(converted_reply_times) else ''
+                })
 
             post_data = {
+                "source": "threads",
+                "threads_post_id": post_id,
+                "threads_post_url": url,
                 "主貼文": {
                     "用戶": unique_users[0] if unique_users else '',
-                    "時間": main_post_formatted_time, # 使用轉換後的格式化時間
+                    "時間": main_post_formatted_time,
                     "內容": user_comments[0] if user_comments else ''
                 },
-                "回覆": [
-                    {
-                        "用戶": unique_users[i+1] if i + 1 < len(unique_users) else '',
-                        "留言": user_comments[i+1],
-                        "按讚數": final_likes[i+1] if i + 1 < len(final_likes) else 0,
-                        "時間": converted_reply_times[i] if i < len(converted_reply_times) else '' # 使用轉換後的格式化時間
-                    } for i in range(len(user_comments) - 1)
-                ]
+                "回覆": replies_with_ids
             }
             is_main_post_empty = not any(post_data["主貼文"].values())
             is_replies_empty = not post_data["回覆"]
@@ -303,7 +343,7 @@ def fetch_url_with_timeout(target, args=(), timeout=180):
         return None, 'timeout'
     return result.get('value'), result.get('error')
 
-def crawl_worker(url_queue, cookies, headless, result_list, lock, failed_log_path=None, name=None):
+def crawl_worker(url_queue, cookies, headless, result_list, lock, failed_log_path=None, name=None, last_crawled_time=None):
     while True:
         url = url_queue.get()
         if url is None:
@@ -318,10 +358,35 @@ def crawl_worker(url_queue, cookies, headless, result_list, lock, failed_log_pat
                 crawl_single_url, args=(driver, url, cookies), timeout=180
             )
             if post_data:
-                with lock:
-                    result_list.append(post_data)
+                # 檢查貼文日期是否晚於上次爬取時間
+                should_add = True
+                if last_crawled_time:
+                    main_post_time_str = post_data["主貼文"]["時間"]
+                    try:
+                        main_post_time = datetime.strptime(main_post_time_str, "%Y-%m-%d")
+                        if main_post_time <= last_crawled_time:
+                            print(f"跳過舊貼文: {url}, 日期為 {main_post_time_str}")
+                            should_add = False
+                    except (ValueError, TypeError):
+                        # 如果日期格式無法解析，仍然保留貼文
+                        pass
+                
+                if should_add:
+                    with lock:
+                        # 檢查這個貼文 ID 是否已經存在於結果列表中
+                        post_id = post_data.get("threads_post_id")
+                        existing_post = next((p for p in result_list if p.get("threads_post_id") == post_id), None)
+                        
+                        if existing_post:
+                            # 更新現有貼文
+                            existing_post.update(post_data)
+                            print(f"更新貼文: {url}")
+                        else:
+                            # 添加新貼文
+                            result_list.append(post_data)
+                            print(f"添加新貼文: {url}")
             else:
-                print(f'Thread {threading.get_ident()}: {url} 失敗，原因: {error}')
+                print(f"Thread {threading.get_ident()}: {url} 失敗，原因: {error}")
                 if failed_log_path is not None:
                     with lock:
                         if os.path.exists(failed_log_path):
@@ -341,26 +406,69 @@ def crawl_worker(url_queue, cookies, headless, result_list, lock, failed_log_pat
             driver.quit()
             url_queue.task_done()
 
-def multi_thread_crawl_posts(post_urls, cookies, output_path, headless=True, num_threads=1, name=None):
+def multi_thread_crawl_posts(post_urls, cookies, output_path, headless=True, num_threads=1, name=None, 
+                       last_crawled_time=None, processed_post_ids=None):
+    """
+    多執行緒爬取貼文，支援增量式更新
+    
+    參數:
+        post_urls: 要爬取的貼文URL列表
+        cookies: 登入cookies
+        output_path: 輸出路徑
+        headless: 是否使用無界面模式
+        num_threads: 執行緒數量
+        name: 搜尋關鍵字
+        last_crawled_time: 上次爬取的時間點
+        processed_post_ids: 已處理過的貼文ID集合
+    """
+    # 載入已有的資料（如果存在）
     results = []
+    if os.path.exists(output_path):
+        try:
+            with open(output_path, 'r', encoding='utf-8') as f:
+                results = json.load(f)
+            print(f"已載入 {len(results)} 筆現有資料")
+        except Exception as e:
+            print(f"載入現有資料時出錯: {e}")
+    
+    # 初始化線程安全的資源
     lock = threading.Lock()
     url_queue = queue.Queue()
+    
+    # 將URL加入佇列
     for url in post_urls:
+        # 檢查URL是否包含已處理過的貼文ID
+        post_id = extract_post_id_from_url(url)
+        if processed_post_ids and post_id in processed_post_ids:
+            print(f"跳過已處理過的貼文: {post_id}")
+            continue
         url_queue.put(url)
+    
+    # 添加結束標記
     for _ in range(num_threads):
         url_queue.put(None)
+    
     failed_log_path = os.path.join(os.path.dirname(output_path), 'failed.json')
     threads = []
+    
+    # 啟動工作執行緒
     for _ in range(num_threads):
-        t = threading.Thread(target=crawl_worker, args=(url_queue, cookies, headless, results, lock, failed_log_path, name), daemon=True)
+        t = threading.Thread(
+            target=crawl_worker, 
+            args=(url_queue, cookies, headless, results, lock, failed_log_path, name, last_crawled_time), 
+            daemon=True
+        )
         threads.append(t)
         t.start()
-    url_queue.join()
+    
+    # 等待所有URL處理完成
     for t in threads:
-        t.join() # 等待所有工作執行緒完成
+        t.join()
+    
+    # 儲存結果
     with open(output_path, 'w', encoding='utf-8') as f:
         json.dump(results, f, ensure_ascii=False, indent=2)
-    print(f'已儲存 {output_path}')
+    print(f'已儲存 {output_path}，共 {len(results)} 筆資料')
 
 def crawl_threads_all_in_one(
     name,
@@ -368,10 +476,20 @@ def crawl_threads_all_in_one(
     headless=True,
     num_threads=4,
     ext_driver=None,
-    ext_cookies=None
+    ext_cookies=None,
+    last_crawled_time=None
 ):
     """
-    一行完成 threads 登入、搜尋、取得 post_urls 並多執行緒爬取所有貼文。
+    一行完成 threads 登入、搜尋、取得 post_urls 並多執行緒爬取所有貼文，支援增量式更新
+    
+    參數:
+        name: 要搜尋的關鍵字
+        output_dir: 輸出目錄
+        headless: 是否使用無界面模式
+        num_threads: 執行緒數量
+        ext_driver: 外部提供的 WebDriver 實例
+        ext_cookies: 外部提供的 cookies
+        last_crawled_time: 上次爬取的時間點 (datetime 物件)
     """
     options = Options()
     if headless:
@@ -390,15 +508,35 @@ def crawl_threads_all_in_one(
             time.sleep(10) # 給予足夠時間登入完成
         search_in_threads(driver, name)
         post_urls = scrape_post_urls(driver, max_scroll_attempts=10)
+        
+        # 如果存在上次爬取時間，嘗試載入先前爬取的貼文列表以進行對比
+        processed_post_ids = set()
+        if last_crawled_time:
+            print(f"增量式更新模式，過濾上次爬取（{last_crawled_time}）之前的貼文")
+            # 嘗試載入先前的資料以檢查已處理的貼文ID
+            try:
+                output_path = os.path.join(output_dir, f'threads_{name}.json')
+                if os.path.exists(output_path):
+                    with open(output_path, 'r', encoding='utf-8') as f:
+                        previous_data = json.load(f)
+                        for post in previous_data:
+                            if 'threads_post_id' in post:
+                                processed_post_ids.add(post['threads_post_id'])
+                    print(f"已載入 {len(processed_post_ids)} 個先前處理過的貼文ID")
+            except Exception as e:
+                print(f"載入先前資料時出錯: {e}")
+        
         # 儲存 post_urls 到 href/threads
         href_dir = os.path.join(os.path.dirname(output_dir), 'href', 'threads')
         os.makedirs(href_dir, exist_ok=True)
         post_urls_path = os.path.join(href_dir, f'threads_{name}_post_urls.json')
         with open(post_urls_path, 'w', encoding='utf-8') as f:
             json.dump(post_urls, f, ensure_ascii=False, indent=2)
+        
         cookies = ext_cookies if ext_cookies is not None else get_logged_in_cookies(driver)
         out_path = os.path.join(output_dir, f'threads_{name}.json')
-        multi_thread_crawl_posts(post_urls, cookies, out_path, headless=headless, num_threads=num_threads, name=name)
+        multi_thread_crawl_posts(post_urls, cookies, out_path, headless=headless, num_threads=num_threads, name=name, 
+                                last_crawled_time=last_crawled_time, processed_post_ids=processed_post_ids)
     finally:
         if ext_driver is None:
             driver.quit()

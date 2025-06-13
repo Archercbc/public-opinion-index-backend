@@ -178,20 +178,87 @@ def convert_relative_time(relative_time):
         actual_time = now  # 如果無法解析，則返回當前時間
     return actual_time.strftime('%Y-%m-%d')
 
-def crawl_youtube_comments(name, headless=True, num_threads=8):
-    url_json_file, url_data = search_youtube_videos(name, headless=headless)
-    filtered_urls = [item["url"] for item in url_data if "/shorts/" not in item["url"]]
+def crawl_youtube_comments(name, headless=True, num_threads=8, last_crawled_time=None):
+    """
+    爬取 YouTube 留言，支援增量式更新
+    
+    參數:
+        name: 要搜尋的關鍵字
+        headless: 是否使用無界面模式
+        num_threads: 執行緒數量
+        last_crawled_time: 上次爬取的時間點
+    """
+    # 轉換 last_crawled_time 為時間戳記
+    last_timestamp = None
+    if last_crawled_time:
+        if isinstance(last_crawled_time, str):
+            try:
+                last_crawled_time = datetime.fromisoformat(last_crawled_time)
+                last_timestamp = last_crawled_time.timestamp()
+            except:
+                pass
+        elif isinstance(last_crawled_time, datetime):
+            last_timestamp = last_crawled_time.timestamp()
+    
+    # 獲取已處理過的影片 ID
+    processed_video_ids = set()
     output_dir = './youtube_data'
     os.makedirs(output_dir, exist_ok=True)
-    nowtime = datetime.now().strftime("%Y%m%d")
     output_file = f'{output_dir}/youtube_{name}.json'
+    
+    if os.path.exists(output_file):
+        try:
+            with open(output_file, 'r', encoding='utf-8') as f:
+                existing_data = json.load(f)
+                for item in existing_data:
+                    if "video_id" in item:
+                        processed_video_ids.add(item["video_id"])
+        except Exception as e:
+            print(f"讀取已處理的影片 ID 時發生錯誤: {e}")
+    
+    url_json_file, url_data = search_youtube_videos(name, headless=headless)
+    
+    # 過濾已處理的影片和短片
+    filtered_urls = []
+    for item in url_data:
+        url = item["url"]
+        if "/shorts/" in url:
+            continue  # 跳過短片
+        
+        video_id = None
+        if "/watch?v=" in url:
+            video_id = url.split("v=")[1].split("&")[0]
+            if video_id not in processed_video_ids:
+                filtered_urls.append(url)
+        else:
+            filtered_urls.append(url)  # 無法提取ID的情況下，仍然處理
+    
+    print(f"找到 {len(url_data)} 個影片，其中 {len(filtered_urls)} 個是新的，需要處理")
+    
     all_videos_data = []
+    # 如果有現有數據，先讀取
+    if os.path.exists(output_file):
+        try:
+            with open(output_file, 'r', encoding='utf-8') as f:
+                all_videos_data = json.load(f)
+        except Exception as e:
+            print(f"讀取現有數據時發生錯誤: {e}")
+    
+    if not filtered_urls:
+        print("沒有新的影片需要處理")
+        return output_file
+        
     all_videos_data_lock = threading.Lock()
     def process_video_url(url_list, thread_id):
         driver = initialize_driver(headless)
         try:
             for url in url_list:
                 try:
+                    # 提取影片 ID
+                    video_id = None
+                    if "/watch?v=" in url:
+                        video_id = url.split("v=")[1].split("&")[0]
+                    
                     driver.get(url)
                     time.sleep(15)
                     try:
@@ -266,12 +333,21 @@ def crawl_youtube_comments(name, headless=True, num_threads=8):
                             main_time = thread.find_element(By.XPATH, './/*[@id="published-time-text"]').text.strip()
                             main_comment = thread.find_element(By.XPATH, './/*[@id="content-text"]/span').text.strip()
                             main_likes = thread.find_element(By.XPATH, './/*[@id="vote-count-middle"]').text.strip()
+                            
+                            # 生成留言唯一 ID
+                            comment_id = None
+                            if video_id:
+                                # 使用影片ID、用戶名和時間戳創建留言唯一ID
+                                sanitized_user = re.sub(r'[^a-zA-Z0-9]', '', main_user)
+                                comment_id = f"{video_id}-{sanitized_user}-{main_time.replace(' ', '-')}"
+                            
                             comment_entry = {
                                 '主留言': {
                                     '用戶名': main_user,
                                     '留言時間': main_time,
                                     '留言內容': main_comment,
-                                    '按讚數': main_likes
+                                    '按讚數': main_likes,
+                                    'youtube_comment_id': comment_id
                                 },
                                 '回覆': []
                             }
@@ -309,14 +385,18 @@ def crawl_youtube_comments(name, headless=True, num_threads=8):
                                     })
                             comments_data.append(comment_entry)
                         except NoSuchElementException:
-                            continue
-                    video_data = {
-                        '影片標題': video_title,
-                        '影片留言數': span_number,
-                        '影片觀看次數': view_count,
-                        '影片按讚數': video_like,
-                        '影片發布時間': video_publish_time,
-                        '留言資料': comments_data
+                            continue                    
+                        video_data = {
+                            '影片標題': video_title,
+                            '影片留言數': span_number,
+                            '影片觀看次數': view_count,
+                            '影片按讚數': video_like,
+                            '影片發布時間': video_publish_time,
+                            '留言資料': comments_data,
+                            'url': url,
+                            'video_id': video_id,
+                            'crawl_time': datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                            'name': name
                     }
                     with all_videos_data_lock:
                         all_videos_data.append(video_data)
