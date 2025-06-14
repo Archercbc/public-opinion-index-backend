@@ -87,7 +87,7 @@ def run_crawler_job():
         # 匯入資料到 MongoDB
         result = import_to_mongo()
         scheduler_logger.info(f'匯入結果: 新增 {result["imported"]} 筆，更新 {result["updated"]} 筆')
-        
+              
         # 清理臨時文件
         temp_dirs = ['./threads', './href', './ptt', './youtube']
         for temp_dir in temp_dirs:
