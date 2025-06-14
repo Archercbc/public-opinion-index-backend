@@ -150,27 +150,32 @@ def extract_meaningful_keywords(text_content, min_count=2):
 
 
 def ensure_database_indexes():
-    """確保數據庫有適當的索引以提升查詢效率"""
+    """確保數據庫有適當的索引以提升查詢效率
+    注意：免費版 Atlas 一個集合只能有 3 個索引
+    """
     try:
         if db is None:
+            print("❌ 數據庫連接不可用，無法創建索引")
             return
 
+        print("🔍 正在檢查並創建必要的數據庫索引...")
         crawler_col = db['Crawler_data']
         legislators_col = db['legislators']
 
-        # 單字段索引
-        crawler_col.create_index([("name", 1)], background=True)
+        # Crawler_data 集合 - 最重要的三個索引
+        # 1. 日期索引 - 支持時間範圍查詢
         crawler_col.create_index([("日期", 1)], background=True)
 
-        # 複合索引 - 最重要的查詢優化
+        
+        # 2. 名稱+日期複合索引 - 支持最常用的查詢：特定立委在特定時間範圍內的數據
         crawler_col.create_index([("name", 1), ("日期", 1)], background=True)
+        
+        # 3. 名稱+情感標籤複合索引 - 支持情感分析查詢
         crawler_col.create_index([("name", 1), ("情感標籤", 1)], background=True)
-        crawler_col.create_index([("name", 1), ("情緒", 1)], background=True)
-
-        # 為legislators集合創建索引
+        # 為legislators集合創建索引 (legislators集合小，只需要一個索引)
         legislators_col.create_index([("name", 1)], background=True)
     except Exception as e:
-        print(f"⚠️ 數據庫索引創建失敗: {e}")
+        print(f"❌ 數據庫索引創建失敗: {e}")
 
 @lru_cache(maxsize=128)
 def get_cached_legislator_data(identifier):
@@ -1199,7 +1204,7 @@ def process_time_range_data(identifier, start_date=None, end_date=None):
             if end_date > date_range['end_date']:
                 end_date = date_range['end_date']
 
-        # 使用優化的查詢函數獲取數据
+        # 使用優化的查詢函數獲取數據
         # 1. 先獲取名稱匹配的記錄總數 (快速操作)
         count_query_start = time.time()
         crawler_col = db['Crawler_data']
@@ -1524,5 +1529,63 @@ def process_data_parallel(crawler_data, start_date, end_date):
         return analyze_time_range_data(crawler_data, start_date, end_date)
 # 從 process_data_chunk.py 導入
 from process_data_chunk import process_data_chunk
+
+def check_existing_indexes():
+    """檢查數據庫中已存在的索引，用於診斷目的"""
+    try:
+        if db is None:
+            print("❌ 數據庫連接不可用，無法檢查索引")
+            return
+            
+        print("🔍 正在檢查現有索引...")
+        crawler_col = db['Crawler_data']
+        
+        # 獲取索引信息
+        index_info = crawler_col.index_information()
+        
+        print(f"📊 Crawler_data 集合中存在 {len(index_info)} 個索引:")
+        for name, info in index_info.items():
+            if name == '_id_':  # _id 索引是MongoDB自動創建的
+                print(f"  - {name}: 系統自動創建的_id索引")
+                continue
+                
+            # 提取索引字段信息
+            keys = ", ".join([f"{field}: {direction}" for field, direction in info['key']])
+            print(f"  - {name}: {{ {keys} }}")
+            
+        print("\n💡 對於Atlas免費版，一個集合最多只能有3個自定義索引（不包括_id索引）")
+        print("   建議使用ensure_database_indexes()函數重設為推薦的3個索引")
+        
+        return index_info
+    except Exception as e:
+        print(f"❌ 檢查索引失敗: {e}")
+        return None
+
+@legislator_app.route('/check-indexes', methods=['GET'])
+def api_check_indexes():
+    """API端點：檢查數據庫索引狀態"""
+    try:
+        crawler_col = db['Crawler_data']
+        index_info = crawler_col.index_information()
+        
+        # 格式化索引信息用於API返回
+        formatted_indexes = []
+        for name, info in index_info.items():
+            # 提取索引字段信息
+            keys = [f"{field}: {direction}" for field, direction in info['key']]
+            formatted_indexes.append({
+                "name": name,
+                "keys": keys,
+                "is_system": name == '_id_'
+            })
+            
+        return jsonify({
+            "total_indexes": len(index_info),
+            "indexes": formatted_indexes,
+            "atlas_free_limit": 3,
+            "is_within_limit": len(index_info) - 1 <= 3  # 減去系統的_id索引
+        })
+    except Exception as e:
+        return jsonify({"error": f"檢查索引失敗: {str(e)}"}), 500
 
 
