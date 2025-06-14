@@ -5,7 +5,7 @@ import requests
 import threading
 import time
 from flask_cors import CORS
-from src.legislator import legislator_app
+from src.legislator import legislator_app, ensure_database_indexes
 from dotenv import load_dotenv
 from config import get_config
 from cls_data_to_mongo import main as cls_data_to_mongo
@@ -32,6 +32,9 @@ CORS(app,
      methods=['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
      allow_headers=['Content-Type', 'Authorization'],
      supports_credentials=True)
+
+# 確保數據庫索引存在（最多3個索引，符合Atlas免費版限制）
+ensure_database_indexes()
 
 app.register_blueprint(legislator_app, url_prefix='/api/legislators')
 
