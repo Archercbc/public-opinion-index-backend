@@ -10,6 +10,33 @@ import re
 from datetime import datetime, timedelta
 import time
 from functools import lru_cache
+import multiprocessing
+from multiprocessing import Pool
+import math
+import sys
+import os
+
+# 添加當前目錄到路徑
+current_dir = os.path.dirname(os.path.abspath(__file__))
+if current_dir not in sys.path:
+    sys.path.append(current_dir)
+
+try:
+    from analyze_data import analyze_time_range_data, debug_data_sentiment_match
+    from process_data_chunk import process_data_chunk
+except ImportError as e:
+    print(f"導入模塊失敗: {e}")
+    # 為了防止程序崩潰，定義臨時函數
+    def analyze_time_range_data(crawler_data, start_date=None, end_date=None):
+        print("❌ 未能導入 analyze_time_range_data 函數")
+        return {}
+        
+    def debug_data_sentiment_match(*args, **kwargs):
+        print("❌ 未能導入 debug_data_sentiment_match 函數")
+        
+    def process_data_chunk(*args, **kwargs):
+        print("❌ 未能導入 process_data_chunk 函數")
+        return {}
 
 # 創建一個 Flask 藍圖，命名為 'legislator_app'
 legislator_app = Blueprint('legislator_app', __name__)
@@ -72,67 +99,55 @@ def initialize_jieba():
 
 def extract_meaningful_keywords(text_content, min_count=2):
     """
-    優化的關鍵字提取函數，使用jieba + 詞性標註 + 外部停用詞
+    極速版關鍵字提取函數，使用基本jieba分詞以提高速度
+    省略詞性標註以加快處理速度
     """
     if not text_content:
         return []
 
-    # 確保jieba已初始化
+    # 全局常量和配置，避免重複創建
+    global _stopwords_cache
+    if _stopwords_cache is None:
+        _stopwords_cache = load_stopwords()
+    stopwords = _stopwords_cache
+
+    # 快速分詞模式：使用基本jieba分詞而非詞性標註
+    # 初始化jieba（如果尚未初始化）
     initialize_jieba()
-
-    # 獲取停用詞
-    stopwords = load_stopwords()
-
-    # 清理文本：保留中文、英文、數字
+    
+    # 清理文本：僅保留必要字符並縮短文本
+    # 將文本截斷為前1000個字符，這對詞雲足夠了
+    if len(text_content) > 1000:
+        text_content = text_content[:1000]
+    
+    # 簡化的正則表達式清理
     cleaned_text = re.sub(r'[^\u4e00-\u9fff\w\s]', ' ', text_content)
-
-    # 使用jieba詞性標註分詞
-    import jieba.posseg as pseg
-    words_with_pos = pseg.cut(cleaned_text)
-
-    # 允許的詞性：主要保留名詞類和重要動詞
-    allowed_pos = {'n', 'nr', 'ns', 'nt', 'nz', 'nl', 'ng', 'vn'}
-
-    # 過濾詞語
+    
+    # 使用標準jieba而非詞性標註
+    words = jieba.cut(cleaned_text, cut_all=False)
+    
+    # 預先編譯常用正則表達式以加速處理
+    english_re = re.compile(r'^[a-zA-Z]+$')
+    
+    # 常見無用詞，包含常見人名姓氏
+    common_excluded = {'不是', '不要', '不到', '不出', '案不', '王', '李', '張', '劉', '陳', '楊', '黃', '趙', '周', '吳', '林', '郭', '何', '高', '羅', '鄭', '梁', '謝', '宋', '唐', '許', '韓', '馮', '鄧', '曹', '彭', '曾', '蕭', '田', '董', '袁', '潘', '蔣', '蔡', '余', '杜', '葉', '程', '魏', '蘇', '呂', '丁', '任', '沈', '姚', '盧', '姜', '崔', '鐘', '譚', '陸', '汪', '范', '金', '石', '廖', '賈', '夏', '韋', '方', '白', '鄒', '孟', '熊', '秦', '邱', '江', '尹', '薛', '閻', '段', '雷', '侯', '龍', '史', '陶', '黎', '賀', '顧', '毛', '郝', '龔', '邵', '萬', '錢', '嚴', '覃', '武', '戴', '莫', '孔', '向', '湯'}
+    
+    # 簡化的過濾邏輯：減少條件檢查
     word_counter = Counter()
-
-    for word, flag in words_with_pos:
+    for word in words:
         word = word.strip()
-
-        # 基本過濾
-        if (len(word) < 2 or len(word) > 5 or  # 限制為2-5字詞
-            word.isdigit() or
-            word in stopwords):
+        
+        # 合併多條件檢查為一條
+        if (len(word) < 2 or word in stopwords or word in common_excluded or 
+            word.isdigit() or (english_re.match(word) and len(word) < 3)):
             continue
-
-        # 詞性過濾
-        if flag not in allowed_pos:
-            continue
-
-        # 排除純英文（除非是重要詞彙）
-        if re.match(r'^[a-zA-Z]+$', word) and len(word) < 3:
-            continue
-
-        # 排除明顯無意義的模式
-        if any(pattern in word for pattern in ['不是', '不要', '不到', '不出', '案不']):
-            continue
-
-        # 排除單純的人名片段
-        if len(word) == 2 and flag != 'nr':
-            common_surnames = {'王', '李', '張', '劉', '陳', '楊', '黃', '趙', '周', '吳', '林', '郭', '何', '高', '羅', '鄭', '梁', '謝', '宋', '唐', '許', '韓', '馮', '鄧', '曹', '彭', '曾', '蕭', '田', '董', '袁', '潘', '蔣', '蔡', '余', '杜', '葉', '程', '魏', '蘇', '呂', '丁', '任', '沈', '姚', '盧', '姜', '崔', '鐘', '譚', '陸', '汪', '范', '金', '石', '廖', '賈', '夏', '韋', '方', '白', '鄒', '孟', '熊', '秦', '邱', '江', '尹', '薛', '閻', '段', '雷', '侯', '龍', '史', '陶', '黎', '賀', '顧', '毛', '郝', '龔', '邵', '萬', '錢', '嚴', '覃', '武', '戴', '莫', '孔', '向', '湯'}
-            if word[0] in common_surnames:
-                continue
-
+            
         word_counter[word] += 1
+    
+    # 直接返回最高頻的詞，使用更高的閾值以減少結果集
+    return word_counter.most_common(100)
 
-    # 過濾低頻詞並排序
-    meaningful_words = [
-        (word, count) for word, count in word_counter.items()
-        if count >= min_count
-    ]
 
-    meaningful_words.sort(key=lambda x: x[1], reverse=True)
-    return meaningful_words
 
 def ensure_database_indexes():
     """確保數據庫有適當的索引以提升查詢效率"""
@@ -168,37 +183,107 @@ def get_cached_legislator_data(identifier):
         return None
 
 def get_crawler_data_optimized(identifier, start_date=None, end_date=None, limit=None):
-    """優化的爬蟲數據查詢"""
+    """
+    優化的爬蟲數據查詢
+    
+    策略:
+    1. 使用索引加速查詢 (name + 日期)
+    2. 只選擇需要的字段
+    3. 分批處理大量數據
+    4. 使用索引排序
+    
+    參數:
+        identifier: 立委識別符 (通常是姓名)
+        start_date: 開始日期 (YYYY-MM-DD 格式)
+        end_date: 結束日期 (YYYY-MM-DD 格式)
+        limit: 記錄數量限制 (None表示不限制)
+        
+    返回:
+        list: 符合條件的記錄列表
+    """
     try:
+        if db is None:
+            print("❌ 數據庫連接不可用")
+            return []
+            
         crawler_col = db['Crawler_data']
 
-        # 構建查詢條件
-        query = {'name': identifier}
+        # 計時開始
+        start_time = time.time()
 
-        # 添加日期範圍過濾
+        # 構建查詢條件 - 優先精確匹配名稱
+        query = {'name': identifier}
+        test_count = crawler_col.count_documents(query)
+        
+        if test_count == 0:
+            # 嘗試模糊匹配名稱
+            query = {'name': {'$regex': f'^{identifier}$', '$options': 'i'}}
+            test_count = crawler_col.count_documents(query)
+            
+            if test_count == 0:
+                # 嘗試更寬鬆的模糊匹配
+                query = {'name': {'$regex': identifier, '$options': 'i'}}
+                test_count = crawler_col.count_documents(query)
+        
+            
+        # 添加日期範圍過濾 - 這是查詢瓶頸的關鍵部分
         if start_date and end_date:
             query['日期'] = {'$gte': start_date, '$lte': end_date}
-
-        # 只選擇需要的字段，減少數據傳輸
+            
+            # 查看過濾後的記錄數
+            filtered_count = crawler_col.count_documents(query)
+        # 只選擇需要的字段，減少數據傳輸和處理時間
         projection = {
+            '_id': 0,  # 排除_id字段
             '標題': 1, 'title': 1,
-            '留言內容': 1, 'content': 1,
-            '情感標籤': 1, 'sentiment': 1,
-            '情緒': 1, 'emotion': 1,
-            '日期': 1, 'date': 1, 'created_at': 1
+            '留言內容': 1, 'content': 1, 'text': 1, 'comment': 1,
+            '情感標籤': 1, 'sentiment': 1, 'sentiment_label': 1, 'label': 1,
+            '情緒': 1, 'emotion': 1, 'emotions': 1, 'emotion_label': 1,
+            '日期': 1, 'date': 1, 'created_at': 1, 'timestamp': 1
         }
 
-        # 執行查詢
-        cursor = crawler_col.find(query, projection)
-
-        # 添加限制以避免內存問題
-        if limit:
-            cursor = cursor.limit(limit)
-
-        return list(cursor)
+        # 使用 hint 強制使用複合索引 (如果存在)
+        try:
+            # 執行查詢
+            cursor = crawler_col.find(query, projection)
+            
+            # 添加索引提示 - 如果索引不存在會被忽略
+            if start_date and end_date:
+                cursor = cursor.hint([("name", 1), ("日期", 1)])
+            else:
+                cursor = cursor.hint([("name", 1)])
+                
+            # 添加限制以避免內存問題
+            if limit:
+                cursor = cursor.limit(limit)
+                
+            result = list(cursor)
+            
+            # 計時結束
+            end_time = time.time()
+            duration = end_time - start_time
+            
+            return result
+            
+        except Exception as e:
+            print(f"⚠️ 索引查詢失敗: {e}，嘗試無索引查詢")
+            # 如果索引提示失敗，回退到普通查詢
+            cursor = crawler_col.find(query, projection)
+            if limit:
+                cursor = cursor.limit(limit)
+            
+            result = list(cursor)
+            
+            # 計時結束
+            end_time = time.time()
+            duration = end_time - start_time
+            
+            return result
 
     except Exception as e:
-        print(f"❌ 查詢爬蟲數據失敗: {e}")
+        end_time = time.time()
+        duration = end_time - start_time
+        print(f"❌ 查詢爬蟲數據失敗: {e}，耗時 {duration:.2f} 秒")
         return []
 
 
@@ -289,187 +374,9 @@ def get_legislator_detail(identifier):
             return jsonify({"error": f"Legislator not found with identifier: {identifier}"}), 404
 
 
-@legislator_app.route('/<identifier>/time-range', methods=['GET'])
-def get_legislator_time_range_data(identifier):
-    try:
-        start_date_str = request.args.get('start_date')
-        end_date_str = request.args.get('end_date')
-        if not start_date_str or not end_date_str:
-            return jsonify({"error": "start_date and end_date parameters are required"}), 400
-        if db is None:
-            return jsonify({"error": "Database connection not available"}), 500
-        crawler_col = db['Crawler_data']
-        DATE_FIELD_NAME = '日期'
-        # 構建查詢條件
-        query = {'name': identifier}
-        test_count = crawler_col.count_documents(query)
-        if test_count == 0:
-            query = {'name': {'$regex': identifier, '$options': 'i'}}
-            test_count = crawler_col.count_documents(query)
-        if test_count == 0:
-            query = {
-                '$or': [
-                    {'title': {'$regex': identifier, '$options': 'i'}},
-                    {'content': {'$regex': identifier, '$options': 'i'}},
-                    {'text': {'$regex': identifier, '$options': 'i'}}
-                ]
-            }
-            test_count = crawler_col.count_documents(query)
-        # 添加時間範圍過濾
-        full_query = query.copy()
-        full_query[DATE_FIELD_NAME] = {
-            '$gte': start_date_str,
-            '$lte': end_date_str
-        }
-        # 使用優化的查詢函數
-        crawler_data = get_crawler_data_optimized(identifier, start_date_str, end_date_str)
-        if not crawler_data:
-            return jsonify({
-                "message": "No data found for the specified time range and legislator",
-                "sentiment_analysis": {"support_count": 0, "oppose_count": 0},
-                "emotion_analysis": {},
-                "word_cloud": [],
-                "time_series": {"labels": [], "datasets": []}
-            })
-        result = analyze_time_range_data(crawler_data, start_date_str, end_date_str)
-        return jsonify(result)
+# 刪除重複的路由定義，保留下方定義的 get_legislator_time_range_data_api 函數
 
-    except Exception as e:
-        import traceback
-        traceback.print_exc()
-        return jsonify({"error": f"Internal server error: {str(e)}"}), 500
-
-def analyze_time_range_data(crawler_data, start_date, end_date):
-    sentiment_counts = {"support_count": 0, "oppose_count": 0}
-    
-    # 使用臨時 Counter 來儲存原始數據，以便後續進行篩選和歸一化
-    raw_oppose_recall_emotions = Counter()  # 儲存反對罷免情緒的原始計數
-    raw_support_recall_emotions = Counter() # 儲存支持罷免情緒的原始計數
-
-    word_counter = Counter()  # 用於詞雲分析的詞頻計數器
-    time_series_data = {}     # 用於時間序列分析的數據
-
-    # 定義允許的核心情緒類別，以及可選的 'neutral' (中性) 情緒。
-    # 最終雷達圖中只會包含這些標籤。
-    allowed_emotions = ['joy', 'anger', 'sadness', 'fear', 'surprise', 'disgust', 'trust', 'anticipation']
-    
-    # 首先處理所有數據以獲取計數，然後再進行篩選和歸一化
-    for data in crawler_data:
-        # 情感分析 (Sentiment Analysis)
-        sentiment_value = data.get('情感標籤')
-        if sentiment_value:
-            # 將各種表示「正面/反對罷免」的標籤歸一化
-            if sentiment_value.upper() in ['POSITIVE', '正面', '反對', '反對罷免', '1']:
-                sentiment_counts['oppose_count'] += 1
-            # 將各種表示「負面/支持罷免」的標籤歸一化
-            elif sentiment_value.upper() in ['NEGATIVE', '負面', '支持', '支持罷免', '0']:
-                sentiment_counts['support_count'] += 1
-
-        # 情緒分析 (Emotion Analysis)
-        emotions_data = data.get('情緒')
-        if emotions_data:
-            if isinstance(emotions_data, str): # 處理單一字串情緒 (例如: "anger")
-                emotion_key = emotions_data.lower() # 將情緒標籤標準化為小寫以進行比較
-                if sentiment_value and sentiment_value.upper() in ['POSITIVE', '正面', '反對', '反對罷免', '1']:
-                    raw_oppose_recall_emotions[emotion_key] += 1
-                elif sentiment_value and sentiment_value.upper() in ['NEGATIVE', '負面', '支持', '支持罷免', '0']:
-                    raw_support_recall_emotions[emotion_key] += 1
-            elif isinstance(emotions_data, dict): # 處理字典格式的情緒 (例如: {'joy': 0.5})
-                for emotion, count in emotions_data.items():
-                    emotion_key = emotion.lower() # 將情緒標籤標準化為小寫
-                    if sentiment_value and sentiment_value.upper() in ['POSITIVE', '正面', '反對', '反對罷免', '1']:
-                        raw_oppose_recall_emotions[emotion_key] += count
-                    elif sentiment_value and sentiment_value.upper() in ['NEGATIVE', '負面', '支持', '支持罷免', '0']:
-                        raw_support_recall_emotions[emotion_key] += count
-
-        # 詞雲分析 (Word Cloud Analysis) - 保持不變
-        text_content = ""
-        if data.get('標題'):
-            text_content += str(data['標題']) + " "
-        if data.get('留言內容'):
-            text_content += str(data['留言內容']) + " "
-
-        if text_content:
-            # 使用統一的關鍵字提取函數
-            meaningful_words = extract_meaningful_keywords(text_content, min_count=1)
-            word_counter.update(dict(meaningful_words))
-
-        # 時間序列數據 (Time Series Data) - 保持不變
-        date_key = data.get('日期')
-        if date_key:
-            try:
-                # 初始化該日期的計數，如果尚未存在
-                if date_key not in time_series_data:
-                    time_series_data[date_key] = {"support": 0, "oppose": 0}
-
-                if sentiment_value:
-                    if sentiment_value.upper() in ['POSITIVE', '正面', '反對', '反對罷免', '1']:
-                        time_series_data[date_key]['oppose'] += 1
-                    elif sentiment_value.upper() in ['NEGATIVE', '負面', '支持', '支持罷免', '0']:
-                        time_series_data[date_key]['support'] += 1
-            except Exception as e:
-                print(f"處理日期或時間序列數據時出錯: {e} for data: {date_key}")
-
-    # --- 後處理情緒數據 (Post-processing Emotion Data) ---
-    final_oppose_recall_emotions = Counter()  # 最終反對罷免情緒計數
-    final_support_recall_emotions = Counter() # 最終支持罷免情緒計數
-    
-    # 定義所有可能表示「中性」的鍵，用於將不相關的情緒歸一化為 'neutral'
-    neutral_keys = ['neutral', 'neutral ', 'unknown', 'n/a', 'none', '無法判斷', 'UNKNOWN', 'NEUTRAL']
-
-    # 處理反對罷免情緒數據
-    for emotion, count in raw_oppose_recall_emotions.items():
-        if emotion in allowed_emotions:  # 如果是允許的核心情緒
-            final_oppose_recall_emotions[emotion] += count
-        elif emotion in neutral_keys:    # 如果是中性或需歸一化的情緒
-            final_oppose_recall_emotions['neutral'] += count
-        # 其他所有未被識別或不相關的標籤將被丟棄
-
-    # 處理支持罷免情緒數據
-    for emotion, count in raw_support_recall_emotions.items():
-        if emotion in allowed_emotions:  # 如果是允許的核心情緒
-            final_support_recall_emotions[emotion] += count
-        elif emotion in neutral_keys:    # 如果是中性或需歸一化的情緒
-            final_support_recall_emotions['neutral'] += count
-        # 其他所有未被識別或不相關的標籤將被丟棄
-
-    # 確定雷達圖的完整標籤集合：包含所有允許的核心情緒，以及在數據中存在時才加入 'neutral'
-    # 使用 sorted 確保標籤順序一致
-    radar_chart_labels = sorted(list(set(allowed_emotions + (['neutral'] if final_oppose_recall_emotions['neutral'] > 0 or final_support_recall_emotions['neutral'] > 0 else []))))
-
-    # 根據最終的標籤列表準備雷達圖數據
-    radar_data_oppose = [final_oppose_recall_emotions.get(label, 0) for label in radar_chart_labels]
-    radar_data_support = [final_support_recall_emotions.get(label, 0) for label in radar_chart_labels]
-
-    # 生成詞雲數據 (取詞頻最高的 20 個有意義詞語) - 使用統一函數
-
-    # 直接使用word_counter的結果，因為extract_meaningful_keywords已經過濾過了
-    word_cloud = [
-        {"text": word, "weight": count}
-        for word, count in word_counter.most_common(20)
-    ]
-    # 生成時間序列圖表數據
-    time_series_chart = generate_time_series_chart(time_series_data, start_date, end_date) # 傳遞原始的開始/結束日期
-
-    # 返回前端所需的數據結構
-    return {
-        "sentiment_analysis": sentiment_counts,
-        "emotion_analysis": { # 此結構已為前端 Chart.js 雷達圖優化
-            "labels": radar_chart_labels,
-            "datasets": [
-                {"label": "反對罷免情緒", "data": radar_data_oppose},
-                {"label": "支持罷免情緒", "data": radar_data_support}
-            ]
-        },
-        # 根據情感標籤分類情緒：POSITIVE情感的情緒 = 反對罷免情緒，NEGATIVE情感的情緒 = 支持罷免情緒
-        "emotion_analysis_detailed": {
-            "positive": dict(final_oppose_recall_emotions),  # POSITIVE情感標籤的情緒 = 反對罷免情緒
-            "negative": dict(final_support_recall_emotions)  # NEGATIVE情感標籤的情緒 = 支持罷免情緒
-        },
-        "word_cloud": word_cloud,
-        "time_series": time_series_chart,
-        "total_records": len(crawler_data) # 返回處理的總記錄數
-    }
+# 函數已移至下方定義，請參考下方的 analyze_time_range_data 函數
     
 def generate_time_series_chart(time_series_data, start_date, end_date):
     """
@@ -644,18 +551,11 @@ def get_legislator_time_series(identifier):
         # 簡化處理：只返回基本的時間序列和詞雲
         crawler_col = db['Crawler_data']
 
-        pipeline = [
-            {'$match': {
-                "name": identifier,
-                "日期": {"$exists": True, "$ne": None, "$ne": "", "$type": "string"}
-            }},
-            {'$sort': {"日期": 1}} # 執行排序操作
-            # 如果你只處理前500筆，可以考慮在這裡加上 $limit
-            # {'$limit': 500}
-        ]
-
-        # 執行聚合查詢，並設置 allowDiskUse=True
-        recent_data = list(crawler_col.aggregate(pipeline, allowDiskUse=True))
+        # 查詢全部有效數據進行分析
+        recent_data = list(crawler_col.find({
+            "name": identifier,
+            "日期": {"$exists": True, "$ne": None, "$ne": "", "$type": "string"}
+        }).sort("日期", 1))  # 按日期正序排列
 
         # 生成詞雲 - 使用改進的中文分詞
         word_cloud = []
@@ -729,7 +629,6 @@ def get_legislator_time_series(identifier):
 
         interval_days, target_points = calculate_optimal_interval(total_days)
 
-        print(f"📊 全時間範圍時間序列: {total_days}天 → 間隔{interval_days}天")
 
         # 統計實際數據中的情感分布 - 按日期分組
         time_series_data = {}
@@ -1113,237 +1012,183 @@ def get_legislator_date_range(identifier):
         traceback.print_exc()
         return jsonify({"error": f"Internal server error: {str(e)}"}), 500
 
+# 使用 LRU 緩存來存儲時間範圍查詢結果，提高重複查詢的性能
+@lru_cache(maxsize=64)
+def get_cached_time_range_results(identifier, start_date, end_date):
+    """
+    緩存時間範圍查詢結果，減少重複計算
+    注意：使用這個緩存時要確保 start_date 和 end_date 都是字符串
+    """
+    return process_time_range_data(identifier, start_date, end_date)
+
 @legislator_app.route('/<identifier>/time-range', methods=['GET'])
 def get_legislator_time_range_data_api(identifier):
-    """API2：時間篩選 - 返回指定時間範圍的crawler_data分析"""
+    """獲取特定時間範圍內的立委數據API
+    支持查詢參數：start_date, end_date, use_cache
+    返回詳細的情感、情緒、詞雲和時間序列分析
+    """
     try:
+        # 計時開始
+        api_start_time = time.time()
+        
+        # 獲取並驗證參數
         start_date = request.args.get('start_date')
         end_date = request.args.get('end_date')
-        # 簡化：直接返回基本響應，避免複雜處理
+        
+        # 檢查是否請求使用緩存
+        use_cache = request.args.get('use_cache', 'true').lower() == 'true'
+        
+        if not start_date or not end_date:
+            return jsonify({"error": "start_date 和 end_date 參數是必需的","code": "MISSING_PARAMETERS"}), 400
         if db is None:
-            return jsonify({"error": "Database connection not available"}), 500
-
-        crawler_col = db['Crawler_data']
-
-        # 簡單查詢記錄數
-        date_query = {"name": identifier}
-        if start_date and end_date:
-            date_query["日期"] = {"$gte": start_date, "$lte": end_date}
-
-        total_records = crawler_col.count_documents(date_query)
-
-        # 使用真正的數據處理函數
-        result = process_time_range_data(identifier, start_date, end_date)
-
+            return jsonify({"error": "數據庫連接不可用","code": "DATABASE_UNAVAILABLE"}), 500
+            
+        # 驗證日期格式
+        try:
+            datetime.strptime(start_date, '%Y-%m-%d')
+            datetime.strptime(end_date, '%Y-%m-%d')
+        except ValueError:
+            return jsonify({
+                "error": "日期格式錯誤",
+                "message": "日期格式應為 YYYY-MM-DD",
+                "code": "INVALID_DATE_FORMAT"
+            }), 400
+        
+        # 檢查日期範圍
+        if start_date > end_date:
+            return jsonify({
+                "error": "日期範圍錯誤",
+                "message": "開始日期不能晚於結束日期",
+                "code": "INVALID_DATE_RANGE"
+            }), 400
+            
+        # 根據用戶設置決定是否使用緩存
+        result = None
+        if use_cache:
+            try:
+                # 使用緩存獲取結果
+                result = get_cached_time_range_results(identifier, start_date, end_date)
+                if result:
+                    print(f"✅ 從緩存獲取到結果")
+            except Exception as cache_error:
+                print(f"⚠️ 緩存獲取失敗: {cache_error}")
+        
+        # 如果緩存未命中或用戶不使用緩存，則直接處理
         if not result:
-            result = {
+            print(f"🔄 直接處理時間範圍數據")
+            result = process_time_range_data(identifier, start_date, end_date)
+        
+        # 計算API總響應時間
+        api_end_time = time.time()
+        api_duration = api_end_time - api_start_time
+        
+    # 如果沒有找到數據，返回空結構但狀態碼為 200
+        if not result:
+            empty_result = {
                 "word_cloud": [],
-                "time_series": {"labels": [], "datasets": []},
-                "emotion_analysis_detailed": {"positive": {}, "negative": {}},
+                "time_series": {
+                    "labels": [],
+                    "datasets": []
+                },
+                "sentiment_analysis": {"support_count": 0, "oppose_count": 0},
+                "emotion_analysis": {
+                    "labels": [],
+                    "datasets": []
+                },
+                "emotion_analysis_detailed": {
+                    "positive": {},
+                    "negative": {}
+                },
                 "total_records": 0,
-                "date_range": {"start_date": start_date, "end_date": end_date}
+                "date_range": {"start_date": start_date, "end_date": end_date},                "message": "查詢完成，但未找到符合條件的數據",
+                "api_response_time": f"{api_duration:.2f}秒",
+                "from_cache": False
             }
+            return jsonify(empty_result)
+        
+        # 在結果中添加立委信息
+        legislator_info = get_legislator_by_name(identifier)
+        if legislator_info:
+            result["legislator"] = {
+                "name": legislator_info.get("name", identifier),
+                "photo": legislator_info.get("photo", ""),
+                "party": legislator_info.get("party", ""),
+                "constituency": legislator_info.get("constituency", "")
+            }
+        
+        # 添加日期範圍信息
+        result["date_range"] = {
+            "start_date": start_date,
+            "end_date": end_date
+        }
+        
+        # 添加API響應時間到結果
+        result["api_response_time"] = f"{api_duration:.2f}秒"
+        result["from_cache"] = use_cache and result.get("multiprocessing_used", False) == False
+        
+        # 確保所有必要的字段都存在
+        if "word_cloud" not in result or not result["word_cloud"]:
+            result["word_cloud"] = []
+            print("⚠️ 警告: 結果中缺少詞雲數據，已添加空數組")
+            
+        if "time_series" not in result or not result["time_series"]:
+            result["time_series"] = {"labels": [], "datasets": []}
+            print("⚠️ 警告: 結果中缺少時間序列數據，已添加空結構")
+            
+        if "emotion_analysis" not in result or not result["emotion_analysis"]:
+            result["emotion_analysis"] = {"labels": [], "datasets": []}
+            print("⚠️ 警告: 結果中缺少情緒分析數據，已添加空結構")
+        
+        # 輸出處理統計
+        if "processing_info" in result:
+            info = result["processing_info"]
+            
+            query_time = float(info.get('query_time', '0').replace('秒', ''))
+            total_time = float(info.get('total_time', '1').replace('秒', ''))
+            analysis_time = float(info.get('analysis_time', '0').replace('秒', ''))
+            
+            query_pct = (query_time / total_time * 100) if total_time > 0 else 0
+            analysis_pct = (analysis_time / total_time * 100) if total_time > 0 else 0
+            
+        
         return jsonify(result)
 
     except Exception as e:
         print(f"❌ Error in get_legislator_time_range_data_api: {e}")
         import traceback
         traceback.print_exc()
-        return jsonify({"error": f"Internal server error: {str(e)}"}), 500
-
-# 函數2：處理指定時間範圍的crawler_data
-def analyze_time_range_data(filtered_data, start_date, end_date):
-    """
-    分析時間範圍內的數據，返回統計結果
-    參考 before.py 的邏輯
-    """
-    from collections import Counter
-
-    # 1. 詞雲處理
-    word_cloud = []
-    if filtered_data:
-        word_counter = Counter()
-        stopwords = load_stopwords()
-
-        for record in filtered_data[:1000]:  # 限制處理數量
-            content = record.get('留言內容', '') or record.get('標題', '')
-            if content and len(content) > 2:
-                # 簡化的中文分詞
-                words = [w.strip() for w in content.split() if len(w.strip()) >= 2]
-                for word in words[:3]:
-                    if word not in stopwords and len(word) <= 6:
-                        word_counter[word] += 1
-
-        word_cloud = [
-            {"text": word, "weight": count}
-            for word, count in word_counter.most_common(15)
-            if len(word) >= 2 and len(word) <= 6
-        ]
-
-    # 2. 統計情感和情緒
-    sentiment_stats = {"support_count": 0, "oppose_count": 0}
-    emotion_stats = {"positive": {}, "negative": {}}
-
-    emotions = ['joy', 'anger', 'sadness', 'fear', 'surprise', 'disgust', 'trust', 'anticipation']
-    for emotion in emotions:
-        emotion_stats["positive"][emotion] = 0
-        emotion_stats["negative"][emotion] = 0
-
-    for record in filtered_data:
-        sentiment = record.get('情感標籤', '')
-        emotion = record.get('情緒', '')
-
-        if sentiment in ['NEGATIVE', 'negative']:
-            sentiment_stats["support_count"] += 1
-        elif sentiment in ['POSITIVE', 'positive']:
-            sentiment_stats["oppose_count"] += 1
-
-        if emotion in emotions:
-            if sentiment in ['NEGATIVE', 'negative']:
-                emotion_stats["negative"][emotion] += 1
-            elif sentiment in ['POSITIVE', 'positive']:
-                emotion_stats["positive"][emotion] += 1
-
-    # 3. 根據時間範圍生成正確的時間序列
-    from datetime import datetime, timedelta
-
-    try:
-        start_dt = datetime.strptime(start_date, '%Y-%m-%d')
-        end_dt = datetime.strptime(end_date, '%Y-%m-%d')
-        total_days = (end_dt - start_dt).days + 1
-
-        # 根據天數決定時間序列格式
-        labels = []
-        support_data = []
-        oppose_data = []
-
-        if total_days <= 7:
-            # 7天以內：每天一個點
-            current = start_dt
-            while current <= end_dt:
-                labels.append(current.strftime('%m/%d'))
-                # 統計該天的數據
-                day_support = sum(1 for record in filtered_data
-                                if record.get('日期') == current.strftime('%Y-%m-%d')
-                                and record.get('情感標籤') in ['NEGATIVE', 'negative'])
-                day_oppose = sum(1 for record in filtered_data
-                               if record.get('日期') == current.strftime('%Y-%m-%d')
-                               and record.get('情感標籤') in ['POSITIVE', 'positive'])
-                support_data.append(day_support)
-                oppose_data.append(day_oppose)
-                current += timedelta(days=1)
-
-        elif total_days <= 30:
-            # 30天以內：每2-3天一個點
-            step = max(1, total_days // 15)
-            current = start_dt
-            while current <= end_dt:
-                labels.append(current.strftime('%m/%d'))
-                # 統計該期間的數據
-                period_end = min(current + timedelta(days=step-1), end_dt)
-                period_support = sum(1 for record in filtered_data
-                                   if current.strftime('%Y-%m-%d') <= record.get('日期', '') <= period_end.strftime('%Y-%m-%d')
-                                   and record.get('情感標籤') in ['NEGATIVE', 'negative'])
-                period_oppose = sum(1 for record in filtered_data
-                                  if current.strftime('%Y-%m-%d') <= record.get('日期', '') <= period_end.strftime('%Y-%m-%d')
-                                  and record.get('情感標籤') in ['POSITIVE', 'positive'])
-                support_data.append(period_support)
-                oppose_data.append(period_oppose)
-                current += timedelta(days=step)
-
-        elif total_days <= 180:
-            # 90天以內：每週統計，顯示實際日期
-            current = start_dt
-            while current <= end_dt:
-                labels.append(current.strftime('%m/%d'))  # 顯示月/日
-                # 統計該週的數據
-                week_end = min(current + timedelta(days=6), end_dt)
-                week_support = sum(1 for record in filtered_data
-                                 if current.strftime('%Y-%m-%d') <= record.get('日期', '') <= week_end.strftime('%Y-%m-%d')
-                                 and record.get('情感標籤') in ['NEGATIVE', 'negative'])
-                week_oppose = sum(1 for record in filtered_data
-                                if current.strftime('%Y-%m-%d') <= record.get('日期', '') <= week_end.strftime('%Y-%m-%d')
-                                and record.get('情感標籤') in ['POSITIVE', 'positive'])
-                support_data.append(week_support)
-                oppose_data.append(week_oppose)
-                current += timedelta(days=7)
-        else:
-            # 超過30天：使用月份統計
-            current = start_dt.replace(day=1)  # 月初
-            while current <= end_dt:
-                labels.append(current.strftime('%Y/%m'))
-                # 統計該月的數據
-                month_start = current.strftime('%Y-%m-01')
-                if current.month == 12:
-                    next_month = current.replace(year=current.year + 1, month=1)
-                else:
-                    next_month = current.replace(month=current.month + 1)
-                month_end = (next_month - timedelta(days=1)).strftime('%Y-%m-%d')
-
-                month_support = sum(1 for record in filtered_data
-                                  if month_start <= record.get('日期', '') <= month_end
-                                  and record.get('情感標籤') in ['NEGATIVE', 'negative'])
-                month_oppose = sum(1 for record in filtered_data
-                                 if month_start <= record.get('日期', '') <= month_end
-                                 and record.get('情感標籤') in ['POSITIVE', 'positive'])
-                support_data.append(month_support)
-                oppose_data.append(month_oppose)
-
-                current = next_month
-
-    except Exception as e:
-        print(f"⚠️ 時間序列生成錯誤: {e}")
-        labels = [start_date, end_date]
-        support_data = [sentiment_stats["support_count"], sentiment_stats["support_count"]]
-        oppose_data = [sentiment_stats["oppose_count"], sentiment_stats["oppose_count"]]
-
-    time_series = {
-        "labels": labels,
-        "datasets": [
-            {
-                "label": "支持罷免",
-                "data": support_data,
-                "borderColor": "#f87171",
-                "backgroundColor": "rgba(248, 113, 113, 0.1)",
-                "tension": 0.3,
-                "fill": True
-            },
-            {
-                "label": "反對罷免",
-                "data": oppose_data,
-                "borderColor": "#4f8cff",
-                "backgroundColor": "rgba(79, 140, 255, 0.1)",
-                "tension": 0.3,
-                "fill": True
-            }
-        ]
-    }
-
-    return {
-        "word_cloud": word_cloud,
-        "time_series": time_series,
-        "sentiment_analysis": sentiment_stats,
-        "emotion_analysis_detailed": emotion_stats,
-        "total_records": len(filtered_data),
-        "date_range": {"start_date": start_date, "end_date": end_date}
-    }
-
+        return jsonify({"error": f"Internal server error: {str(e)}", "code": "INTERNAL_ERROR"}), 500
 def process_time_range_data(identifier, start_date=None, end_date=None):
     """
     處理指定時間範圍的crawler_data，返回詞雲、時間序列、情緒分析
     如果start_date或end_date為None，則使用全部時間範圍
+    
+    參數:
+        identifier: 立委識別符 (通常是姓名)
+        start_date: 開始日期 (YYYY-MM-DD 格式)
+        end_date: 結束日期 (YYYY-MM-DD 格式)
+        
+    返回:
+        dict: 包含所有前端所需的資料結構
     """
     try:
         if db is None:
+            print("❌ 數據庫連接不可用")
             return None
+
+        # 測量總處理時間
+        total_start_time = time.time()
 
         # 如果沒有指定時間範圍，獲取全部範圍
         if not start_date or not end_date:
+            print("ℹ️ 未指定時間範圍，獲取全部範圍")
             date_range = get_legislator_date_range_data(identifier)
             if not date_range:
+                print(f"⚠️ 無法獲取 {identifier} 的日期範圍")
                 return None
             start_date = date_range['start_date']
             end_date = date_range['end_date']
+            print(f"ℹ️ 使用全部時間範圍: {start_date} 至 {end_date}")
 
         # 驗證和調整日期範圍
         date_range = get_legislator_date_range_data(identifier)
@@ -1351,56 +1196,333 @@ def process_time_range_data(identifier, start_date=None, end_date=None):
             # 確保用戶輸入的日期在有效範圍內
             if start_date < date_range['start_date']:
                 start_date = date_range['start_date']
-                print(f"⚠️ 開始日期超出範圍，調整為: {start_date}")
             if end_date > date_range['end_date']:
                 end_date = date_range['end_date']
-                print(f"⚠️ 結束日期超出範圍，調整為: {end_date}")
-        # 使用優化的查詢函數獲取數據
-        all_data = get_crawler_data_optimized(identifier, limit=50000)
 
-        if not all_data:
-            return None
-
-        # 使用MongoDB查詢直接篩選時間範圍，而不是在Python中篩選
+        # 使用優化的查詢函數獲取數据
+        # 1. 先獲取名稱匹配的記錄總數 (快速操作)
+        count_query_start = time.time()
         crawler_col = db['Crawler_data']
+        name_query = {'name': identifier}
+        name_match_count = crawler_col.count_documents(name_query)
+        
+        if name_match_count == 0:
+            # 嘗試模糊匹配
+            name_query = {'name': {'$regex': identifier, '$options': 'i'}}
+            name_match_count = crawler_col.count_documents(name_query)
+            
+        count_query_end = time.time()
+        
+        # 如果記錄數量極大 (>100,000)，考慮使用聚合管道或分批處理
+        record_limit = 50000
+        if name_match_count > 100000:
+            print(f"⚠️ 記錄數量非常大 ({name_match_count})，限制為 {record_limit} 筆進行分析")
+        
+        # 2. 使用優化的查詢函數獲取時間範圍內的數據
+        data_query_start = time.time()
+          # 直接使用優化的查詢函數，包含所有查詢優化和索引提示
+        crawler_data = get_crawler_data_optimized(identifier, start_date, end_date, limit=record_limit)
+        data_query_end = time.time()
 
-        # 構建日期範圍查詢，確保只查詢有效的字符串日期
-        date_query = {
-            "name": identifier,
-            "日期": {"$exists": True, "$ne": None, "$ne": "", "$type": "string"}
-        }
-        if start_date and end_date:
-            date_query["日期"]["$gte"] = start_date
-            date_query["日期"]["$lte"] = end_date
-
-        # 直接從數據庫查詢篩選後的數據
-        filtered_data = list(crawler_col.find(date_query).limit(50000))
-        if not filtered_data:
+        if not crawler_data:
+            print(f"⚠️ 未找到 {identifier} 在指定時間範圍的數據")
+            # 返回空數據結構而不是None，確保前端可以正常顯示
             return {
+                "sentiment_analysis": {"support_count": 0, "oppose_count": 0},
+                "emotion_analysis": {
+                    "labels": [],
+                    "datasets": []
+                },
+                "emotion_analysis_detailed": {
+                    "positive": {},
+                    "negative": {}
+                },
                 "word_cloud": [],
-                "time_series": {"labels": [], "datasets": []},
-                "emotion_analysis_detailed": {"positive": {}, "negative": {}},
+                "time_series": {
+                    "labels": [],
+                    "datasets": []
+                },
                 "total_records": 0,
-                "date_range": {"start_date": start_date, "end_date": end_date}
+                "processing_info": {
+                    "query_time": f"{data_query_end - data_query_start:.2f}秒",
+                    "analysis_time": "0.00秒",
+                    "total_time": f"{time.time() - total_start_time:.2f}秒",
+                    "record_count": 0,
+                    "multiprocessing_used": False
+                }
             }
-
-        # 簡化處理：直接使用 before.py 的邏輯
-        print(f"⚡ 使用 before.py 邏輯處理 {len(filtered_data)} 筆篩選數據")
-
-        # 直接調用 before.py 的分析函數
-        result = analyze_time_range_data(filtered_data, start_date, end_date)
-
-        # 直接返回 before.py 分析函數的結果
-        print(f"✅ 時間範圍處理完成: {len(filtered_data)} 筆記錄")
+            
+        # 3. 分析數據
+        analysis_start = time.time()
+        
+        # 根據數據量選擇處理方式
+        data_count = len(crawler_data)
+        use_multiprocessing = data_count > 5000 and multiprocessing.cpu_count() > 1
+        
+        if use_multiprocessing:
+            # 使用多進程處理
+            result = process_data_parallel(crawler_data, start_date, end_date)
+        else:
+            # 使用標準處理
+            result = analyze_time_range_data(crawler_data, start_date, end_date)
+        
+        analysis_end = time.time()
+        
+        # 計算和報告處理時間
+        query_time = data_query_end - data_query_start
+        analysis_time = analysis_end - analysis_start
+        total_time = analysis_end - total_start_time
+        
+        processing_info = {
+            "query_time": f"{query_time:.2f}秒",
+            "analysis_time": f"{analysis_time:.2f}秒",
+            "total_time": f"{total_time:.2f}秒",
+            "record_count": len(crawler_data),
+            "multiprocessing_used": use_multiprocessing
+        }
+        
+          # 添加處理信息到結果中
+        if result:
+            result["processing_info"] = processing_info
+        
         return result
-
+        
     except Exception as e:
-        print(f"❌ Error in process_time_range_data: {e}")
+        print(f"❌ 處理時間範圍數據時出錯: {str(e)}")
         import traceback
         traceback.print_exc()
-        return None
-try:
-    initialize_jieba()
-    ensure_database_indexes()
-except Exception as e:
-    print(f"⚠️ 初始化過程中出現警告: {e}")
+        # 返回一個空的數據結構而不是None
+        return {
+            "sentiment_analysis": {"support_count": 0, "oppose_count": 0},
+            "emotion_analysis": {
+                "labels": [],
+                "datasets": []
+            },
+            "emotion_analysis_detailed": {
+                "positive": {},
+                "negative": {}
+            },
+            "word_cloud": [],
+            "time_series": {
+                "labels": [],
+                "datasets": []
+            },
+            "total_records": 0,
+            "error": str(e),
+            "processing_info": {
+                "query_time": "0.00秒",
+                "analysis_time": "0.00秒",
+                "total_time": "0.00秒",
+                "record_count": 0,
+                "multiprocessing_used": False,
+                "error": str(e)
+            }
+        }
+
+def process_data_parallel(crawler_data, start_date, end_date):
+    """
+    使用多進程優化的大數據量處理函數
+    主要使用並行計算加快情感、情緒和詞雲分析
+    
+    參數:
+        crawler_data: 爬蟲獲取的數據列表
+        start_date: 開始日期
+        end_date: 結束日期
+        
+    返回:
+        與 analyze_time_range_data 相同的數據結構
+    """
+    try:
+        # 使用計時器追蹤處理時間
+        start_time = time.time()
+        data_count = len(crawler_data)
+        
+        # 預先定義欄位名稱
+        sentiment_field_names = ['情感標籤', 'sentiment']
+        emotion_field_names = ['情緒', 'emotion']
+        text_fields = ['標題', '留言內容', 'title', 'content', 'text']
+        date_field_names = ['日期', 'date', 'created_at']
+        
+        # 快速檢查前幾筆數據以確定最可能的欄位名稱
+        sentiment_field = None
+        emotion_field = None
+        date_field = None
+        
+        for field in sentiment_field_names:
+            if any(field in data for data in crawler_data[:min(10, len(crawler_data))]):
+                sentiment_field = field
+                break
+        
+        for field in emotion_field_names:
+            if any(field in data for data in crawler_data[:min(10, len(crawler_data))]):
+                emotion_field = field
+                break
+                
+        for field in date_field_names:
+            if any(field in data for data in crawler_data[:min(10, len(crawler_data))]):
+                date_field = field
+                break
+        
+        
+        # 定義情感標籤集合
+        positive_sentiments = {'POSITIVE', 'positive', '正面', '反對', '反對罷免', '1'}
+        negative_sentiments = {'NEGATIVE', 'negative', '負面', '支持', '支持罷免', '0'}
+        allowed_emotions = ['joy', 'anger', 'sadness', 'fear', 'surprise', 'disgust', 'trust', 'anticipation']
+          # 載入停用詞
+        stop_words = load_stopwords()
+        
+        # 調試數據和情感標籤的匹配情況
+        debug_data_sentiment_match(crawler_data, sentiment_field, positive_sentiments, negative_sentiments)
+        
+        # 使用多進程處理
+        cpu_count = multiprocessing.cpu_count()
+        
+        # 將數據分成多個塊
+        chunk_size = max(100, len(crawler_data) // cpu_count)
+        chunks = [crawler_data[i:i + chunk_size] for i in range(0, len(crawler_data), chunk_size)]
+        
+        # 準備任務參數
+        tasks = []
+        for i, chunk in enumerate(chunks):
+            # 只在第一個進程中處理詞雲，減少重複工作
+            process_wordcloud = (i == 0)
+            
+            task = {
+                'data': chunk,
+                'sentiment_field': sentiment_field,
+                'emotion_field': emotion_field,
+                'date_field': date_field,
+                'text_fields': text_fields,
+                'positive_sentiments': positive_sentiments,
+                'negative_sentiments': negative_sentiments,
+                'process_wordcloud': process_wordcloud,
+                'chunk_id': i
+            }
+            tasks.append(task)
+        
+        # 多進程處理
+        with Pool(processes=cpu_count) as pool:
+            results = pool.map(process_data_chunk, tasks)
+        
+        # 合併結果
+        sentiment_counts = {"support_count": 0, "oppose_count": 0}
+        raw_oppose_recall_emotions = Counter()
+        raw_support_recall_emotions = Counter()
+        word_counter = Counter()
+        time_series_data = {}
+        
+        for result in results:
+            # 合併情感計數
+            sentiment_counts['support_count'] += result['sentiment_counts']['support_count']
+            sentiment_counts['oppose_count'] += result['sentiment_counts']['oppose_count']
+            
+            # 合併情緒計數
+            for emotion, count in result['oppose_emotions'].items():
+                raw_oppose_recall_emotions[emotion] += count
+            
+            for emotion, count in result['support_emotions'].items():
+                raw_support_recall_emotions[emotion] += count
+            
+            # 合併詞雲 (僅第一個進程處理的)
+            if result['chunk_id'] == 0 and 'word_counter' in result:
+                word_counter.update(result['word_counter'])
+            
+            # 合併時間序列
+            for date, counts in result['time_series'].items():
+                if date not in time_series_data:
+                    time_series_data[date] = {"support": 0, "oppose": 0}
+                time_series_data[date]['support'] += counts['support']
+                time_series_data[date]['oppose'] += counts['oppose']
+        
+        # 計算總處理時間
+        total_time = time.time() - start_time
+        
+        # 後處理情緒數據
+        final_oppose_recall_emotions = Counter()
+        final_support_recall_emotions = Counter()
+        
+        # 過濾和標準化情緒數據
+        for emotion, count in raw_oppose_recall_emotions.items():
+            if emotion in allowed_emotions:
+                final_oppose_recall_emotions[emotion] += count
+            else:
+                final_oppose_recall_emotions['neutral'] += count
+        
+        for emotion, count in raw_support_recall_emotions.items():
+            if emotion in allowed_emotions:
+                final_support_recall_emotions[emotion] += count
+            else:
+                final_support_recall_emotions['neutral'] += count
+        
+        emotion_processing_time = time.time() - start_time - total_time
+        
+        # 生成詞雲
+        word_cloud = [
+            {"text": word, "weight": count}
+            for word, count in word_counter.most_common(20)
+            if len(word) >= 2 and count > 1  # 確保只返回有意義的詞
+        ]
+        
+        # 生成雷達圖數據
+        radar_chart_labels = allowed_emotions
+        radar_data_oppose = [final_oppose_recall_emotions.get(emotion, 0) for emotion in radar_chart_labels]
+        radar_data_support = [final_support_recall_emotions.get(emotion, 0) for emotion in radar_chart_labels]
+        
+        # 生成時間序列圖表
+        time_series_chart = generate_time_series_chart(time_series_data, start_date, end_date)
+        
+        
+        # 返回結果
+        return {
+            "sentiment_analysis": sentiment_counts,
+            "emotion_analysis": {
+                "labels": radar_chart_labels,
+                "datasets": [
+                    {
+                        "label": "反對罷免情緒", 
+                        "data": radar_data_oppose,
+                        "backgroundColor": "rgba(79, 140, 255, 0.2)",
+                        "borderColor": "rgba(79, 140, 255, 1)",
+                        "pointBackgroundColor": "rgba(79, 140, 255, 1)",
+                        "pointBorderColor": "#fff"
+                    },
+                    {
+                        "label": "支持罷免情緒", 
+                        "data": radar_data_support,
+                        "backgroundColor": "rgba(248, 113, 113, 0.2)",
+                        "borderColor": "rgba(248, 113, 113, 1)",
+                        "pointBackgroundColor": "rgba(248, 113, 113, 1)",
+                        "pointBorderColor": "#fff"
+                    }
+                ]
+            },
+            "emotion_analysis_detailed": {
+                "positive": dict(final_oppose_recall_emotions),
+                "negative": dict(final_support_recall_emotions)
+            },
+            "word_cloud": word_cloud,
+            "time_series": time_series_chart,
+            "total_records": data_count,
+            "processing_time": f"{total_time:.2f}秒",
+            "multiprocessing_used": True,
+            "processing_info": {
+                "query_time": "0.00秒",  # 這裡只記錄處理時間，查詢時間由調用函數記錄
+                "analysis_time": f"{total_time:.2f}秒",
+                "total_time": f"{total_time:.2f}秒",
+                "record_count": data_count
+            }
+        }
+    except Exception as e:
+        print(f"❌ 多進程處理失敗: {str(e)}")
+        import traceback
+        traceback.print_exc()
+        # 回退到原始的單進程處理
+        print("⚠️ 回退到單進程處理")
+        
+        # 导入 analyze_time_range_data 函数
+        from analyze_data import analyze_time_range_data
+        return analyze_time_range_data(crawler_data, start_date, end_date)
+# 從 process_data_chunk.py 導入
+from process_data_chunk import process_data_chunk
+
+

@@ -64,7 +64,6 @@ def trigger_crawler():
 # 定義爬蟲排程任務
 def run_crawler_job():
     try:
-        scheduler_logger.info(f"開始執行排程爬蟲任務 - {datetime.now()}")
         # 導入爬蟲模塊 (在任務內部導入避免循環引用)
         from crawler.crawler_app import main as crawler_main, import_to_mongo, db
         import shutil
@@ -78,8 +77,6 @@ def run_crawler_job():
         if not names:
             scheduler_logger.warning('未從數據庫找到任何立委名稱')
             return
-        
-        scheduler_logger.info(f'從數據庫獲取到 {len(names)} 位立委姓名')
         
         # 執行爬蟲
         crawler_main(names)
@@ -99,7 +96,6 @@ def run_crawler_job():
                     # 如果是文件，直接刪除
                     else:
                         os.remove(temp_dir)
-                    scheduler_logger.info(f"已清理臨時目錄/文件: {temp_dir}")
                 except Exception as e:
                     scheduler_logger.warning(f"清理臨時目錄/文件時出錯: {e}")
         
@@ -128,9 +124,7 @@ def self_ping():
         current_hour = datetime.now().hour
         if 6 <= current_hour <= 23:  # 早上6點到晚上11點
             try:
-                scheduler_logger.info(f"自我 ping: {app_url}/health")
                 response = requests.get(f"{app_url}/health", timeout=10)
-                scheduler_logger.info(f"Ping 結果: {response.status_code}")
             except Exception as e:
                 scheduler_logger.error(f"自我 ping 失敗: {e}")
         else:
@@ -149,7 +143,7 @@ scheduler.add_job(
 # 只在生產環境啟動排程器
 if not app.config.get('DEBUG', False):
     scheduler.start()
-    scheduler_logger.info("已啟動排程任務，包括爬蟲和自我 ping")
+
 
 if __name__ == '__main__':
     app.run(debug=app.config['DEBUG'], port=5001)
