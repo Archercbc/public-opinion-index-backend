@@ -644,11 +644,18 @@ def get_legislator_time_series(identifier):
         # 簡化處理：只返回基本的時間序列和詞雲
         crawler_col = db['Crawler_data']
 
-        # 查詢全部有效數據進行分析
-        recent_data = list(crawler_col.find({
-            "name": identifier,
-            "日期": {"$exists": True, "$ne": None, "$ne": "", "$type": "string"}
-        }).sort("日期", 1))  # 按日期正序排列
+        pipeline = [
+            {'$match': {
+                "name": identifier,
+                "日期": {"$exists": True, "$ne": None, "$ne": "", "$type": "string"}
+            }},
+            {'$sort': {"日期": 1}} # 執行排序操作
+            # 如果你只處理前500筆，可以考慮在這裡加上 $limit
+            # {'$limit': 500}
+        ]
+
+        # 執行聚合查詢，並設置 allowDiskUse=True
+        recent_data = list(crawler_col.aggregate(pipeline, allowDiskUse=True))
 
         # 生成詞雲 - 使用改進的中文分詞
         word_cloud = []
