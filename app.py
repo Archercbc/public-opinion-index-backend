@@ -147,6 +147,112 @@ scheduler.add_job(
 if not app.config.get('DEBUG', False):
     scheduler.start()
 
+# 新增檢查MongoDB使用情況的端點
+@app.route('/api/db-stats')
+def db_stats():
+    """檢查MongoDB使用情況的API端點"""
+    try:
+        from check_mongodb_atlas import check_mongodb_stats
+        import io
+        import sys
+        
+        # 捕獲輸出
+        old_stdout = sys.stdout
+        new_stdout = io.StringIO()
+        sys.stdout = new_stdout
+        
+        # 執行檢查
+        check_mongodb_stats()
+        
+        # 恢復標準輸出
+        sys.stdout = old_stdout
+        output = new_stdout.getvalue()
+        
+        # 將輸出轉換為HTML格式
+        html_output = output.replace('\n', '<br>').replace('✅', '✅ ').replace('❌', '❌ ').replace('⚠️', '⚠️ ')
+        
+        return f"""
+        <html>
+        <head>
+            <title>MongoDB Atlas 診斷結果</title>
+            <style>
+                body {{ font-family: Arial, sans-serif; margin: 20px; line-height: 1.6; }}
+                h1 {{ color: #336699; }}
+                pre {{ background-color: #f8f8f8; padding: 15px; border-radius: 5px; overflow-x: auto; }}
+                .warning {{ color: #e65100; }}
+                .error {{ color: #d32f2f; }}
+                .success {{ color: #388e3c; }}
+            </style>
+        </head>
+        <body>
+            <h1>MongoDB Atlas 診斷結果</h1>
+            <pre>{html_output}</pre>
+        </body>
+        </html>
+        """
+    except Exception as e:
+        return jsonify({"error": f"檢查MongoDB使用情況失敗: {str(e)}"}), 500
+
+# 添加 MongoDB Atlas 雲端診斷端點
+@app.route('/api/atlas-stats')
+def atlas_stats():
+    """MongoDB Atlas 雲端診斷API端點"""
+    try:
+        # 設置環境變數確保使用生產配置連接到 Atlas
+        os.environ['FLASK_ENV'] = 'production'
+        
+        # 導入檢查工具
+        import io
+        import sys
+        from check_atlas_cloud import check_mongodb_atlas
+        
+        # 捕獲輸出
+        old_stdout = sys.stdout
+        new_stdout = io.StringIO()
+        sys.stdout = new_stdout
+        
+        # 執行檢查
+        check_mongodb_atlas()
+        
+        # 恢復標準輸出
+        sys.stdout = old_stdout
+        output = new_stdout.getvalue()
+        
+        # 將輸出轉換為HTML格式
+        html_output = output.replace('\n', '<br>').replace('✅', '✅ ').replace('❌', '❌ ').replace('⚠️', '⚠️ ')
+        
+        return f"""
+        <html>
+        <head>
+            <title>MongoDB Atlas 雲端診斷結果</title>
+            <style>
+                body {{ font-family: Arial, sans-serif; margin: 20px; line-height: 1.6; }}
+                h1 {{ color: #336699; }}
+                pre {{ background-color: #f8f8f8; padding: 15px; border-radius: 5px; overflow-x: auto; }}
+                .warning {{ color: #e65100; }}
+                .error {{ color: #d32f2f; }}
+                .success {{ color: #388e3c; }}
+                .info {{ font-weight: bold; margin-top: 20px; }}
+            </style>
+        </head>
+        <body>
+            <h1>MongoDB Atlas 雲端診斷結果</h1>
+            <pre>{html_output}</pre>
+            
+            <div class="info">
+                <p>如果看到 "Usage data unavailable out of 512mb" 錯誤:</p>
+                <ol>
+                    <li>這表示您的 MongoDB Atlas 已超出免費版 512MB 的限制</li>
+                    <li>請執行 <code>python optimize_atlas_cloud.py</code> 清理部分舊數據</li>
+                    <li>如果仍然遇到問題，請考慮升級到 MongoDB Atlas 付費版</li>
+                </ol>
+            </div>
+        </body>
+        </html>
+        """
+    except Exception as e:
+        return jsonify({"error": f"檢查 MongoDB Atlas 雲端使用情況失敗: {str(e)}"}), 500
+
 
 if __name__ == '__main__':
     app.run(debug=app.config['DEBUG'], port=5001)

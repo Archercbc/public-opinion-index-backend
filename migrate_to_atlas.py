@@ -2,6 +2,7 @@
 """
 數據遷移腳本：從本地 MongoDB 遷移到 MongoDB Atlas
 此版本在遷移前會先完全清除遠端目標數據庫中的所有集合。
+移轉後將自動建立必要的索引。
 """
 
 from pymongo import MongoClient
@@ -17,6 +18,96 @@ LOCAL_DB = "legislator_recall"
 # Atlas 配置
 ATLAS_URI = os.getenv('MONGODB_URI')
 ATLAS_DB = os.getenv('MONGODB_DBNAME', 'legislator_recall')
+
+def create_indexes(atlas_client, db_name):
+    """
+    在 Atlas 數據庫中創建必要的索引
+    
+    注意：免費版 Atlas 集合最多只能有 3 個自定義索引加上 _id 索引
+    """
+    print("\n🔍 開始創建必要的索引...")
+    
+    try:
+        atlas_db = atlas_client[db_name]
+        
+        # 獲取集合
+        crawler_col = atlas_db['Crawler_data']
+        legislators_col = atlas_db['legislators']
+        
+        # 檢查集合是否存在
+        if 'Crawler_data' not in atlas_db.list_collection_names():
+            print("❌ Crawler_data 集合不存在，無法創建索引")
+            return False
+            
+        if 'legislators' not in atlas_db.list_collection_names():
+            print("❌ legislators 集合不存在，無法創建索引")
+            return False
+            
+        # 檢查現有索引
+        crawler_indexes = crawler_col.index_information()
+        legislators_indexes = legislators_col.index_information()
+        
+        print(f"   目前 Crawler_data 集合有 {len(crawler_indexes)} 個索引")
+        print(f"   目前 legislators 集合有 {len(legislators_indexes)} 個索引")
+        
+        # 清理多餘的索引，確保不超過 Atlas 限制
+        custom_crawler_indexes = [idx for idx in crawler_indexes if idx != '_id_']
+        if custom_crawler_indexes:
+            print("   正在刪除所有非 _id 索引，然後重新創建最重要的三個...")
+            for idx_name in custom_crawler_indexes:
+                try:
+                    crawler_col.drop_index(idx_name)
+                    print(f"   已刪除索引: {idx_name}")
+                except Exception as e:
+                    print(f"   ⚠️ 刪除索引 {idx_name} 失敗: {e}")
+        
+        # 為 legislators 集合清理非 _id 索引
+        custom_legislators_indexes = [idx for idx in legislators_indexes if idx != '_id_']
+        if custom_legislators_indexes:
+            print("   正在刪除 legislators 集合中的非 _id 索引...")
+            for idx_name in custom_legislators_indexes:
+                try:
+                    legislators_col.drop_index(idx_name)
+                    print(f"   已刪除索引: {idx_name}")
+                except Exception as e:
+                    print(f"   ⚠️ 刪除索引 {idx_name} 失敗: {e}")
+        
+        # Crawler_data 集合 - 創建最重要的三個索引
+        try:
+            # 1. 日期索引 - 支持時間範圍查詢
+            print("   創建日期索引...")
+            crawler_col.create_index([("日期", 1)], background=True)
+            
+            # 2. 名稱+日期複合索引 - 支持最常用的查詢：特定立委在特定時間範圍內的數據
+            print("   創建名稱+日期複合索引...")
+            crawler_col.create_index([("name", 1), ("日期", 1)], background=True)
+            
+            # 3. 名稱+情感標籤複合索引 - 支持情感分析查詢
+            print("   創建名稱+情感標籤複合索引...")
+            crawler_col.create_index([("name", 1), ("情感標籤", 1)], background=True)
+        except Exception as e:
+            print(f"   ❌ 創建 Crawler_data 索引失敗: {e}")
+            return False
+            
+        # 為 legislators 集合創建索引
+        try:
+            print("   創建 legislators 名稱索引...")
+            legislators_col.create_index([("name", 1)], background=True)
+        except Exception as e:
+            print(f"   ❌ 創建 legislators 名稱索引失敗: {e}")
+            return False
+            
+        # 檢查最終索引狀態
+        crawler_indexes = crawler_col.index_information()
+        legislators_indexes = legislators_col.index_information()
+        
+        print(f"   ✅ 索引創建完成，Crawler_data 現有 {len(crawler_indexes)} 個索引")
+        print(f"   ✅ 索引創建完成，legislators 現有 {len(legislators_indexes)} 個索引")
+        
+        return True
+    except Exception as e:
+        print(f"   ❌ 創建索引過程中發生錯誤: {e}")
+        return False
 
 def migrate_data():
     """遷移數據從本地到 Atlas"""
@@ -85,6 +176,13 @@ def migrate_data():
             local_count = local_db[collection_name].count_documents({})
             atlas_count = atlas_db[collection_name].count_documents({})
             print(f"   {collection_name}: 本地 {local_count} -> Atlas {atlas_count}")
+        
+        # 遷移完成後創建索引
+        print("\n📑 開始創建索引...")
+        if create_indexes(atlas_client, ATLAS_DB):
+            print("   ✅ 索引創建成功！")
+        else:
+            print("   ⚠️ 索引創建過程中出現問題，請檢查日誌並手動創建所需索引。")
             
     except Exception as e:
         print(f"❌ 遷移失敗: {e}")

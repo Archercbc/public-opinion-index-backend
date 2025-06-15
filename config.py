@@ -17,8 +17,26 @@ class DevelopmentConfig(Config):
     MONGODB_URI = 'mongodb://localhost:27017'
     MONGODB_DBNAME = 'legislator_recall'
 
+class RailwayConfig(Config):
+    """Railway 環境配置"""
+    DEBUG = False
+    ENV = 'railway'
+
+    @property
+    def MONGODB_URI(self):
+        uri = os.environ.get('RAILWAY_URI')
+        if not uri:
+            uri = os.environ.get('MONGODB_URI')  # 備用選項
+        if not uri:
+            raise ValueError("RAILWAY_URI or MONGODB_URI environment variable is required for Railway deployment")
+        return uri
+
+    @property
+    def MONGODB_DBNAME(self):
+        return os.environ.get('RAILWAY_DBNAME', os.environ.get('MONGODB_DBNAME', 'legislator_recall'))
+
 class ProductionConfig(Config):
-    """生產環境配置"""
+    """生產環境配置 (Atlas)"""
     DEBUG = False
     ENV = 'production'
 
@@ -34,21 +52,22 @@ class ProductionConfig(Config):
         return os.environ.get('MONGODB_DBNAME', 'legislator_recall')
 
 def get_config():
-    """根據環境變數自動選擇配置 - 只有開發和生產兩種環境"""
+    """根據環境變數自動選擇配置"""
     env = os.environ.get('FLASK_ENV', 'development').lower()
 
-    if env == 'production':
-        config_class = ProductionConfig
+    # 檢查是否在 Railway 環境中
+    if os.environ.get('RAILWAY_URI'):
+        return RailwayConfig
+    elif env == 'production':
+        return ProductionConfig
     else:
         # 預設使用開發環境配置
-        config_class = DevelopmentConfig
-
-    return config_class
+        return DevelopmentConfig
 
 def get_mongo_config():
     """
     根據當前配置獲取 MongoDB 連接資訊
-    自動根據環境選擇本地或雲端數據庫
+    自動根據環境選擇本地、Railway 或 Atlas 數據庫
     """
     config = get_config()()  # 獲取配置實例
 
