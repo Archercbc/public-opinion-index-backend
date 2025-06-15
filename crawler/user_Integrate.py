@@ -4,11 +4,11 @@ from collections import defaultdict
 
 # --- 配置檔案路徑 ---
 # 包含立委 JSON 檔案的資料夾
-LEGISLATOR_DATA_FOLDER = os.path.join(os.path.dirname(__file__), 'cls_data')
+LEGISLATOR_DATA_FOLDER = os.path.join(os.path.dirname(__file__), 'alldata')
 
 # 輸出檔案的根目錄 (每個立委的檔案會放到這裡)
 # 我們會創建一個新的子資料夾來存放這些輸出檔案，以保持整潔
-OUTPUT_FOLDER = os.path.join(os.path.dirname(__file__), 'cls_data', 'individual_legislator_user_data_parsed')
+OUTPUT_FOLDER = os.path.join(os.path.dirname(__file__), 'cls_data', 'all_user_data_parsed2')
 
 # --- 核心邏輯函數 ---
 
