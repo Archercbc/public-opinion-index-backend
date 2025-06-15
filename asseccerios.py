@@ -18,11 +18,17 @@ def init_mongodb():
             raise ValueError("MONGODB_URI is not configured")
         if not mongo_conf['MONGODB_DBNAME']:
             raise ValueError("MONGODB_DBNAME is not configured")
-        # 建立連接
-        client = MongoClient(mongo_conf['MONGODB_URI'])
+        
+        # 建立連接 (使用優化參數)
+        client = MongoClient(
+            mongo_conf['MONGODB_URI'], 
+            **mongo_conf.get('MONGODB_OPTIONS', {})
+        )
         db = client[mongo_conf['MONGODB_DBNAME']]
+        
         # 測試連接
         client.admin.command('ping')
+        print(f"✅ 成功連接到 MongoDB: {mongo_conf['MONGODB_URI']}")
         return True
     except Exception as e:
         print(f"❌ MongoDB 連接錯誤: {e}")
@@ -32,9 +38,17 @@ def init_mongodb():
             try:
                 fallback_uri = 'mongodb://localhost:27017'
                 fallback_db = 'legislator_recall'
-                client = MongoClient(fallback_uri)
+                # 使用基礎連線參數
+                fallback_options = {
+                    'connectTimeoutMS': 30000,
+                    'socketTimeoutMS': 45000,
+                    'serverSelectionTimeoutMS': 30000,
+                    'retryWrites': True
+                }
+                client = MongoClient(fallback_uri, **fallback_options)
                 db = client[fallback_db]
                 client.admin.command('ping')
+                print(f"✅ 成功連接到本地 MongoDB: {fallback_uri}")
                 return True
             except Exception as fallback_error:
                 print(f"❌ 本地 MongoDB 也無法連接: {fallback_error}")

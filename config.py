@@ -8,6 +8,20 @@ class Config:
     SECRET_KEY = os.environ.get('SECRET_KEY')
     GEMINI_API_KEY = os.environ.get('GEMINI_API_KEY')
     NEWSAPI_KEY = os.environ.get('NEWSAPI_KEY')
+    
+    # MongoDB 連線優化參數
+    MONGODB_MAX_POOL_SIZE = int(os.environ.get('MONGODB_MAX_POOL_SIZE', 10))
+    MONGODB_MAX_IDLE_TIME_MS = int(os.environ.get('MONGODB_MAX_IDLE_TIME_MS', 30000))
+    MONGODB_CONNECT_TIMEOUT_MS = int(os.environ.get('MONGODB_CONNECT_TIMEOUT_MS', 30000))
+    MONGODB_SOCKET_TIMEOUT_MS = int(os.environ.get('MONGODB_SOCKET_TIMEOUT_MS', 45000))
+    MONGODB_SERVER_SELECTION_TIMEOUT_MS = int(os.environ.get('MONGODB_SERVER_SELECTION_TIMEOUT_MS', 30000))
+    MONGODB_WAIT_QUEUE_TIMEOUT_MS = int(os.environ.get('MONGODB_WAIT_QUEUE_TIMEOUT_MS', 30000))
+    MONGODB_HEARTBEAT_FREQUENCY_MS = int(os.environ.get('MONGODB_HEARTBEAT_FREQUENCY_MS', 10000))
+    MONGODB_RETRY_WRITES = os.environ.get('MONGODB_RETRY_WRITES', 'true').lower() == 'true'
+    MONGODB_RETRY_READS = os.environ.get('MONGODB_RETRY_READS', 'true').lower() == 'true'
+    MONGODB_W = int(os.environ.get('MONGODB_W', 1))
+    MONGODB_JOURNAL = os.environ.get('MONGODB_JOURNAL', 'true').lower() == 'true'
+    MONGODB_APP_NAME = os.environ.get('MONGODB_APP_NAME', 'legislator_recall_backend')
 
 class DevelopmentConfig(Config):
     """開發環境配置"""
@@ -68,6 +82,7 @@ def get_mongo_config():
     """
     根據當前配置獲取 MongoDB 連接資訊
     自動根據環境選擇本地、Railway 或 Atlas 數據庫
+    並返回優化的連線參數
     """
     config = get_config()()  # 獲取配置實例
 
@@ -88,7 +103,24 @@ def get_mongo_config():
                     mongodb_uri += '/'
                 mongodb_uri += mongodb_dbname
 
+    # 添加 MongoDB 連線優化參數
+    mongo_options = {
+        'maxPoolSize': config.MONGODB_MAX_POOL_SIZE,
+        'maxIdleTimeMS': config.MONGODB_MAX_IDLE_TIME_MS,
+        'connectTimeoutMS': config.MONGODB_CONNECT_TIMEOUT_MS,
+        'socketTimeoutMS': config.MONGODB_SOCKET_TIMEOUT_MS,
+        'serverSelectionTimeoutMS': config.MONGODB_SERVER_SELECTION_TIMEOUT_MS,
+        'waitQueueTimeoutMS': config.MONGODB_WAIT_QUEUE_TIMEOUT_MS,
+        'heartbeatFrequencyMS': config.MONGODB_HEARTBEAT_FREQUENCY_MS,
+        'retryWrites': config.MONGODB_RETRY_WRITES,
+        'retryReads': config.MONGODB_RETRY_READS,
+        'w': config.MONGODB_W,
+        'journal': config.MONGODB_JOURNAL,
+        'appName': config.MONGODB_APP_NAME
+    }
+
     return {
         'MONGODB_URI': mongodb_uri,
-        'MONGODB_DBNAME': mongodb_dbname
+        'MONGODB_DBNAME': mongodb_dbname,
+        'MONGODB_OPTIONS': mongo_options
     }
