@@ -151,7 +151,10 @@ def extract_meaningful_keywords(text_content, min_count=2):
 
 def ensure_database_indexes():
     """確保數據庫有適當的索引以提升查詢效率
-    注意：免費版 Atlas 一個集合只能有 3 個索引
+    
+    注意：
+    1. 免費版 Atlas 一個集合只能有 3 個自定義索引加上 _id 索引
+    2. Railway MongoDB 沒有這樣的限制，可以創建更多索引
     """
     try:
         if db is None:
@@ -162,18 +165,161 @@ def ensure_database_indexes():
         crawler_col = db['Crawler_data']
         legislators_col = db['legislators']
 
-        # Crawler_data 集合 - 最重要的三個索引
-        # 1. 日期索引 - 支持時間範圍查詢
-        crawler_col.create_index([("日期", 1)], background=True)
-
+        # 檢查當前索引
+        crawler_indexes = crawler_col.index_information()
+        legislators_indexes = legislators_col.index_information()
         
-        # 2. 名稱+日期複合索引 - 支持最常用的查詢：特定立委在特定時間範圍內的數據
-        crawler_col.create_index([("name", 1), ("日期", 1)], background=True)
+        print(f"目前 Crawler_data 集合有 {len(crawler_indexes)} 個索引")
+        print(f"目前 legislators 集合有 {len(legislators_indexes)} 個索引")
         
-        # 3. 名稱+情感標籤複合索引 - 支持情感分析查詢
-        crawler_col.create_index([("name", 1), ("情感標籤", 1)], background=True)
-        # 為legislators集合創建索引 (legislators集合小，只需要一個索引)
-        legislators_col.create_index([("name", 1)], background=True)
+        # 處理缺失索引的情況
+        if '_id_' not in crawler_indexes:
+            print("警告: Crawler_data 集合缺少基本的 _id 索引，這非常不尋常")
+            try:
+                print("嘗試創建 _id 索引...")
+                crawler_col.create_index([("_id", 1)], background=True)
+            except Exception as id_err:
+                print(f"創建 _id 索引失敗: {id_err}")
+                
+        if '_id_' not in legislators_indexes:
+            print("警告: legislators 集合缺少基本的 _id 索引，這非常不尋常")
+            try:
+                print("嘗試創建 _id 索引...")
+                legislators_col.create_index([("_id", 1)], background=True)
+            except Exception as id_err:
+                print(f"創建 _id 索引失敗: {id_err}")        # 檢測是否為 Railway 環境 (通過檢查環境變數或連接字串)
+        is_railway = 'RAILWAY_URI' in os.environ or (os.environ.get('MONGODB_URI') and 'railway' in os.environ.get('MONGODB_URI'))
+        
+        if is_railway:
+            print("檢測到 Railway 環境，將創建更多優化索引...")
+            
+            # 為 legislators 集合創建索引 (先處理小集合)
+            try:
+                # 1. 名稱索引
+                print("創建 legislators 名稱索引...")
+                legislators_col.create_index([("name", 1)], background=True, name="name_1")
+                
+                # 短暫暫停，避免資源緊張
+                time.sleep(1)
+                
+                # 2. 黨派索引（如果有此欄位）
+                if legislators_col.find_one({"黨派": {"$exists": True}}):
+                    print("創建黨派索引...")
+                    legislators_col.create_index([("黨派", 1)], background=True, name="party_1")
+                    time.sleep(1)
+                
+                # 3. 地區索引（如果有此欄位）
+                if legislators_col.find_one({"地區": {"$exists": True}}):
+                    print("創建地區索引...")
+                    legislators_col.create_index([("地區", 1)], background=True, name="region_1")
+                    time.sleep(1)
+            except Exception as e:
+                print(f"創建 legislators 索引失敗: {e}")
+            
+            # 暫停 5 秒，讓服務器有時間恢復資源
+            print("暫停 5 秒，讓服務器有時間處理前面的索引...")
+            time.sleep(5)
+            
+            # 為 Crawler_data 集合創建索引 (主要集合)
+            # 按優先級順序逐個創建索引，出錯時繼續嘗試其他索引
+            priority_indexes = [
+                # 1. 名稱+日期複合索引 - 最常用的查詢
+                {"fields": [("name", 1), ("日期", 1)], "name": "name_date_1"},
+                # 2. 日期索引 - 時間範圍查詢
+                {"fields": [("日期", 1)], "name": "date_1"},
+                # 3. 名稱索引
+                {"fields": [("name", 1)], "name": "name_1"},
+                # 4. 名稱+情感標籤複合索引
+                {"fields": [("name", 1), ("情感標籤", 1)], "name": "name_sentiment_1"},
+                # 5. 情感標籤索引
+                {"fields": [("情感標籤", 1)], "name": "sentiment_1"}
+            ]
+            
+            for idx, index_info in enumerate(priority_indexes):
+                try:
+                    print(f"創建 Crawler_data 索引 {idx+1}/{len(priority_indexes)}: {index_info['name']}...")
+                    crawler_col.create_index(index_info["fields"], background=True, name=index_info["name"])
+                    # 每創建一個索引後暫停，避免資源緊張
+                    time.sleep(3)
+                except Exception as e:
+                    print(f"創建索引 {index_info['name']} 失敗: {e}")
+                    # 發生錯誤時繼續嘗試其他索引
+                    continue
+            
+            # 創建額外的索引 (較低優先級)
+            try:
+                # 日期+情感標籤複合索引
+                print("創建日期+情感標籤複合索引...")
+                crawler_col.create_index([("日期", 1), ("情感標籤", 1)], background=True, name="date_sentiment_1")
+                time.sleep(3)
+                
+                # 來源索引（如果有此欄位）
+                if crawler_col.find_one({"來源": {"$exists": True}}):
+                    print("創建來源索引...")
+                    crawler_col.create_index([("來源", 1)], background=True, name="source_1")
+                    time.sleep(3)
+                
+                # 文字內容索引（如果有此欄位）- 支持全文搜索
+                content_fields = ["留言內容", "貼文內容", "內容", "content"]
+                for field in content_fields:
+                    if crawler_col.find_one({field: {"$exists": True}}):
+                        print(f"創建{field}文字索引...")
+                        crawler_col.create_index([(field, "text")], background=True, name=f"{field}_text")
+                        break
+            except Exception as e:
+                print(f"創建額外索引失敗: {e}")
+        else:
+            # Atlas 環境或其他受限環境
+            print("檢測到 Atlas 或其他受限環境，將僅創建最重要的索引...")
+            
+            # 清理多餘的索引，確保不超過 Atlas 限制
+            custom_crawler_indexes = [idx for idx in crawler_indexes if idx != '_id_']
+            if len(custom_crawler_indexes) > 3:
+                print(f"警告: Crawler_data 集合有 {len(custom_crawler_indexes)} 個自定義索引，超過 Atlas 限制")
+                print("正在刪除所有非 _id 索引，然後重新創建最重要的三個...")
+                for idx_name in custom_crawler_indexes:
+                    try:
+                        crawler_col.drop_index(idx_name)
+                        print(f"已刪除索引: {idx_name}")
+                    except Exception as e:
+                        print(f"刪除索引 {idx_name} 失敗: {e}")
+                        
+            # Crawler_data 集合 - 最重要的三個索引
+            # 1. 日期索引 - 支持時間範圍查詢
+            try:
+                print("創建日期索引...")
+                crawler_col.create_index([("日期", 1)], background=True)
+            except Exception as e:
+                print(f"創建日期索引失敗: {e}")
+            
+            # 2. 名稱+日期複合索引 - 支持最常用的查詢：特定立委在特定時間範圍內的數據
+            try:
+                print("創建名稱+日期複合索引...")
+                crawler_col.create_index([("name", 1), ("日期", 1)], background=True)
+            except Exception as e:
+                print(f"創建名稱+日期複合索引失敗: {e}")
+            
+            # 3. 名稱+情感標籤複合索引 - 支持情感分析查詢
+            try:
+                print("創建名稱+情感標籤複合索引...")
+                crawler_col.create_index([("name", 1), ("情感標籤", 1)], background=True)
+            except Exception as e:
+                print(f"創建名稱+情感標籤複合索引失敗: {e}")
+            
+            # 為legislators集合創建索引 (legislators集合小，只需要一個索引)
+            try:
+                print("創建legislators名稱索引...")
+                legislators_col.create_index([("name", 1)], background=True)
+            except Exception as e:
+                print(f"創建legislators名稱索引失敗: {e}")
+            
+        # 檢查最終索引狀態
+        print("索引創建完成，最終狀態:")
+        final_crawler_indexes = crawler_col.index_information()
+        final_legislators_indexes = legislators_col.index_information()
+        print(f"Crawler_data: {len(final_crawler_indexes)} 個索引")
+        print(f"legislators: {len(final_legislators_indexes)} 個索引")
+        
     except Exception as e:
         print(f"❌ 數據庫索引創建失敗: {e}")
 
