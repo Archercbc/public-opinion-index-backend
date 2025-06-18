@@ -67,11 +67,11 @@ def init_mongodb():
 init_mongodb()
 
 # 1. 查詢某立委所有留言/新聞
-def get_Crawler_data(legislator_name):
+def get_crawler_data(legislator_name):
     if db is None:
         return []
     try:
-        crawler_col = db['Crawler_data']
+        crawler_col = db['crawler_data']
         return list(crawler_col.find({'name': legislator_name}))
     except Exception as e:
         print(f"Error getting legislator data for {legislator_name}: {e}")

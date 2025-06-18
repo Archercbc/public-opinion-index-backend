@@ -41,10 +41,6 @@ def get_legislator_base_info():
                 "constituency": "N/A", # 初始化
                 "party": "N/A",      # 初始化
                 "education": [],      # 初始化
-                "experience": [],     # 初始化
-                "phone": {},          # 初始化
-                "fax": {},            # 初始化
-                "address": {}          # 初始化
             })
 
         return legislator_list
@@ -90,44 +86,7 @@ def get_legislator_details(person_relative_url):
         party_text_div = soup.find('div', class_='info-party')
         details['party'] = party_text_div.text.strip() if party_text_div else "N/A"
 
-        # 提取學歷和經歷
-        info_right_div = soup.find('div', class_='col-sm-8 info-right')
-        if info_right_div:
-            h4_tags = info_right_div.find_all('h4', class_='title')
-            ul_tags = info_right_div.find_all('ul')
-
-            for i, h4 in enumerate(h4_tags):
-                title = h4.text.strip()
-                if title == '學歷' and i < len(ul_tags):
-                    details['education'] = [li.text.strip() for li in ul_tags[i]]
-                elif title == '經歷' and i < len(ul_tags):
-                    details['experience'] = [li.text.strip() for li in ul_tags[i]]
-                elif title == '電話' and i < len(ul_tags):
-                    phone_numbers = {}
-                    for li in ul_tags[i]:
-                        parts = li.text.strip().split('：', 1)
-                        if len(parts) == 2:
-                            phone_numbers[parts[0].strip()] = parts[1].strip()
-                    details['phone'] = phone_numbers
-                elif title == '傳真' and i < len(ul_tags):
-                    fax_numbers = {}
-                    for li in ul_tags[i]:
-                        parts = li.text.strip().split('：', 1)
-                        if len(parts) == 2:
-                            fax_numbers[parts[0].strip()] = parts[1].strip()
-                    details['fax'] = fax_numbers
-                elif title == '通訊處' and i < len(ul_tags):
-                    addresses = {}
-                    for li in ul_tags[i]:
-                        addresses[li.text.strip().split('：', 1)[0].strip()] = li.text.strip().split('：', 1)[1].strip() if '：' in li.text else li.text.strip()
-                    details['address'] = addresses
-        else:
-            details['education'] = []
-            details['experience'] = []
-            details['phone'] = {}
-            details['fax'] = {}
-            details['address'] = {}
-
+       
     except requests.exceptions.RequestException as e:
         print(f"爬取個人網頁 {full_url} 時發生網路請求錯誤：{e}")
     except Exception as e:
@@ -146,17 +105,6 @@ def clean_data(legislator_data):
     # 移除 party 鍵
     if 'party' in legislator_data:
         del legislator_data['party']
-
-    # 移除 education 和 experience 中的空字串
-    if 'education' in legislator_data and isinstance(legislator_data['education'], list):
-        legislator_data['education'] = [edu.strip() for edu in legislator_data['education'] if edu.strip()]
-
-    if 'experience' in legislator_data and isinstance(legislator_data['experience'], list):
-        legislator_data['experience'] = [exp.strip() for exp in legislator_data['experience'] if exp.strip()]
-
-    # 移除 address 字典中的空鍵
-    if 'address' in legislator_data and isinstance(legislator_data['address'], dict):
-        legislator_data['address'] = {k: v for k, v in legislator_data['address'].items() if k.strip()}
 
 if __name__ == "__main__":
     legislator_base_info_list = get_legislator_base_info()

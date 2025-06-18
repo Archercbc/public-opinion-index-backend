@@ -3,12 +3,12 @@
 MongoDB 資料清理與統計腳本
 
 功能：
-1. 清理 Crawler_data 中日期不合理的資料（未來日期）
+1. 清理 crawler_data 中日期不合理的資料（未來日期）
 2. 為每位立委生成每月情感統計數據和文字雲
 3. 將統計結果直接更新到 legislators 集合中
 
 用法：
-python clean_and_analyze_data.py
+python clean_and_upddate_legislators_data.py
 """
 
 import os
@@ -23,6 +23,51 @@ import numpy as np
 from pymongo import MongoClient
 from dotenv import load_dotenv
 import logging
+import traceback
+
+# 載入環境變數
+load_dotenv()
+
+# 設置日誌
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s [%(levelname)s] %(message)s',
+    handlers=[
+        logging.FileHandler('clean_legislators_data.log', encoding='utf-8'),
+        logging.StreamHandler()
+    ]
+)
+logger = logging.getLogger('clean_legislators_data')
+
+# 避免過於冗長的日誌
+def safe_log_info(message):
+    """安全地記錄訊息，避免過長字符串"""
+    try:
+        if isinstance(message, str) and len(message) > 300:
+            logger.info(f"{message[:300]}... (訊息已截斷)")
+        else:
+            logger.info(message)
+    except Exception as e:
+        logger.warning(f"記錄日誌時出錯: {e}")
+
+# 加載 MongoDB 配置
+try:
+    from config import get_mongo_config
+    mongo_conf = get_mongo_config()
+    client = MongoClient(mongo_conf['MONGODB_URI'], **mongo_conf.get('MONGODB_OPTIONS', {}))
+    db = client[mongo_conf['MONGODB_DBNAME']]
+    
+    # 獲取集合
+    legislators_col = db['legislators']
+    crawler_col = db['crawler_data']
+    
+    safe_log_info(f"成功連接到 MongoDB: {mongo_conf['MONGODB_URI']}")
+    safe_log_info(f"數據庫: {mongo_conf['MONGODB_DBNAME']}")
+    safe_log_info(f"legislators 集合中有 {legislators_col.count_documents({})} 筆資料")
+    safe_log_info(f"crawler_data 集合中有 {crawler_col.count_documents({})} 筆資料")
+except Exception as e:
+    logger.error(f"連接 MongoDB 時出錯: {e}")
+    sys.exit(1)
 
 # 停用詞緩存
 _stopwords_cache = None
@@ -58,7 +103,7 @@ try:
     
     client = MongoClient(MONGODB_URI)
     db = client[MONGODB_DBNAME]
-    crawler_col = db['Crawler_data']
+    crawler_col = db['crawler_data']
     legislators_col = db['legislators']
     
     logger.info("成功連接到 MongoDB")
@@ -88,7 +133,7 @@ def safe_log_info(message):
             logger.info(f"[日誌記錄失敗，原始訊息包含無法顯示的字符] - {str(e)}")
 
 def initialize_jieba():
-    """初始化jieba，只執行一次"""
+    """初始化結巴分詞"""
     global _jieba_initialized
     if _jieba_initialized:
         return
@@ -144,7 +189,7 @@ def load_stopwords():
 
 def clean_future_dates(cutoff_date=None):
     """
-    清理 Crawler_data 中日期不合理的資料（未來日期）
+    清理 crawler_data 中日期不合理的資料（未來日期）
     
     參數:
         cutoff_date: 截止日期，預設為當天
@@ -320,26 +365,71 @@ def generate_word_frequency(text_list, max_words=100):
     # 返回詞頻統計結果 [{"text": "詞語", "weight": 頻率}, ...]
     return [{"text": word, "weight": count} for word, count in top_words]
 
-def analyze_legislator_data():
+def analyze_legislator_data(legislator_name=None):
     """
     為每位立委生成統計數據和文字雲，並儲存到 legislators 集合
+    如果提供了立委姓名，則只處理該立委的資料
     """
-    try:        # 獲取所有立委
-        legislators = list(legislators_col.find({}, {'name': 1}))
-        logger.info(f"開始處理 {len(legislators)} 位立委的資料")
+    try:
+        # 獲取立委清單
+        if legislator_name:
+            # 處理特定立委
+            legislator_docs = list(legislators_col.find({'name': legislator_name}, {'name': 1}))
+            if not legislator_docs:
+                logger.warning(f"找不到立委 {legislator_name} 的資料")
+                # 嘗試創建此立委的記錄
+                legislators_col.insert_one({
+                    'name': legislator_name,
+                    'created_at': datetime.datetime.now(),
+                    'updated_at': datetime.datetime.now()
+                })
+                legislator_docs = list(legislators_col.find({'name': legislator_name}, {'name': 1}))
+        else:
+            # 處理所有立委
+            legislator_docs = list(legislators_col.find({}, {'name': 1}))
         
-        for legislator in legislators:
+        # 如果數據庫中沒有立委資料，嘗試從 alldata 目錄重建
+        if not legislator_docs:
+            logger.warning("數據庫中沒有找到立委資料，嘗試從 alldata 目錄重建...")
+            
+            # 確定 alldata 目錄位置
+            script_dir = os.path.dirname(os.path.abspath(__file__))
+            alldata_dir = os.path.join(script_dir, 'crawler', 'alldata')
+            
+            if os.path.exists(alldata_dir):
+                legislator_names = [os.path.splitext(f)[0] for f in os.listdir(alldata_dir) 
+                                    if f.endswith('.json')]
+                
+                if legislator_names:
+                    logger.info(f"從 alldata 目錄找到 {len(legislator_names)} 位立委")
+                    
+                    # 插入基本資料
+                    for name in legislator_names:
+                        legislators_col.insert_one({
+                            'name': name,
+                            'created_at': datetime.datetime.now(),
+                            'updated_at': datetime.datetime.now()
+                        })
+                    
+                    # 重新獲取立委清單
+                    legislator_docs = list(legislators_col.find({}, {'name': 1}))
+        
+        logger.info(f"開始處理 {len(legislator_docs)} 位立委的資料")
+        processed_count = 0
+        
+        for legislator in legislator_docs:
             name = legislator.get('name')
             if not name:
                 logger.warning(f"立委資料中沒有 name 欄位: {legislator}")
                 continue
             
-            safe_log_info(f"處理立委 {name} 的資料")
+            safe_log_info(f"處理立委 {name} 的資料 ({processed_count + 1}/{len(legislator_docs)})")
             
             # 獲取該立委的所有社交媒體資料數量
             doc_count = crawler_col.count_documents({'name': name})
             safe_log_info(f"立委 {name} 共有 {doc_count} 筆社交媒體資料")
-              # 檢查是否可以增量更新
+            
+            # 檢查是否可以增量更新
             existing_data = legislators_col.find_one({'name': name})
             last_updated = None
             if existing_data and 'stats_updated_at' in existing_data:
@@ -347,136 +437,164 @@ def analyze_legislator_data():
                 safe_log_info(f"立委 {name} 上次更新時間: {last_updated}")
             
             # 用於存儲統計資料的變數
-            monthly_stats = {}
-            
-            # 如果有現有的月度統計資料，先加載它們
-            if existing_data and 'monthly_stats' in existing_data:
-                monthly_stats = existing_data['monthly_stats']
-                safe_log_info(f"已加載立委 {name} 的現有統計資料，共 {len(monthly_stats)} 個月")
-              # 構建查詢條件
-            query = {'name': name}
-            if last_updated:
-                # 只處理上次更新後的新資料
-                query['created_at'] = {'$gt': last_updated}
-            
-            safe_log_info(f"查詢條件: {query}")
-            
-            # 分批獲取數據以減少記憶體使用
-            batch_size = 500
-            total_processed = 0
-            cursor = crawler_col.find(query).batch_size(batch_size)
-            
-            # 用於存儲每月情感統計數據
             monthly_sentiment = defaultdict(lambda: {'支持罷免人數': 0, '反對罷免人數': 0, '總人數': 0})
             
             # 用於收集文本，按月分組
             monthly_texts = defaultdict(list)
             all_texts = []
-              # 處理每一筆資料
-            for doc in cursor:
-                total_processed += 1
-                if total_processed % 500 == 0:
-                    safe_log_info(f"已處理 {total_processed} 筆 {name} 的資料")
-                
-                # 嘗試獲取日期
-                date_val = doc.get('日期')
-                if not date_val:
-                    continue
-                
-                # 嘗試解析日期
-                try:
-                    # 檢查日期是否已經是 datetime 物件
-                    if isinstance(date_val, datetime.datetime):
-                        doc_date = date_val.date()
-                    elif isinstance(date_val, datetime.date):
-                        doc_date = date_val
-                    else:
-                        # 如果是字串，嘗試多種可能的格式
-                        date_str = str(date_val)
-                        date_formats = ["%Y-%m-%d", "%Y/%m/%d", "%Y年%m月%d日"]
-                        doc_date = None
-                        
-                        for fmt in date_formats:
-                            try:
-                                doc_date = datetime.datetime.strptime(date_str, fmt).date()
-                                break
-                            except ValueError:
-                                continue
-                        
-                        # 如果所有格式都失敗，嘗試使用正則表達式
-                        if not doc_date:
-                            date_pattern = re.compile(r'(\d{4})[/-]?(\d{1,2})[/-]?(\d{1,2})')
-                            match = date_pattern.search(date_str)
-                            
-                            if match:
-                                year, month, day = map(int, match.groups())
-                                try:
-                                    doc_date = datetime.date(year, month, day)
-                                except ValueError:
-                                    logger.warning(f"不合法的日期: {year}-{month}-{day}, 文檔ID: {doc.get('_id')}")
-                                    continue
-                            else:
-                                continue
-                    
-                    # 生成月份鍵 (YYYY-MM)
-                    month_key = f"{doc_date.year}-{doc_date.month:02d}"
-                      # 計算情感統計
-                    sentiment = doc.get('情感標籤', '')
-                    if isinstance(sentiment, str):
-                        sentiment = sentiment.lower()
-                    
-                    monthly_sentiment[month_key]['總人數'] += 1
-                    
-                    if sentiment in ['negative']:  # 支持罷免
-                        monthly_sentiment[month_key]['支持罷免人數'] += 1
-                    elif sentiment in ['positive']:  # 反對罷免
-                        monthly_sentiment[month_key]['反對罷免人數'] += 1
-                      # 收集文本用於文字雲
-                    text_fields = ['留言內容', '標題']  # 增加標題欄位以與legislator.py保持一致
-                    for field in text_fields:
-                        if field in doc and doc[field]:
-                            text = doc[field]
-                            if isinstance(text, str) and len(text) > 2:  # 過濾太短的文本
-                                all_texts.append(text)
-                                monthly_texts[month_key].append(text)
-                    
-                except Exception as e:                    
-                    logger.warning(f"處理文檔時出錯: {e}, doc_id: {doc.get('_id')}")
-                    continue
             
-            safe_log_info(f"完成處理立委 {name} 的資料，總共處理了 {total_processed} 筆")
+            # 構建查詢條件
+            query = {'name': name}
             
-            # 如果沒有處理新數據，則跳過更新
-            if total_processed == 0 and existing_data:
-                safe_log_info(f"立委 {name} 沒有新資料，跳過更新")
-                continue
-              # 生成整體文字雲
-            word_cloud = generate_word_frequency(all_texts, max_words=20)
-            safe_log_info(f"已生成立委 {name} 的文字雲，共 {len(word_cloud)} 個詞")
+            # 分批獲取數據以減少記憶體使用
+            batch_size = 500
+            total_processed = 0
             
-            
-            # 更新立委資料
-            update_data = {
-                '月份情感統計': dict(monthly_sentiment),
-                '文字雲': word_cloud,
-                'stats_updated_at': datetime.datetime.now()
-            }
-            
-            # 更新到資料庫
             try:
-                result = legislators_col.update_one(
-                    {'name': name},
-                    {'$set': update_data},
-                    upsert=True
-                )                
-                if result.matched_count > 0:
-                    safe_log_info(f"已更新立委 {name} 的統計資料")
-                else:
-                    safe_log_info(f"已新增立委 {name} 的統計資料")
+                cursor = crawler_col.find(query).batch_size(batch_size)
                 
-            except Exception as e:
-                logger.error(f"更新立委 {name} 的統計資料時出錯: {e}")
+                # 處理每一筆資料
+                for doc in cursor:
+                    total_processed += 1
+                    if total_processed % 500 == 0:
+                        safe_log_info(f"已處理 {total_processed} 筆 {name} 的資料")
+                    
+                    # 嘗試獲取日期
+                    date_val = doc.get('日期')
+                    if not date_val:
+                        continue
+                    
+                    # 嘗試解析日期
+                    try:
+                        # 檢查日期是否已經是 datetime 物件
+                        if isinstance(date_val, datetime.datetime):
+                            doc_date = date_val.date()
+                        elif isinstance(date_val, datetime.date):
+                            doc_date = date_val
+                        else:
+                            # 如果是字串，嘗試多種可能的格式
+                            date_str = str(date_val)
+                            date_formats = ["%Y-%m-%d", "%Y/%m/%d", "%Y年%m月%d日"]
+                            doc_date = None
+                            
+                            for fmt in date_formats:
+                                try:
+                                    doc_date = datetime.datetime.strptime(date_str, fmt).date()
+                                    break
+                                except ValueError:
+                                    continue
+                        
+                        # 生成月份鍵 (YYYY-MM)
+                        month_key = f"{doc_date.year}-{doc_date.month:02d}"
+                        
+                        # 計算情感統計
+                        sentiment = doc.get('情感標籤', '')
+                        if isinstance(sentiment, str):
+                            sentiment = sentiment.lower()
+                        
+                        monthly_sentiment[month_key]['總人數'] += 1
+                        
+                        if sentiment in ['negative']:  # 支持罷免
+                            monthly_sentiment[month_key]['支持罷免人數'] += 1
+                        elif sentiment in ['positive']:  # 反對罷免
+                            monthly_sentiment[month_key]['反對罷免人數'] += 1
+                        
+                        # 收集文本用於文字雲
+                        text_fields = ['留言內容', '標題']
+                        for field in text_fields:
+                            if field in doc and doc[field]:
+                                text = doc[field]
+                                if isinstance(text, str) and len(text) > 2:
+                                    all_texts.append(text)
+                                    monthly_texts[month_key].append(text)
+                        
+                    except Exception as e:
+                        logger.debug(f"處理文檔時出錯: {e}, doc_id: {doc.get('_id')}")
+                        continue
+                
+                safe_log_info(f"完成處理立委 {name} 的資料，總共處理了 {total_processed} 筆")
+                
+                # 如果沒有處理新數據且已有文字雲，則跳過更新
+                if total_processed == 0 and existing_data and '文字雲' in existing_data:
+                    safe_log_info(f"立委 {name} 沒有新資料且已有文字雲，跳過更新")
+                    processed_count += 1
+                    continue
+                
+                # 生成整體文字雲 - 即使沒有數據也嘗試從檔案生成
+                word_cloud = []
+                
+                if all_texts:
+                    word_cloud = generate_word_frequency(all_texts, max_words=100)
+                    safe_log_info(f"已從爬蟲資料生成立委 {name} 的文字雲，共 {len(word_cloud)} 個詞")
+                else:
+                    # 如果沒有從 crawler_data 獲取到文本，嘗試從 alldata 直接讀取
+                    script_dir = os.path.dirname(os.path.abspath(__file__))
+                    alldata_dir = os.path.join(script_dir, 'crawler', 'alldata')
+                    json_path = os.path.join(alldata_dir, f"{name}.json")
+                    
+                    if os.path.exists(json_path):
+                        try:
+                            with open(json_path, 'r', encoding='utf-8') as f:
+                                data = json.load(f)
+                            
+                            # 收集文本
+                            file_texts = []
+                            for item in data:
+                                for field in ['留言內容', '標題']:
+                                    if field in item and item[field] and isinstance(item[field], str):
+                                        file_texts.append(item[field])
+                            
+                            if file_texts:
+                                word_cloud = generate_word_frequency(file_texts, max_words=100)
+                                safe_log_info(f"已從檔案生成立委 {name} 的文字雲，共 {len(word_cloud)} 個詞")
+                        except Exception as e:
+                            logger.warning(f"從檔案生成文字雲時出錯: {e}")
+                
+                # 儲存文字雲到檔案
+                if word_cloud:
+                    # 確保文字雲目錄存在
+                    word_cloud_dir = os.path.join(script_dir, 'data', 'word_clouds')
+                    os.makedirs(word_cloud_dir, exist_ok=True)
+                    
+                    word_cloud_file = os.path.join(word_cloud_dir, f"{name}_word_cloud.json")
+                    try:
+                        with open(word_cloud_file, 'w', encoding='utf-8') as f:
+                            json.dump(word_cloud, f, ensure_ascii=False, indent=2)
+                        safe_log_info(f"已保存立委 {name} 的文字雲資料到文件 {word_cloud_file}")
+                    except Exception as e:
+                        logger.warning(f"保存文字雲檔案時出錯: {e}")
+                
+                # 更新立委資料
+                update_data = {
+                    '月份情感統計': dict(monthly_sentiment),
+                    'stats_updated_at': datetime.datetime.now()
+                }
+                
+                if word_cloud:
+                    update_data['文字雲'] = word_cloud
+                
+                # 更新到資料庫
+                try:
+                    result = legislators_col.update_one(
+                        {'name': name},
+                        {'$set': update_data},
+                        upsert=True
+                    )
+                    
+                    if result.matched_count > 0:
+                        safe_log_info(f"已更新立委 {name} 的統計資料")
+                    else:
+                        safe_log_info(f"已新增立委 {name} 的統計資料")
+                    
+                except Exception as e:
+                    logger.error(f"更新立委 {name} 的統計資料時出錯: {e}")
             
+            except Exception as e:
+                logger.error(f"處理立委 {name} 資料時出錯: {e}")
+                logger.error(traceback.format_exc())
+            
+            processed_count += 1
+        
         logger.info("所有立委資料統計完成")
     except Exception as e:
         logger.error(f"處理立委統計資料時出錯: {e}", exc_info=True)

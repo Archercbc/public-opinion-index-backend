@@ -20,9 +20,33 @@ scheduler_logger = logging.getLogger('scheduler')
 
 load_dotenv()
 
+# 檢測是否在 Render 環境中運行
+if 'RENDER' in os.environ or 'IS_RENDER' in os.environ:
+    os.environ['IS_RENDER'] = 'true'
+    print("🚀 檢測到 Render 環境")
+
 app = Flask(__name__)
 config_class = get_config()
 app.config.from_object(config_class)
+
+# 在 Render 環境中顯示環境信息
+if os.environ.get('IS_RENDER') == 'true':
+    print(f"📂 當前工作目錄: {os.getcwd()}")
+    print(f"🌐 環境: {app.config.get('ENV')}")
+    
+    # 檢查 alldata 目錄是否存在於各種可能的路徑
+    possible_paths = [
+        os.path.join(os.getcwd(), 'backend', 'crawler', 'alldata'),
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), 'crawler', 'alldata'),
+        '/opt/render/project/src/backend/crawler/alldata'
+    ]
+    for path in possible_paths:
+        if os.path.exists(path):
+            print(f"✅ alldata 目錄存在: {path}")
+            os.environ['ALLDATA_DIR'] = path
+            break
+        else:
+            print(f"❌ alldata 目錄不存在: {path}")
 
 CORS(app,
      origins=[
@@ -33,8 +57,11 @@ CORS(app,
      allow_headers=['Content-Type', 'Authorization'],
      supports_credentials=True)
 
-# 確保數據庫索引存在（最多3個索引，符合Atlas免費版限制）
-ensure_database_indexes()
+# 確保數據庫索引存在（伺服器啟動時只執行一次）
+print("🚀 伺服器啟動：初始化數據庫索引...")
+# 將函數移到專門的地方執行，不要在其他模塊中調用
+from src.legislator import _indexes_initialized, ensure_database_indexes
+ensure_database_indexes(is_server_startup=True)  # 添加標記表示這是服務器啟動時的調用
 
 app.register_blueprint(legislator_app, url_prefix='/api/legislators')
 
@@ -133,6 +160,31 @@ def self_ping():
         else:
             scheduler_logger.debug("凌晨時間跳過 ping")
 
+# 定期檢查索引是否正確初始化的函數
+def check_database_indexes():
+    """檢查索引是否正確初始化，如果沒有則初始化它們"""
+    try:
+        from src.legislator import _indexes_initialized, ensure_database_indexes
+        
+        if not _indexes_initialized:
+            print("🔄 定期檢查：索引尚未初始化，進行初始化...")
+            # 明確標記這不是伺服器啟動時的調用
+            ensure_database_indexes(is_server_startup=False)
+        else:
+            print("✅ 定期檢查：索引已正確初始化，無需重複創建")
+    except Exception as e:
+        print(f"❌ 索引檢查失敗: {e}")
+
+# 添加索引檢查任務，每天執行一次，確保索引始終存在
+scheduler.add_job(
+    check_database_indexes,
+    'interval',
+    days=1,
+    id='check_indexes_job',
+    name='Check Database Indexes Job',
+    replace_existing=True
+)
+
 # 添加自我 ping 任務，每 13 分鐘執行一次
 scheduler.add_job(
     self_ping,
@@ -152,7 +204,7 @@ if not app.config.get('DEBUG', False):
 def db_stats():
     """檢查MongoDB使用情況的API端點"""
     try:
-        from check_mongodb_atlas import check_mongodb_stats
+       
         import io
         import sys
         
@@ -161,8 +213,7 @@ def db_stats():
         new_stdout = io.StringIO()
         sys.stdout = new_stdout
         
-        # 執行檢查
-        check_mongodb_stats()
+
         
         # 恢復標準輸出
         sys.stdout = old_stdout
@@ -204,15 +255,14 @@ def atlas_stats():
         # 導入檢查工具
         import io
         import sys
-        from check_atlas_cloud import check_mongodb_atlas
+
         
         # 捕獲輸出
         old_stdout = sys.stdout
         new_stdout = io.StringIO()
         sys.stdout = new_stdout
         
-        # 執行檢查
-        check_mongodb_atlas()
+
         
         # 恢復標準輸出
         sys.stdout = old_stdout
@@ -253,6 +303,64 @@ def atlas_stats():
     except Exception as e:
         return jsonify({"error": f"檢查 MongoDB Atlas 雲端使用情況失敗: {str(e)}"}), 500
 
+@app.route('/api/system/check-alldata')
+def check_alldata_status():
+    """檢查 alldata 目錄的狀態"""
+    import os
+    import platform
+    
+    # 系統信息
+    system_info = {
+        "platform": platform.system(),
+        "python_version": platform.python_version(),
+        "working_directory": os.getcwd(),
+        "is_render": os.environ.get('IS_RENDER') == 'true'
+    }
+    
+    # 檢查各種可能的 alldata 路徑
+    possible_paths = [
+        os.path.join(os.getcwd(), 'backend', 'crawler', 'alldata'),
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), 'crawler', 'alldata'),
+        '/opt/render/project/src/backend/crawler/alldata'
+    ]
+    
+    # 如果有設置環境變數，也添加它
+    if os.environ.get('ALLDATA_DIR'):
+        possible_paths.insert(0, os.environ.get('ALLDATA_DIR'))
+    
+    # 檢查各路徑狀態
+    path_status = []
+    for path in possible_paths:
+        exists = os.path.exists(path)
+        status = {
+            "path": path,
+            "exists": exists
+        }
+        
+        # 如果路徑存在，列出內容
+        if exists:
+            try:
+                files = os.listdir(path)
+                status["files_count"] = len(files)
+                status["files"] = files[:10]  # 只顯示前10個文件
+                
+                # 檢查JSON文件
+                json_files = [f for f in files if f.endswith('.json')]
+                if json_files:
+                    # 檢查第一個JSON文件的大小
+                    first_json = os.path.join(path, json_files[0])
+                    status["first_json_size"] = os.path.getsize(first_json) // 1024  # KB
+            except Exception as e:
+                status["error"] = str(e)
+        
+        path_status.append(status)
+    
+    # 返回結果
+    return jsonify({
+        "system_info": system_info,
+        "path_status": path_status,
+        "alldata_env_var": os.environ.get('ALLDATA_DIR')
+    })
 
 if __name__ == '__main__':
     app.run(debug=app.config['DEBUG'], port=5001)

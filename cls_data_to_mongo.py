@@ -313,8 +313,8 @@ def main():
 
             if bulk_operations:
                 try:
-                    result = db['Crawler_data'].bulk_write(bulk_operations, ordered=False)
-                    print(f"批量處理結果：插入 {result.upserted_count} 條，更新 {result.modified_count} 條到 Crawler_data。")
+                    result = db['crawler_data'].bulk_write(bulk_operations, ordered=False)
+                    print(f"批量處理結果：插入 {result.upserted_count} 條，更新 {result.modified_count} 條到 crawler_data。")
                 except Exception as bulk_e:
                     print(f"執行批量操作時發生錯誤 for {filename}: {bulk_e}")
 
