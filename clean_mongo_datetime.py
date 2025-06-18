@@ -123,7 +123,7 @@ def clean_mongodb_date_fields(db_name: str, collection_name: str, date_field: st
 if __name__ == "__main__":
     # 請根據你的實際 MongoDB 設定修改以下參數
     DATABASE_NAME = 'legislator_recall' # 替換為你的資料庫名稱
-    COLLECTION_NAME = 'Crawler_data'    # 替換為你的集合名稱
+    COLLECTION_NAME = 'crawler_data'    # 替換為你的集合名稱
     DATE_FIELD = '日期'                  # 替換為你的日期欄位名稱
 
     # 如果你的 MongoDB 在遠端或有驗證，請修改 URI

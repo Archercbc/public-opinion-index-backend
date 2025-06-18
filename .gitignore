@@ -26,3 +26,5 @@ env/
 # Specific to Flask
 /static/dist/  # If you have client-side built assets in backend
 /media/        # If you're uploading files
+
+/backups/

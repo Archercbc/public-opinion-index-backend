@@ -107,6 +107,30 @@ def create_collection_indexes(db, collection_name):
             except Exception as e:
                 print(f"  - 建立 'comment_time' 降序索引失敗: {str(e)}")
     
+    elif collection_name == 'crawler_data':
+        # 爬蟲資料集合
+        create_index_if_field_exists(collection, '用戶', sample_doc)
+        create_index_if_field_exists(collection, 'name', sample_doc)
+        create_index_if_field_exists(collection, 'source', sample_doc)
+        create_index_if_field_exists(collection, '日期', sample_doc)
+        create_index_if_field_exists(collection, '情感標籤', sample_doc)
+        create_index_if_field_exists(collection, '情緒', sample_doc)
+        create_index_if_field_exists(collection, 'reply_count', sample_doc)
+        
+        # 建立複合索引
+        try:
+            collection.create_index([('用戶', pymongo.ASCENDING), ('name', pymongo.ASCENDING), ('source', pymongo.ASCENDING)], background=True)
+            print(f"  - 已建立 '用戶_name_source' 複合索引")
+        except Exception as e:
+            print(f"  - 建立 '用戶_name_source' 複合索引失敗: {str(e)}")
+            
+        # 建立 reply_count 降序索引
+        try:
+            collection.create_index([('reply_count', pymongo.DESCENDING)], background=True)
+            print(f"  - 已建立 'reply_count' 降序索引")
+        except Exception as e:
+            print(f"  - 建立 'reply_count' 降序索引失敗: {str(e)}")
+    
     elif collection_name == 'stats' or 'stat' in collection_name:
         # 統計集合
         create_index_if_field_exists(collection, 'legislator_id', sample_doc)

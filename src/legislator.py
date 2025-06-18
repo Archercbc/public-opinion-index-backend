@@ -2,7 +2,7 @@ from flask import Blueprint, jsonify, request, abort
 import os
 from collections import Counter
 import jieba
-from asseccerios import get_legislator_by_name, get_Crawler_data, db
+from asseccerios import get_legislator_by_name, get_crawler_data, db
 from datetime import datetime
 from bson.objectid import ObjectId
 from urllib.parse import urlparse, parse_qs
@@ -149,32 +149,47 @@ def extract_meaningful_keywords(text_content, min_count=2):
 
 
 
-def ensure_database_indexes():
+# 全局變量，用於追踪索引是否已經初始化
+_indexes_initialized = False
+
+def ensure_database_indexes(is_server_startup=False):
     """確保數據庫有適當的索引以提升查詢效率
     
     注意：
     1. 免費版 Atlas 一個集合只能有 3 個自定義索引加上 _id 索引
     2. Railway MongoDB 沒有這樣的限制，可以創建更多索引
+    
+    參數:
+        is_server_startup: 布爾值，表示是否是伺服器啟動時調用。只有在伺服器啟動時才會真正執行索引創建
+    
+    此函數使用全局變量 _indexes_initialized 確保只在伺服器啟動時執行一次
     """
+    global _indexes_initialized
+    
+    # 如果索引已經初始化過且不是伺服器啟動時調用，則跳過
+    if _indexes_initialized and not is_server_startup:
+        print("⏩ 索引已初始化，跳過重複初始化")
+        return
+    
     try:
         if db is None:
             print("❌ 數據庫連接不可用，無法創建索引")
             return
 
-        print("🔍 正在檢查並創建必要的數據庫索引...")
-        crawler_col = db['Crawler_data']
+        print("🔍 正在檢查並創建必要的數據庫索引...（僅在伺服器啟動時執行一次）")
+        crawler_col = db['crawler_data']
         legislators_col = db['legislators']
 
         # 檢查當前索引
         crawler_indexes = crawler_col.index_information()
         legislators_indexes = legislators_col.index_information()
         
-        print(f"目前 Crawler_data 集合有 {len(crawler_indexes)} 個索引")
+        print(f"目前 crawler_data 集合有 {len(crawler_indexes)} 個索引")
         print(f"目前 legislators 集合有 {len(legislators_indexes)} 個索引")
         
         # 處理缺失索引的情況
         if '_id_' not in crawler_indexes:
-            print("警告: Crawler_data 集合缺少基本的 _id 索引，這非常不尋常")
+            print("警告: crawler_data 集合缺少基本的 _id 索引，這非常不尋常")
             try:
                 print("嘗試創建 _id 索引...")
                 crawler_col.create_index([("_id", 1)], background=True)
@@ -187,138 +202,79 @@ def ensure_database_indexes():
                 print("嘗試創建 _id 索引...")
                 legislators_col.create_index([("_id", 1)], background=True)
             except Exception as id_err:
-                print(f"創建 _id 索引失敗: {id_err}")        # 檢測是否為 Railway 環境 (通過檢查環境變數或連接字串)
-        is_railway = 'RAILWAY_URI' in os.environ or (os.environ.get('MONGODB_URI') and 'railway' in os.environ.get('MONGODB_URI'))
+                print(f"創建 _id 索引失敗: {id_err}")        # 無論在什麼環境下，都創建所有必要的索引
+        # 這確保在本地開發環境和生產環境中都有相同的索引
+        print("正在創建所有必要的索引...")
         
-        if is_railway:
-            print("檢測到 Railway 環境，將創建更多優化索引...")
+        # 為 legislators 集合創建索引 (先處理小集合)
+        try:
+            # 1. 名稱索引
+            print("創建 legislators 名稱索引...")
+            legislators_col.create_index([("name", 1)], background=True, name="name_1")
             
-            # 為 legislators 集合創建索引 (先處理小集合)
-            try:
-                # 1. 名稱索引
-                print("創建 legislators 名稱索引...")
-                legislators_col.create_index([("name", 1)], background=True, name="name_1")
-                
-                # 短暫暫停，避免資源緊張
+            # 短暫暫停，避免資源緊張
+            time.sleep(1)
+            
+            # 2. 黨派索引（如果有此欄位）
+            if legislators_col.find_one({"黨派": {"$exists": True}}):
+                print("創建黨派索引...")
+                legislators_col.create_index([("黨派", 1)], background=True, name="party_1")
                 time.sleep(1)
-                
-                # 2. 黨派索引（如果有此欄位）
-                if legislators_col.find_one({"黨派": {"$exists": True}}):
-                    print("創建黨派索引...")
-                    legislators_col.create_index([("黨派", 1)], background=True, name="party_1")
-                    time.sleep(1)
-                
-                # 3. 地區索引（如果有此欄位）
-                if legislators_col.find_one({"地區": {"$exists": True}}):
-                    print("創建地區索引...")
-                    legislators_col.create_index([("地區", 1)], background=True, name="region_1")
-                    time.sleep(1)
-            except Exception as e:
-                print(f"創建 legislators 索引失敗: {e}")
             
-            # 暫停 5 秒，讓服務器有時間恢復資源
-            print("暫停 5 秒，讓服務器有時間處理前面的索引...")
-            time.sleep(5)
-            
-            # 為 Crawler_data 集合創建索引 (主要集合)
-            # 按優先級順序逐個創建索引，出錯時繼續嘗試其他索引
-            priority_indexes = [
-                # 1. 名稱+日期複合索引 - 最常用的查詢
-                {"fields": [("name", 1), ("日期", 1)], "name": "name_date_1"},
-                # 2. 日期索引 - 時間範圍查詢
-                {"fields": [("日期", 1)], "name": "date_1"},
-                # 3. 名稱索引
-                {"fields": [("name", 1)], "name": "name_1"},
-                # 4. 名稱+情感標籤複合索引
-                {"fields": [("name", 1), ("情感標籤", 1)], "name": "name_sentiment_1"},
-                # 5. 情感標籤索引
-                {"fields": [("情感標籤", 1)], "name": "sentiment_1"}
-            ]
-            
-            for idx, index_info in enumerate(priority_indexes):
-                try:
-                    print(f"創建 Crawler_data 索引 {idx+1}/{len(priority_indexes)}: {index_info['name']}...")
-                    crawler_col.create_index(index_info["fields"], background=True, name=index_info["name"])
-                    # 每創建一個索引後暫停，避免資源緊張
-                    time.sleep(3)
-                except Exception as e:
-                    print(f"創建索引 {index_info['name']} 失敗: {e}")
-                    # 發生錯誤時繼續嘗試其他索引
-                    continue
-            
-            # 創建額外的索引 (較低優先級)
+            # 3. 地區索引（如果有此欄位）
+            if legislators_col.find_one({"地區": {"$exists": True}}):
+                print("創建地區索引...")
+                legislators_col.create_index([("地區", 1)], background=True, name="region_1")
+                time.sleep(1)
+        except Exception as e:
+            print(f"創建 legislators 索引失敗: {e}")
+        
+        # 暫停 3 秒，讓服務器有時間恢復資源
+        print("暫停 3 秒，讓服務器有時間處理前面的索引...")
+        time.sleep(3)
+        # 為 crawler_data 集合創建索引 (主要集合)
+        # 按優先級順序逐個創建索引，出錯時繼續嘗試其他索引
+        priority_indexes = [
+            # 1. 名稱+日期複合索引 - 最常用的查詢
+            {"fields": [("name", 1), ("日期", 1)], "name": "name_date_1"},
+            # 2. 日期索引 - 時間範圍查詢
+            {"fields": [("日期", 1)], "name": "date_1"},
+            # 3. 名稱索引
+            {"fields": [("name", 1)], "name": "name_1"},
+            # 4. 名稱+情感標籤複合索引
+            {"fields": [("name", 1), ("情感標籤", 1)], "name": "name_sentiment_1"},
+            # 5. 情感標籤索引
+            {"fields": [("情感標籤", 1)], "name": "sentiment_1"},
+            {"fields": [("日期", 1), ("情感標籤", 1)], "name": "date_sentiment_1"},
+            {"fields": [("日期", 1), ("情緒", 1)], "name": "date_emotion_1"},
+            {"fields": [("情緒", 1)], "name": "emotion_1"},
+        ]
+        for idx, index_info in enumerate(priority_indexes):
             try:
-                # 日期+情感標籤複合索引
-                print("創建日期+情感標籤複合索引...")
-                crawler_col.create_index([("日期", 1), ("情感標籤", 1)], background=True, name="date_sentiment_1")
-                time.sleep(3)
-                
-                # 來源索引（如果有此欄位）
-                if crawler_col.find_one({"來源": {"$exists": True}}):
-                    print("創建來源索引...")
-                    crawler_col.create_index([("來源", 1)], background=True, name="source_1")
-                    time.sleep(3)
-                
-                # 文字內容索引（如果有此欄位）- 支持全文搜索
-                content_fields = ["留言內容", "貼文內容", "內容", "content"]
-                for field in content_fields:
-                    if crawler_col.find_one({field: {"$exists": True}}):
-                        print(f"創建{field}文字索引...")
-                        crawler_col.create_index([(field, "text")], background=True, name=f"{field}_text")
+                # 檢查索引是否已存在（即使名稱不同）
+                exists = False
+                for existing_idx_name, existing_idx_info in crawler_indexes.items():
+                    existing_fields = [(field, direction) for field, direction in existing_idx_info['key']]
+                    if existing_fields == index_info["fields"]:
+                        print(f"索引 {index_info['name']} 的欄位組合已存在，使用名稱：{existing_idx_name}")
+                        exists = True
                         break
+                
+                if not exists:
+                    print(f"創建 crawler_data 索引 {idx+1}/{len(priority_indexes)}: {index_info['name']}...")
+                    crawler_col.create_index(index_info["fields"], background=True, name=index_info["name"])
+                # 每創建一個索引後暫停，避免資源緊張
+                time.sleep(2)
             except Exception as e:
-                print(f"創建額外索引失敗: {e}")
-        else:
-            # Atlas 環境或其他受限環境
-            print("檢測到 Atlas 或其他受限環境，將僅創建最重要的索引...")
+                print(f"創建索引 {index_info['name']} 失敗: {e}")
+                # 發生錯誤時繼續嘗試其他索引
+                continue
             
-            # 清理多餘的索引，確保不超過 Atlas 限制
-            custom_crawler_indexes = [idx for idx in crawler_indexes if idx != '_id_']
-            if len(custom_crawler_indexes) > 3:
-                print(f"警告: Crawler_data 集合有 {len(custom_crawler_indexes)} 個自定義索引，超過 Atlas 限制")
-                print("正在刪除所有非 _id 索引，然後重新創建最重要的三個...")
-                for idx_name in custom_crawler_indexes:
-                    try:
-                        crawler_col.drop_index(idx_name)
-                        print(f"已刪除索引: {idx_name}")
-                    except Exception as e:
-                        print(f"刪除索引 {idx_name} 失敗: {e}")
-                        
-            # Crawler_data 集合 - 最重要的三個索引
-            # 1. 日期索引 - 支持時間範圍查詢
-            try:
-                print("創建日期索引...")
-                crawler_col.create_index([("日期", 1)], background=True)
-            except Exception as e:
-                print(f"創建日期索引失敗: {e}")
-            
-            # 2. 名稱+日期複合索引 - 支持最常用的查詢：特定立委在特定時間範圍內的數據
-            try:
-                print("創建名稱+日期複合索引...")
-                crawler_col.create_index([("name", 1), ("日期", 1)], background=True)
-            except Exception as e:
-                print(f"創建名稱+日期複合索引失敗: {e}")
-            
-            # 3. 名稱+情感標籤複合索引 - 支持情感分析查詢
-            try:
-                print("創建名稱+情感標籤複合索引...")
-                crawler_col.create_index([("name", 1), ("情感標籤", 1)], background=True)
-            except Exception as e:
-                print(f"創建名稱+情感標籤複合索引失敗: {e}")
-            
-            # 為legislators集合創建索引 (legislators集合小，只需要一個索引)
-            try:
-                print("創建legislators名稱索引...")
-                legislators_col.create_index([("name", 1)], background=True)
-            except Exception as e:
-                print(f"創建legislators名稱索引失敗: {e}")
-            
-        # 檢查最終索引狀態
-        print("索引創建完成，最終狀態:")
-        final_crawler_indexes = crawler_col.index_information()
-        final_legislators_indexes = legislators_col.index_information()
-        print(f"Crawler_data: {len(final_crawler_indexes)} 個索引")
-        print(f"legislators: {len(final_legislators_indexes)} 個索引")
+        
+        # 標記索引已初始化，防止重複執行
+
+        _indexes_initialized = True
+        print("✅ 索引初始化標記已設置，不會重複創建索引")
         
     except Exception as e:
         print(f"❌ 數據庫索引創建失敗: {e}")
@@ -357,7 +313,7 @@ def get_crawler_data_optimized(identifier, start_date=None, end_date=None, limit
             print("❌ 數據庫連接不可用")
             return []
             
-        crawler_col = db['Crawler_data']
+        crawler_col = db['crawler_data']
 
         # 計時開始
         start_time = time.time()
@@ -475,7 +431,7 @@ def get_legislators():
             projection = {
                 '_id': 1, 'id': 1, 'name': 1, 'party': 1, 'constituency': 1, 'image_url': 1,
                 '情感分析': 1, '情緒分析': 1, '留言數': 1, '用戶數': 1, # 之前 Python 分析腳本新增的字段
-                'positive_count': 1, 'negative_count': 1, 'emotion': 1, 'top_words': 1, # 可能用於舊版或其他用途的字段
+                'positive_count': 1, 'negative_count': 1, 'emotion': 1, 
                 'recall_data': 1 # 罷免數據
             }
         else:
@@ -525,9 +481,7 @@ def get_legislator_detail(identifier):
             return jsonify({"error": f"Legislator not found with identifier: {identifier}"}), 404
 
 
-# 刪除重複的路由定義，保留下方定義的 get_legislator_time_range_data_api 函數
 
-# 函數已移至下方定義，請參考下方的 analyze_time_range_data 函數
     
 def generate_time_series_chart(time_series_data, start_date, end_date):
     """
@@ -700,7 +654,7 @@ def get_legislator_time_series(identifier):
             })
 
         # 簡化處理：只返回基本的時間序列和詞雲
-        crawler_col = db['Crawler_data']
+        crawler_col = db['crawler_data']
 
         # 查詢全部有效數據進行分析
         recent_data = list(crawler_col.find({
@@ -1090,7 +1044,7 @@ def get_legislator_date_range_data(identifier):
         if db is None:
             return None
 
-        crawler_col = db['Crawler_data']
+        crawler_col = db['crawler_data']
         # 先檢查數據樣本，了解日期格式 - 只查詢有效日期的記錄
         sample_docs = list(crawler_col.find({
             "name": identifier,
@@ -1353,7 +1307,7 @@ def process_time_range_data(identifier, start_date=None, end_date=None):
         # 使用優化的查詢函數獲取數據
         # 1. 先獲取名稱匹配的記錄總數 (快速操作)
         count_query_start = time.time()
-        crawler_col = db['Crawler_data']
+        crawler_col = db['crawler_data']
         name_query = {'name': identifier}
         name_match_count = crawler_col.count_documents(name_query)
         
@@ -1403,19 +1357,42 @@ def process_time_range_data(identifier, start_date=None, end_date=None):
                 }
             }
             
-        # 3. 分析數據
+        # 3. 分析數据
         analysis_start = time.time()
         
-        # 根據數據量選擇處理方式
+        # 根據數據量選擇處理方式        
         data_count = len(crawler_data)
         use_multiprocessing = data_count > 5000 and multiprocessing.cpu_count() > 1
-        
         if use_multiprocessing:
             # 使用多進程處理
             result = process_data_parallel(crawler_data, start_date, end_date)
         else:
             # 使用標準處理
             result = analyze_time_range_data(crawler_data, start_date, end_date)
+          # 從 alldata 獲取文字雲
+        alldata_word_cloud = generate_word_cloud_from_alldata(identifier, start_date, end_date)
+          # 如果從 alldata 成功獲取文字雲，則替換結果中的文字雲
+        if result and alldata_word_cloud and len(alldata_word_cloud) > 0:
+            print(f"ℹ️ 將使用從 alldata 生成的文字雲，包含 {len(alldata_word_cloud)} 個關鍵詞")
+            result['word_cloud'] = alldata_word_cloud
+        else:
+            print("ℹ️ 使用原始文字雲數據")
+            # 記錄失敗原因，以便後續排錯
+            failed_reason = "文字雲為空" if alldata_word_cloud is not None else "文字雲生成失敗"
+            print(f"⚠️ 從 alldata 獲取文字雲失敗：{failed_reason}，使用現有文字雲數據")
+            
+            # 檢查現有的文字雲是否為空
+            if not result.get('word_cloud') or len(result.get('word_cloud', [])) == 0:
+                print("⚠️ 原始文字雲也為空，使用固定文字雲")
+                # 提供一個固定的預設文字雲
+                result['word_cloud'] = generate_default_word_cloud(identifier)
+            
+            # 如果是在 Render 環境並且文字雲生成失敗，可以考慮使用預先生成的文字雲
+            is_render = os.environ.get('IS_RENDER') == 'true' or os.environ.get('RENDER') == 'true'
+            if is_render and (not alldata_word_cloud or len(alldata_word_cloud) == 0):
+                print("⚠️ 在 Render 環境中發現文字雲生成失敗，使用固定文字雲")
+                # 使用預設文字雲
+                result['word_cloud'] = generate_default_word_cloud(identifier)
         
         analysis_end = time.time()
         
@@ -1618,13 +1595,11 @@ def process_data_parallel(crawler_data, start_date, end_date):
         radar_chart_labels = allowed_emotions
         radar_data_oppose = [final_oppose_recall_emotions.get(emotion, 0) for emotion in radar_chart_labels]
         radar_data_support = [final_support_recall_emotions.get(emotion, 0) for emotion in radar_chart_labels]
-        
-        # 生成時間序列圖表
+          # 生成時間序列圖表
         time_series_chart = generate_time_series_chart(time_series_data, start_date, end_date)
         
-        
-        # 返回結果
-        return {
+        # 構建結果
+        result = {
             "sentiment_analysis": sentiment_counts,
             "emotion_analysis": {
                 "labels": radar_chart_labels,
@@ -1654,8 +1629,7 @@ def process_data_parallel(crawler_data, start_date, end_date):
             "word_cloud": word_cloud,
             "time_series": time_series_chart,
             "total_records": data_count,
-            "processing_time": f"{total_time:.2f}秒",
-            "multiprocessing_used": True,
+            "processing_time": f"{total_time:.2f}秒",            "multiprocessing_used": True,
             "processing_info": {
                 "query_time": "0.00秒",  # 這裡只記錄處理時間，查詢時間由調用函數記錄
                 "analysis_time": f"{total_time:.2f}秒",
@@ -1663,6 +1637,8 @@ def process_data_parallel(crawler_data, start_date, end_date):
                 "record_count": data_count
             }
         }
+        
+        return result
     except Exception as e:
         print(f"❌ 多進程處理失敗: {str(e)}")
         import traceback
@@ -1673,9 +1649,140 @@ def process_data_parallel(crawler_data, start_date, end_date):
         # 导入 analyze_time_range_data 函数
         from analyze_data import analyze_time_range_data
         return analyze_time_range_data(crawler_data, start_date, end_date)
-# 從 process_data_chunk.py 導入
-from process_data_chunk import process_data_chunk
 
+# 從alldata目錄讀取立委留言數據並生成文字雲
+def generate_word_cloud_from_alldata(legislator_name, start_date=None, end_date=None):
+    """
+    從 alldata 目錄中讀取立委的留言數據並生成文字雲
+    
+    參數:
+        legislator_name: 立委姓名
+        start_date: 開始日期 (可選)
+        end_date: 結束日期 (可選)
+        
+    返回:
+        list: 文字雲數據列表
+    """
+    try:
+        import json
+        from collections import Counter
+        import jieba
+        import os
+        from datetime import datetime
+        
+        print(f"ℹ️ 嘗試從 alldata 目錄讀取 {legislator_name} 的留言數據")
+          # 獲取 alldata 目錄路徑，嘗試多種可能的路徑
+        possible_paths = [
+            # 標準相對路徑 (基於當前文件的相對路徑)
+            os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'crawler', 'alldata'),
+            # 環境變數指定的絕對路徑 (如果存在)
+            os.environ.get('ALLDATA_DIR'),
+            # 從根目錄開始的絕對路徑 (Render 可能的路徑)
+            '/opt/render/project/src/backend/crawler/alldata',
+            # 當前工作目錄的相對路徑
+            os.path.join(os.getcwd(), 'backend', 'crawler', 'alldata'),
+            # 基於 __file__ 的多級向上路徑 (備用)
+            os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'crawler', 'alldata')
+        ]
+        
+        # 過濾掉 None 值
+        possible_paths = [p for p in possible_paths if p]
+        
+        # 找到第一個存在的路徑
+        alldata_dir = None
+        for path in possible_paths:
+            if os.path.exists(path):
+                alldata_dir = path
+                print(f"ℹ️ 找到 alldata 目錄: {path}")
+                break
+                
+        if not alldata_dir:
+            print(f"⚠️ 無法找到 alldata 目錄，嘗試過的路徑: {possible_paths}")
+            return []
+            
+        alldata_file = os.path.join(alldata_dir, f"{legislator_name}.json")
+        
+        if not os.path.exists(alldata_file):
+            print(f"⚠️ alldata 中找不到立委 {legislator_name} 的資料檔: {alldata_file}")
+            return []
+        
+        # 讀取 JSON 資料
+        with open(alldata_file, 'r', encoding='utf-8') as f:
+            comments = json.load(f)
+        
+        print(f"ℹ️ 成功讀取 {len(comments)} 筆留言數據")
+        
+        # 初始化結果
+        word_counter = Counter()
+        stopwords = load_stopwords()
+        initialize_jieba()
+        
+        # 日期過濾
+        if start_date or end_date:
+            filtered_comments = []
+            for comment in comments:
+                comment_date = comment.get('日期')
+                if not comment_date:
+                    continue
+                    
+                # 確保日期格式一致
+                try:
+                    comment_date = datetime.strptime(comment_date, '%Y-%m-%d').strftime('%Y-%m-%d')
+                    
+                    if (not start_date or comment_date >= start_date) and \
+                       (not end_date or comment_date <= end_date):
+                        filtered_comments.append(comment)
+                except Exception:
+                    # 忽略日期格式錯誤的評論
+                    pass
+                    
+            comments = filtered_comments
+            print(f"ℹ️ 日期過濾後剩餘 {len(comments)} 筆留言數據")
+        
+        # 處理每條留言
+        for comment in comments:
+            text_content = ""
+            # 合併標題和留言內容
+            if '標題' in comment and comment['標題']:
+                text_content += str(comment['標題']) + " "
+            if '留言內容' in comment and comment['留言內容']:
+                text_content += str(comment['留言內容']) + " "
+                
+            if text_content:
+                # 使用 jieba 分詞
+                words = jieba.cut(text_content)
+                for word in words:
+                    word = word.strip()
+                    if (len(word) >= 2 and len(word) <= 6  # 詞長度合理
+                        and not word.isdigit()  # 不是純數字
+                        and not all(c in '，。！？；：""''（）【】' for c in word)  # 不是標點符號
+                        and word not in stopwords):  # 不是停用詞
+                        word_counter[word] += 1
+          # 生成文字雲數據
+        word_cloud = [
+            {"text": word, "weight": count}
+            for word, count in word_counter.most_common(20)
+            if len(word) >= 2 and count > 1  # 確保只返回有意義的詞
+        ]
+        
+        print(f"ℹ️ 成功生成文字雲，包含 {len(word_cloud)} 個關鍵詞")
+        return word_cloud
+    except Exception as e:
+        print(f"❌ 從 alldata 生成文字雲時出錯: {e}")
+        # 詳細的錯誤日誌，包含環境信息
+        import traceback
+        import platform
+        print(f"系統資訊: {platform.system()} {platform.release()}")
+        print(f"Python 版本: {platform.python_version()}")
+        print(f"當前工作目錄: {os.getcwd()}")
+        if os.environ.get('IS_RENDER') == 'true' or os.environ.get('RENDER') == 'true':
+            print("當前環境: Render")
+        else:
+            print("當前環境: 本地或其他")
+        traceback.print_exc()
+        return []
+
+# 檢查數據庫中已存在的索引，用於診斷目的
 def check_existing_indexes():
     """檢查數據庫中已存在的索引，用於診斷目的"""
     try:
@@ -1684,12 +1791,12 @@ def check_existing_indexes():
             return
             
         print("🔍 正在檢查現有索引...")
-        crawler_col = db['Crawler_data']
+        crawler_col = db['crawler_data']
         
         # 獲取索引信息
         index_info = crawler_col.index_information()
         
-        print(f"📊 Crawler_data 集合中存在 {len(index_info)} 個索引:")
+        print(f"📊 crawler_data 集合中存在 {len(index_info)} 個索引:")
         for name, info in index_info.items():
             if name == '_id_':  # _id 索引是MongoDB自動創建的
                 print(f"  - {name}: 系統自動創建的_id索引")
@@ -1711,7 +1818,7 @@ def check_existing_indexes():
 def api_check_indexes():
     """API端點：檢查數據庫索引狀態"""
     try:
-        crawler_col = db['Crawler_data']
+        crawler_col = db['crawler_data']
         index_info = crawler_col.index_information()
         
         # 格式化索引信息用於API返回
@@ -1733,5 +1840,71 @@ def api_check_indexes():
         })
     except Exception as e:
         return jsonify({"error": f"檢查索引失敗: {str(e)}"}), 500
+
+def generate_default_word_cloud(legislator_name):
+    """
+    從 legislators 集合中獲取預設的文字雲數據
+    
+    參數:
+        legislator_name: 立委姓名
+        
+    返回:
+        list: 文字雲數據列表
+    """
+    try:
+        print(f"ℹ️ 嘗試從 legislators 集合中獲取 {legislator_name} 的固定文字雲")
+        if db is None:
+            print("❌ 數據庫連接不可用")
+            return []
+            
+        legislators_col = db['legislators']
+        
+        # 查詢立委的數據
+        legislator_data = legislators_col.find_one({'name': legislator_name})
+        
+        if not legislator_data:
+            print(f"⚠️ 在 legislators 集合中找不到立委 {legislator_name} 的數據")
+            return []
+            
+        # 優先嘗試使用 'word_cloud' 字段
+        if 'word_cloud' in legislator_data and legislator_data['word_cloud'] and len(legislator_data['word_cloud']) > 0:
+            print(f"ℹ️ 從 legislators 集合中獲取到 {len(legislator_data['word_cloud'])} 個關鍵詞的文字雲")
+            return legislator_data['word_cloud']
+            
+        print(f"⚠️ 在 legislators 集合中找不到 {legislator_name} 的文字雲數據")
+        return []
+        
+    except Exception as e:
+        print(f"❌ 從 legislators 獲取固定文字雲時出錯: {e}")
+        import traceback
+        traceback.print_exc()
+        return []
+
+# 避免在本地環境中誤檢測為 Railway 環境
+def is_railway_environment():
+    """
+    檢查是否在 Railway 環境中運行
+    
+    返回值:
+        bool: 是否為 Railway 環境
+    """
+    # 1. 檢查明確的環境設定
+    if os.environ.get('FLASK_ENV', '').lower() == 'development' or os.environ.get('FLASK_CONFIG', '').lower() == 'development':
+        return False
+        
+    # 2. 檢查明確的 Railway 環境標誌
+    if os.environ.get('RAILWAY') == 'true' or os.environ.get('IS_RAILWAY') == 'true':
+        return True
+        
+    # 3. 檢查 Railway URI 是否存在
+    if 'RAILWAY_URI' in os.environ:
+        return True
+        
+    # 4. 檢查 MongoDB URI 是否包含 railway 關鍵字
+    mongodb_uri = os.environ.get('MONGODB_URI', '')
+    if 'railway' in mongodb_uri.lower() or 'rlwy' in mongodb_uri.lower():
+        return True
+        
+    return False
 
 

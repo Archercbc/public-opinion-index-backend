@@ -1,204 +1,423 @@
 from dotenv import load_dotenv
 load_dotenv()
 import sys
+import os
+import json
+import re
+import shutil
+import subprocess
+import logging
+import time
+import traceback
+import argparse
 from datetime import datetime, timedelta
-from crawler.fb_crawler import crawl_facebook
-from crawler.thread_crawler import crawl_threads_all_in_one, get_logged_in_cookies as th_get_cookies, set_cookies_to_driver as th_set_cookies, login_to_threads
-from crawler.ptt_crawler import crawl_ptt
-from crawler.yt_crawler import crawl_youtube_comments
-from crawler.merge_all_data import main as merge_all_data
+from collections import defaultdict, Counter
+import jieba
+import jieba.posseg as pseg
+import numpy as np
 from selenium import webdriver
 from selenium.webdriver.chrome.service import Service
 from selenium.webdriver.chrome.options import Options
 from webdriver_manager.chrome import ChromeDriverManager
-import json
-from pymongo import MongoClient
+from pymongo import MongoClient, UpdateOne, ASCENDING, DESCENDING
+from pymongo.errors import BulkWriteError
+from bson.objectid import ObjectId
+
+# 設置相對導入
+current_dir = os.path.dirname(os.path.abspath(__file__))
+parent_dir = os.path.dirname(current_dir)
+sys.path.append(parent_dir)
+
+# 載入相關模組
 from config import get_mongo_config
-import os
+try:    
+    from crawler.fb_crawler import crawl_facebook
+    from crawler.thread_crawler import crawl_threads_all_in_one, get_logged_in_cookies as th_get_cookies, set_cookies_to_driver as th_set_cookies, login_to_threads
+    from crawler.ptt_crawler import crawl_ptt
+    from crawler.yt_crawler import crawl_youtube_comments
+    from crawler.merge_all_data import main as merge_all_data
+    from crawler.user_data_processor import consolidate_comments_from_files_by_user_parsed, save_consolidated_comments_by_user_parsed
+except ImportError:
+    # 如果在爬蟲目錄內運行
+    from fb_crawler import crawl_facebook
+    from thread_crawler import crawl_threads_all_in_one, get_logged_in_cookies as th_get_cookies, set_cookies_to_driver as th_set_cookies, login_to_threads
+    from ptt_crawler import crawl_ptt
+    from yt_crawler import crawl_youtube_comments
+    from merge_all_data import main as merge_all_data
+    from user_data_processor import consolidate_comments_from_files_by_user_parsed, save_consolidated_comments_by_user_parsed
 
-mongo_conf = get_mongo_config()
-client = MongoClient(mongo_conf['MONGODB_URI'])
-db = client[mongo_conf['MONGODB_DBNAME']]
+# 設置日誌
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s [%(levelname)s] %(message)s',
+    handlers=[
+        logging.FileHandler('crawler_app.log', encoding='utf-8'),
+        logging.StreamHandler()
+    ]
+)
+logger = logging.getLogger('crawler_app')
 
-ALDATA_DIR = os.path.join(os.path.dirname(__file__), 'alldata')
+# 立委資料
+LEGISLATORS = [
+    "馬文君", "葉元之", "楊瓊瓔", "陳超明", "顏寬恒", "廖偉翔", "傅崐萁", "丁學忠", 
+    "江啟臣", "邱鎮軍", "羅廷瑋", "黃健豪", "黃建賓", "謝衣鳳", "游顥", "牛煦庭", 
+    "王鴻薇", "羅明才", "林思銘", "萬美玲", "呂玉玲", "廖先翔", "洪孟楷", "李彥秀", 
+    "鄭正鈐", "徐巧芯", "羅智強", "徐欣瑩", "賴士葆", "林德福", "林沛祥", "涂權吉", 
+    "張智倫", "邱若華", "魯明哲"
+]
 
-def get_threads_cookies():
-    th_options = Options()
-    th_options.add_argument('--headless')
-    th_options.add_argument('--mute-audio')
-    th_options.add_argument('--window-size=1920,1080')
-    th_options.add_argument('--ignore-certificate-errors')  # 新增
-    th_options.add_argument('--ignore-ssl-errors')          # 新增
-    th_driver = webdriver.Chrome(service=Service(ChromeDriverManager().install()), options=th_options)
-    login_to_threads(th_driver, os.environ.get('THREADS_EMAIL'), os.environ.get('THREADS_PASSWORD'))
-    th_cookies = th_get_cookies(th_driver)
-    th_driver.quit()
-    return th_cookies
+# 初始化MongoDB連接
+def init_mongodb():
+    """初始化MongoDB連接"""
+    try:
+        # 從環境變數或設定檔取得連接資訊
+        mongo_config = get_mongo_config()
+        client = MongoClient(
+            mongo_config['uri'],
+            serverSelectionTimeoutMS=mongo_config['server_selection_timeout_ms'],
+            connectTimeoutMS=mongo_config['connect_timeout_ms'],
+            socketTimeoutMS=mongo_config['socket_timeout_ms'],
+            maxPoolSize=mongo_config['max_pool_size'],
+            maxIdleTimeMS=mongo_config['max_idle_time_ms'],
+            waitQueueTimeoutMS=mongo_config['wait_queue_timeout_ms'],
+            heartbeatFrequencyMS=mongo_config['heartbeat_frequency_ms'],
+            retryWrites=mongo_config['retry_writes'],
+            retryReads=mongo_config['retry_reads'],
+            w=mongo_config['w'],
+            journal=mongo_config['journal'],
+            appName=mongo_config['app_name']
+        )
+        
+        # 測試連接
+        client.admin.command('ping')
+        db = client[mongo_config['db_name']]
+        logger.info(f"成功連接到 MongoDB: {mongo_config['uri']}")
+        return client, db
+    except Exception as e:
+        logger.error(f"MongoDB 連接失敗: {e}")
+        raise
 
-def main(names):
-    th_cookies = get_threads_cookies()
-    
-    # 連接到 MongoDB 以獲取上次爬取時間
-    legislators_col = db['legislators']
-    
-    for name in names:
-        print(f'========== 處理 {name} =========')
+# 爬蟲功能
+def crawl_all_platforms(legislators, skip_ptt=False, skip_yt=False, skip_fb=False, skip_threads=False):
+    """執行所有平台的爬蟲任務"""
+    try:
+        logger.info("開始執行綜合爬蟲任務...")
         
-        # 獲取此立委的上次爬取時間記錄
-        legislator = legislators_col.find_one({'name': name})
-        last_crawled_times = {}
+        # 建立必要的目錄
+        os.makedirs('fbdata', exist_ok=True)
+        os.makedirs('pttdata', exist_ok=True)
+        os.makedirs('youtube_data', exist_ok=True)
+        os.makedirs('alldata', exist_ok=True)
+        os.makedirs('threads', exist_ok=True)
         
-        if legislator and 'last_crawled_times' in legislator:
-            last_crawled_times = legislator['last_crawled_times']
+        # 確保 cls_data 目錄存在
+        os.makedirs(os.path.join(current_dir, 'cls_data'), exist_ok=True)
+        os.makedirs(os.path.join(current_dir, 'cls_data', 'all_user_data_parsed2'), exist_ok=True)
         
-        # 定義一個月前的時間點，用於判斷是否需要重新抓取
-        one_month_ago = datetime.now() - timedelta(days=30)
+        # 確保 user_cls 目錄存在
+        os.makedirs(os.path.join(current_dir, 'user_cls'), exist_ok=True)
         
-        try:
-            print(f'--- PTT ---')
-            ptt_last_time = last_crawled_times.get('ptt')
-            ptt_url_file, ptt_data_file = crawl_ptt(name, num_threads=8, last_crawled_time=ptt_last_time)
-            
-            # 更新上次爬取時間
-            if ptt_data_file:
-                legislators_col.update_one(
-                    {'name': name},
-                    {'$set': {'last_crawled_times.ptt': datetime.now()}},
-                    upsert=True
-                )
-                print(f"更新 {name} 的 PTT 爬取時間為 {datetime.now()}")
-        except Exception as e:
-            print(f'PTT 爬取失敗: {e}')
-        
-        try:
-            print(f'--- YouTube ---')
-            yt_last_time = last_crawled_times.get('youtube')
-            yt_data_file = crawl_youtube_comments(name, last_crawled_time=yt_last_time)
-            
-            # 更新上次爬取時間
-            if yt_data_file:
-                legislators_col.update_one(
-                    {'name': name},
-                    {'$set': {'last_crawled_times.youtube': datetime.now()}},
-                    upsert=True
-                )
-                print(f"更新 {name} 的 YouTube 爬取時間為 {datetime.now()}")
-        except Exception as e:
-            print(f'YouTube 爬取失敗: {e}')
-        
-        try:
-            print(f'--- Facebook ---')
-            #fb_last_time = last_crawled_times.get('facebook')
-            #crawl_facebook(name, last_crawled_time=fb_last_time)
-            
-            # 如果 Facebook 爬蟲成功，更新時間
-            #legislators_col.update_one(
-            #    {'name': name},
-            #    {'$set': {'last_crawled_times.facebook': datetime.now()}},
-            #    upsert=True
-            #)
-        except Exception as e:
-            print(f'Facebook 爬取失敗: {e}')
-        
-        try:
-            print(f'--- Threads ---')
-            threads_last_time = last_crawled_times.get('threads')
-            threads_data_file = crawl_threads_all_in_one(
-                name, 
-                output_dir='./threads', 
-                headless=True, 
-                num_threads=4, 
-                ext_cookies=th_cookies,
-                last_crawled_time=threads_last_time
-            )
-            
-            # 更新上次爬取時間
-            if threads_data_file:
-                legislators_col.update_one(
-                    {'name': name},
-                    {'$set': {'last_crawled_times.threads': datetime.now()}},
-                    upsert=True
-                )
-                print(f"更新 {name} 的 Threads 爬取時間為 {datetime.now()}")
-        except Exception as e:
-            print(f'Threads 爬取失敗: {e}')
-        
-        print(f'========== {name} 完成 =========\n')
-    
-    merge_all_data()
-
-# 修改 import_to_mongo 函數以避免重複數據
-def import_to_mongo():
-    legislators_col = db['legislators']
-    crawler_col = db['Crawler_data']
-    imported = 0
-    updated = 0
-    
-    for filename in os.listdir(ALDATA_DIR):
-        if filename.endswith('.json'):
-            name = filename.replace('.json', '')
-            legislator = legislators_col.find_one({'name': name})
-            legislator_id = legislator['id'] if legislator else None
-            
-            with open(os.path.join(ALDATA_DIR, filename), 'r', encoding='utf-8') as f:
+        # 1. 抓取 PTT 資料
+        if not skip_ptt:
+            logger.info("開始爬取 PTT 資料...")
+            for legislator in legislators:
                 try:
-                    data = json.load(f)
-                except Exception:
+                    crawl_ptt(legislator)
+                except Exception as e:
+                    logger.error(f"爬取 {legislator} 的 PTT 資料時發生錯誤: {e}")
+                    logger.error(traceback.format_exc())
+            logger.info("PTT 資料爬取完成")
+        else:
+            logger.info("已跳過 PTT 資料爬取")
+        
+        # 2. 抓取 YouTube 評論
+        if not skip_yt:
+            logger.info("開始爬取 YouTube 評論...")
+            for legislator in legislators:
+                try:
+                    crawl_youtube_comments(legislator)
+                except Exception as e:
+                    logger.error(f"爬取 {legislator} 的 YouTube 評論時發生錯誤: {e}")
+                    logger.error(traceback.format_exc())
+            logger.info("YouTube 評論爬取完成")
+        else:
+            logger.info("已跳過 YouTube 評論爬取")
+        
+        # 3. 抓取 Facebook 評論
+        if not skip_fb:
+            logger.info("開始爬取 Facebook 評論...")
+            for legislator in legislators:
+                try:
+                    crawl_facebook(legislator)
+                except Exception as e:
+                    logger.error(f"爬取 {legislator} 的 Facebook 評論時發生錯誤: {e}")
+                    logger.error(traceback.format_exc())
+            logger.info("Facebook 評論爬取完成")
+        else:
+            logger.info("已跳過 Facebook 評論爬取")
+        
+        # 4. 抓取 Threads 評論
+        if not skip_threads:
+            logger.info("開始爬取 Threads 評論...")
+            for legislator in legislators:
+                try:
+                    crawl_threads_all_in_one(legislator)
+                except Exception as e:
+                    logger.error(f"爬取 {legislator} 的 Threads 評論時發生錯誤: {e}")
+                    logger.error(traceback.format_exc())
+            logger.info("Threads 評論爬取完成")
+        else:
+            logger.info("已跳過 Threads 評論爬取")
+        
+        # 5. 合併所有資料到 alldata 目錄
+        logger.info("開始合併各平台資料到 alldata 目錄...")
+        try:
+            merge_all_data()
+            logger.info("資料合併完成")
+        except Exception as e:
+            logger.error(f"合併資料時發生錯誤: {e}")
+            logger.error(traceback.format_exc())
+            raise
+            
+        # 6. 用戶資料統整與時間處理，並儲存到 cls_data/all_user_data_parsed2
+        logger.info("開始進行用戶資料統整與時間處理...")
+        try:
+            consolidate_and_save_user_data()
+            logger.info("用戶資料統整完成")
+        except Exception as e:
+            logger.error(f"用戶資料統整時發生錯誤: {e}")
+            logger.error(traceback.format_exc())
+            raise
+        
+        logger.info("所有爬蟲與資料處理任務已完成")
+        return True
+    except Exception as e:
+        logger.error(f"執行綜合爬蟲任務時發生錯誤: {e}")
+        logger.error(traceback.format_exc())
+        return False
+
+def consolidate_and_save_user_data():
+    """整合用戶資料並儲存"""
+    try:
+        # 用戶資料統整
+        user_data = consolidate_comments_from_files_by_user_parsed()
+        
+        # 保存統整後的用戶資料
+        save_consolidated_comments_by_user_parsed(user_data)
+        
+        logger.info("用戶資料統整與儲存完成")
+        return True
+    except Exception as e:
+        logger.error(f"整合用戶資料時發生錯誤: {e}")
+        logger.error(traceback.format_exc())
+        return False
+
+# 資料匯入MongoDB功能
+def import_to_mongodb():
+    """將整合後的資料匯入MongoDB"""
+    try:
+        logger.info("開始將資料匯入MongoDB...")
+        client, db = init_mongodb()
+        
+        # 取得crawler_data集合
+        crawler_col = db['crawler_data']
+        
+        # 確認資料集合存在
+        if 'crawler_data' not in db.list_collection_names():
+            logger.warning("crawler_data集合不存在，將自動建立")
+        
+        # 讀取alldata目錄下的所有json檔案
+        alldata_dir = os.path.join(current_dir, 'alldata')
+        if not os.path.exists(alldata_dir):
+            logger.error(f"找不到alldata目錄: {alldata_dir}")
+            return False
+        
+        # 計算總檔案數
+        json_files = [f for f in os.listdir(alldata_dir) if f.endswith('.json')]
+        total_files = len(json_files)
+        logger.info(f"找到 {total_files} 個JSON檔案")
+        
+        # 計數器
+        processed_files = 0
+        total_documents = 0
+        inserted_documents = 0
+        
+        # 批次插入設定
+        batch_size = 5000
+        
+        for json_file in json_files:
+            file_path = os.path.join(alldata_dir, json_file)
+            legislator_name = os.path.splitext(json_file)[0]
+            
+            try:
+                with open(file_path, 'r', encoding='utf-8') as f:
+                    documents = json.load(f)
+                
+                # 檢查是否為列表
+                if not isinstance(documents, list):
+                    logger.warning(f"{json_file} 不是一個列表，跳過")
                     continue
                 
-                if isinstance(data, dict):
-                    data = [data]
-                
-                for item in data:
-                    item['legislator_id'] = legislator_id
-                    item['name'] = name
+                # 處理每筆文件
+                operations = []
+                for doc in documents:
+                    # 確保用戶欄位存在
+                    if not doc.get('用戶'):
+                        continue
                     
-                    # 構建查詢條件 - 根據平台特定ID進行查詢
-                    query = {'name': name}
+                    # 增加立委名稱欄位
+                    doc['name'] = legislator_name
                     
-                    # 根據不同平台選擇不同的唯一ID字段
-                    if 'ptt_post_id' in item and item['ptt_post_id']:
-                        query['ptt_post_id'] = item['ptt_post_id']
-                    elif 'youtube_comment_id' in item and item['youtube_comment_id']:
-                        query['youtube_comment_id'] = item['youtube_comment_id']
-                    elif 'threads_post_id' in item and item['threads_post_id']:
-                        query['threads_post_id'] = item['threads_post_id']
-                    else:
-                        # 如果沒有唯一ID，則使用複合鍵
-                        if '標題' in item: query['標題'] = item['標題']
-                        if '留言內容' in item: query['留言內容'] = item['留言內容']
-                        if '日期' in item: query['日期'] = item['日期']
-                        if '用戶' in item: query['用戶'] = item['用戶']
-                        if 'source' in item: query['source'] = item['source']
+                    # 將日期字串轉換為日期物件
+                    if 'date' in doc and isinstance(doc['date'], str):
+                        try:
+                            doc['日期'] = doc['date']
+                        except Exception:
+                            pass
                     
-                    # 使用 update_one 配合 upsert=True 來避免重複
-                    result = crawler_col.update_one(
-                        query,
-                        {'$set': item},
-                        upsert=True
+                    # 用來查詢文件是否已存在
+                    query = {
+                        '用戶': doc['用戶'],
+                        'name': doc['name']
+                    }
+                    
+                    # 如果有留言內容，加入查詢條件
+                    if 'content' in doc and doc['content']:
+                        query['留言內容'] = doc['content']
+                    elif '留言內容' in doc and doc['留言內容']:
+                        query['留言內容'] = doc['留言內容']
+                    
+                    # 如果有標題，加入查詢條件
+                    if 'title' in doc and doc['title']:
+                        query['標題'] = doc['title']
+                    elif '標題' in doc and doc['標題']:
+                        query['標題'] = doc['標題']
+                    
+                    # 將英文欄位名稱轉換為中文
+                    doc_to_insert = {}
+                    field_mapping = {
+                        'user': '用戶',
+                        'content': '留言內容',
+                        'title': '標題',
+                        'date': '日期',
+                        'source': 'source'
+                    }
+                    
+                    for eng_field, zh_field in field_mapping.items():
+                        if eng_field in doc and doc[eng_field]:
+                            doc_to_insert[zh_field] = doc[eng_field]
+                    
+                    # 將未轉換的欄位保留
+                    for key, value in doc.items():
+                        if key not in field_mapping.values() and key not in field_mapping.keys():
+                            doc_to_insert[key] = value
+                    
+                    # 構建更新操作
+                    operations.append(
+                        UpdateOne(
+                            query,
+                            {'$set': doc_to_insert},
+                            upsert=True
+                        )
                     )
                     
-                    if result.matched_count > 0:
-                        updated += 1
-                    else:
-                        imported += 1
-    
-    return {'imported': imported, 'updated': updated}
+                    # 批次處理
+                    if len(operations) >= batch_size:
+                        try:
+                            result = crawler_col.bulk_write(operations, ordered=False)
+                            inserted_documents += result.upserted_count
+                            total_documents += len(operations)
+                            operations = []
+                        except BulkWriteError as bwe:
+                            logger.error(f"批量寫入錯誤: {bwe.details}")
+                            total_documents += len(operations)
+                            operations = []
+                
+                # 處理剩餘的操作
+                if operations:
+                    try:
+                        result = crawler_col.bulk_write(operations, ordered=False)
+                        inserted_documents += result.upserted_count
+                        total_documents += len(operations)
+                    except BulkWriteError as bwe:
+                        logger.error(f"批量寫入錯誤: {bwe.details}")
+                        total_documents += len(operations)
+                
+                processed_files += 1
+                logger.info(f"處理進度: {processed_files}/{total_files} 檔案")
+                
+            except Exception as e:
+                logger.error(f"處理 {json_file} 時發生錯誤: {e}")
+                logger.error(traceback.format_exc())
+        
+        logger.info(f"資料匯入完成！總共處理 {total_documents} 筆資料，成功插入 {inserted_documents} 筆")
+        
+        # 建立索引
+        logger.info("建立索引以優化查詢效能...")
+        crawler_col.create_index([('用戶', ASCENDING)])
+        crawler_col.create_index([('name', ASCENDING)])
+        crawler_col.create_index([('日期', DESCENDING)])
+        crawler_col.create_index([('source', ASCENDING)])
+        crawler_col.create_index([('情感標籤', ASCENDING)])
+        crawler_col.create_index([('情緒', ASCENDING)])
+        
+        logger.info("索引建立完成")
+        return True
+    except Exception as e:
+        logger.error(f"匯入MongoDB時發生錯誤: {e}")
+        logger.error(traceback.format_exc())
+        return False
 
-if __name__ == '__main__':
-    # 直接在命令列輸入多個人名
-    if len(sys.argv) > 1:
-        names = sys.argv[1:]
-    else:
-        # 從 MongoDB 的 legislators 集合獲取所有立委姓名
-        legislators_col = db['legislators']
-        legislators_cursor = legislators_col.find({}, {'name': 1})
-        names = [legislator['name'] for legislator in legislators_cursor if 'name' in legislator]
-        
-        if not names:
-            print('警告：未從數據庫找到任何立委名稱，請確保 legislators 集合中有數據')
-            sys.exit(1)
-        
-        print(f'從數據庫獲取到 {len(names)} 位立委姓名：{", ".join(names)}')
+def parse_arguments():
+    """解析命令行參數"""
+    parser = argparse.ArgumentParser(description='綜合爬蟲與資料處理工具')
+    parser.add_argument('--skip-crawling', action='store_true', help='跳過爬蟲階段，直接進行資料處理')
+    parser.add_argument('--skip-ptt', action='store_true', help='跳過PTT爬蟲')
+    parser.add_argument('--skip-yt', action='store_true', help='跳過YouTube爬蟲')
+    parser.add_argument('--skip-fb', action='store_true', help='跳過Facebook爬蟲')
+    parser.add_argument('--skip-threads', action='store_true', help='跳過Threads爬蟲')
+    parser.add_argument('--skip-import', action='store_true', help='跳過MongoDB匯入')
+    parser.add_argument('--verbose', action='store_true', help='顯示詳細日誌')
+    return parser.parse_args()
+
+def main():
+    """主函數"""
+    args = parse_arguments()
     
-    main(names)
+    # 根據參數設置日誌級別
+    if args.verbose:
+        logging.getLogger().setLevel(logging.DEBUG)
+    
+    try:
+        logger.info("開始執行社群媒體資料處理流程...")
+        
+        # 1. 執行爬蟲任務與資料處理 (爬蟲 -> 合併到 alldata -> 處理時間與用戶統整 -> 儲存到 cls_data/all_user_data_parsed2)
+        if not args.skip_crawling:
+            logger.info("開始執行爬蟲與資料處理任務...")
+            crawl_all_platforms(
+                LEGISLATORS,
+                skip_ptt=args.skip_ptt,
+                skip_yt=args.skip_yt,
+                skip_fb=args.skip_fb,
+                skip_threads=args.skip_threads
+            )
+        else:
+            logger.info("已跳過爬蟲與資料處理階段")
+          # 2. MongoDB匯入階段
+        if not args.skip_import:
+            logger.info("開始匯入資料到MongoDB...")
+            import_to_mongodb()
+        else:
+            logger.info("已跳過MongoDB匯入階段")
+        
+        logger.info("所有處理流程已完成")
+        
+    except Exception as e:
+        logger.error(f"執行過程中發生錯誤: {e}")
+        logger.error(traceback.format_exc())
+        return 1
+    
+    return 0
+
+if __name__ == "__main__":
+    sys.exit(main())
