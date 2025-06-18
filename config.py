@@ -55,10 +55,16 @@ def get_config():
     - development: 本地開發環境
     - production: Railway 生產環境
     """
+    # 每次重新讀取環境變數，避免使用緩存
     config = os.environ.get('FLASK_CONFIG', 'development').lower()
     
     # 顯示當前使用的配置模式
     print(f"使用配置模式: {config}")
+    
+    # 在 Render 環境中強制使用 production
+    if os.environ.get('IS_RENDER') == 'true':
+        print("確認在 Render 環境中，強制使用 production 配置")
+        return RailwayConfig
     
     # 判斷是否使用生產環境
     if config == 'production':

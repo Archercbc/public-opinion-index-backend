@@ -167,8 +167,10 @@ def ensure_database_indexes(is_server_startup=False):
     global _indexes_initialized
     
     # 如果索引已經初始化過且不是伺服器啟動時調用，則跳過
-    if _indexes_initialized and not is_server_startup:
-        print("⏩ 索引已初始化，跳過重複初始化")
+    # 重要：不要在每個請求中都執行索引創建
+    if _indexes_initialized:
+        if not is_server_startup:
+            print("⏩ 索引已初始化，跳過重複初始化")
         return
     
     try:
@@ -176,7 +178,9 @@ def ensure_database_indexes(is_server_startup=False):
             print("❌ 數據庫連接不可用，無法創建索引")
             return
 
-        print("🔍 正在檢查並創建必要的數據庫索引...（僅在伺服器啟動時執行一次）")
+
+        _indexes_initialized = True
+        
         crawler_col = db['crawler_data']
         legislators_col = db['legislators']
 
@@ -264,16 +268,14 @@ def ensure_database_indexes(is_server_startup=False):
                     print(f"創建 crawler_data 索引 {idx+1}/{len(priority_indexes)}: {index_info['name']}...")
                     crawler_col.create_index(index_info["fields"], background=True, name=index_info["name"])
                 # 每創建一個索引後暫停，避免資源緊張
-                time.sleep(2)
+                time.sleep(2)            
             except Exception as e:
                 print(f"創建索引 {index_info['name']} 失敗: {e}")
                 # 發生錯誤時繼續嘗試其他索引
                 continue
             
         
-        # 標記索引已初始化，防止重複執行
-
-        _indexes_initialized = True
+        # 索引初始化已在函數開始時設置
         print("✅ 索引初始化標記已設置，不會重複創建索引")
         
     except Exception as e:
@@ -339,14 +341,20 @@ def get_crawler_data_optimized(identifier, start_date=None, end_date=None, limit
             
             # 查看過濾後的記錄數
             filtered_count = crawler_col.count_documents(query)
-        # 只選擇需要的字段，減少數據傳輸和處理時間
+              # 只選擇需要的字段，減少數據傳輸和處理時間
+        # 確保包含所有可能的欄位名稱，以便在不同的數據源中正確處理
+        # 根據需求修正，確保所有必要字段都包含在內
         projection = {
-            '_id': 0,  # 排除_id字段
+            '_id': 1,  # 包含_id字段以便追踪
             '標題': 1, 'title': 1,
             '留言內容': 1, 'content': 1, 'text': 1, 'comment': 1,
             '情感標籤': 1, 'sentiment': 1, 'sentiment_label': 1, 'label': 1,
             '情緒': 1, 'emotion': 1, 'emotions': 1, 'emotion_label': 1,
-            '日期': 1, 'date': 1, 'created_at': 1, 'timestamp': 1
+            '日期': 1, 'date': 1, 'created_at': 1, 'timestamp': 1,
+            '用戶': 1, 'user': 1, 'username': 1,
+            'source': 1, '來源': 1,
+            'legislator_id': 1, '立委ID': 1,
+            'name': 1, '姓名': 1, '立委': 1
         }
 
         # 使用 hint 強制使用複合索引 (如果存在)
@@ -474,6 +482,10 @@ def get_legislator_detail(identifier):
         # 首先嘗試以姓名查詢 (最常見的查詢方式)
         legislator_data = legislators_col.find_one({'name': identifier})
         if legislator_data:
+            # 確保返回的欄位名稱使用 word_cloud，但從 文字雲 欄位獲取數據
+            if '文字雲' in legislator_data and legislator_data['文字雲']:
+                legislator_data['word_cloud'] = legislator_data['文字雲']
+                
             # 調用 serialize_legislator_data 進行序列化
             serialized_data = serialize_legislator_data(legislator_data)
             return jsonify(serialized_data)
@@ -1368,31 +1380,19 @@ def process_time_range_data(identifier, start_date=None, end_date=None):
             result = process_data_parallel(crawler_data, start_date, end_date)
         else:
             # 使用標準處理
-            result = analyze_time_range_data(crawler_data, start_date, end_date)
-          # 從 alldata 獲取文字雲
-        alldata_word_cloud = generate_word_cloud_from_alldata(identifier, start_date, end_date)
-          # 如果從 alldata 成功獲取文字雲，則替換結果中的文字雲
-        if result and alldata_word_cloud and len(alldata_word_cloud) > 0:
-            print(f"ℹ️ 將使用從 alldata 生成的文字雲，包含 {len(alldata_word_cloud)} 個關鍵詞")
-            result['word_cloud'] = alldata_word_cloud
-        else:
-            print("ℹ️ 使用原始文字雲數據")
-            # 記錄失敗原因，以便後續排錯
-            failed_reason = "文字雲為空" if alldata_word_cloud is not None else "文字雲生成失敗"
-            print(f"⚠️ 從 alldata 獲取文字雲失敗：{failed_reason}，使用現有文字雲數據")
-            
-            # 檢查現有的文字雲是否為空
-            if not result.get('word_cloud') or len(result.get('word_cloud', [])) == 0:
-                print("⚠️ 原始文字雲也為空，使用固定文字雲")
-                # 提供一個固定的預設文字雲
-                result['word_cloud'] = generate_default_word_cloud(identifier)
-            
-            # 如果是在 Render 環境並且文字雲生成失敗，可以考慮使用預先生成的文字雲
-            is_render = os.environ.get('IS_RENDER') == 'true' or os.environ.get('RENDER') == 'true'
-            if is_render and (not alldata_word_cloud or len(alldata_word_cloud) == 0):
-                print("⚠️ 在 Render 環境中發現文字雲生成失敗，使用固定文字雲")
-                # 使用預設文字雲
-                result['word_cloud'] = generate_default_word_cloud(identifier)
+            result = analyze_time_range_data(crawler_data, start_date, end_date)        # 從 MongoDB 中獲取立委文字雲
+        try:
+            legislator_info = get_legislator_by_name(identifier)
+            if legislator_info and '文字雲' in legislator_info and legislator_info['文字雲']:
+                print(f"ℹ️ 從 MongoDB 獲取立委 {identifier} 的文字雲")
+                result['word_cloud'] = legislator_info['文字雲']
+            else:
+                print(f"⚠️ MongoDB 中未找到立委 {identifier} 的文字雲或為空")
+                # 提供一個空的文字雲
+                result['word_cloud'] = []
+        except Exception as e:
+            print(f"❌ 從 MongoDB 獲取文字雲時出錯: {e}")
+            result['word_cloud'] = []
         
         analysis_end = time.time()
         
@@ -1605,8 +1605,7 @@ def process_data_parallel(crawler_data, start_date, end_date):
             "sentiment_analysis": sentiment_counts,
             "emotion_analysis": {
                 "labels": radar_chart_labels,
-                "datasets": [
-                    {
+                "datasets": [                    {
                         "label": "反對罷免情緒", 
                         "data": radar_data_oppose,
                         "backgroundColor": "rgba(79, 140, 255, 0.2)",
@@ -1648,142 +1647,10 @@ def process_data_parallel(crawler_data, start_date, end_date):
         traceback.print_exc()
         # 回退到原始的單進程處理
         print("⚠️ 回退到單進程處理")
-        
-        # 导入 analyze_time_range_data 函数
+          # 导入 analyze_time_range_data 函数
         from analyze_data import analyze_time_range_data
         return analyze_time_range_data(crawler_data, start_date, end_date)
 
-# 從alldata目錄讀取立委留言數據並生成文字雲
-def generate_word_cloud_from_alldata(legislator_name, start_date=None, end_date=None):
-    """
-    從 alldata 目錄中讀取立委的留言數據並生成文字雲
-    
-    參數:
-        legislator_name: 立委姓名
-        start_date: 開始日期 (可選)
-        end_date: 結束日期 (可選)
-        
-    返回:
-        list: 文字雲數據列表
-    """
-    try:
-        import json
-        from collections import Counter
-        import jieba
-        import os
-        from datetime import datetime
-        
-        print(f"ℹ️ 嘗試從 alldata 目錄讀取 {legislator_name} 的留言數據")
-          # 獲取 alldata 目錄路徑，嘗試多種可能的路徑
-        possible_paths = [
-            # 標準相對路徑 (基於當前文件的相對路徑)
-            os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'crawler', 'alldata'),
-            # 環境變數指定的絕對路徑 (如果存在)
-            os.environ.get('ALLDATA_DIR'),
-            # 從根目錄開始的絕對路徑 (Render 可能的路徑)
-            '/opt/render/project/src/backend/crawler/alldata',
-            # 當前工作目錄的相對路徑
-            os.path.join(os.getcwd(), 'backend', 'crawler', 'alldata'),
-            # 基於 __file__ 的多級向上路徑 (備用)
-            os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'crawler', 'alldata')
-        ]
-        
-        # 過濾掉 None 值
-        possible_paths = [p for p in possible_paths if p]
-        
-        # 找到第一個存在的路徑
-        alldata_dir = None
-        for path in possible_paths:
-            if os.path.exists(path):
-                alldata_dir = path
-                print(f"ℹ️ 找到 alldata 目錄: {path}")
-                break
-                
-        if not alldata_dir:
-            print(f"⚠️ 無法找到 alldata 目錄，嘗試過的路徑: {possible_paths}")
-            return []
-            
-        alldata_file = os.path.join(alldata_dir, f"{legislator_name}.json")
-        
-        if not os.path.exists(alldata_file):
-            print(f"⚠️ alldata 中找不到立委 {legislator_name} 的資料檔: {alldata_file}")
-            return []
-        
-        # 讀取 JSON 資料
-        with open(alldata_file, 'r', encoding='utf-8') as f:
-            comments = json.load(f)
-        
-        print(f"ℹ️ 成功讀取 {len(comments)} 筆留言數據")
-        
-        # 初始化結果
-        word_counter = Counter()
-        stopwords = load_stopwords()
-        initialize_jieba()
-        
-        # 日期過濾
-        if start_date or end_date:
-            filtered_comments = []
-            for comment in comments:
-                comment_date = comment.get('日期')
-                if not comment_date:
-                    continue
-                    
-                # 確保日期格式一致
-                try:
-                    comment_date = datetime.strptime(comment_date, '%Y-%m-%d').strftime('%Y-%m-%d')
-                    
-                    if (not start_date or comment_date >= start_date) and \
-                       (not end_date or comment_date <= end_date):
-                        filtered_comments.append(comment)
-                except Exception:
-                    # 忽略日期格式錯誤的評論
-                    pass
-                    
-            comments = filtered_comments
-            print(f"ℹ️ 日期過濾後剩餘 {len(comments)} 筆留言數據")
-        
-        # 處理每條留言
-        for comment in comments:
-            text_content = ""
-            # 合併標題和留言內容
-            if '標題' in comment and comment['標題']:
-                text_content += str(comment['標題']) + " "
-            if '留言內容' in comment and comment['留言內容']:
-                text_content += str(comment['留言內容']) + " "
-                
-            if text_content:
-                # 使用 jieba 分詞
-                words = jieba.cut(text_content)
-                for word in words:
-                    word = word.strip()
-                    if (len(word) >= 2 and len(word) <= 6  # 詞長度合理
-                        and not word.isdigit()  # 不是純數字
-                        and not all(c in '，。！？；：""''（）【】' for c in word)  # 不是標點符號
-                        and word not in stopwords):  # 不是停用詞
-                        word_counter[word] += 1
-          # 生成文字雲數據
-        word_cloud = [
-            {"text": word, "weight": count}
-            for word, count in word_counter.most_common(20)
-            if len(word) >= 2 and count > 1  # 確保只返回有意義的詞
-        ]
-        
-        print(f"ℹ️ 成功生成文字雲，包含 {len(word_cloud)} 個關鍵詞")
-        return word_cloud
-    except Exception as e:
-        print(f"❌ 從 alldata 生成文字雲時出錯: {e}")
-        # 詳細的錯誤日誌，包含環境信息
-        import traceback
-        import platform
-        print(f"系統資訊: {platform.system()} {platform.release()}")
-        print(f"Python 版本: {platform.python_version()}")
-        print(f"當前工作目錄: {os.getcwd()}")
-        if os.environ.get('IS_RENDER') == 'true' or os.environ.get('RENDER') == 'true':
-            print("當前環境: Render")
-        else:
-            print("當前環境: 本地或其他")
-        traceback.print_exc()
-        return []
 
 # 檢查數據庫中已存在的索引，用於診斷目的
 def check_existing_indexes():
@@ -1844,44 +1711,6 @@ def api_check_indexes():
     except Exception as e:
         return jsonify({"error": f"檢查索引失敗: {str(e)}"}), 500
 
-def generate_default_word_cloud(legislator_name):
-    """
-    從 legislators 集合中獲取預設的文字雲數據
-    
-    參數:
-        legislator_name: 立委姓名
-        
-    返回:
-        list: 文字雲數據列表
-    """
-    try:
-        print(f"ℹ️ 嘗試從 legislators 集合中獲取 {legislator_name} 的固定文字雲")
-        if db is None:
-            print("❌ 數據庫連接不可用")
-            return []
-            
-        legislators_col = db['legislators']
-        
-        # 查詢立委的數據
-        legislator_data = legislators_col.find_one({'name': legislator_name})
-        
-        if not legislator_data:
-            print(f"⚠️ 在 legislators 集合中找不到立委 {legislator_name} 的數據")
-            return []
-            
-        # 優先嘗試使用 'word_cloud' 字段
-        if 'word_cloud' in legislator_data and legislator_data['word_cloud'] and len(legislator_data['word_cloud']) > 0:
-            print(f"ℹ️ 從 legislators 集合中獲取到 {len(legislator_data['word_cloud'])} 個關鍵詞的文字雲")
-            return legislator_data['word_cloud']
-            
-        print(f"⚠️ 在 legislators 集合中找不到 {legislator_name} 的文字雲數據")
-        return []
-        
-    except Exception as e:
-        print(f"❌ 從 legislators 獲取固定文字雲時出錯: {e}")
-        import traceback
-        traceback.print_exc()
-        return []
 
 # 避免在本地環境中誤檢測為生產環境
 def is_railway_environment():

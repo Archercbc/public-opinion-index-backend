@@ -18,17 +18,23 @@ from apscheduler.triggers.cron import CronTrigger
 logging.basicConfig(level=logging.INFO)
 scheduler_logger = logging.getLogger('scheduler')
 
+# 先載入環境變數
 load_dotenv()
 
-# 檢測是否在 Render 環境中運行
+# 檢測是否在 Render 環境中運行，並在創建 Flask 應用前設置環境
 if 'RENDER' in os.environ or 'IS_RENDER' in os.environ:
     os.environ['IS_RENDER'] = 'true'
-    # 在 Render 環境中自動使用 production 配置
+    # 在 Render 環境中強制使用 production 配置
     os.environ['FLASK_CONFIG'] = 'production'
-    print("🚀 檢測到 Render 環境，自動切換為 production 配置")
+    print("🚀 檢測到 Render 環境，強制設置為 production 配置")
 else:
     print(f"使用 {os.environ.get('FLASK_CONFIG', 'development')} 配置")
 
+# 確保生產環境使用正確的 MongoDB URI
+if os.environ.get('FLASK_CONFIG') == 'production' and not os.environ.get('RAILWAY_URI'):
+    print("⚠️ 警告: 生產環境未設置 RAILWAY_URI 環境變數")
+
+# 創建 Flask 應用並載入配置
 app = Flask(__name__)
 config_class = get_config()
 app.config.from_object(config_class)
