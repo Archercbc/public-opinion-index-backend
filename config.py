@@ -53,15 +53,15 @@ def get_config():
     """根據環境變數自動選擇配置
     
     - development: 本地開發環境
-    - production/railway: Railway 生產環境
+    - production: Railway 生產環境
     """
     config = os.environ.get('FLASK_CONFIG', 'development').lower()
     
     # 顯示當前使用的配置模式
     print(f"使用配置模式: {config}")
     
-    # 優先檢查是否明確指定使用生產環境
-    if config == 'production' or config == 'railway':
+    # 判斷是否使用生產環境
+    if config == 'production':
         return RailwayConfig
     else:
         # 預設使用開發環境配置

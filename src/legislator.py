@@ -1357,7 +1357,7 @@ def process_time_range_data(identifier, start_date=None, end_date=None):
                 }
             }
             
-        # 3. 分析數据
+        # 3. 分析數據
         analysis_start = time.time()
         
         # 根據數據量選擇處理方式        
@@ -1591,6 +1591,8 @@ def process_data_parallel(crawler_data, start_date, end_date):
             if len(word) >= 2 and count > 1  # 確保只返回有意義的詞
         ]
         
+
+        
         # 生成雷達圖數據
         radar_chart_labels = allowed_emotions
         radar_data_oppose = [final_oppose_recall_emotions.get(emotion, 0) for emotion in radar_chart_labels]
@@ -1629,7 +1631,8 @@ def process_data_parallel(crawler_data, start_date, end_date):
             "word_cloud": word_cloud,
             "time_series": time_series_chart,
             "total_records": data_count,
-            "processing_time": f"{total_time:.2f}秒",            "multiprocessing_used": True,
+            "processing_time": f"{total_time:.2f}秒",
+            "multiprocessing_used": True,
             "processing_info": {
                 "query_time": "0.00秒",  # 這裡只記錄處理時間，查詢時間由調用函數記錄
                 "analysis_time": f"{total_time:.2f}秒",
@@ -1880,20 +1883,20 @@ def generate_default_word_cloud(legislator_name):
         traceback.print_exc()
         return []
 
-# 避免在本地環境中誤檢測為 Railway 環境
+# 避免在本地環境中誤檢測為生產環境
 def is_railway_environment():
     """
-    檢查是否在 Railway 環境中運行
+    檢查是否在生產環境中運行
     
     返回值:
-        bool: 是否為 Railway 環境
+        bool: 是否為生產環境
     """
     # 1. 檢查明確的環境設定
     if os.environ.get('FLASK_ENV', '').lower() == 'development' or os.environ.get('FLASK_CONFIG', '').lower() == 'development':
         return False
         
-    # 2. 檢查明確的 Railway 環境標誌
-    if os.environ.get('RAILWAY') == 'true' or os.environ.get('IS_RAILWAY') == 'true':
+    # 2. 檢查是否為生產環境設定
+    if os.environ.get('FLASK_ENV', '').lower() == 'production' or os.environ.get('FLASK_CONFIG', '').lower() == 'production':
         return True
         
     # 3. 檢查 Railway URI 是否存在
