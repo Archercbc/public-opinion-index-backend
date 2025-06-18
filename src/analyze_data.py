@@ -43,26 +43,40 @@ def analyze_time_range_data(crawler_data, start_date=None, end_date=None):
     emotion_field = '情緒'
     date_field = '日期'
     text_fields = ['標題', '留言內容']
-    
-    # 檢查前幾條記錄，確定具體的欄位名稱
+      # 檢查前幾條記錄，確定具體的欄位名稱
     sample_data = crawler_data[:min(5, len(crawler_data))]
     for sample in sample_data:
+        # 情感標籤欄位檢測
         if '情感標籤' in sample:
             sentiment_field = '情感標籤'
         elif 'sentiment' in sample:
             sentiment_field = 'sentiment'
+        elif 'sentiment_label' in sample:
+            sentiment_field = 'sentiment_label'
         
+        # 情緒欄位檢測
         if '情緒' in sample:
             emotion_field = '情緒'
         elif 'emotion' in sample:
             emotion_field = 'emotion'
+        elif 'emotion_label' in sample:
+            emotion_field = 'emotion_label'
             
+        # 日期欄位檢測
         if '日期' in sample:
             date_field = '日期'
         elif 'date' in sample:
             date_field = 'date'
+        elif 'created_at' in sample:
+            date_field = 'created_at'
+        
+        # 檢測可能的文本欄位
+        for field in ['留言內容', 'content', 'text', 'comment', '標題', 'title']:
+            if field in sample and sample[field]:
+                if field not in text_fields:
+                    text_fields.append(field)
     
-    print(f"📊 使用欄位: 情感={sentiment_field}, 情緒={emotion_field}, 日期={date_field}")
+    print(f"📊 使用欄位: 情感={sentiment_field}, 情緒={emotion_field}, 日期={date_field}, 文本={text_fields}")
       # 定義情感標籤集合 - 擴展以匹配更多可能的值
     positive_sentiments = {'POSITIVE', 'positive', '正面', '反對', '反對罷免', 'Positive', '1'}
     negative_sentiments = {'NEGATIVE', 'negative', '負面', '支持', '支持罷免', 'Negative', '0'}
