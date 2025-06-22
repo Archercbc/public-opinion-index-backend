@@ -50,6 +50,37 @@ def safe_log_info(message):
     except Exception as e:
         logger.warning(f"記錄日誌時出錯: {e}")
 
+# 定義情緒分類
+# 正面情緒: joy, trust, anticipation
+# 負面情緒: anger, sadness, fear, surprise, disgust
+POSITIVE_EMOTIONS = ['joy', 'trust', 'anticipation']
+NEGATIVE_EMOTIONS = ['anger', 'sadness', 'fear', 'surprise', 'disgust']
+# 情緒到分類的映射
+EMOTION_CATEGORY = {
+    'joy': 'positive',
+    'trust': 'positive',
+    'anticipation': 'positive',
+    'anger': 'negative',
+    'sadness': 'negative',
+    'fear': 'negative',
+    'surprise': 'negative',
+    'disgust': 'negative',
+    'neutral': 'neutral'
+}
+
+# 中文情緒到英文情緒的映射
+EMOTION_MAPPING = {
+    '快樂': 'joy',
+    '信任': 'trust',
+    '期待': 'anticipation',
+    '生氣': 'anger',
+    '悲傷': 'sadness',
+    '恐懼': 'fear',
+    '驚訝': 'surprise',
+    '厭惡': 'disgust',
+    '中性': 'neutral'
+}
+
 # 加載 MongoDB 配置
 try:
     from config import get_mongo_config
@@ -348,7 +379,7 @@ def extract_meaningful_keywords(text_content, min_count=2):
     meaningful_words.sort(key=lambda x: x[1], reverse=True)
     return meaningful_words
 
-def generate_word_frequency(text_list, max_words=100):
+def generate_word_frequency(text_list, max_words=20):
     """生成文字頻率統計，返回高頻詞彙列表 - 調用extract_meaningful_keywords以保持一致性"""
     if not text_list:
         return []
@@ -435,9 +466,45 @@ def analyze_legislator_data(legislator_name=None):
             if existing_data and 'stats_updated_at' in existing_data:
                 last_updated = existing_data.get('stats_updated_at')
                 safe_log_info(f"立委 {name} 上次更新時間: {last_updated}")
-            
-            # 用於存儲統計資料的變數
+              # 用於存儲統計資料的變數
             monthly_sentiment = defaultdict(lambda: {'支持罷免人數': 0, '反對罷免人數': 0, '總人數': 0})
+              # 新增: 用於存儲情緒分析的統計資料
+            emotion_stats = {
+                'joy': 0,
+                'anger': 0,
+                'sadness': 0,
+                'fear': 0,
+                'surprise': 0,
+                'disgust': 0,
+                'trust': 0,
+                'anticipation': 0,
+                'neutral': 0
+            }
+            
+            # 用於儲存按情感分類的情緒統計
+            emotion_positive_stats = {
+                'joy': 0,
+                'anger': 0,
+                'sadness': 0,
+                'fear': 0,
+                'surprise': 0,
+                'disgust': 0,
+                'trust': 0,
+                'anticipation': 0,
+                'neutral': 0
+            }
+            
+            emotion_negative_stats = {
+                'joy': 0,
+                'anger': 0,
+                'sadness': 0,
+                'fear': 0,
+                'surprise': 0,
+                'disgust': 0,
+                'trust': 0,
+                'anticipation': 0,
+                'neutral': 0
+            }
             
             # 用於收集文本，按月分組
             monthly_texts = defaultdict(list)
@@ -499,6 +566,33 @@ def analyze_legislator_data(legislator_name=None):
                         elif sentiment in ['positive']:  # 反對罷免
                             monthly_sentiment[month_key]['反對罷免人數'] += 1
                         
+                        # 新增: 處理情緒分析
+                        # 檢查是否有情緒標籤
+                        emotion_label = None
+                        
+                        # 方法1: 直接從文檔獲取情緒標籤 (如果有)
+                        if 'emotion' in doc and doc['emotion']:
+                            emotion_label = doc['emotion']
+                        elif '情緒' in doc and doc['情緒']:
+                            emotion_label = doc['情緒']
+                        elif '情緒標籤' in doc and doc['情緒標籤']:
+                            emotion_label = doc['情緒標籤']
+                          # 方法2: 如果沒有直接標籤，使用文本分析 (這裡只是一個簡單的例子)                        # 如果找到的是中文情緒標籤，轉換為英文
+                        if emotion_label and emotion_label in EMOTION_MAPPING:
+                            emotion_label = EMOTION_MAPPING[emotion_label]
+                        
+                        # 更新情緒統計 (使用英文標籤)
+                        if emotion_label and emotion_label in emotion_stats:
+                            # 總體情緒統計
+                            emotion_stats[emotion_label] += 1
+                            
+                            # 根據情感標籤將情緒分類為正面或負面情緒
+                            # 在 legislator.py 中，positive 對應反對罷免，negative 對應支持罷免
+                            if sentiment in ['negative']:  # 支持罷免 -> negative 情緒
+                                emotion_negative_stats[emotion_label] += 1
+                            elif sentiment in ['positive']:  # 反對罷免 -> positive 情緒
+                                emotion_positive_stats[emotion_label] += 1
+                        
                         # 收集文本用於文字雲
                         text_fields = ['留言內容', '標題']
                         for field in text_fields:
@@ -524,7 +618,7 @@ def analyze_legislator_data(legislator_name=None):
                 word_cloud = []
                 
                 if all_texts:
-                    word_cloud = generate_word_frequency(all_texts, max_words=100)
+                    word_cloud = generate_word_frequency(all_texts, max_words=20)
                     safe_log_info(f"已從爬蟲資料生成立委 {name} 的文字雲，共 {len(word_cloud)} 個詞")
                 else:
                     # 如果沒有從 crawler_data 獲取到文本，嘗試從 alldata 直接讀取
@@ -545,7 +639,7 @@ def analyze_legislator_data(legislator_name=None):
                                         file_texts.append(item[field])
                             
                             if file_texts:
-                                word_cloud = generate_word_frequency(file_texts, max_words=100)
+                                word_cloud = generate_word_frequency(file_texts, max_words=20)
                                 safe_log_info(f"已從檔案生成立委 {name} 的文字雲，共 {len(word_cloud)} 個詞")
                         except Exception as e:
                             logger.warning(f"從檔案生成文字雲時出錯: {e}")
@@ -563,11 +657,21 @@ def analyze_legislator_data(legislator_name=None):
                         safe_log_info(f"已保存立委 {name} 的文字雲資料到文件 {word_cloud_file}")
                     except Exception as e:
                         logger.warning(f"保存文字雲檔案時出錯: {e}")
-                
-                # 更新立委資料
+                  # 更新立委資料
                 update_data = {
                     '月份情感統計': dict(monthly_sentiment),
                     'stats_updated_at': datetime.datetime.now()
+                }                # 添加情緒分析結果
+                # 直接使用與前端一致的鍵名和資料結構
+                update_data['情緒分析'] = {
+                    'positive': emotion_positive_stats,  # 正面情緒數據 (反對罷免)
+                    'negative': emotion_negative_stats   # 負面情緒數據 (支持罷免)
+                }
+                
+                # 添加到更新數據中，使用與 legislator.py 一致的鍵名
+                update_data['emotion_analysis_detailed'] = {
+                    'positive': emotion_positive_stats,  # 正面情緒數據 (反對罷免)
+                    'negative': emotion_negative_stats   # 負面情緒數據 (支持罷免)
                 }
                 
                 if word_cloud:
@@ -585,6 +689,18 @@ def analyze_legislator_data(legislator_name=None):
                         safe_log_info(f"已更新立委 {name} 的統計資料")
                     else:
                         safe_log_info(f"已新增立委 {name} 的統計資料")
+                    
+                    # 記錄情緒分析結果
+                    safe_log_info(f"立委 {name} 的情緒分析結果: {emotion_stats}")
+                    total_emotions = sum(emotion_stats.values())
+                    if total_emotions > 0:
+                        safe_log_info(f"共分析了 {total_emotions} 個情緒標籤")
+                        # 計算正面情緒比例
+                        positive_sum = sum(emotion_stats[e] for e in POSITIVE_EMOTIONS)
+                        positive_ratio = positive_sum / total_emotions * 100 if total_emotions > 0 else 0
+                        safe_log_info(f"正面情緒佔比: {positive_ratio:.2f}%")
+                    else:
+                        safe_log_info("沒有找到任何情緒標籤")
                     
                 except Exception as e:
                     logger.error(f"更新立委 {name} 的統計資料時出錯: {e}")

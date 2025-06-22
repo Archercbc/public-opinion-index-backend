@@ -1,402 +1,82 @@
 [
   {
-    "text": "邱鎮",
-    "value": 5053
-  },
-  {
-    "text": "提出",
-    "value": 2166
-  },
-  {
     "text": "部長",
-    "value": 1939
-  },
-  {
-    "text": "閉嘴",
-    "value": 1910
+    "weight": 1962
   },
   {
     "text": "勞動",
-    "value": 1895
-  },
-  {
-    "text": "發燒",
-    "value": 1888
-  },
-  {
-    "text": "困難",
-    "value": 1881
-  },
-  {
-    "text": "藍委跳",
-    "value": 1865
-  },
-  {
-    "text": "針喊",
-    "value": 1865
+    "weight": 1912
   },
   {
     "text": "苗栗",
-    "value": 1675
-  },
-  {
-    "text": "超明",
-    "value": 1250
-  },
-  {
-    "text": "罷團",
-    "value": 1081
+    "weight": 1672
   },
   {
     "text": "沈伯洋",
-    "value": 1015
+    "weight": 1017
+  },
+  {
+    "text": "黃捷",
+    "weight": 953
   },
   {
     "text": "重摔",
-    "value": 655
+    "weight": 655
   },
   {
-    "text": "預算",
-    "value": 577
+    "text": "門檻",
+    "weight": 554
   },
   {
     "text": "死地",
-    "value": 463
+    "weight": 463
   },
   {
-    "text": "想置",
-    "value": 460
-  },
-  {
-    "text": "捷點名",
-    "value": 459
-  },
-  {
-    "text": "藍委",
-    "value": 418
+    "text": "民進黨",
+    "weight": 427
   },
   {
     "text": "藍白",
-    "value": 384
-  },
-  {
-    "text": "過門檻",
-    "value": 382
-  },
-  {
-    "text": "快新聞",
-    "value": 379
-  },
-  {
-    "text": "提告",
-    "value": 374
+    "weight": 380
   },
   {
     "text": "快訊",
-    "value": 359
-  },
-  {
-    "text": "沒過",
-    "value": 343
+    "weight": 359
   },
   {
     "text": "黑道",
-    "value": 321
-  },
-  {
-    "text": "軍二階",
-    "value": 317
-  },
-  {
-    "text": "怎麼",
-    "value": 303
-  },
-  {
-    "text": "未達標",
-    "value": 291
+    "weight": 321
   },
   {
     "text": "收件",
-    "value": 273
+    "weight": 273
   },
   {
     "text": "苗栗人",
-    "value": 268
-  },
-  {
-    "text": "刪凍",
-    "value": 263
-  },
-  {
-    "text": "二階",
-    "value": 259
+    "weight": 268
   },
   {
     "text": "眼神",
-    "value": 249
-  },
-  {
-    "text": "開始",
-    "value": 247
-  },
-  {
-    "text": "失敗",
-    "value": 239
-  },
-  {
-    "text": "人民",
-    "value": 239
-  },
-  {
-    "text": "警察",
-    "value": 239
+    "weight": 249
   },
   {
     "text": "記者",
-    "value": 238
+    "weight": 240
+  },
+  {
+    "text": "爸媽",
+    "weight": 239
+  },
+  {
+    "text": "人民",
+    "weight": 238
   },
   {
     "text": "李喬",
-    "value": 235
-  },
-  {
-    "text": "新手",
-    "value": 233
-  },
-  {
-    "text": "勞動部",
-    "value": 233
+    "weight": 236
   },
   {
     "text": "領銜",
-    "value": 232
-  },
-  {
-    "text": "提案",
-    "value": 231
-  },
-  {
-    "text": "補救",
-    "value": 230
-  },
-  {
-    "text": "直播",
-    "value": 226
-  },
-  {
-    "text": "民主",
-    "value": 223
-  },
-  {
-    "text": "王義川",
-    "value": 222
-  },
-  {
-    "text": "未遂",
-    "value": 220
-  },
-  {
-    "text": "孟珍",
-    "value": 219
-  },
-  {
-    "text": "補貼",
-    "value": 218
-  },
-  {
-    "text": "不送件",
-    "value": 217
-  },
-  {
-    "text": "大兵",
-    "value": 214
-  },
-  {
-    "text": "爸媽產",
-    "value": 214
-  },
-  {
-    "text": "檢假",
-    "value": 213
-  },
-  {
-    "text": "人家",
-    "value": 212
-  },
-  {
-    "text": "軍急要",
-    "value": 212
-  },
-  {
-    "text": "推落",
-    "value": 211
-  },
-  {
-    "text": "發寒",
-    "value": 211
-  },
-  {
-    "text": "車隊",
-    "value": 211
-  },
-  {
-    "text": "大喊",
-    "value": 211
-  },
-  {
-    "text": "軍電動間",
-    "value": 211
-  },
-  {
-    "text": "對方",
-    "value": 201
-  },
-  {
-    "text": "軍狠勁",
-    "value": 192
-  },
-  {
-    "text": "開戰",
-    "value": 191
-  },
-  {
-    "text": "先挑",
-    "value": 183
-  },
-  {
-    "text": "坦承",
-    "value": 182
-  },
-  {
-    "text": "李建瑩",
-    "value": 182
-  },
-  {
-    "text": "沈明志",
-    "value": 182
-  },
-  {
-    "text": "二階未",
-    "value": 181
-  },
-  {
-    "text": "四叉貓",
-    "value": 178
-  },
-  {
-    "text": "現場",
-    "value": 177
-  },
-  {
-    "text": "否決",
-    "value": 174
-  },
-  {
-    "text": "這些",
-    "value": 162
-  },
-  {
-    "text": "出來",
-    "value": 162
-  },
-  {
-    "text": "壓線",
-    "value": 161
-  },
-  {
-    "text": "完整版",
-    "value": 160
-  },
-  {
-    "text": "遞交二階連署",
-    "value": 160
-  },
-  {
-    "text": "一直",
-    "value": 155
-  },
-  {
-    "text": "支持",
-    "value": 154
-  },
-  {
-    "text": "時候",
-    "value": 154
-  },
-  {
-    "text": "連署",
-    "value": 150
-  },
-  {
-    "text": "達門檻",
-    "value": 150
-  },
-  {
-    "text": "撤告",
-    "value": 150
-  },
-  {
-    "text": "落淚",
-    "value": 149
-  },
-  {
-    "text": "藝場",
-    "value": 147
-  },
-  {
-    "text": "到底",
-    "value": 145
-  },
-  {
-    "text": "曾玟",
-    "value": 142
-  },
-  {
-    "text": "兇手",
-    "value": 142
-  },
-  {
-    "text": "當初",
-    "value": 142
-  },
-  {
-    "text": "解決",
-    "value": 142
-  },
-  {
-    "text": "停遊",
-    "value": 142
-  },
-  {
-    "text": "當年",
-    "value": 141
-  },
-  {
-    "text": "不會",
-    "value": 137
-  },
-  {
-    "text": "志工",
-    "value": 137
-  },
-  {
-    "text": "下去",
-    "value": 135
-  },
-  {
-    "text": "捍衛",
-    "value": 135
-  },
-  {
-    "text": "林楚茵",
-    "value": 135
-  },
-  {
-    "text": "法律",
-    "value": 134
-  },
-  {
-    "text": "精彩",
-    "value": 134
+    "weight": 233
   }
 ]

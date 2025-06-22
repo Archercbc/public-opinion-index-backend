@@ -1,402 +1,82 @@
 [
   {
-    "text": "南投",
-    "value": 2484
-  },
-  {
-    "text": "文君",
-    "value": 1286
-  },
-  {
-    "text": "連署",
-    "value": 629
-  },
-  {
-    "text": "罷團",
-    "value": 526
+    "text": "媽祖",
+    "weight": 429
   },
   {
     "text": "發動",
-    "value": 419
-  },
-  {
-    "text": "風吹進",
-    "value": 414
-  },
-  {
-    "text": "媽祖",
-    "value": 380
-  },
-  {
-    "text": "焚化",
-    "value": 368
-  },
-  {
-    "text": "送件",
-    "value": 363
+    "weight": 418
   },
   {
     "text": "插隊",
-    "value": 330
+    "weight": 325
   },
   {
     "text": "白沙",
-    "value": 322
-  },
-  {
-    "text": "不清",
-    "value": 317
-  },
-  {
-    "text": "惹怒",
-    "value": 315
-  },
-  {
-    "text": "屯媽祖",
-    "value": 314
-  },
-  {
-    "text": "許淑華",
-    "value": 309
-  },
-  {
-    "text": "宣講",
-    "value": 300
-  },
-  {
-    "text": "彰化",
-    "value": 281
-  },
-  {
-    "text": "茶園",
-    "value": 281
-  },
-  {
-    "text": "阻止",
-    "value": 280
-  },
-  {
-    "text": "信眾",
-    "value": 274
-  },
-  {
-    "text": "南投人",
-    "value": 273
-  },
-  {
-    "text": "改進",
-    "value": 273
-  },
-  {
-    "text": "首進",
-    "value": 271
-  },
-  {
-    "text": "粉紅超",
-    "value": 271
-  },
-  {
-    "text": "急轉",
-    "value": 271
-  },
-  {
-    "text": "曝媽",
-    "value": 271
-  },
-  {
-    "text": "祖進",
-    "value": 271
-  },
-  {
-    "text": "疑為",
-    "value": 271
-  },
-  {
-    "text": "許淑華毀",
-    "value": 271
-  },
-  {
-    "text": "政府",
-    "value": 269
-  },
-  {
-    "text": "協商",
-    "value": 248
-  },
-  {
-    "text": "團隊",
-    "value": 246
+    "weight": 322
   },
   {
     "text": "口齒",
-    "value": 246
+    "weight": 311
   },
   {
-    "text": "凱道",
-    "value": 241
+    "text": "政府",
+    "weight": 304
+  },
+  {
+    "text": "屯媽",
+    "weight": 286
+  },
+  {
+    "text": "彰化",
+    "weight": 281
+  },
+  {
+    "text": "茶園",
+    "weight": 281
+  },
+  {
+    "text": "南投人",
+    "weight": 274
+  },
+  {
+    "text": "信眾",
+    "weight": 274
+  },
+  {
+    "text": "祖進南",
+    "weight": 271
+  },
+  {
+    "text": "團隊",
+    "weight": 243
+  },
+  {
+    "text": "協商",
+    "weight": 238
   },
   {
     "text": "國會",
-    "value": 239
+    "weight": 237
   },
   {
-    "text": "講話",
-    "value": 232
-  },
-  {
-    "text": "挨批",
-    "value": 230
+    "text": "凱道宣",
+    "weight": 230
   },
   {
     "text": "槓上",
-    "value": 230
+    "weight": 230
   },
   {
-    "text": "休息",
-    "value": 229
+    "text": "連署書",
+    "weight": 220
   },
   {
     "text": "人民",
-    "value": 220
+    "weight": 220
   },
   {
     "text": "改革",
-    "value": 220
-  },
-  {
-    "text": "柯建銘",
-    "value": 216
-  },
-  {
-    "text": "面對",
-    "value": 209
-  },
-  {
-    "text": "顛顛",
-    "value": 206
-  },
-  {
-    "text": "話賴",
-    "value": 205
-  },
-  {
-    "text": "鐵板",
-    "value": 194
-  },
-  {
-    "text": "成功",
-    "value": 194
-  },
-  {
-    "text": "謝謝",
-    "value": 191
-  },
-  {
-    "text": "出來",
-    "value": 183
-  },
-  {
-    "text": "達標",
-    "value": 176
-  },
-  {
-    "text": "一定",
-    "value": 167
-  },
-  {
-    "text": "今天",
-    "value": 164
-  },
-  {
-    "text": "直播",
-    "value": 162
-  },
-  {
-    "text": "新北",
-    "value": 158
-  },
-  {
-    "text": "安全",
-    "value": 157
-  },
-  {
-    "text": "這些",
-    "value": 153
-  },
-  {
-    "text": "支持",
-    "value": 151
-  },
-  {
-    "text": "到底",
-    "value": 148
-  },
-  {
-    "text": "一下",
-    "value": 145
-  },
-  {
-    "text": "中國",
-    "value": 141
-  },
-  {
-    "text": "政治",
-    "value": 140
-  },
-  {
-    "text": "完成",
-    "value": 130
-  },
-  {
-    "text": "一直",
-    "value": 129
-  },
-  {
-    "text": "一起",
-    "value": 129
-  },
-  {
-    "text": "一塊",
-    "value": 126
-  },
-  {
-    "text": "罷團車",
-    "value": 126
-  },
-  {
-    "text": "預算",
-    "value": 125
-  },
-  {
-    "text": "名間",
-    "value": 120
-  },
-  {
-    "text": "法庭",
-    "value": 118
-  },
-  {
-    "text": "同意",
-    "value": 115
-  },
-  {
-    "text": "志工",
-    "value": 114
-  },
-  {
-    "text": "社會",
-    "value": 113
-  },
-  {
-    "text": "收件",
-    "value": 112
-  },
-  {
-    "text": "國家",
-    "value": 109
-  },
-  {
-    "text": "中共",
-    "value": 108
-  },
-  {
-    "text": "趕快",
-    "value": 107
-  },
-  {
-    "text": "時候",
-    "value": 105
-  },
-  {
-    "text": "記者",
-    "value": 104
-  },
-  {
-    "text": "掃街",
-    "value": 103
-  },
-  {
-    "text": "只能",
-    "value": 101
-  },
-  {
-    "text": "吳崑",
-    "value": 101
-  },
-  {
-    "text": "是不是",
-    "value": 100
-  },
-  {
-    "text": "繼續",
-    "value": 100
-  },
-  {
-    "text": "林沛祥",
-    "value": 100
-  },
-  {
-    "text": "二階連署",
-    "value": 100
-  },
-  {
-    "text": "留言",
-    "value": 100
-  },
-  {
-    "text": "昨天",
-    "value": 98
-  },
-  {
-    "text": "朋友",
-    "value": 97
-  },
-  {
-    "text": "垃圾",
-    "value": 96
-  },
-  {
-    "text": "守護",
-    "value": 96
-  },
-  {
-    "text": "青鳥",
-    "value": 94
-  },
-  {
-    "text": "不會",
-    "value": 92
-  },
-  {
-    "text": "補件",
-    "value": 92
-  },
-  {
-    "text": "明哲",
-    "value": 92
-  },
-  {
-    "text": "藍營",
-    "value": 91
-  },
-  {
-    "text": "收錢",
-    "value": 91
-  },
-  {
-    "text": "還有",
-    "value": 90
-  },
-  {
-    "text": "華視",
-    "value": 90
-  },
-  {
-    "text": "桃園",
-    "value": 88
-  },
-  {
-    "text": "不能",
-    "value": 88
+    "weight": 220
   }
 ]

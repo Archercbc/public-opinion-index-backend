@@ -1,402 +1,82 @@
 [
   {
-    "text": "預算",
-    "value": 1311
-  },
-  {
     "text": "汐止",
-    "value": 931
+    "weight": 931
   },
   {
     "text": "社宅",
-    "value": 876
-  },
-  {
-    "text": "賴品",
-    "value": 786
+    "weight": 889
   },
   {
     "text": "白匏湖",
-    "value": 764
+    "weight": 800
   },
   {
-    "text": "選民圍",
-    "value": 466
+    "text": "賴品妤",
+    "weight": 780
   },
   {
-    "text": "質疑論",
-    "value": 359
+    "text": "選民",
+    "weight": 485
   },
   {
-    "text": "文時序",
-    "value": 359
+    "text": "論文",
+    "weight": 409
   },
   {
-    "text": "新北",
-    "value": 304
+    "text": "時序",
+    "weight": 360
   },
   {
     "text": "外交部",
-    "value": 280
+    "weight": 280
   },
   {
-    "text": "提刪",
-    "value": 261
+    "text": "新北",
+    "weight": 272
+  },
+  {
+    "text": "宏國",
+    "weight": 239
   },
   {
     "text": "共諜",
-    "value": 218
-  },
-  {
-    "text": "因宏國",
-    "value": 217
-  },
-  {
-    "text": "不知",
-    "value": 215
-  },
-  {
-    "text": "綠轟",
-    "value": 208
-  },
-  {
-    "text": "團體",
-    "value": 201
+    "weight": 223
   },
   {
     "text": "政府",
-    "value": 195
+    "weight": 211
   },
   {
-    "text": "罷團",
-    "value": 194
+    "text": "團體",
+    "weight": 202
   },
   {
-    "text": "冷氣團",
-    "value": 193
+    "text": "氣團",
+    "weight": 197
   },
   {
-    "text": "白色",
-    "value": 191
+    "text": "地人",
+    "weight": 170
   },
   {
-    "text": "申請",
-    "value": 191
-  },
-  {
-    "text": "爆卦",
-    "value": 190
-  },
-  {
-    "text": "罷翔",
-    "value": 190
-  },
-  {
-    "text": "連署",
-    "value": 172
-  },
-  {
-    "text": "二階連署",
-    "value": 169
-  },
-  {
-    "text": "當地",
-    "value": 165
-  },
-  {
-    "text": "執政",
-    "value": 163
-  },
-  {
-    "text": "齊心",
-    "value": 163
-  },
-  {
-    "text": "斷翔",
-    "value": 163
-  },
-  {
-    "text": "存在",
-    "value": 159
-  },
-  {
-    "text": "保育",
-    "value": 157
+    "text": "莊園",
+    "weight": 157
   },
   {
     "text": "特權",
-    "value": 155
+    "weight": 155
   },
   {
     "text": "父子",
-    "value": 153
-  },
-  {
-    "text": "一路",
-    "value": 153
-  },
-  {
-    "text": "霸王",
-    "value": 152
-  },
-  {
-    "text": "新北議員",
-    "value": 152
-  },
-  {
-    "text": "遭爆",
-    "value": 152
-  },
-  {
-    "text": "區蓋",
-    "value": 152
-  },
-  {
-    "text": "八百",
-    "value": 152
-  },
-  {
-    "text": "豪華莊園",
-    "value": 152
-  },
-  {
-    "text": "李正皓妙喻",
-    "value": 152
-  },
-  {
-    "text": "曝藍",
-    "value": 152
+    "weight": 153
   },
   {
     "text": "許貴雅",
-    "value": 152
+    "weight": 153
   },
   {
-    "text": "新台灣",
-    "value": 152
-  },
-  {
-    "text": "現場",
-    "value": 144
-  },
-  {
-    "text": "到底",
-    "value": 142
-  },
-  {
-    "text": "記者",
-    "value": 138
-  },
-  {
-    "text": "停車場",
-    "value": 128
-  },
-  {
-    "text": "快新聞",
-    "value": 123
-  },
-  {
-    "text": "違建",
-    "value": 121
-  },
-  {
-    "text": "違法",
-    "value": 120
-  },
-  {
-    "text": "明送件",
-    "value": 116
-  },
-  {
-    "text": "愛讓",
-    "value": 116
-  },
-  {
-    "text": "戰勝",
-    "value": 116
-  },
-  {
-    "text": "恐懼",
-    "value": 116
-  },
-  {
-    "text": "力拼",
-    "value": 116
-  },
-  {
-    "text": "市府",
-    "value": 111
-  },
-  {
-    "text": "道歉",
-    "value": 111
-  },
-  {
-    "text": "父親",
-    "value": 110
-  },
-  {
-    "text": "塞車",
-    "value": 109
-  },
-  {
-    "text": "非法",
-    "value": 108
-  },
-  {
-    "text": "封路",
-    "value": 107
-  },
-  {
-    "text": "聞網",
-    "value": 107
-  },
-  {
-    "text": "歷史",
-    "value": 106
-  },
-  {
-    "text": "持續",
-    "value": 103
-  },
-  {
-    "text": "造勢",
-    "value": 102
-  },
-  {
-    "text": "對手",
-    "value": 102
-  },
-  {
-    "text": "不法",
-    "value": 100
-  },
-  {
-    "text": "人民",
-    "value": 99
-  },
-  {
-    "text": "千萬",
-    "value": 97
-  },
-  {
-    "text": "獲利",
-    "value": 96
-  },
-  {
-    "text": "經營",
-    "value": 96
-  },
-  {
-    "text": "沒查",
-    "value": 95
-  },
-  {
-    "text": "國有",
-    "value": 93
-  },
-  {
-    "text": "遭駁",
-    "value": 92
-  },
-  {
-    "text": "營運",
-    "value": 92
-  },
-  {
-    "text": "鑑界區",
-    "value": 92
-  },
-  {
-    "text": "徐湘芸",
-    "value": 92
-  },
-  {
-    "text": "王翊軒",
-    "value": 92
-  },
-  {
-    "text": "怎麼",
-    "value": 91
-  },
-  {
-    "text": "送件",
-    "value": 91
-  },
-  {
-    "text": "幾年",
-    "value": 86
-  },
-  {
-    "text": "侵占",
-    "value": 81
-  },
-  {
-    "text": "辛苦",
-    "value": 80
-  },
-  {
-    "text": "違建延燒",
-    "value": 80
-  },
-  {
-    "text": "綠批",
-    "value": 80
-  },
-  {
-    "text": "提案",
-    "value": 77
-  },
-  {
-    "text": "安全",
-    "value": 73
-  },
-  {
-    "text": "中國",
-    "value": 70
-  },
-  {
-    "text": "刪除",
-    "value": 68
-  },
-  {
-    "text": "夜市",
-    "value": 67
-  },
-  {
-    "text": "突破",
-    "value": 67
-  },
-  {
-    "text": "門檻",
-    "value": 67
-  },
-  {
-    "text": "二階送件",
-    "value": 67
-  },
-  {
-    "text": "標案",
-    "value": 66
-  },
-  {
-    "text": "助理",
-    "value": 66
-  },
-  {
-    "text": "片段",
-    "value": 66
-  },
-  {
-    "text": "公主",
-    "value": 64
-  },
-  {
-    "text": "國安警",
-    "value": 64
-  },
-  {
-    "text": "衛據點",
-    "value": 64
+    "text": "霸王",
+    "weight": 152
   }
 ]

@@ -1,402 +1,82 @@
 [
   {
-    "text": "葉元",
-    "value": 1226
-  },
-  {
     "text": "全黨",
-    "value": 1222
+    "weight": 1222
   },
   {
     "text": "雲林",
-    "value": 202
+    "weight": 398
+  },
+  {
+    "text": "民進黨",
+    "weight": 312
   },
   {
     "text": "人民",
-    "value": 201
+    "weight": 200
   },
   {
     "text": "露西",
-    "value": 191
-  },
-  {
-    "text": "出來",
-    "value": 151
-  },
-  {
-    "text": "存在",
-    "value": 127
+    "weight": 191
   },
   {
     "text": "精彩",
-    "value": 122
-  },
-  {
-    "text": "片段",
-    "value": 122
-  },
-  {
-    "text": "連署",
-    "value": 119
-  },
-  {
-    "text": "中共",
-    "value": 109
-  },
-  {
-    "text": "支持",
-    "value": 104
+    "weight": 122
   },
   {
     "text": "公民",
-    "value": 103
-  },
-  {
-    "text": "這些",
-    "value": 95
+    "weight": 103
   },
   {
     "text": "國家",
-    "value": 93
-  },
-  {
-    "text": "徐巧",
-    "value": 90
-  },
-  {
-    "text": "罷團",
-    "value": 90
-  },
-  {
-    "text": "民主",
-    "value": 83
-  },
-  {
-    "text": "佳濱",
-    "value": 76
-  },
-  {
-    "text": "偷親",
-    "value": 76
-  },
-  {
-    "text": "謝謝",
-    "value": 75
+    "weight": 101
   },
   {
     "text": "中國",
-    "value": 73
+    "weight": 93
   },
   {
-    "text": "勇敢",
-    "value": 67
-  },
-  {
-    "text": "團體",
-    "value": 64
-  },
-  {
-    "text": "政府",
-    "value": 61
-  },
-  {
-    "text": "一定",
-    "value": 56
-  },
-  {
-    "text": "媽媽",
-    "value": 56
-  },
-  {
-    "text": "成率",
-    "value": 55
-  },
-  {
-    "text": "一起",
-    "value": 54
-  },
-  {
-    "text": "增班",
-    "value": 51
-  },
-  {
-    "text": "二階達標",
-    "value": 51
-  },
-  {
-    "text": "凝觀",
-    "value": 50
-  },
-  {
-    "text": "政治",
-    "value": 49
-  },
-  {
-    "text": "感謝",
-    "value": 49
-  },
-  {
-    "text": "香港",
-    "value": 48
-  },
-  {
-    "text": "進黨",
-    "value": 47
-  },
-  {
-    "text": "投票",
-    "value": 45
-  },
-  {
-    "text": "藍白",
-    "value": 45
-  },
-  {
-    "text": "希望",
-    "value": 44
-  },
-  {
-    "text": "立法院",
-    "value": 42
-  },
-  {
-    "text": "辛苦",
-    "value": 42
+    "text": "民主",
+    "weight": 83
   },
   {
     "text": "花蓮",
-    "value": 41
+    "weight": 76
   },
   {
-    "text": "夜市",
-    "value": 40
+    "text": "媽媽",
+    "weight": 64
   },
   {
-    "text": "國會",
-    "value": 40
+    "text": "團體",
+    "weight": 63
   },
   {
-    "text": "雲林人",
-    "value": 39
+    "text": "連署書",
+    "weight": 61
+  },
+  {
+    "text": "政府",
+    "weight": 61
+  },
+  {
+    "text": "成率",
+    "weight": 55
+  },
+  {
+    "text": "謝謝",
+    "weight": 53
   },
   {
     "text": "政黨",
-    "value": 39
+    "weight": 52
   },
   {
-    "text": "勢力",
-    "value": 37
+    "text": "階達",
+    "weight": 51
   },
   {
-    "text": "今日",
-    "value": 36
-  },
-  {
-    "text": "需要",
-    "value": 35
-  },
-  {
-    "text": "幫忙",
-    "value": 35
-  },
-  {
-    "text": "安全",
-    "value": 35
-  },
-  {
-    "text": "刁難",
-    "value": 35
-  },
-  {
-    "text": "那些",
-    "value": 34
-  },
-  {
-    "text": "不會",
-    "value": 33
-  },
-  {
-    "text": "張家",
-    "value": 33
-  },
-  {
-    "text": "一樣",
-    "value": 33
-  },
-  {
-    "text": "成功",
-    "value": 32
-  },
-  {
-    "text": "聯署",
-    "value": 32
-  },
-  {
-    "text": "節目",
-    "value": 32
-  },
-  {
-    "text": "共產黨",
-    "value": 32
-  },
-  {
-    "text": "保護",
-    "value": 32
-  },
-  {
-    "text": "救台灣",
-    "value": 32
-  },
-  {
-    "text": "還有",
-    "value": 31
-  },
-  {
-    "text": "一切",
-    "value": 31
-  },
-  {
-    "text": "執政黨",
-    "value": 31
-  },
-  {
-    "text": "記者",
-    "value": 30
-  },
-  {
-    "text": "不能",
-    "value": 30
-  },
-  {
-    "text": "虎尾",
-    "value": 29
-  },
-  {
-    "text": "哪裡",
-    "value": 29
-  },
-  {
-    "text": "雲林拔",
-    "value": 29
-  },
-  {
-    "text": "送件",
-    "value": 29
-  },
-  {
-    "text": "中六",
-    "value": 29
-  },
-  {
-    "text": "控選委會",
-    "value": 29
-  },
-  {
-    "text": "剔除",
-    "value": 29
-  },
-  {
-    "text": "公差",
-    "value": 29
-  },
-  {
-    "text": "廖宜德",
-    "value": 29
-  },
-  {
-    "text": "張裕坤",
-    "value": 29
-  },
-  {
-    "text": "要聞",
-    "value": 29
-  },
-  {
-    "text": "起來",
-    "value": 28
-  },
-  {
-    "text": "未來",
-    "value": 28
-  },
-  {
-    "text": "選區",
-    "value": 28
-  },
-  {
-    "text": "團結",
-    "value": 28
-  },
-  {
-    "text": "牧師",
-    "value": 28
-  },
-  {
-    "text": "黨部",
-    "value": 27
-  },
-  {
-    "text": "只有",
-    "value": 27
-  },
-  {
-    "text": "高鐵",
-    "value": 27
-  },
-  {
-    "text": "不用",
-    "value": 27
-  },
-  {
-    "text": "罢免",
-    "value": 27
-  },
-  {
-    "text": "拔釘",
-    "value": 26
-  },
-  {
-    "text": "二階送件",
-    "value": 26
-  },
-  {
-    "text": "罷丁學忠達",
-    "value": 26
-  },
-  {
-    "text": "黑道",
-    "value": 26
-  },
-  {
-    "text": "變成",
-    "value": 26
-  },
-  {
-    "text": "選舉",
-    "value": 26
-  },
-  {
-    "text": "不敢",
-    "value": 26
-  },
-  {
-    "text": "台鐵",
-    "value": 25
-  },
-  {
-    "text": "太子",
-    "value": 24
-  },
-  {
-    "text": "美食",
-    "value": 24
-  },
-  {
-    "text": "天堂",
-    "value": 24
-  },
-  {
-    "text": "林立",
-    "value": 24
+    "text": "政治",
+    "weight": 49
   }
 ]

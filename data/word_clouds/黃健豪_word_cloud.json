@@ -1,402 +1,82 @@
 [
   {
-    "text": "健豪",
-    "value": 3690
-  },
-  {
-    "text": "徐巧",
-    "value": 1459
-  },
-  {
     "text": "直播",
-    "value": 1333
-  },
-  {
-    "text": "廷瑋",
-    "value": 1221
-  },
-  {
-    "text": "適任",
-    "value": 1090
-  },
-  {
-    "text": "李彥",
-    "value": 1081
+    "weight": 1333
   },
   {
     "text": "立院",
-    "value": 1014
+    "weight": 1014
   },
   {
-    "text": "太陽花",
-    "value": 1005
+    "text": "太陽",
+    "weight": 1002
   },
   {
-    "text": "煽動",
-    "value": 984
-  },
-  {
-    "text": "華視",
-    "value": 981
-  },
-  {
-    "text": "再現",
-    "value": 968
-  },
-  {
-    "text": "上百",
-    "value": 967
-  },
-  {
-    "text": "外抗",
-    "value": 966
+    "text": "華視新聞",
+    "weight": 977
   },
   {
     "text": "大法官",
-    "value": 671
-  },
-  {
-    "text": "藐視",
-    "value": 589
-  },
-  {
-    "text": "而已",
-    "value": 589
-  },
-  {
-    "text": "三階",
-    "value": 573
-  },
-  {
-    "text": "爆卦",
-    "value": 572
+    "weight": 671
   },
   {
     "text": "王義川",
-    "value": 566
-  },
-  {
-    "text": "健豪剛",
-    "value": 558
-  },
-  {
-    "text": "提名",
-    "value": 519
+    "weight": 567
   },
   {
     "text": "全家",
-    "value": 484
+    "weight": 484
   },
   {
-    "text": "燒死",
-    "value": 479
-  },
-  {
-    "text": "無期",
-    "value": 479
+    "text": "何賴傑",
+    "weight": 474
   },
   {
     "text": "改判",
-    "value": 473
-  },
-  {
-    "text": "賴傑",
-    "value": 472
+    "weight": 473
   },
   {
     "text": "靈魂",
-    "value": 471
-  },
-  {
-    "text": "拷問",
-    "value": 471
-  },
-  {
-    "text": "人何",
-    "value": 471
-  },
-  {
-    "text": "驚人",
-    "value": 471
+    "weight": 471
   },
   {
     "text": "字幕版",
-    "value": 470
+    "weight": 470
   },
   {
     "text": "逆子",
-    "value": 470
-  },
-  {
-    "text": "扛不住",
-    "value": 470
-  },
-  {
-    "text": "認了",
-    "value": 470
-  },
-  {
-    "text": "恐有",
-    "value": 470
+    "weight": 470
   },
   {
     "text": "結局",
-    "value": 470
+    "weight": 470
+  },
+  {
+    "text": "民進黨",
+    "weight": 464
   },
   {
     "text": "人民",
-    "value": 357
+    "weight": 356
   },
   {
     "text": "世代交替",
-    "value": 322
+    "weight": 322
   },
   {
-    "text": "換新血",
-    "value": 315
+    "text": "換新",
+    "weight": 315
   },
   {
-    "text": "芯聲援",
-    "value": 315
-  },
-  {
-    "text": "健豪選",
-    "value": 315
-  },
-  {
-    "text": "連署",
-    "value": 311
-  },
-  {
-    "text": "預算",
-    "value": 250
-  },
-  {
-    "text": "支持",
-    "value": 218
-  },
-  {
-    "text": "這些",
-    "value": 195
-  },
-  {
-    "text": "到底",
-    "value": 187
-  },
-  {
-    "text": "今天",
-    "value": 179
-  },
-  {
-    "text": "出來",
-    "value": 177
-  },
-  {
-    "text": "藍白",
-    "value": 158
+    "text": "連署書",
+    "weight": 230
   },
   {
     "text": "機場",
-    "value": 157
+    "weight": 194
   },
   {
-    "text": "清泉",
-    "value": 155
-  },
-  {
-    "text": "不知",
-    "value": 155
-  },
-  {
-    "text": "民主",
-    "value": 150
-  },
-  {
-    "text": "不能",
-    "value": 143
-  },
-  {
-    "text": "國會",
-    "value": 141
-  },
-  {
-    "text": "一定",
-    "value": 138
-  },
-  {
-    "text": "為何",
-    "value": 136
-  },
-  {
-    "text": "共諜",
-    "value": 133
-  },
-  {
-    "text": "提案",
-    "value": 132
-  },
-  {
-    "text": "助理",
-    "value": 129
-  },
-  {
-    "text": "崗有",
-    "value": 126
-  },
-  {
-    "text": "謝謝",
-    "value": 123
-  },
-  {
-    "text": "游錫堃",
-    "value": 121
-  },
-  {
-    "text": "怎麼",
-    "value": 119
-  },
-  {
-    "text": "涉洩密",
-    "value": 119
-  },
-  {
-    "text": "用途",
-    "value": 118
-  },
-  {
-    "text": "健豪質",
-    "value": 118
-  },
-  {
-    "text": "詢交長",
-    "value": 118
-  },
-  {
-    "text": "飛戰機",
-    "value": 118
-  },
-  {
-    "text": "立法院",
-    "value": 116
-  },
-  {
-    "text": "台中",
-    "value": 116
-  },
-  {
-    "text": "文化部",
-    "value": 113
-  },
-  {
-    "text": "必須",
-    "value": 106
-  },
-  {
-    "text": "國家",
-    "value": 105
-  },
-  {
-    "text": "同意",
-    "value": 104
-  },
-  {
-    "text": "努力",
-    "value": 104
-  },
-  {
-    "text": "法案",
-    "value": 101
-  },
-  {
-    "text": "教授",
-    "value": 101
-  },
-  {
-    "text": "一起",
-    "value": 98
-  },
-  {
-    "text": "台中人",
-    "value": 98
-  },
-  {
-    "text": "死刑",
-    "value": 98
-  },
-  {
-    "text": "成功",
-    "value": 97
-  },
-  {
-    "text": "真相",
-    "value": 95
-  },
-  {
-    "text": "李鴻源",
-    "value": 95
-  },
-  {
-    "text": "國際",
-    "value": 91
-  },
-  {
-    "text": "還有",
-    "value": 90
-  },
-  {
-    "text": "多年",
-    "value": 89
-  },
-  {
-    "text": "政治",
-    "value": 88
-  },
-  {
-    "text": "永續",
-    "value": 88
-  },
-  {
-    "text": "一直",
-    "value": 87
-  },
-  {
-    "text": "大學",
-    "value": 87
-  },
-  {
-    "text": "造謠",
-    "value": 86
-  },
-  {
-    "text": "有人",
-    "value": 86
-  },
-  {
-    "text": "不會",
-    "value": 85
-  },
-  {
-    "text": "社工",
-    "value": 85
-  },
-  {
-    "text": "歌手",
-    "value": 85
-  },
-  {
-    "text": "加薪",
-    "value": 84
-  },
-  {
-    "text": "專輯",
-    "value": 84
-  },
-  {
-    "text": "兩千萬",
-    "value": 84
-  },
-  {
-    "text": "不用",
-    "value": 83
+    "text": "藍白",
+    "weight": 182
   }
 ]

@@ -892,6 +892,7 @@ def get_legislator_time_series(identifier):
             emotion_stats["positive"][emotion] = 0
             emotion_stats["negative"][emotion] = 0
 
+
         # 統計實際數據
         for record in recent_data:
             sentiment = record.get('情感標籤', '')

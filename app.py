@@ -49,11 +49,8 @@ CORS(app,
      allow_headers=['Content-Type', 'Authorization'],
      supports_credentials=True)
 
-# 確保數據庫索引存在（伺服器啟動時只執行一次）
-print("🚀 伺服器啟動：初始化數據庫索引...")
-# 將函數移到專門的地方執行，不要在其他模塊中調用
-from src.legislator import _indexes_initialized, ensure_database_indexes
-ensure_database_indexes(is_server_startup=True)  # 添加標記表示這是服務器啟動時的調用
+
+
 
 app.register_blueprint(legislator_app, url_prefix='/api/legislators')
 
@@ -143,30 +140,6 @@ def self_ping():
         else:
             scheduler_logger.debug("凌晨時間跳過 ping")
 
-# 定期檢查索引是否正確初始化的函數
-def check_database_indexes():
-    """檢查索引是否正確初始化，如果沒有則初始化它們"""
-    try:
-        from src.legislator import _indexes_initialized, ensure_database_indexes
-        
-        if not _indexes_initialized:
-            print("🔄 定期檢查：索引尚未初始化，進行初始化...")
-            # 明確標記這不是伺服器啟動時的調用
-            ensure_database_indexes(is_server_startup=False)
-        else:
-            print("✅ 定期檢查：索引已正確初始化，無需重複創建")
-    except Exception as e:
-        print(f"❌ 索引檢查失敗: {e}")
-
-# 添加索引檢查任務，每天執行一次，確保索引始終存在
-scheduler.add_job(
-    check_database_indexes,
-    'interval',
-    days=1,
-    id='check_indexes_job',
-    name='Check Database Indexes Job',
-    replace_existing=True
-)
 
 # 添加自我 ping 任務，每 13 分鐘執行一次
 scheduler.add_job(
