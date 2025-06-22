@@ -1,402 +1,82 @@
 [
   {
-    "text": "超明",
-    "value": 4918
-  },
-  {
     "text": "公道",
-    "value": 2560
+    "weight": 2560
   },
   {
     "text": "立院",
-    "value": 1343
+    "weight": 1340
   },
   {
     "text": "百姓",
-    "value": 1322
+    "weight": 1322
+  },
+  {
+    "text": "卓榮泰",
+    "weight": 1311
   },
   {
     "text": "阿伯",
-    "value": 1310
-  },
-  {
-    "text": "看不下去",
-    "value": 1257
+    "weight": 1310
   },
   {
     "text": "字幕",
-    "value": 1254
-  },
-  {
-    "text": "無計",
-    "value": 1250
-  },
-  {
-    "text": "可施",
-    "value": 1250
-  },
-  {
-    "text": "狠電卓榮泰",
-    "value": 1249
+    "weight": 1254
   },
   {
     "text": "卓揆",
-    "value": 1249
+    "weight": 1249
   },
   {
-    "text": "慫了",
-    "value": 1249
-  },
-  {
-    "text": "總質詢",
-    "value": 1249
+    "text": "總質",
+    "weight": 1249
   },
   {
     "text": "苗栗",
-    "value": 1107
+    "weight": 1107
   },
   {
-    "text": "邱鎮",
-    "value": 994
+    "text": "院長",
+    "weight": 925
   },
   {
     "text": "快訊",
-    "value": 860
-  },
-  {
-    "text": "立法院",
-    "value": 761
-  },
-  {
-    "text": "有意",
-    "value": 727
-  },
-  {
-    "text": "角逐",
-    "value": 725
-  },
-  {
-    "text": "傳傅",
-    "value": 723
+    "weight": 860
   },
   {
     "text": "口罩",
-    "value": 699
+    "weight": 699
   },
   {
-    "text": "質詢",
-    "value": 526
-  },
-  {
-    "text": "廢物",
-    "value": 386
-  },
-  {
-    "text": "過門檻",
-    "value": 382
+    "text": "門檻",
+    "weight": 555
   },
   {
     "text": "老人",
-    "value": 302
+    "weight": 302
   },
   {
-    "text": "爆氣",
-    "value": 294
-  },
-  {
-    "text": "爆卦",
-    "value": 280
-  },
-  {
-    "text": "罷團",
-    "value": 280
+    "text": "民進黨",
+    "weight": 282
   },
   {
     "text": "常德",
-    "value": 255
-  },
-  {
-    "text": "大轉",
-    "value": 252
-  },
-  {
-    "text": "未達標",
-    "value": 229
-  },
-  {
-    "text": "二階",
-    "value": 222
-  },
-  {
-    "text": "不送件",
-    "value": 218
+    "weight": 255
   },
   {
     "text": "收件",
-    "value": 215
+    "weight": 215
   },
   {
-    "text": "支持",
-    "value": 208
-  },
-  {
-    "text": "不會",
-    "value": 206
-  },
-  {
-    "text": "自以",
-    "value": 205
-  },
-  {
-    "text": "不滿",
-    "value": 203
+    "text": "物質",
+    "weight": 204
   },
   {
     "text": "人民",
-    "value": 193
-  },
-  {
-    "text": "四叉貓",
-    "value": 178
+    "weight": 193
   },
   {
     "text": "獅子",
-    "value": 168
-  },
-  {
-    "text": "發言",
-    "value": 167
-  },
-  {
-    "text": "腦殘",
-    "value": 165
-  },
-  {
-    "text": "狗吠",
-    "value": 153
-  },
-  {
-    "text": "婚姻",
-    "value": 153
-  },
-  {
-    "text": "沃草",
-    "value": 152
-  },
-  {
-    "text": "苗栗人",
-    "value": 151
-  },
-  {
-    "text": "二階未",
-    "value": 151
-  },
-  {
-    "text": "達門檻",
-    "value": 150
-  },
-  {
-    "text": "烏龍球",
-    "value": 150
-  },
-  {
-    "text": "平權",
-    "value": 150
-  },
-  {
-    "text": "首度",
-    "value": 150
-  },
-  {
-    "text": "排案",
-    "value": 150
-  },
-  {
-    "text": "多名",
-    "value": 150
-  },
-  {
-    "text": "超展",
-    "value": 150
-  },
-  {
-    "text": "有話",
-    "value": 140
-  },
-  {
-    "text": "收押",
-    "value": 128
-  },
-  {
-    "text": "怎麼",
-    "value": 124
-  },
-  {
-    "text": "廖國棟",
-    "value": 123
-  },
-  {
-    "text": "一起",
-    "value": 120
-  },
-  {
-    "text": "蘇震清",
-    "value": 120
-  },
-  {
-    "text": "不能",
-    "value": 116
-  },
-  {
-    "text": "不夠",
-    "value": 114
-  },
-  {
-    "text": "政府",
-    "value": 107
-  },
-  {
-    "text": "安慰",
-    "value": 104
-  },
-  {
-    "text": "知識",
-    "value": 103
-  },
-  {
-    "text": "得到",
-    "value": 102
-  },
-  {
-    "text": "交保",
-    "value": 101
-  },
-  {
-    "text": "內容",
-    "value": 99
-  },
-  {
-    "text": "學養",
-    "value": 99
-  },
-  {
-    "text": "出來",
-    "value": 98
-  },
-  {
-    "text": "無敵",
-    "value": 97
-  },
-  {
-    "text": "戰館",
-    "value": 97
-  },
-  {
-    "text": "政治",
-    "value": 96
-  },
-  {
-    "text": "館長",
-    "value": 93
-  },
-  {
-    "text": "星星",
-    "value": 92
-  },
-  {
-    "text": "不爽",
-    "value": 90
-  },
-  {
-    "text": "選會",
-    "value": 90
-  },
-  {
-    "text": "世界",
-    "value": 89
-  },
-  {
-    "text": "答案",
-    "value": 89
-  },
-  {
-    "text": "藍白合",
-    "value": 88
-  },
-  {
-    "text": "現場",
-    "value": 88
-  },
-  {
-    "text": "再加",
-    "value": 87
-  },
-  {
-    "text": "時力諷",
-    "value": 87
-  },
-  {
-    "text": "問中",
-    "value": 87
-  },
-  {
-    "text": "尚毅夫",
-    "value": 87
-  },
-  {
-    "text": "吳靜怡",
-    "value": 87
-  },
-  {
-    "text": "吳安琪",
-    "value": 87
-  },
-  {
-    "text": "鏡來講",
-    "value": 87
-  },
-  {
-    "text": "挨酸",
-    "value": 84
-  },
-  {
-    "text": "中共",
-    "value": 83
-  },
-  {
-    "text": "垃圾",
-    "value": 82
-  },
-  {
-    "text": "國家",
-    "value": 80
-  },
-  {
-    "text": "一刀",
-    "value": 80
-  },
-  {
-    "text": "只有",
-    "value": 77
-  },
-  {
-    "text": "這些",
-    "value": 75
-  },
-  {
-    "text": "這麼",
-    "value": 74
-  },
-  {
-    "text": "到底",
-    "value": 74
-  },
-  {
-    "text": "記者",
-    "value": 74
-  },
-  {
-    "text": "辛苦",
-    "value": 73
+    "weight": 169
   }
 ]

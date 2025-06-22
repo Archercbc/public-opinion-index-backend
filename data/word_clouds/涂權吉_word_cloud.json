@@ -1,402 +1,82 @@
 [
   {
-    "text": "涂權",
-    "value": 6652
-  },
-  {
-    "text": "連署",
-    "value": 2223
-  },
-  {
     "text": "警所",
-    "value": 1893
-  },
-  {
-    "text": "警察",
-    "value": 1716
+    "weight": 1893
   },
   {
     "text": "桃園",
-    "value": 1702
-  },
-  {
-    "text": "吉連署",
-    "value": 1356
-  },
-  {
-    "text": "李正皓",
-    "value": 1283
-  },
-  {
-    "text": "所長",
-    "value": 1279
+    "weight": 1881
   },
   {
     "text": "張善政",
-    "value": 1277
+    "weight": 1405
+  },
+  {
+    "text": "台派",
+    "weight": 1288
   },
   {
     "text": "小弟",
-    "value": 1235
+    "weight": 1235
   },
   {
-    "text": "送件",
-    "value": 1229
+    "text": "所長",
+    "weight": 1220
   },
   {
-    "text": "三字經",
-    "value": 1202
+    "text": "長親",
+    "weight": 1183
   },
   {
     "text": "吳崢",
-    "value": 1183
-  },
-  {
-    "text": "遭飆",
-    "value": 1182
-  },
-  {
-    "text": "親回",
-    "value": 1182
+    "weight": 1183
   },
   {
     "text": "文內容",
-    "value": 1182
-  },
-  {
-    "text": "新台",
-    "value": 1182
-  },
-  {
-    "text": "上線",
-    "value": 1182
+    "weight": 1182
   },
   {
     "text": "發文",
-    "value": 1154
-  },
-  {
-    "text": "風向",
-    "value": 1138
-  },
-  {
-    "text": "憑什麼",
-    "value": 1110
+    "weight": 1089
   },
   {
     "text": "怒火",
-    "value": 1088
+    "weight": 1088
   },
   {
     "text": "精華",
-    "value": 1085
+    "weight": 1084
   },
   {
-    "text": "定調",
-    "value": 1085
-  },
-  {
-    "text": "關你鳥",
-    "value": 1084
-  },
-  {
-    "text": "李正皓怒",
-    "value": 1083
-  },
-  {
-    "text": "對面",
-    "value": 846
-  },
-  {
-    "text": "罷團",
-    "value": 833
-  },
-  {
-    "text": "罷綠委",
-    "value": 821
+    "text": "綠委",
+    "weight": 1059
   },
   {
     "text": "新聞面",
-    "value": 814
+    "weight": 812
   },
   {
-    "text": "罷泛",
-    "value": 811
-  },
-  {
-    "text": "藍委衝",
-    "value": 811
-  },
-  {
-    "text": "迎三階",
-    "value": 811
-  },
-  {
-    "text": "拚二階",
-    "value": 811
-  },
-  {
-    "text": "出大亂子",
-    "value": 811
+    "text": "衝刺",
+    "weight": 812
   },
   {
     "text": "報案",
-    "value": 759
-  },
-  {
-    "text": "帶風",
-    "value": 749
-  },
-  {
-    "text": "遭鬧",
-    "value": 705
+    "weight": 756
   },
   {
     "text": "場民團",
-    "value": 705
+    "weight": 705
   },
   {
-    "text": "留言",
-    "value": 574
+    "text": "鬧場",
+    "weight": 663
   },
   {
-    "text": "支持",
-    "value": 534
+    "text": "涂權",
+    "weight": 628
   },
   {
-    "text": "全民",
-    "value": 532
-  },
-  {
-    "text": "週末",
-    "value": 492
-  },
-  {
-    "text": "人民",
-    "value": 488
-  },
-  {
-    "text": "精彩",
-    "value": 485
-  },
-  {
-    "text": "精選",
-    "value": 471
-  },
-  {
-    "text": "罷涂權",
-    "value": 433
-  },
-  {
-    "text": "吉遭",
-    "value": 419
-  },
-  {
-    "text": "男鬧場",
-    "value": 419
-  },
-  {
-    "text": "批罷團",
-    "value": 419
-  },
-  {
-    "text": "遭網",
-    "value": 419
-  },
-  {
-    "text": "公民",
-    "value": 414
-  },
-  {
-    "text": "成功",
-    "value": 391
-  },
-  {
-    "text": "片段",
-    "value": 384
-  },
-  {
-    "text": "楊梅",
-    "value": 382
-  },
-  {
-    "text": "記者",
-    "value": 371
-  },
-  {
-    "text": "謝謝",
-    "value": 364
-  },
-  {
-    "text": "不能",
-    "value": 339
-  },
-  {
-    "text": "派出所",
-    "value": 327
-  },
-  {
-    "text": "第一",
-    "value": 326
-  },
-  {
-    "text": "立法院",
-    "value": 320
-  },
-  {
-    "text": "萬份",
-    "value": 319
-  },
-  {
-    "text": "發燒",
-    "value": 302
-  },
-  {
-    "text": "出來",
-    "value": 289
-  },
-  {
-    "text": "葉元",
-    "value": 289
-  },
-  {
-    "text": "今天",
-    "value": 283
-  },
-  {
-    "text": "選舉區",
-    "value": 282
-  },
-  {
-    "text": "至少",
-    "value": 279
-  },
-  {
-    "text": "二階",
-    "value": 279
-  },
-  {
-    "text": "建賓",
-    "value": 275
-  },
-  {
-    "text": "罷王鴻薇",
-    "value": 260
-  },
-  {
-    "text": "首週",
-    "value": 260
-  },
-  {
-    "text": "破萬份",
-    "value": 260
-  },
-  {
-    "text": "吉二階",
-    "value": 260
-  },
-  {
-    "text": "藍白",
-    "value": 259
-  },
-  {
-    "text": "怎麼",
-    "value": 256
-  },
-  {
-    "text": "容易",
-    "value": 252
-  },
-  {
-    "text": "中國",
-    "value": 249
-  },
-  {
-    "text": "一定",
-    "value": 248
-  },
-  {
-    "text": "中共",
-    "value": 248
-  },
-  {
-    "text": "門檻",
-    "value": 244
-  },
-  {
-    "text": "精準",
-    "value": 244
-  },
-  {
-    "text": "吉團隊",
-    "value": 243
-  },
-  {
-    "text": "預算",
-    "value": 234
-  },
-  {
-    "text": "政治",
-    "value": 233
-  },
-  {
-    "text": "第二",
-    "value": 232
-  },
-  {
-    "text": "活動",
-    "value": 231
-  },
-  {
-    "text": "被罷",
-    "value": 231
-  },
-  {
-    "text": "教師",
-    "value": 230
-  },
-  {
-    "text": "叫做",
-    "value": 229
-  },
-  {
-    "text": "博雅",
-    "value": 226
-  },
-  {
-    "text": "游盈隆",
-    "value": 226
-  },
-  {
-    "text": "預言",
-    "value": 226
-  },
-  {
-    "text": "客訴",
-    "value": 226
-  },
-  {
-    "text": "藍委過",
-    "value": 225
-  },
-  {
-    "text": "具名",
-    "value": 225
-  },
-  {
-    "text": "綠委較",
-    "value": 225
-  },
-  {
-    "text": "怡翔",
-    "value": 225
-  },
-  {
-    "text": "一起",
-    "value": 224
-  },
-  {
-    "text": "藍委涂",
-    "value": 224
+    "text": "連署書",
+    "weight": 573
   }
 ]

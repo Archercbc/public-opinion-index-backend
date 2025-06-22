@@ -1,402 +1,82 @@
 [
   {
-    "text": "四叉貓",
-    "value": 551
-  },
-  {
-    "text": "違規",
-    "value": 551
-  },
-  {
-    "text": "連署",
-    "value": 430
-  },
-  {
-    "text": "預算",
-    "value": 424
+    "text": "民進黨",
+    "weight": 475
   },
   {
     "text": "交通",
-    "value": 420
+    "weight": 422
   },
   {
-    "text": "發燒",
-    "value": 374
+    "text": "違規",
+    "weight": 420
   },
   {
-    "text": "賄細節",
-    "value": 314
-  },
-  {
-    "text": "哲收",
-    "value": 313
-  },
-  {
-    "text": "曝北",
-    "value": 313
-  },
-  {
-    "text": "檢考",
-    "value": 313
-  },
-  {
-    "text": "助理",
-    "value": 299
-  },
-  {
-    "text": "提案",
-    "value": 296
-  },
-  {
-    "text": "推給",
-    "value": 285
-  },
-  {
-    "text": "新竹",
-    "value": 282
-  },
-  {
-    "text": "稅金",
-    "value": 282
-  },
-  {
-    "text": "排除",
-    "value": 281
-  },
-  {
-    "text": "立法院",
-    "value": 270
-  },
-  {
-    "text": "核電延役",
-    "value": 268
-  },
-  {
-    "text": "雜音",
-    "value": 268
-  },
-  {
-    "text": "列優先",
-    "value": 259
-  },
-  {
-    "text": "記者",
-    "value": 258
-  },
-  {
-    "text": "聯合國",
-    "value": 255
-  },
-  {
-    "text": "側翼",
-    "value": 244
-  },
-  {
-    "text": "討論",
-    "value": 239
-  },
-  {
-    "text": "記長",
-    "value": 217
-  },
-  {
-    "text": "好大",
-    "value": 216
-  },
-  {
-    "text": "選票",
-    "value": 216
-  },
-  {
-    "text": "違規罰",
-    "value": 213
-  },
-  {
-    "text": "單沒繳",
-    "value": 213
-  },
-  {
-    "text": "太誇張",
-    "value": 213
-  },
-  {
-    "text": "刪竹科",
-    "value": 211
-  },
-  {
-    "text": "大本營",
-    "value": 210
-  },
-  {
-    "text": "民怨",
-    "value": 210
-  },
-  {
-    "text": "大會",
-    "value": 209
-  },
-  {
-    "text": "東豪",
-    "value": 209
-  },
-  {
-    "text": "爆林思銘",
-    "value": 209
-  },
-  {
-    "text": "呂惠敏",
-    "value": 209
-  },
-  {
-    "text": "驚呼",
-    "value": 209
-  },
-  {
-    "text": "慘變",
-    "value": 209
-  },
-  {
-    "text": "熱點",
-    "value": 209
-  },
-  {
-    "text": "驚爆",
-    "value": 209
-  },
-  {
-    "text": "新聞線",
-    "value": 209
-  },
-  {
-    "text": "聞網",
-    "value": 209
-  },
-  {
-    "text": "還差",
-    "value": 207
-  },
-  {
-    "text": "號決議",
-    "value": 205
-  },
-  {
-    "text": "資法",
-    "value": 201
-  },
-  {
-    "text": "說明",
-    "value": 200
-  },
-  {
-    "text": "針對",
-    "value": 193
-  },
-  {
-    "text": "院會",
-    "value": 192
-  },
-  {
-    "text": "聲明",
-    "value": 191
-  },
-  {
-    "text": "團書",
-    "value": 191
-  },
-  {
-    "text": "納匪",
-    "value": 189
-  },
-  {
-    "text": "事項",
-    "value": 189
-  },
-  {
-    "text": "第五",
-    "value": 189
-  },
-  {
-    "text": "中華民國",
-    "value": 181
-  },
-  {
-    "text": "安全",
-    "value": 180
+    "text": "柯文哲",
+    "weight": 377
   },
   {
     "text": "中國",
-    "value": 180
+    "weight": 323
   },
   {
-    "text": "要聞",
-    "value": 165
+    "text": "細節",
+    "weight": 316
   },
   {
-    "text": "今天",
-    "value": 163
+    "text": "助理",
+    "weight": 299
   },
   {
-    "text": "一起",
-    "value": 162
+    "text": "稅金",
+    "weight": 283
   },
   {
-    "text": "歷史",
-    "value": 153
+    "text": "核電",
+    "weight": 274
   },
   {
-    "text": "郁雯",
-    "value": 153
+    "text": "雜音",
+    "weight": 268
   },
   {
-    "text": "不會",
-    "value": 151
+    "text": "立法院",
+    "weight": 268
   },
   {
-    "text": "竹東",
-    "value": 148
+    "text": "優先",
+    "weight": 260
   },
   {
-    "text": "尚未",
-    "value": 148
+    "text": "記者",
+    "weight": 260
   },
   {
-    "text": "督促",
-    "value": 148
+    "text": "側翼",
+    "weight": 223
   },
   {
-    "text": "不能",
-    "value": 147
+    "text": "竹科",
+    "weight": 218
   },
   {
-    "text": "人民",
-    "value": 147
+    "text": "選票",
+    "weight": 218
   },
   {
-    "text": "挖出",
-    "value": 146
+    "text": "決議",
+    "weight": 217
   },
   {
-    "text": "網路",
-    "value": 146
+    "text": "違規罰",
+    "weight": 213
   },
   {
-    "text": "繳納",
-    "value": 146
+    "text": "民怨",
+    "weight": 210
   },
   {
-    "text": "還有",
-    "value": 145
-  },
-  {
-    "text": "元罰",
-    "value": 145
-  },
-  {
-    "text": "已違",
-    "value": 144
-  },
-  {
-    "text": "反個",
-    "value": 144
-  },
-  {
-    "text": "駕駛別",
-    "value": 144
-  },
-  {
-    "text": "中國人",
-    "value": 141
-  },
-  {
-    "text": "出來",
-    "value": 139
-  },
-  {
-    "text": "成功",
-    "value": 136
-  },
-  {
-    "text": "支持",
-    "value": 136
-  },
-  {
-    "text": "婆婆",
-    "value": 136
-  },
-  {
-    "text": "藍白",
-    "value": 135
-  },
-  {
-    "text": "門檻",
-    "value": 125
-  },
-  {
-    "text": "欠稅",
-    "value": 125
-  },
-  {
-    "text": "王婉諭",
-    "value": 123
-  },
-  {
-    "text": "影響",
-    "value": 123
-  },
-  {
-    "text": "交通部",
-    "value": 120
-  },
-  {
-    "text": "退貨",
-    "value": 119
-  },
-  {
-    "text": "需要",
-    "value": 115
-  },
-  {
-    "text": "不用",
-    "value": 114
-  },
-  {
-    "text": "揪出",
-    "value": 109
-  },
-  {
-    "text": "林沛祥",
-    "value": 109
-  },
-  {
-    "text": "怎麼",
-    "value": 107
-  },
-  {
-    "text": "國家",
-    "value": 106
-  },
-  {
-    "text": "謝謝",
-    "value": 105
-  },
-  {
-    "text": "竹北",
-    "value": 105
-  },
-  {
-    "text": "賈永婕",
-    "value": 105
-  },
-  {
-    "text": "中央",
-    "value": 103
-  },
-  {
-    "text": "不來",
-    "value": 103
-  },
-  {
-    "text": "中客",
-    "value": 102
+    "text": "陳東",
+    "weight": 209
   }
 ]

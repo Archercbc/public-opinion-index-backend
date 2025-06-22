@@ -1,402 +1,82 @@
 [
   {
-    "text": "連署",
-    "value": 4414
-  },
-  {
     "text": "淡水",
-    "value": 3639
-  },
-  {
-    "text": "救台灣",
-    "value": 2781
+    "weight": 3639
   },
   {
     "text": "隊伍",
-    "value": 2709
+    "weight": 2708
   },
   {
-    "text": "超長",
-    "value": 2702
-  },
-  {
-    "text": "網感動",
-    "value": 2699
-  },
-  {
-    "text": "發燒",
-    "value": 2248
-  },
-  {
-    "text": "道歉",
-    "value": 1283
-  },
-  {
-    "text": "考監",
-    "value": 1133
+    "text": "民進黨",
+    "weight": 1376
   },
   {
     "text": "水表",
-    "value": 1089
-  },
-  {
-    "text": "吳秉叡",
-    "value": 1077
-  },
-  {
-    "text": "開罰",
-    "value": 1046
-  },
-  {
-    "text": "專訪",
-    "value": 1012
+    "weight": 1089
   },
   {
     "text": "市長",
-    "value": 870
-  },
-  {
-    "text": "奉陪",
-    "value": 843
-  },
-  {
-    "text": "綠籲",
-    "value": 841
-  },
-  {
-    "text": "藍別",
-    "value": 841
+    "weight": 1002
   },
   {
     "text": "人民",
-    "value": 824
-  },
-  {
-    "text": "罷團",
-    "value": 816
-  },
-  {
-    "text": "提案",
-    "value": 788
-  },
-  {
-    "text": "政治",
-    "value": 724
-  },
-  {
-    "text": "快新聞",
-    "value": 710
-  },
-  {
-    "text": "朱立倫",
-    "value": 683
+    "weight": 821
   },
   {
     "text": "台積",
-    "value": 659
+    "weight": 756
   },
   {
-    "text": "萬份",
-    "value": 614
+    "text": "政治",
+    "weight": 724
   },
   {
-    "text": "蓄意",
-    "value": 610
+    "text": "朱立倫",
+    "weight": 721
   },
   {
-    "text": "走火",
-    "value": 592
+    "text": "黃國昌",
+    "weight": 612
   },
   {
-    "text": "慘遭",
-    "value": 592
-  },
-  {
-    "text": "痛毆",
-    "value": 592
+    "text": "拳痛",
+    "weight": 592
   },
   {
     "text": "立院",
-    "value": 581
-  },
-  {
-    "text": "團體",
-    "value": 570
+    "weight": 580
   },
   {
     "text": "區域",
-    "value": 561
+    "weight": 567
   },
   {
-    "text": "萬票",
-    "value": 558
+    "text": "綠委",
+    "weight": 558
   },
   {
-    "text": "聞網",
-    "value": 555
+    "text": "團體",
+    "weight": 549
   },
   {
     "text": "接棒",
-    "value": 546
-  },
-  {
-    "text": "根本",
-    "value": 538
-  },
-  {
-    "text": "賭爛",
-    "value": 534
-  },
-  {
-    "text": "出來",
-    "value": 526
+    "weight": 546
   },
   {
     "text": "排隊",
-    "value": 512
-  },
-  {
-    "text": "爆料",
-    "value": 503
-  },
-  {
-    "text": "一定",
-    "value": 491
-  },
-  {
-    "text": "人潮",
-    "value": 482
-  },
-  {
-    "text": "遭查",
-    "value": 470
-  },
-  {
-    "text": "國會",
-    "value": 453
-  },
-  {
-    "text": "簽連署",
-    "value": 443
-  },
-  {
-    "text": "風雨",
-    "value": 437
-  },
-  {
-    "text": "不畏",
-    "value": 437
-  },
-  {
-    "text": "年初",
-    "value": 431
-  },
-  {
-    "text": "缺電",
-    "value": 430
-  },
-  {
-    "text": "支持",
-    "value": 429
-  },
-  {
-    "text": "五罷",
-    "value": 428
-  },
-  {
-    "text": "在野",
-    "value": 419
-  },
-  {
-    "text": "二階連署",
-    "value": 407
-  },
-  {
-    "text": "怎麼",
-    "value": 405
-  },
-  {
-    "text": "新北",
-    "value": 405
-  },
-  {
-    "text": "台灣要",
-    "value": 399
-  },
-  {
-    "text": "笑死人",
-    "value": 398
-  },
-  {
-    "text": "記者",
-    "value": 397
-  },
-  {
-    "text": "台電員工",
-    "value": 396
-  },
-  {
-    "text": "政府",
-    "value": 393
-  },
-  {
-    "text": "罷洪孟楷",
-    "value": 385
-  },
-  {
-    "text": "一起",
-    "value": 382
-  },
-  {
-    "text": "千份",
-    "value": 382
-  },
-  {
-    "text": "幫連署",
-    "value": 373
-  },
-  {
-    "text": "不能",
-    "value": 368
-  },
-  {
-    "text": "國家",
-    "value": 361
-  },
-  {
-    "text": "中共",
-    "value": 361
+    "weight": 512
   },
   {
     "text": "中國",
-    "value": 360
+    "weight": 498
   },
   {
-    "text": "徐巧",
-    "value": 358
+    "text": "人潮",
+    "weight": 481
   },
   {
-    "text": "中華隊",
-    "value": 358
-  },
-  {
-    "text": "機密",
-    "value": 355
-  },
-  {
-    "text": "理由",
-    "value": 349
-  },
-  {
-    "text": "葉元",
-    "value": 338
-  },
-  {
-    "text": "報告",
-    "value": 338
-  },
-  {
-    "text": "要求",
-    "value": 336
-  },
-  {
-    "text": "主委",
-    "value": 336
-  },
-  {
-    "text": "出席",
-    "value": 333
-  },
-  {
-    "text": "中央",
-    "value": 332
-  },
-  {
-    "text": "新北市",
-    "value": 328
-  },
-  {
-    "text": "這些",
-    "value": 326
-  },
-  {
-    "text": "吳沛憶",
-    "value": 325
-  },
-  {
-    "text": "熱搜新聞",
-    "value": 323
-  },
-  {
-    "text": "林口",
-    "value": 319
-  },
-  {
-    "text": "立法院",
-    "value": 319
-  },
-  {
-    "text": "不會",
-    "value": 312
-  },
-  {
-    "text": "預算",
-    "value": 304
-  },
-  {
-    "text": "之二",
-    "value": 304
-  },
-  {
-    "text": "下令",
-    "value": 303
-  },
-  {
-    "text": "國民黨團",
-    "value": 302
-  },
-  {
-    "text": "棒球",
-    "value": 299
-  },
-  {
-    "text": "資料",
-    "value": 299
-  },
-  {
-    "text": "黨員",
-    "value": 299
-  },
-  {
-    "text": "調查",
-    "value": 298
-  },
-  {
-    "text": "餅店",
-    "value": 297
-  },
-  {
-    "text": "人格",
-    "value": 295
-  },
-  {
-    "text": "幽靈",
-    "value": 295
-  },
-  {
-    "text": "辦藍不辦",
-    "value": 294
-  },
-  {
-    "text": "去年",
-    "value": 293
-  },
-  {
-    "text": "毀滅",
-    "value": 290
-  },
-  {
-    "text": "勞動部",
-    "value": 290
+    "text": "門檻",
+    "weight": 438
   }
 ]

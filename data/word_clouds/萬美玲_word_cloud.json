@@ -1,402 +1,82 @@
 [
   {
     "text": "美玲",
-    "value": 1123
-  },
-  {
-    "text": "水準",
-    "value": 343
-  },
-  {
-    "text": "少康",
-    "value": 343
-  },
-  {
-    "text": "選票",
-    "value": 337
-  },
-  {
-    "text": "范綱祥",
-    "value": 337
-  },
-  {
-    "text": "人物",
-    "value": 337
-  },
-  {
-    "text": "歷史",
-    "value": 336
-  },
-  {
-    "text": "還要",
-    "value": 334
-  },
-  {
-    "text": "連任",
-    "value": 334
-  },
-  {
-    "text": "灰燼",
-    "value": 334
-  },
-  {
-    "text": "現場",
-    "value": 334
-  },
-  {
-    "text": "一刀",
-    "value": 332
-  },
-  {
-    "text": "王義川酸",
-    "value": 332
-  },
-  {
-    "text": "站台",
-    "value": 332
-  },
-  {
-    "text": "學長",
-    "value": 332
-  },
-  {
-    "text": "轟萬",
-    "value": 332
-  },
-  {
-    "text": "沒政績",
-    "value": 332
-  },
-  {
-    "text": "轟趙",
-    "value": 332
-  },
-  {
-    "text": "還出",
-    "value": 332
-  },
-  {
-    "text": "作怪",
-    "value": 332
-  },
-  {
-    "text": "川籲",
-    "value": 332
-  },
-  {
-    "text": "將趙",
-    "value": 332
-  },
-  {
-    "text": "掃進",
-    "value": 332
-  },
-  {
-    "text": "焦點",
-    "value": 332
-  },
-  {
-    "text": "壁咚",
-    "value": 267
-  },
-  {
-    "text": "國昌",
-    "value": 265
-  },
-  {
-    "text": "還原",
-    "value": 193
-  },
-  {
-    "text": "始末",
-    "value": 193
-  },
-  {
-    "text": "連署",
-    "value": 146
-  },
-  {
-    "text": "工作",
-    "value": 99
-  },
-  {
-    "text": "精彩",
-    "value": 91
-  },
-  {
-    "text": "片段",
-    "value": 91
-  },
-  {
-    "text": "今天",
-    "value": 86
-  },
-  {
-    "text": "桃園",
-    "value": 84
-  },
-  {
-    "text": "保護",
-    "value": 81
-  },
-  {
-    "text": "大可不必",
-    "value": 67
-  },
-  {
-    "text": "社區",
-    "value": 62
-  },
-  {
-    "text": "第二",
-    "value": 62
-  },
-  {
-    "text": "女志",
-    "value": 60
-  },
-  {
-    "text": "階段",
-    "value": 58
-  },
-  {
-    "text": "中國",
-    "value": 55
-  },
-  {
-    "text": "留言",
-    "value": 55
-  },
-  {
-    "text": "萬人",
-    "value": 52
-  },
-  {
-    "text": "萊豬",
-    "value": 52
-  },
-  {
-    "text": "立法院",
-    "value": 51
-  },
-  {
-    "text": "支持",
-    "value": 50
-  },
-  {
-    "text": "標準",
-    "value": 48
-  },
-  {
-    "text": "政府",
-    "value": 45
-  },
-  {
-    "text": "一起",
-    "value": 44
-  },
-  {
-    "text": "人民",
-    "value": 43
-  },
-  {
-    "text": "出來",
-    "value": 42
-  },
-  {
-    "text": "質詢",
-    "value": 42
-  },
-  {
-    "text": "未來",
-    "value": 41
-  },
-  {
-    "text": "行政命令",
-    "value": 41
-  },
-  {
-    "text": "農委會",
-    "value": 41
-  },
-  {
-    "text": "吉仲",
-    "value": 41
-  },
-  {
-    "text": "費鴻泰",
-    "value": 40
-  },
-  {
-    "text": "林楚茵",
-    "value": 40
-  },
-  {
-    "text": "黑心",
-    "value": 39
-  },
-  {
-    "text": "動物",
-    "value": 39
-  },
-  {
-    "text": "用藥",
-    "value": 39
-  },
-  {
-    "text": "蔡壁",
-    "value": 39
-  },
-  {
-    "text": "高嘉瑜",
-    "value": 39
-  },
-  {
-    "text": "邱臣",
-    "value": 39
-  },
-  {
-    "text": "審查",
-    "value": 39
-  },
-  {
-    "text": "農防字",
-    "value": 39
-  },
-  {
-    "text": "公告",
-    "value": 39
-  },
-  {
-    "text": "經濟委員會",
-    "value": 39
-  },
-  {
-    "text": "聯席",
-    "value": 39
-  },
-  {
-    "text": "縱容",
-    "value": 38
-  },
-  {
-    "text": "商賣",
-    "value": 38
-  },
-  {
-    "text": "假快",
-    "value": 38
-  },
-  {
-    "text": "食藥署",
-    "value": 38
-  },
-  {
-    "text": "知情",
-    "value": 38
-  },
-  {
-    "text": "同意",
-    "value": 37
-  },
-  {
-    "text": "大會",
-    "value": 37
-  },
-  {
-    "text": "守護",
-    "value": 37
-  },
-  {
-    "text": "過去",
-    "value": 34
-  },
-  {
-    "text": "竟然",
-    "value": 33
-  },
-  {
-    "text": "團體",
-    "value": 33
-  },
-  {
-    "text": "那裡",
-    "value": 32
-  },
-  {
-    "text": "那位",
-    "value": 31
-  },
-  {
-    "text": "早上",
-    "value": 31
-  },
-  {
-    "text": "投票",
-    "value": 30
-  },
-  {
-    "text": "容易",
-    "value": 30
-  },
-  {
-    "text": "工騙",
-    "value": 30
-  },
-  {
-    "text": "實則",
-    "value": 30
-  },
-  {
-    "text": "圍攻",
-    "value": 30
-  },
-  {
-    "text": "工崩潰",
-    "value": 30
-  },
-  {
-    "text": "大哭",
-    "value": 30
+    "weight": 1123
   },
   {
     "text": "王義川",
-    "value": 30
+    "weight": 369
   },
   {
-    "text": "選委會",
-    "value": 29
+    "text": "水準",
+    "weight": 345
   },
   {
-    "text": "送交",
-    "value": 29
+    "text": "范綱祥",
+    "weight": 340
   },
   {
-    "text": "恭喜",
-    "value": 29
+    "text": "選票",
+    "weight": 338
   },
   {
-    "text": "不會",
-    "value": 28
+    "text": "人物",
+    "weight": 337
   },
   {
-    "text": "完成",
-    "value": 28
+    "text": "歷史",
+    "weight": 336
   },
   {
-    "text": "過關",
-    "value": 28
+    "text": "政績",
+    "weight": 335
   },
   {
-    "text": "屁股",
-    "value": 27
+    "text": "灰燼",
+    "weight": 334
   },
   {
-    "text": "進度",
-    "value": 27
+    "text": "現場",
+    "weight": 334
   },
   {
-    "text": "連署終",
-    "value": 27
+    "text": "站台",
+    "weight": 332
+  },
+  {
+    "text": "學長",
+    "weight": 332
+  },
+  {
+    "text": "焦點",
+    "weight": 332
+  },
+  {
+    "text": "黃國昌",
+    "weight": 263
+  },
+  {
+    "text": "始末",
+    "weight": 193
+  },
+  {
+    "text": "里長",
+    "weight": 120
+  },
+  {
+    "text": "工作",
+    "weight": 99
+  },
+  {
+    "text": "桃園",
+    "weight": 95
+  },
+  {
+    "text": "精彩",
+    "weight": 91
+  },
+  {
+    "text": "民進黨",
+    "weight": 78
   }
 ]

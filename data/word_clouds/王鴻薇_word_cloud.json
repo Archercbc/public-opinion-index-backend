@@ -1,402 +1,82 @@
 [
   {
-    "text": "預算",
-    "value": 5295
-  },
-  {
-    "text": "對面",
-    "value": 3731
+    "text": "民進黨",
+    "weight": 4566
   },
   {
     "text": "新聞面",
-    "value": 3717
-  },
-  {
-    "text": "爆卦",
-    "value": 3701
-  },
-  {
-    "text": "片段",
-    "value": 3085
-  },
-  {
-    "text": "精彩",
-    "value": 2790
-  },
-  {
-    "text": "這麼",
-    "value": 2505
-  },
-  {
-    "text": "護航",
-    "value": 2398
-  },
-  {
-    "text": "柴火",
-    "value": 2344
-  },
-  {
-    "text": "鄭南榕",
-    "value": 2295
-  },
-  {
-    "text": "亞亞們",
-    "value": 2286
-  },
-  {
-    "text": "引眾",
-    "value": 2281
-  },
-  {
-    "text": "發票",
-    "value": 2271
-  },
-  {
-    "text": "連假",
-    "value": 2243
-  },
-  {
-    "text": "抓到",
-    "value": 2210
-  },
-  {
-    "text": "決卡",
-    "value": 2194
-  },
-  {
-    "text": "女綠委",
-    "value": 2189
-  },
-  {
-    "text": "偷國民黨表",
-    "value": 2189
-  },
-  {
-    "text": "還栽贓",
-    "value": 2189
+    "weight": 3717
   },
   {
     "text": "財政部",
-    "value": 2092
-  },
-  {
-    "text": "發燒",
-    "value": 1989
-  },
-  {
-    "text": "沈伯洋",
-    "value": 1951
-  },
-  {
-    "text": "立院",
-    "value": 1784
-  },
-  {
-    "text": "冒用",
-    "value": 1736
-  },
-  {
-    "text": "修法",
-    "value": 1717
+    "weight": 3525
   },
   {
     "text": "賴清德",
-    "value": 1696
+    "weight": 3299
   },
   {
-    "text": "罷團",
-    "value": 1679
+    "text": "亞亞",
+    "weight": 3149
   },
   {
-    "text": "王鴻薇問",
-    "value": 1672
+    "text": "綠委",
+    "weight": 2995
   },
   {
-    "text": "打臉",
-    "value": 1556
+    "text": "精彩",
+    "weight": 2790
   },
   {
-    "text": "連署",
-    "value": 1553
-  },
-  {
-    "text": "弊案",
-    "value": 1522
-  },
-  {
-    "text": "徐巧",
-    "value": 1512
-  },
-  {
-    "text": "獎金",
-    "value": 1499
-  },
-  {
-    "text": "懷疑",
-    "value": 1495
-  },
-  {
-    "text": "五大",
-    "value": 1478
-  },
-  {
-    "text": "法定",
-    "value": 1476
-  },
-  {
-    "text": "還扯",
-    "value": 1475
-  },
-  {
-    "text": "哲比",
-    "value": 1473
-  },
-  {
-    "text": "昨批",
-    "value": 1472
-  },
-  {
-    "text": "假消息",
-    "value": 1459
-  },
-  {
-    "text": "財政部發",
-    "value": 1424
-  },
-  {
-    "text": "消防",
-    "value": 1411
-  },
-  {
-    "text": "怎麼",
-    "value": 1378
-  },
-  {
-    "text": "黑熊",
-    "value": 1373
-  },
-  {
-    "text": "網反",
-    "value": 1343
-  },
-  {
-    "text": "政府",
-    "value": 1340
-  },
-  {
-    "text": "放太多",
-    "value": 1316
-  },
-  {
-    "text": "網怒",
-    "value": 1305
-  },
-  {
-    "text": "抽獎",
-    "value": 1288
-  },
-  {
-    "text": "活動",
-    "value": 1282
-  },
-  {
-    "text": "凍結",
-    "value": 1277
-  },
-  {
-    "text": "支持",
-    "value": 1237
+    "text": "柴火",
+    "weight": 2344
   },
   {
     "text": "國家",
-    "value": 1211
+    "weight": 2283
   },
   {
-    "text": "改口",
-    "value": 1183
+    "text": "發票",
+    "weight": 2278
   },
   {
-    "text": "人民",
-    "value": 1177
+    "text": "沈伯洋",
+    "weight": 2255
   },
   {
-    "text": "醫師",
-    "value": 1148
+    "text": "柯文哲",
+    "weight": 2229
   },
   {
-    "text": "武統",
-    "value": 1100
+    "text": "預算",
+    "weight": 1845
   },
   {
-    "text": "垃圾",
-    "value": 1081
+    "text": "立院",
+    "weight": 1783
   },
   {
-    "text": "民主",
-    "value": 1064
+    "text": "弊案",
+    "weight": 1523
   },
   {
-    "text": "造謠",
-    "value": 1033
+    "text": "獎金",
+    "weight": 1507
   },
   {
-    "text": "快新聞",
-    "value": 1027
+    "text": "法定",
+    "weight": 1476
   },
   {
-    "text": "賴皮",
-    "value": 1020
+    "text": "假消息",
+    "weight": 1459
   },
   {
-    "text": "香蕉",
-    "value": 959
+    "text": "消防",
+    "weight": 1411
   },
   {
-    "text": "聲援",
-    "value": 956
-  },
-  {
-    "text": "中國",
-    "value": 946
-  },
-  {
-    "text": "記者",
-    "value": 940
-  },
-  {
-    "text": "炸裂",
-    "value": 917
-  },
-  {
-    "text": "出來",
-    "value": 915
-  },
-  {
-    "text": "藍雙",
-    "value": 915
-  },
-  {
-    "text": "霸榜",
-    "value": 914
-  },
-  {
-    "text": "一二名",
-    "value": 914
-  },
-  {
-    "text": "不能",
-    "value": 891
-  },
-  {
-    "text": "司法",
-    "value": 878
-  },
-  {
-    "text": "不會",
-    "value": 853
-  },
-  {
-    "text": "清德",
-    "value": 836
-  },
-  {
-    "text": "川普",
-    "value": 826
-  },
-  {
-    "text": "中獎",
-    "value": 814
-  },
-  {
-    "text": "郭智輝",
-    "value": 813
-  },
-  {
-    "text": "道歉",
-    "value": 810
-  },
-  {
-    "text": "青鳥",
-    "value": 790
-  },
-  {
-    "text": "英文",
-    "value": 773
-  },
-  {
-    "text": "國會",
-    "value": 764
-  },
-  {
-    "text": "徹查",
-    "value": 759
-  },
-  {
-    "text": "翻車",
-    "value": 744
-  },
-  {
-    "text": "王必勝",
-    "value": 739
-  },
-  {
-    "text": "下巴",
-    "value": 733
-  },
-  {
-    "text": "中指",
-    "value": 732
-  },
-  {
-    "text": "林楚茵",
-    "value": 729
-  },
-  {
-    "text": "中共",
-    "value": 728
-  },
-  {
-    "text": "中配",
-    "value": 725
-  },
-  {
-    "text": "國家養",
-    "value": 720
-  },
-  {
-    "text": "三立民視",
-    "value": 719
-  },
-  {
-    "text": "雲豹",
-    "value": 708
-  },
-  {
-    "text": "真相",
-    "value": 703
-  },
-  {
-    "text": "這些",
-    "value": 701
-  },
-  {
-    "text": "柯建銘",
-    "value": 690
-  },
-  {
-    "text": "中山",
-    "value": 686
-  },
-  {
-    "text": "升官",
-    "value": 683
-  },
-  {
-    "text": "刪一",
-    "value": 670
-  },
-  {
-    "text": "居留",
-    "value": 667
+    "text": "政府",
+    "weight": 1349
   }
 ]

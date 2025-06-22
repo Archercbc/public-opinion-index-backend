@@ -1,402 +1,82 @@
 [
   {
-    "text": "賴士",
-    "value": 12847
-  },
-  {
     "text": "行人",
-    "value": 3074
-  },
-  {
-    "text": "發燒",
-    "value": 3073
-  },
-  {
-    "text": "賴士葆稱",
-    "value": 2989
-  },
-  {
-    "text": "斑馬線",
-    "value": 2439
-  },
-  {
-    "text": "告發",
-    "value": 1923
-  },
-  {
-    "text": "名冊",
-    "value": 1852
-  },
-  {
-    "text": "肚子",
-    "value": 1775
-  },
-  {
-    "text": "李進",
-    "value": 1748
-  },
-  {
-    "text": "綠軍抄",
-    "value": 1747
-  },
-  {
-    "text": "勇狠酸",
-    "value": 1746
-  },
-  {
-    "text": "全面",
-    "value": 1650
-  },
-  {
-    "text": "開戰",
-    "value": 1632
+    "weight": 3074
   },
   {
     "text": "區域",
-    "value": 1613
+    "weight": 1920
   },
   {
-    "text": "國民黨團",
-    "value": 1603
+    "text": "名冊",
+    "weight": 1869
   },
   {
-    "text": "決議罷",
-    "value": 1598
+    "text": "肚子",
+    "weight": 1775
   },
   {
-    "text": "開車",
-    "value": 1519
+    "text": "李進勇",
+    "weight": 1762
   },
   {
-    "text": "局妹",
-    "value": 1397
+    "text": "綠軍",
+    "weight": 1751
+  },
+  {
+    "text": "全面",
+    "weight": 1650
+  },
+  {
+    "text": "斑馬線",
+    "weight": 1607
+  },
+  {
+    "text": "團決議",
+    "weight": 1598
+  },
+  {
+    "text": "民進黨",
+    "weight": 1575
   },
   {
     "text": "中央",
-    "value": 1313
+    "weight": 1313
   },
   {
-    "text": "聞網",
-    "value": 1237
+    "text": "飯局",
+    "weight": 1312
   },
   {
     "text": "快訊",
-    "value": 1215
+    "weight": 1215
   },
   {
     "text": "莎拉",
-    "value": 1204
+    "weight": 1204
   },
   {
     "text": "大生",
-    "value": 1203
+    "weight": 1203
   },
   {
     "text": "眼球",
-    "value": 1194
+    "weight": 1194
   },
   {
     "text": "電視台",
-    "value": 1191
+    "weight": 1191
   },
   {
-    "text": "聯播",
-    "value": 1179
-  },
-  {
-    "text": "撞瑪",
-    "value": 1179
-  },
-  {
-    "text": "遭毆",
-    "value": 1179
-  },
-  {
-    "text": "引眾",
-    "value": 1179
+    "text": "新聞聯播",
+    "weight": 1179
   },
   {
     "text": "教宗",
-    "value": 1029
+    "weight": 1029
   },
   {
-    "text": "建仁",
-    "value": 1018
-  },
-  {
-    "text": "垃圾",
-    "value": 1012
-  },
-  {
-    "text": "這句",
-    "value": 1012
-  },
-  {
-    "text": "林佳龍",
-    "value": 1003
-  },
-  {
-    "text": "賴士葆不滿",
-    "value": 998
-  },
-  {
-    "text": "文山",
-    "value": 928
-  },
-  {
-    "text": "證據",
-    "value": 878
-  },
-  {
-    "text": "罷團",
-    "value": 838
-  },
-  {
-    "text": "畫面",
-    "value": 812
-  },
-  {
-    "text": "中國",
-    "value": 801
-  },
-  {
-    "text": "鞠躬",
-    "value": 790
-  },
-  {
-    "text": "徐巧",
-    "value": 787
-  },
-  {
-    "text": "拿出",
-    "value": 776
-  },
-  {
-    "text": "未禮",
-    "value": 754
-  },
-  {
-    "text": "預算",
-    "value": 753
-  },
-  {
-    "text": "李正皓",
-    "value": 732
-  },
-  {
-    "text": "支持者",
-    "value": 722
-  },
-  {
-    "text": "罷掉",
-    "value": 712
-  },
-  {
-    "text": "掛彩",
-    "value": 700
-  },
-  {
-    "text": "民主",
-    "value": 699
-  },
-  {
-    "text": "出來",
-    "value": 699
-  },
-  {
-    "text": "安全",
-    "value": 687
-  },
-  {
-    "text": "負責",
-    "value": 686
-  },
-  {
-    "text": "中華民國",
-    "value": 683
-  },
-  {
-    "text": "嘎啦",
-    "value": 674
-  },
-  {
-    "text": "賣台",
-    "value": 661
-  },
-  {
-    "text": "上線",
-    "value": 648
-  },
-  {
-    "text": "新台",
-    "value": 647
-  },
-  {
-    "text": "現場",
-    "value": 642
-  },
-  {
-    "text": "賴士葆撞",
-    "value": 638
-  },
-  {
-    "text": "連署",
-    "value": 631
-  },
-  {
-    "text": "憑什麼",
-    "value": 625
-  },
-  {
-    "text": "綠委",
-    "value": 623
-  },
-  {
-    "text": "人民",
-    "value": 622
-  },
-  {
-    "text": "罷法",
-    "value": 618
-  },
-  {
-    "text": "街頭",
-    "value": 614
-  },
-  {
-    "text": "分鐘",
-    "value": 612
-  },
-  {
-    "text": "違反選",
-    "value": 612
-  },
-  {
-    "text": "罵民進",
-    "value": 610
-  },
-  {
-    "text": "退葆志工",
-    "value": 608
-  },
-  {
-    "text": "還狂",
-    "value": 608
-  },
-  {
-    "text": "囂近",
-    "value": 608
-  },
-  {
-    "text": "肯離",
-    "value": 608
-  },
-  {
-    "text": "北市",
-    "value": 599
-  },
-  {
-    "text": "原音",
-    "value": 598
-  },
-  {
-    "text": "重現",
-    "value": 598
-  },
-  {
-    "text": "投票",
-    "value": 591
-  },
-  {
-    "text": "當選",
-    "value": 588
-  },
-  {
-    "text": "害怕",
-    "value": 575
-  },
-  {
-    "text": "這人",
-    "value": 571
-  },
-  {
-    "text": "這是",
-    "value": 570
-  },
-  {
-    "text": "效果",
-    "value": 566
-  },
-  {
-    "text": "直言",
-    "value": 566
-  },
-  {
-    "text": "沛君現",
-    "value": 565
-  },
-  {
-    "text": "幫賴士",
-    "value": 565
-  },
-  {
-    "text": "恐成",
-    "value": 564
-  },
-  {
-    "text": "辯護",
-    "value": 564
-  },
-  {
-    "text": "范世平",
-    "value": 563
-  },
-  {
-    "text": "在野",
-    "value": 552
-  },
-  {
-    "text": "記者",
-    "value": 549
-  },
-  {
-    "text": "柱擋",
-    "value": 544
-  },
-  {
-    "text": "視線",
-    "value": 538
-  },
-  {
-    "text": "退葆",
-    "value": 524
-  },
-  {
-    "text": "不敢",
-    "value": 522
-  },
-  {
-    "text": "政治",
-    "value": 522
-  },
-  {
-    "text": "支持",
-    "value": 516
-  },
-  {
-    "text": "需要",
-    "value": 513
-  },
-  {
-    "text": "曝光",
-    "value": 511
-  },
-  {
-    "text": "監視器",
-    "value": 508
-  },
-  {
-    "text": "口誤",
-    "value": 503
+    "text": "弔唁",
+    "weight": 1014
   }
 ]

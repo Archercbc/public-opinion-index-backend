@@ -1,402 +1,82 @@
 [
   {
-    "text": "文君",
-    "value": 12829
-  },
-  {
-    "text": "南投",
-    "value": 6027
-  },
-  {
     "text": "潛艦",
-    "value": 5177
-  },
-  {
-    "text": "文君稱",
-    "value": 5125
-  },
-  {
-    "text": "預算",
-    "value": 4786
+    "weight": 4497
   },
   {
     "text": "捷克",
-    "value": 2799
+    "weight": 2799
   },
   {
     "text": "外交部",
-    "value": 2755
+    "weight": 2755
   },
   {
     "text": "密件",
-    "value": 2711
-  },
-  {
-    "text": "早已",
-    "value": 2597
-  },
-  {
-    "text": "公開援",
-    "value": 2583
-  },
-  {
-    "text": "國造",
-    "value": 2197
-  },
-  {
-    "text": "需求",
-    "value": 2019
-  },
-  {
-    "text": "再編",
-    "value": 1965
-  },
-  {
-    "text": "有作戰",
-    "value": 1960
-  },
-  {
-    "text": "郭璽",
-    "value": 1930
-  },
-  {
-    "text": "聞網",
-    "value": 1880
-  },
-  {
-    "text": "顧立雄",
-    "value": 1780
-  },
-  {
-    "text": "許淑華",
-    "value": 1647
-  },
-  {
-    "text": "防部",
-    "value": 1639
-  },
-  {
-    "text": "媽祖",
-    "value": 1631
-  },
-  {
-    "text": "插隊",
-    "value": 1591
-  },
-  {
-    "text": "記者",
-    "value": 1571
-  },
-  {
-    "text": "罷團",
-    "value": 1567
+    "weight": 2711
   },
   {
     "text": "中國",
-    "value": 1546
+    "weight": 2337
   },
   {
-    "text": "要聞",
-    "value": 1468
+    "text": "顧立雄",
+    "weight": 1999
   },
   {
-    "text": "焚化",
-    "value": 1332
+    "text": "有作",
+    "weight": 1954
+  },
+  {
+    "text": "媽祖",
+    "weight": 1699
+  },
+  {
+    "text": "艦國",
+    "weight": 1662
+  },
+  {
+    "text": "記者",
+    "weight": 1598
+  },
+  {
+    "text": "插隊",
+    "weight": 1582
   },
   {
     "text": "機密",
-    "value": 1323
+    "weight": 1543
+  },
+  {
+    "text": "國防",
+    "weight": 1485
+  },
+  {
+    "text": "郭璽",
+    "weight": 1474
+  },
+  {
+    "text": "要聞",
+    "weight": 1468
+  },
+  {
+    "text": "防部",
+    "weight": 1429
   },
   {
     "text": "白沙",
-    "value": 1205
+    "weight": 1205
   },
   {
     "text": "直播",
-    "value": 1201
+    "weight": 1201
   },
   {
-    "text": "屯媽祖",
-    "value": 1171
-  },
-  {
-    "text": "惹怒",
-    "value": 1169
+    "text": "屯媽",
+    "weight": 1180
   },
   {
     "text": "彰化",
-    "value": 1165
-  },
-  {
-    "text": "信眾",
-    "value": 1155
-  },
-  {
-    "text": "茶園",
-    "value": 1155
-  },
-  {
-    "text": "阻止",
-    "value": 1149
-  },
-  {
-    "text": "改進",
-    "value": 1145
-  },
-  {
-    "text": "急轉",
-    "value": 1139
-  },
-  {
-    "text": "粉紅超",
-    "value": 1138
-  },
-  {
-    "text": "首進",
-    "value": 1137
-  },
-  {
-    "text": "祖進",
-    "value": 1137
-  },
-  {
-    "text": "許淑華毀",
-    "value": 1137
-  },
-  {
-    "text": "曝媽",
-    "value": 1136
-  },
-  {
-    "text": "疑為",
-    "value": 1136
-  },
-  {
-    "text": "新台",
-    "value": 1116
-  },
-  {
-    "text": "上線",
-    "value": 1115
-  },
-  {
-    "text": "連署",
-    "value": 1075
-  },
-  {
-    "text": "翻修",
-    "value": 1060
-  },
-  {
-    "text": "駁斥",
-    "value": 1034
-  },
-  {
-    "text": "砍光",
-    "value": 972
-  },
-  {
-    "text": "安全",
-    "value": 957
-  },
-  {
-    "text": "現場",
-    "value": 890
-  },
-  {
-    "text": "當國防",
-    "value": 888
-  },
-  {
-    "text": "南投人",
-    "value": 836
-  },
-  {
-    "text": "送件",
-    "value": 827
-  },
-  {
-    "text": "刪除",
-    "value": 821
-  },
-  {
-    "text": "中共",
-    "value": 806
-  },
-  {
-    "text": "當兵",
-    "value": 789
-  },
-  {
-    "text": "英文",
-    "value": 774
-  },
-  {
-    "text": "資料",
-    "value": 770
-  },
-  {
-    "text": "洩密",
-    "value": 764
-  },
-  {
-    "text": "李正",
-    "value": 736
-  },
-  {
-    "text": "焦點",
-    "value": 726
-  },
-  {
-    "text": "人物",
-    "value": 724
-  },
-  {
-    "text": "支持",
-    "value": 721
-  },
-  {
-    "text": "億潛艦",
-    "value": 719
-  },
-  {
-    "text": "李正皓酸",
-    "value": 716
-  },
-  {
-    "text": "千份",
-    "value": 698
-  },
-  {
-    "text": "黑熊",
-    "value": 684
-  },
-  {
-    "text": "示警",
-    "value": 672
-  },
-  {
-    "text": "尋找",
-    "value": 671
-  },
-  {
-    "text": "影響",
-    "value": 665
-  },
-  {
-    "text": "衝刺",
-    "value": 660
-  },
-  {
-    "text": "一刀",
-    "value": 658
-  },
-  {
-    "text": "根本",
-    "value": 655
-  },
-  {
-    "text": "人士",
-    "value": 648
-  },
-  {
-    "text": "手段",
-    "value": 647
-  },
-  {
-    "text": "知情",
-    "value": 644
-  },
-  {
-    "text": "看不懂",
-    "value": 639
-  },
-  {
-    "text": "游任博",
-    "value": 637
-  },
-  {
-    "text": "名單",
-    "value": 633
-  },
-  {
-    "text": "階連署",
-    "value": 632
-  },
-  {
-    "text": "農民",
-    "value": 629
-  },
-  {
-    "text": "啟臣",
-    "value": 627
-  },
-  {
-    "text": "文君差",
-    "value": 625
-  },
-  {
-    "text": "壯士",
-    "value": 625
-  },
-  {
-    "text": "罷江",
-    "value": 625
-  },
-  {
-    "text": "人民",
-    "value": 624
-  },
-  {
-    "text": "進度",
-    "value": 623
-  },
-  {
-    "text": "爆料",
-    "value": 622
-  },
-  {
-    "text": "這些",
-    "value": 622
-  },
-  {
-    "text": "免役",
-    "value": 622
-  },
-  {
-    "text": "介選",
-    "value": 621
-  },
-  {
-    "text": "完整版",
-    "value": 620
-  },
-  {
-    "text": "中國怕",
-    "value": 619
-  },
-  {
-    "text": "連勝文酸",
-    "value": 619
-  },
-  {
-    "text": "多年",
-    "value": 617
-  },
-  {
-    "text": "多次",
-    "value": 615
-  },
-  {
-    "text": "質詢",
-    "value": 601
-  },
-  {
-    "text": "結國防",
-    "value": 601
-  },
-  {
-    "text": "質疑",
-    "value": 598
+    "weight": 1165
   }
 ]

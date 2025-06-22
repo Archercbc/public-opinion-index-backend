@@ -1,402 +1,82 @@
 [
   {
-    "text": "李彥",
-    "value": 28749
-  },
-  {
     "text": "高嘉瑜",
-    "value": 4563
+    "weight": 5038
   },
   {
     "text": "豪宅",
-    "value": 3601
+    "weight": 3601
   },
   {
-    "text": "聞網",
-    "value": 3231
-  },
-  {
-    "text": "秀連署",
-    "value": 2006
+    "text": "柯文哲",
+    "weight": 2629
   },
   {
     "text": "賴清德",
-    "value": 1867
+    "weight": 2253
   },
   {
-    "text": "港湖",
-    "value": 1864
+    "text": "連署書",
+    "weight": 1714
   },
   {
-    "text": "怎麼",
-    "value": 1731
+    "text": "衛福部",
+    "weight": 1281
   },
   {
-    "text": "前進",
-    "value": 1724
+    "text": "民進黨",
+    "weight": 1280
   },
   {
-    "text": "中共",
-    "value": 1718
-  },
-  {
-    "text": "房產",
-    "value": 1304
-  },
-  {
-    "text": "洗澡",
-    "value": 1257
-  },
-  {
-    "text": "哽咽",
-    "value": 1249
+    "text": "阿嬤",
+    "weight": 1270
   },
   {
     "text": "原音",
-    "value": 1247
-  },
-  {
-    "text": "重現",
-    "value": 1247
-  },
-  {
-    "text": "忘記",
-    "value": 1240
+    "weight": 1247
   },
   {
     "text": "汐止",
-    "value": 1233
-  },
-  {
-    "text": "協助",
-    "value": 1227
-  },
-  {
-    "text": "阿共",
-    "value": 1223
-  },
-  {
-    "text": "百歲",
-    "value": 1221
-  },
-  {
-    "text": "附和",
-    "value": 1218
-  },
-  {
-    "text": "摸頭",
-    "value": 1215
-  },
-  {
-    "text": "淚痛",
-    "value": 1215
-  },
-  {
-    "text": "千份",
-    "value": 1214
-  },
-  {
-    "text": "阿嬤落",
-    "value": 1214
-  },
-  {
-    "text": "恐面",
-    "value": 1214
-  },
-  {
-    "text": "臨無人",
-    "value": 1214
-  },
-  {
-    "text": "衝破",
-    "value": 1213
-  },
-  {
-    "text": "市場",
-    "value": 1209
-  },
-  {
-    "text": "案不起訴",
-    "value": 1176
-  },
-  {
-    "text": "哲誤",
-    "value": 1176
-  },
-  {
-    "text": "退出",
-    "value": 1102
-  },
-  {
-    "text": "轟衛福部",
-    "value": 1069
-  },
-  {
-    "text": "歲長",
-    "value": 1054
-  },
-  {
-    "text": "海外",
-    "value": 991
-  },
-  {
-    "text": "遭爆",
-    "value": 984
-  },
-  {
-    "text": "懷疑",
-    "value": 981
+    "weight": 1233
   },
   {
     "text": "中國",
-    "value": 980
+    "weight": 1230
   },
   {
-    "text": "加州",
-    "value": 977
+    "text": "阿共",
+    "weight": 1220
   },
   {
-    "text": "檢調",
-    "value": 974
+    "text": "市場",
+    "weight": 1215
   },
   {
-    "text": "秀嘆",
-    "value": 969
+    "text": "摸頭",
+    "weight": 1215
   },
   {
-    "text": "快訊",
-    "value": 931
-  },
-  {
-    "text": "連署",
-    "value": 929
-  },
-  {
-    "text": "秀母",
-    "value": 909
-  },
-  {
-    "text": "疏漏",
-    "value": 897
-  },
-  {
-    "text": "哲假",
-    "value": 886
-  },
-  {
-    "text": "帳案",
-    "value": 886
-  },
-  {
-    "text": "質疑",
-    "value": 845
-  },
-  {
-    "text": "吳欣",
-    "value": 832
-  },
-  {
-    "text": "肖查",
-    "value": 828
-  },
-  {
-    "text": "萬份",
-    "value": 814
-  },
-  {
-    "text": "房子",
-    "value": 813
+    "text": "衝破",
+    "weight": 1213
   },
   {
     "text": "綠卡",
-    "value": 806
+    "weight": 1191
   },
   {
-    "text": "隱匿",
-    "value": 776
+    "text": "誤會",
+    "weight": 1178
   },
   {
-    "text": "預算",
-    "value": 753
-  },
-  {
-    "text": "國籍",
-    "value": 742
-  },
-  {
-    "text": "美國籍",
-    "value": 738
-  },
-  {
-    "text": "上任",
-    "value": 733
-  },
-  {
-    "text": "人民",
-    "value": 728
-  },
-  {
-    "text": "精彩",
-    "value": 722
-  },
-  {
-    "text": "半年",
-    "value": 720
-  },
-  {
-    "text": "美中置",
-    "value": 717
-  },
-  {
-    "text": "當年",
-    "value": 705
-  },
-  {
-    "text": "刻意",
-    "value": 702
-  },
-  {
-    "text": "美國護照",
-    "value": 700
-  },
-  {
-    "text": "查出",
-    "value": 699
-  },
-  {
-    "text": "掃街",
-    "value": 696
-  },
-  {
-    "text": "痛斥",
-    "value": 693
-  },
-  {
-    "text": "記者",
-    "value": 691
-  },
-  {
-    "text": "產破",
-    "value": 683
-  },
-  {
-    "text": "喊冤",
-    "value": 683
-  },
-  {
-    "text": "彥秀",
-    "value": 676
-  },
-  {
-    "text": "一定",
-    "value": 672
+    "text": "長者",
+    "weight": 1061
   },
   {
     "text": "財產",
-    "value": 665
+    "weight": 1046
   },
   {
-    "text": "新台灣",
-    "value": 658
-  },
-  {
-    "text": "徐巧",
-    "value": 630
-  },
-  {
-    "text": "秀認",
-    "value": 597
-  },
-  {
-    "text": "青年",
-    "value": 588
-  },
-  {
-    "text": "秀稱",
-    "value": 584
-  },
-  {
-    "text": "提告",
-    "value": 577
-  },
-  {
-    "text": "許貴雅",
-    "value": 566
-  },
-  {
-    "text": "支持",
-    "value": 565
-  },
-  {
-    "text": "社會",
-    "value": 553
-  },
-  {
-    "text": "街頭",
-    "value": 553
-  },
-  {
-    "text": "不明",
-    "value": 553
-  },
-  {
-    "text": "申請",
-    "value": 549
-  },
-  {
-    "text": "藍委",
-    "value": 543
-  },
-  {
-    "text": "上線",
-    "value": 543
-  },
-  {
-    "text": "八炯",
-    "value": 542
-  },
-  {
-    "text": "新台",
-    "value": 541
-  },
-  {
-    "text": "政府",
-    "value": 537
-  },
-  {
-    "text": "高齡",
-    "value": 536
-  },
-  {
-    "text": "結果",
-    "value": 527
-  },
-  {
-    "text": "頻拭",
-    "value": 527
-  },
-  {
-    "text": "親吐",
-    "value": 527
-  },
-  {
-    "text": "總統",
-    "value": 510
-  },
-  {
-    "text": "不會",
-    "value": 508
-  },
-  {
-    "text": "精華",
-    "value": 503
-  },
-  {
-    "text": "雙重",
-    "value": 500
-  },
-  {
-    "text": "第一",
-    "value": 499
+    "text": "加州",
+    "weight": 977
   }
 ]

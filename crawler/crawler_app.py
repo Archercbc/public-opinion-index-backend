@@ -31,7 +31,7 @@ sys.path.append(parent_dir)
 # 載入相關模組
 from config import get_mongo_config
 try:    
-    from crawler.fb_crawler import crawl_facebook
+    from crawler.fb_crawler import crawl_facebook, crawl_facebook_with_urls, daily_crawler
     from crawler.thread_crawler import crawl_threads_all_in_one, get_logged_in_cookies as th_get_cookies, set_cookies_to_driver as th_set_cookies, login_to_threads
     from crawler.ptt_crawler import crawl_ptt
     from crawler.yt_crawler import crawl_youtube_comments
@@ -39,7 +39,7 @@ try:
     from crawler.user_data_processor import consolidate_comments_from_files_by_user_parsed, save_consolidated_comments_by_user_parsed
 except ImportError:
     # 如果在爬蟲目錄內運行
-    from fb_crawler import crawl_facebook
+    from fb_crawler import crawl_facebook, crawl_facebook_with_urls, daily_crawler
     from thread_crawler import crawl_threads_all_in_one, get_logged_in_cookies as th_get_cookies, set_cookies_to_driver as th_set_cookies, login_to_threads
     from ptt_crawler import crawl_ptt
     from yt_crawler import crawl_youtube_comments
@@ -99,16 +99,13 @@ def init_mongodb():
 
 # 爬蟲功能
 def crawl_all_platforms(legislators, skip_ptt=False, skip_yt=False, skip_fb=False, skip_threads=False):
-    """執行所有平台的爬蟲任務"""
+    """執行爬蟲任務，預設抓取所有平台資料"""
     try:
-        logger.info("開始執行綜合爬蟲任務...")
+        logger.info("開始執行爬蟲任務...")
         
         # 建立必要的目錄
         os.makedirs('fbdata', exist_ok=True)
-        os.makedirs('pttdata', exist_ok=True)
-        os.makedirs('youtube_data', exist_ok=True)
         os.makedirs('alldata', exist_ok=True)
-        os.makedirs('threads', exist_ok=True)
         
         # 確保 cls_data 目錄存在
         os.makedirs(os.path.join(current_dir, 'cls_data'), exist_ok=True)
@@ -117,60 +114,128 @@ def crawl_all_platforms(legislators, skip_ptt=False, skip_yt=False, skip_fb=Fals
         # 確保 user_cls 目錄存在
         os.makedirs(os.path.join(current_dir, 'user_cls'), exist_ok=True)
         
-        # 1. 抓取 PTT 資料
+        # 根據參數決定抓取哪些平台
+        # 抓取 PTT 資料
         if not skip_ptt:
             logger.info("開始爬取 PTT 資料...")
-            for legislator in legislators:
-                try:
-                    crawl_ptt(legislator)
-                except Exception as e:
-                    logger.error(f"爬取 {legislator} 的 PTT 資料時發生錯誤: {e}")
-                    logger.error(traceback.format_exc())
-            logger.info("PTT 資料爬取完成")
+            try:
+                # 這裡應該實現 PTT 爬蟲的邏輯
+                # 例如: crawl_ptt(legislators)
+                for legislator in legislators:
+                    try:
+                        logger.info(f"開始爬取 {legislator} 的 PTT 資料")
+                        crawl_ptt(legislator)
+                        logger.info(f"{legislator} 的 PTT 資料爬取完成")
+                    except Exception as e:
+                        logger.error(f"爬取 {legislator} 的 PTT 資料時發生錯誤: {e}")
+                        logger.error(traceback.format_exc())
+                logger.info("PTT 資料爬取完成")
+            except Exception as e:
+                logger.error(f"爬取 PTT 資料時發生錯誤: {e}")
+                logger.error(traceback.format_exc())
         else:
             logger.info("已跳過 PTT 資料爬取")
         
-        # 2. 抓取 YouTube 評論
+        # 抓取 YouTube 評論
         if not skip_yt:
             logger.info("開始爬取 YouTube 評論...")
-            for legislator in legislators:
-                try:
-                    crawl_youtube_comments(legislator)
-                except Exception as e:
-                    logger.error(f"爬取 {legislator} 的 YouTube 評論時發生錯誤: {e}")
-                    logger.error(traceback.format_exc())
-            logger.info("YouTube 評論爬取完成")
+            try:
+                # 這裡應該實現 YouTube 爬蟲的邏輯
+                # 例如: crawl_youtube_comments(legislators)
+                for legislator in legislators:
+                    try:
+                        logger.info(f"開始爬取 {legislator} 的 YouTube 評論")
+                        crawl_youtube_comments(legislator)
+                        logger.info(f"{legislator} 的 YouTube 評論爬取完成")
+                    except Exception as e:
+                        logger.error(f"爬取 {legislator} 的 YouTube 評論時發生錯誤: {e}")
+                        logger.error(traceback.format_exc())
+                logger.info("YouTube 評論爬取完成")
+            except Exception as e:
+                logger.error(f"爬取 YouTube 評論時發生錯誤: {e}")
+                logger.error(traceback.format_exc())
         else:
             logger.info("已跳過 YouTube 評論爬取")
         
-        # 3. 抓取 Facebook 評論
+        # 抓取 Threads 評論
+        if not skip_threads:
+            logger.info("開始爬取 Threads 評論...")
+            try:
+                # 這裡應該實現 Threads 爬蟲的邏輯
+                # 例如: crawl_threads_all_in_one(legislators)
+                for legislator in legislators:
+                    try:
+                        logger.info(f"開始爬取 {legislator} 的 Threads 評論")
+                        # 嘗試登入 Threads
+                        driver = webdriver.Chrome()
+                        logged_in = login_to_threads(driver)
+                        if logged_in:
+                            crawl_threads_all_in_one(legislator, driver)
+                        else:
+                            logger.error(f"無法登入 Threads，跳過 {legislator} 的 Threads 爬取")
+                        driver.quit()
+                        logger.info(f"{legislator} 的 Threads 評論爬取完成")
+                    except Exception as e:
+                        logger.error(f"爬取 {legislator} 的 Threads 評論時發生錯誤: {e}")
+                        logger.error(traceback.format_exc())
+                logger.info("Threads 評論爬取完成")
+            except Exception as e:
+                logger.error(f"爬取 Threads 評論時發生錯誤: {e}")
+                logger.error(traceback.format_exc())
+        else:
+            logger.info("已跳過 Threads 評論爬取")        # 抓取 Facebook 評論
         if not skip_fb:
             logger.info("開始爬取 Facebook 評論...")
-            for legislator in legislators:
+            try:
+                # 使用單一瀏覽器會話爬取所有立委的 Facebook 資料
+                fb_driver = None
+                fb_results = {}
+                
+                for legislator in legislators:
+                    try:
+                        logger.info(f"開始爬取 {legislator} 的 Facebook 資料")
+                        # 第一位立委時創建瀏覽器，後續立委重用
+                        result = crawl_facebook_with_urls(
+                            legislator, 
+                            headless=False, 
+                            max_posts=50, 
+                            driver=fb_driver, 
+                            quit_driver=False  # 不關閉瀏覽器
+                        )
+                        
+                        # 獲取瀏覽器實例以供後續使用
+                        if result.get("driver"):
+                            fb_driver = result["driver"]
+                        
+                        fb_results[legislator] = result
+                        if result["success"]:
+                            logger.info(f"{legislator} 的 Facebook 資料爬取完成，處理了 {result['processed']} 個貼文")
+                        else:
+                            logger.warning(f"{legislator} 的 Facebook 資料爬取未成功: {result.get('reason', '未知原因')}")
+                    except Exception as e:
+                        logger.error(f"爬取 {legislator} 的 Facebook 評論時發生錯誤: {e}")
+                        logger.error(traceback.format_exc())
+                
+                # 所有立委處理完畢後關閉瀏覽器
+                if fb_driver:
+                    fb_driver.quit()
+                    logger.info("已關閉 Facebook 爬蟲瀏覽器")
+                
+                logger.info("Facebook 評論爬取完成")
+            except Exception as e:
+                logger.error(f"Facebook 爬蟲過程中發生錯誤: {e}")
+                logger.error(traceback.format_exc())
+                # 確保瀏覽器被關閉
                 try:
-                    crawl_facebook(legislator)
-                except Exception as e:
-                    logger.error(f"爬取 {legislator} 的 Facebook 評論時發生錯誤: {e}")
-                    logger.error(traceback.format_exc())
-            logger.info("Facebook 評論爬取完成")
+                    if fb_driver:
+                        fb_driver.quit()
+                except Exception:
+                    pass
         else:
             logger.info("已跳過 Facebook 評論爬取")
         
-        # 4. 抓取 Threads 評論
-        if not skip_threads:
-            logger.info("開始爬取 Threads 評論...")
-            for legislator in legislators:
-                try:
-                    crawl_threads_all_in_one(legislator)
-                except Exception as e:
-                    logger.error(f"爬取 {legislator} 的 Threads 評論時發生錯誤: {e}")
-                    logger.error(traceback.format_exc())
-            logger.info("Threads 評論爬取完成")
-        else:
-            logger.info("已跳過 Threads 評論爬取")
-        
-        # 5. 合併所有資料到 alldata 目錄
-        logger.info("開始合併各平台資料到 alldata 目錄...")
+        # 合併所有資料到 alldata 目錄
+        logger.info("開始合併資料到 alldata 目錄...")
         try:
             merge_all_data()
             logger.info("資料合併完成")
@@ -179,7 +244,7 @@ def crawl_all_platforms(legislators, skip_ptt=False, skip_yt=False, skip_fb=Fals
             logger.error(traceback.format_exc())
             raise
             
-        # 6. 用戶資料統整與時間處理，並儲存到 cls_data/all_user_data_parsed2
+        # 用戶資料統整與時間處理，並儲存到 cls_data/all_user_data_parsed2
         logger.info("開始進行用戶資料統整與時間處理...")
         try:
             consolidate_and_save_user_data()
@@ -189,10 +254,10 @@ def crawl_all_platforms(legislators, skip_ptt=False, skip_yt=False, skip_fb=Fals
             logger.error(traceback.format_exc())
             raise
         
-        logger.info("所有爬蟲與資料處理任務已完成")
+        logger.info("爬蟲與資料處理任務已完成")
         return True
     except Exception as e:
-        logger.error(f"執行綜合爬蟲任務時發生錯誤: {e}")
+        logger.error(f"執行爬蟲任務時發生錯誤: {e}")
         logger.error(traceback.format_exc())
         return False
 
@@ -370,14 +435,12 @@ def import_to_mongodb():
 
 def parse_arguments():
     """解析命令行參數"""
-    parser = argparse.ArgumentParser(description='綜合爬蟲與資料處理工具')
+    parser = argparse.ArgumentParser(description='Facebook 爬蟲與資料處理工具')
     parser.add_argument('--skip-crawling', action='store_true', help='跳過爬蟲階段，直接進行資料處理')
-    parser.add_argument('--skip-ptt', action='store_true', help='跳過PTT爬蟲')
-    parser.add_argument('--skip-yt', action='store_true', help='跳過YouTube爬蟲')
-    parser.add_argument('--skip-fb', action='store_true', help='跳過Facebook爬蟲')
-    parser.add_argument('--skip-threads', action='store_true', help='跳過Threads爬蟲')
-    parser.add_argument('--skip-import', action='store_true', help='跳過MongoDB匯入')
+    parser.add_argument('--skip-fb', action='store_true', help='跳過 Facebook 爬蟲')
+    parser.add_argument('--skip-import', action='store_true', help='跳過 MongoDB 匯入')
     parser.add_argument('--verbose', action='store_true', help='顯示詳細日誌')
+    parser.add_argument('--fb', action='store_true', help='只抓取 Facebook 資料（預設就只抓 Facebook）')
     return parser.parse_args()
 
 def main():
@@ -391,19 +454,34 @@ def main():
     try:
         logger.info("開始執行社群媒體資料處理流程...")
         
+        # 設置平台爬蟲參數
+        skip_ptt = False    # 預設不跳過 PTT
+        skip_yt = False     # 預設不跳過 YouTube
+        skip_fb = True     # 預設跳過 Facebook
+        skip_threads = False # 預設不跳過 Threads
+        
+        # 如果使用 --fb 參數，確保只抓取 Facebook
+        if args.fb:
+            logger.info("已設定只抓取 Facebook 資料")
+            skip_ptt = True
+            skip_yt = True
+            skip_fb = False
+            skip_threads = True
+        
         # 1. 執行爬蟲任務與資料處理 (爬蟲 -> 合併到 alldata -> 處理時間與用戶統整 -> 儲存到 cls_data/all_user_data_parsed2)
         if not args.skip_crawling:
             logger.info("開始執行爬蟲與資料處理任務...")
             crawl_all_platforms(
                 LEGISLATORS,
-                skip_ptt=args.skip_ptt,
-                skip_yt=args.skip_yt,
-                skip_fb=args.skip_fb,
-                skip_threads=args.skip_threads
+                skip_ptt=skip_ptt,
+                skip_yt=skip_yt,
+                skip_fb=skip_fb,
+                skip_threads=skip_threads
             )
         else:
             logger.info("已跳過爬蟲與資料處理階段")
-          # 2. MongoDB匯入階段
+        
+        # 2. MongoDB匯入階段
         if not args.skip_import:
             logger.info("開始匯入資料到MongoDB...")
             import_to_mongodb()
