@@ -25,9 +25,17 @@ THREADS_PASSWORD = os.environ.get('THREADS_PASSWORD')
 
 def initialize_driver(headless=True):
     options = Options()
-    if headless:
-        options.add_argument('--mute-audio')
-        options.add_argument('--headless') # 確保無頭模式被正確設置
+    
+    options.add_argument('--mute-audio')
+    options.add_argument('--headless') # 確保無頭模式被正確設置
+    options.add_argument("--headless")
+    options.add_argument("--no-sandbox")
+    options.add_argument("--disable-dev-shm-usage")
+    options.add_argument("--disable-extensions")
+    options.add_argument("--disable-infobars")
+    options.add_argument("user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36")
+    options.add_argument("--window-size=1920,1080")
+    options.add_argument("--log-level=3")
     try:
         service = Service(ChromeDriverManager().install())
         driver = webdriver.Chrome(service=service, options=options)
@@ -52,12 +60,12 @@ def login_to_threads(driver, username, password):
         password_input.send_keys(Keys.RETURN)
 
         print("登入成功或登入過程已開始。")
-        time.sleep(10)
+        time.sleep(15)
     except Exception as e:
         print(f"登入過程中出現問題: {e}")
 
 def search_in_threads(driver, input_name):
-    time.sleep(3)
+    time.sleep(5)
     driver.get("https://www.threads.net/search")
     time.sleep(2)
     try:
@@ -249,7 +257,7 @@ def crawl_single_url(driver, url, cookies):
     while retry_count < max_retries:
         try:
             driver.get(url)
-            WebDriverWait(driver, 20).until(EC.presence_of_element_located((By.CSS_SELECTOR, '.x6s0dn4.x78zum5.x1q0g3np')))
+            WebDriverWait(driver, 100).until(EC.presence_of_element_located((By.CSS_SELECTOR, '.x6s0dn4.x78zum5.x1q0g3np')))
             time.sleep(random.uniform(2, 4))
 
             # 在這裡獲取爬取當下時間作為基準

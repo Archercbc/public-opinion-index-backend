@@ -634,12 +634,14 @@ def get_recall_list():
     for legislator in legislators_with_recall:
         if 'recall_data' in legislator and legislator['recall_data']:
             recall_item = legislator['recall_data'].copy() # 複製罷免數據
-            # 添加額外的立委資訊到罷免數據項目中
-            recall_item['image_url'] = legislator.get('image_url', '')
+            # 添加額外的立委資訊到罷免數據項目中            recall_item['image_url'] = legislator.get('image_url', '')
             recall_item['party'] = legislator.get('party', '')
             recall_item['constituency'] = legislator.get('constituency', '')
             # 添加 status 字段（從 recall_data.狀態 提取）
             recall_item['status'] = recall_item.get('狀態', '網路聲量調查')
+            # 添加罷免狀態與說明字段
+            recall_item['recall_status'] = recall_item.get('罷免狀態', '狀態未知')
+            recall_item['recall_description'] = recall_item.get('罷免狀態描述', '')
             recall_list.append(recall_item)
 
     # 序列化每個項目以便 JSON 響應
