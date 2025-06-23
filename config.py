@@ -23,6 +23,46 @@ class Config:
     MONGODB_JOURNAL = os.environ.get('MONGODB_JOURNAL', 'true').lower() == 'true'
     MONGODB_APP_NAME = os.environ.get('MONGODB_APP_NAME', 'legislator_recall_backend')
 
+    # 立委選舉區選舉人總數字典 (第11屆)
+LEGISLATOR_ELECTORAL_COUNTS = {
+    "馬文君": {"district": "南投縣第二選舉區", "electoral_count": 281438},
+    "葉元之": {"district": "新北市第一選舉區", "electoral_count": 357901},
+    "楊瓊瓔": {"district": "台中市第三選舉區", "electoral_count": 252658},
+    "陳超明": {"district": "苗栗縣第一選舉區", "electoral_count": 280071},
+    "顏寬恒": {"district": "台中市第二選舉區", "electoral_count": 285159},
+    "廖偉翔": {"district": "台中市第一選舉區", "electoral_count": 300533},
+    "傅崐萁": {"district": "花蓮縣選舉區", "electoral_count": 309036},
+    "丁學忠": {"district": "雲林縣第一選舉區", "electoral_count": 258477},
+    "江啟臣": {"district": "台中市第八選舉區", "electoral_count": 272308},
+    "邱鎮軍": {"district": "苗栗縣第二選舉區", "electoral_count": 273088},
+    "羅廷瑋": {"district": "台中市第六選舉區", "electoral_count": 282109},
+    "黃健豪": {"district": "台中市第五選舉區", "electoral_count": 275662},
+    "黃建賓": {"district": "台東縣選舉區", "electoral_count": 184863},
+    "謝衣鳳": {"district": "彰化縣第三選舉區", "electoral_count": 268261},
+    "游顥": {"district": "南投縣第一選舉區", "electoral_count": 273733},
+    "牛煦庭": {"district": "桃園市第一選舉區", "electoral_count": 327159},
+    "王鴻薇": {"district": "台北市第三選舉區", "electoral_count": 271768},
+    "羅明才": {"district": "新北市第十一選舉區", "electoral_count": 281254},
+    "林思銘": {"district": "新竹縣第二選舉區", "electoral_count": 295496},
+    "萬美玲": {"district": "桃園市第二選舉區", "electoral_count": 325483},
+    "呂玉玲": {"district": "桃園市第四選舉區", "electoral_count": 307816},
+    "廖先翔": {"district": "新北市第十二選舉區", "electoral_count": 292729},
+    "洪孟楷": {"district": "新北市第一選舉區", "electoral_count": 357901},
+    "李彥秀": {"district": "台北市第四選舉區", "electoral_count": 261330},
+    "鄭正鈐": {"district": "新竹市選舉區", "electoral_count": 356870},
+    "徐巧芯": {"district": "台北市第七選舉區", "electoral_count": 238822},
+    "羅智強": {"district": "台北市第五選舉區", "electoral_count": 240496},
+    "徐欣瑩": {"district": "新竹縣第一選舉區", "electoral_count": 367078},
+    "賴士葆": {"district": "台北市第八選舉區", "electoral_count": 281424},
+    "林德福": {"district": "新北市第九選舉區", "electoral_count": 263332},
+    "林沛祥": {"district": "基隆市選舉區", "electoral_count": 308092},
+    "涂權吉": {"district": "桃園市第二選舉區", "electoral_count": 325483},
+    "張智倫": {"district": "新北市第八選舉區", "electoral_count": 293711},
+    "邱若華": {"district": "桃園市第六選舉區", "electoral_count": 254778},
+    "魯明哲": {"district": "桃園市第三選舉區", "electoral_count": 326940},
+    "高虹安": {"district": "新竹市選舉區", "electoral_count": 356870}
+}
+
 class DevelopmentConfig(Config):
     """本地開發環境配置"""
     DEBUG = True

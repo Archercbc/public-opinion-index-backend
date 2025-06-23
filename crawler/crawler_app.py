@@ -63,8 +63,12 @@ LEGISLATORS = [
     "江啟臣", "邱鎮軍", "羅廷瑋", "黃健豪", "黃建賓", "謝衣鳳", "游顥", "牛煦庭", 
     "王鴻薇", "羅明才", "林思銘", "萬美玲", "呂玉玲", "廖先翔", "洪孟楷", "李彥秀", 
     "鄭正鈐", "徐巧芯", "羅智強", "徐欣瑩", "賴士葆", "林德福", "林沛祥", "涂權吉", 
-    "張智倫", "邱若華", "魯明哲"
+    "張智倫", "邱若華", "魯明哲", "高虹安"
 ]
+
+# 從 backend/config/recall_config.py 和 backend/src/recall_status.py 移出，不再定義在爬蟲中
+# 使用 from config.recall_config import LEGISLATOR_ELECTORAL_COUNTS
+# 使用 from src.recall_status import determine_recall_status, RECALL_STATUSES
 
 # 初始化MongoDB連接
 def init_mongodb():
@@ -73,25 +77,25 @@ def init_mongodb():
         # 從環境變數或設定檔取得連接資訊
         mongo_config = get_mongo_config()
         client = MongoClient(
-            mongo_config['uri'],
-            serverSelectionTimeoutMS=mongo_config['server_selection_timeout_ms'],
-            connectTimeoutMS=mongo_config['connect_timeout_ms'],
-            socketTimeoutMS=mongo_config['socket_timeout_ms'],
-            maxPoolSize=mongo_config['max_pool_size'],
-            maxIdleTimeMS=mongo_config['max_idle_time_ms'],
-            waitQueueTimeoutMS=mongo_config['wait_queue_timeout_ms'],
-            heartbeatFrequencyMS=mongo_config['heartbeat_frequency_ms'],
-            retryWrites=mongo_config['retry_writes'],
-            retryReads=mongo_config['retry_reads'],
-            w=mongo_config['w'],
-            journal=mongo_config['journal'],
-            appName=mongo_config['app_name']
+            mongo_config['MONGODB_URI'],
+            serverSelectionTimeoutMS=mongo_config['MONGODB_OPTIONS']['serverSelectionTimeoutMS'],
+            connectTimeoutMS=mongo_config['MONGODB_OPTIONS']['connectTimeoutMS'],
+            socketTimeoutMS=mongo_config['MONGODB_OPTIONS']['socketTimeoutMS'],
+            maxPoolSize=mongo_config['MONGODB_OPTIONS']['maxPoolSize'],
+            maxIdleTimeMS=mongo_config['MONGODB_OPTIONS']['maxIdleTimeMS'],
+            waitQueueTimeoutMS=mongo_config['MONGODB_OPTIONS']['waitQueueTimeoutMS'],
+            heartbeatFrequencyMS=mongo_config['MONGODB_OPTIONS']['heartbeatFrequencyMS'],
+            retryWrites=mongo_config['MONGODB_OPTIONS']['retryWrites'],
+            retryReads=mongo_config['MONGODB_OPTIONS']['retryReads'],
+            w=mongo_config['MONGODB_OPTIONS']['w'],
+            journal=mongo_config['MONGODB_OPTIONS']['journal'],
+            appName=mongo_config['MONGODB_OPTIONS']['appName']
         )
         
         # 測試連接
         client.admin.command('ping')
-        db = client[mongo_config['db_name']]
-        logger.info(f"成功連接到 MongoDB: {mongo_config['uri']}")
+        db = client[mongo_config['MONGODB_DBNAME']]
+        logger.info(f"成功連接到 MongoDB: {mongo_config['MONGODB_URI']}")
         return client, db
     except Exception as e:
         logger.error(f"MongoDB 連接失敗: {e}")
@@ -168,7 +172,15 @@ def crawl_all_platforms(legislators, skip_ptt=False, skip_yt=False, skip_fb=Fals
                         logger.info(f"開始爬取 {legislator} 的 Threads 評論")
                         # 嘗試登入 Threads
                         driver = webdriver.Chrome()
-                        logged_in = login_to_threads(driver)
+                        # 從環境變數獲取 Threads 帳號密碼
+                        threads_email = os.environ.get('THREADS_EMAIL')
+                        threads_password = os.environ.get('THREADS_PASSWORD')
+                        
+                        if not threads_email or not threads_password:
+                            logger.error(f"Threads 帳號或密碼未設置，請檢查 .env 文件")
+                            continue
+                            
+                        logged_in = login_to_threads(driver, threads_email, threads_password)
                         if logged_in:
                             crawl_threads_all_in_one(legislator, driver)
                         else:
@@ -183,57 +195,7 @@ def crawl_all_platforms(legislators, skip_ptt=False, skip_yt=False, skip_fb=Fals
                 logger.error(f"爬取 Threads 評論時發生錯誤: {e}")
                 logger.error(traceback.format_exc())
         else:
-            logger.info("已跳過 Threads 評論爬取")        # 抓取 Facebook 評論
-        if not skip_fb:
-            logger.info("開始爬取 Facebook 評論...")
-            try:
-                # 使用單一瀏覽器會話爬取所有立委的 Facebook 資料
-                fb_driver = None
-                fb_results = {}
-                
-                for legislator in legislators:
-                    try:
-                        logger.info(f"開始爬取 {legislator} 的 Facebook 資料")
-                        # 第一位立委時創建瀏覽器，後續立委重用
-                        result = crawl_facebook_with_urls(
-                            legislator, 
-                            headless=False, 
-                            max_posts=50, 
-                            driver=fb_driver, 
-                            quit_driver=False  # 不關閉瀏覽器
-                        )
-                        
-                        # 獲取瀏覽器實例以供後續使用
-                        if result.get("driver"):
-                            fb_driver = result["driver"]
-                        
-                        fb_results[legislator] = result
-                        if result["success"]:
-                            logger.info(f"{legislator} 的 Facebook 資料爬取完成，處理了 {result['processed']} 個貼文")
-                        else:
-                            logger.warning(f"{legislator} 的 Facebook 資料爬取未成功: {result.get('reason', '未知原因')}")
-                    except Exception as e:
-                        logger.error(f"爬取 {legislator} 的 Facebook 評論時發生錯誤: {e}")
-                        logger.error(traceback.format_exc())
-                
-                # 所有立委處理完畢後關閉瀏覽器
-                if fb_driver:
-                    fb_driver.quit()
-                    logger.info("已關閉 Facebook 爬蟲瀏覽器")
-                
-                logger.info("Facebook 評論爬取完成")
-            except Exception as e:
-                logger.error(f"Facebook 爬蟲過程中發生錯誤: {e}")
-                logger.error(traceback.format_exc())
-                # 確保瀏覽器被關閉
-                try:
-                    if fb_driver:
-                        fb_driver.quit()
-                except Exception:
-                    pass
-        else:
-            logger.info("已跳過 Facebook 評論爬取")
-        
+            logger.info("已跳過 Threads 評論爬取")        
         # 合併所有資料到 alldata 目錄
         logger.info("開始合併資料到 alldata 目錄...")
         try:
@@ -441,12 +403,70 @@ def parse_arguments():
     parser.add_argument('--skip-import', action='store_true', help='跳過 MongoDB 匯入')
     parser.add_argument('--verbose', action='store_true', help='顯示詳細日誌')
     parser.add_argument('--fb', action='store_true', help='只抓取 Facebook 資料（預設就只抓 Facebook）')
+    parser.add_argument('--yt', action='store_true', help='只抓取 YouTube 資料')
+    parser.add_argument('--threads', action='store_true', help='只抓取 Threads 資料')
+    parser.add_argument('--yt-threads', action='store_true', help='只抓取 YouTube 和 Threads 資料')
+    parser.add_argument('--legislator', type=str, help='指定要爬取的立委名稱')
     return parser.parse_args()
 
 def main():
     """主函數"""
     args = parse_arguments()
     
+    # 設置平台爬蟲參數 (預設值)
+    skip_ptt = True    # 預設不跳過 PTT
+    skip_yt = False     # 預設不跳過 YouTube
+    skip_fb = True     # 預設跳過 Facebook
+    skip_threads = False # 預設不跳過 Threads
+    
+    # 只抓取高虹安的資料
+    target_legislators = ["高虹安"]
+    
+    # 根據命令列參數設置爬蟲選項
+    if args.fb:
+        # 只抓取 Facebook
+        skip_ptt = True
+        skip_yt = True
+        skip_fb = False
+        skip_threads = True
+        logger.info("已設定只抓取 Facebook 資料")
+    elif args.yt:
+        # 只抓取 YouTube
+        skip_ptt = True
+        skip_yt = False
+        skip_fb = True
+        skip_threads = True
+        logger.info("已設定只抓取 YouTube 資料")
+    elif args.threads:
+        # 只抓取 Threads
+        skip_ptt = True
+        skip_yt = True
+        skip_fb = True
+        skip_threads = False
+        logger.info("已設定只抓取 Threads 資料")
+    elif args.yt_threads:
+        # 只抓取 YouTube 和 Threads
+        skip_ptt = True
+        skip_yt = False
+        skip_fb = True
+        skip_threads = False
+        logger.info("已設定只抓取 YouTube 和 Threads 資料")
+    
+    # 如果指定了立委名稱，使用指定的立委
+    if args.legislator:
+        target_legislators = [args.legislator]
+        logger.info(f"已設定只抓取 {args.legislator} 的資料")
+    else:
+        logger.info("已設定只抓取高虹安的資料")
+    
+    # 執行爬蟲
+    if not args.skip_crawling:
+        crawl_all_platforms(
+            target_legislators,
+            skip_ptt=skip_ptt,
+            skip_yt=skip_yt,            skip_fb=skip_fb,
+            skip_threads=skip_threads
+        )
     # 根據參數設置日誌級別
     if args.verbose:
         logging.getLogger().setLevel(logging.DEBUG)
@@ -454,25 +474,11 @@ def main():
     try:
         logger.info("開始執行社群媒體資料處理流程...")
         
-        # 設置平台爬蟲參數
-        skip_ptt = False    # 預設不跳過 PTT
-        skip_yt = False     # 預設不跳過 YouTube
-        skip_fb = True     # 預設跳過 Facebook
-        skip_threads = False # 預設不跳過 Threads
-        
-        # 如果使用 --fb 參數，確保只抓取 Facebook
-        if args.fb:
-            logger.info("已設定只抓取 Facebook 資料")
-            skip_ptt = True
-            skip_yt = True
-            skip_fb = False
-            skip_threads = True
-        
         # 1. 執行爬蟲任務與資料處理 (爬蟲 -> 合併到 alldata -> 處理時間與用戶統整 -> 儲存到 cls_data/all_user_data_parsed2)
         if not args.skip_crawling:
             logger.info("開始執行爬蟲與資料處理任務...")
             crawl_all_platforms(
-                LEGISLATORS,
+                target_legislators,
                 skip_ptt=skip_ptt,
                 skip_yt=skip_yt,
                 skip_fb=skip_fb,
