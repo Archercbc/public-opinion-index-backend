@@ -153,17 +153,6 @@ def extract_meaningful_keywords(text_content, min_count=2):
 _indexes_initialized = False
 
 def ensure_database_indexes(is_server_startup=False):
-    """確保數據庫有適當的索引以提升查詢效率
-    
-    注意：
-    1. 免費版 Atlas 一個集合只能有 3 個自定義索引加上 _id 索引
-    2. Railway MongoDB 沒有這樣的限制，可以創建更多索引
-    
-    參數:
-        is_server_startup: 布爾值，表示是否是伺服器啟動時調用。只有在伺服器啟動時才會真正執行索引創建
-    
-    此函數使用全局變量 _indexes_initialized 確保只在伺服器啟動時執行一次
-    """
     global _indexes_initialized
     
     # 如果索引已經初始化過且不是伺服器啟動時調用，則跳過
@@ -178,6 +167,22 @@ def ensure_database_indexes(is_server_startup=False):
             print("❌ 數據庫連接不可用，無法創建索引")
             return
 
+        # 首先初始化訪問統計集合（如果存在）
+        try:
+            # 檢查是否處於 Railway 或 Render 環境
+            is_cloud = os.environ.get('RAILWAY_ENVIRONMENT') or os.environ.get('RAILWAY_URI') or os.environ.get('RENDER')
+            if is_cloud:
+                # 嘗試導入訪問統計初始化函數
+                from src.visitor_counter import ensure_visitor_counter_initialized
+                print("🔄 正在初始化訪問統計集合...")
+                result = ensure_visitor_counter_initialized()
+                if result:
+                    print("✅ 訪問統計集合已成功初始化")
+                else:
+                    print("ℹ️ 訪問統計集合已存在，無需初始化")
+        except Exception as e:
+            print(f"⚠️ 初始化訪問統計時出錯: {e}")
+            # 繼續執行後續索引創建，不因訪問統計初始化失敗而中斷
 
         _indexes_initialized = True
         

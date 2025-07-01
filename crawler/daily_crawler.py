@@ -10,8 +10,17 @@ import sys
 import os
 import logging
 import argparse
+import time
 import traceback  # 將 traceback 導入提到前面
 from datetime import datetime, timedelta
+from dotenv import load_dotenv
+
+# 載入環境變數
+load_dotenv()
+
+# 從環境變數讀取 Threads 帳號密碼
+THREADS_EMAIL = os.environ.get('THREADS_EMAIL')
+THREADS_PASSWORD = os.environ.get('THREADS_PASSWORD')
 
 # 設置相對導入
 current_dir = os.path.dirname(os.path.abspath(__file__))
@@ -74,6 +83,7 @@ def parse_args():
     parser.add_argument('--skip-import', action='store_true', help='跳過 MongoDB 匯入')
     parser.add_argument('--legislators', nargs='+', help='只爬取指定的立委')
     parser.add_argument('--url-map', help='立委 Facebook URL 對照表文件路徑')
+    parser.add_argument('--yesterday-only', action='store_true', help='只爬取昨天的資料')
     
     return parser.parse_args()
 
@@ -88,8 +98,14 @@ def main():
         # 默認爬取前一天的資料
         target_date = (datetime.now() - timedelta(days=1)).strftime('%Y-%m-%d')
     
-    logger.info(f"開始爬取 {target_date} 的社群媒體資料")
+    # 獲取昨天的日期（用於增量更新）
+    yesterday = (datetime.now() - timedelta(days=1)).strftime('%Y-%m-%d')
+    yesterday_dt = datetime.strptime(yesterday, '%Y-%m-%d')
     
+    logger.info(f"開始爬取 {target_date} 的社群媒體資料")
+    if args.yesterday_only:
+        logger.info("設置為只爬取昨天的資料（增量更新模式）")
+        
     # 確定要爬取的立委列表
     if args.legislators:
         target_legislators = args.legislators
@@ -154,8 +170,13 @@ def main():
             for legislator in target_legislators:
                 try:
                     logger.info(f"開始爬取 {legislator} 的 YouTube 評論")
-                    crawl_youtube_comments(legislator)
+                    # YouTube 爬蟲不支援日期篩選，直接爬取所有資料
+                    crawl_youtube_comments(legislator, headless=True)
+                    # 注意：此處後續需要修改 yt_crawler.py 以支援日期篩選功能
                     logger.info(f"{legislator} 的 YouTube 評論爬取完成")
+                    # 每位立委處理後暫停5秒，避免過於頻繁的請求
+                    logger.info(f"暫停5秒後繼續處理下一位立委...")
+                    time.sleep(5)
                 except Exception as e:
                     logger.error(f"爬取 {legislator} 的 YouTube 評論時發生錯誤: {e}")
                     logger.error(traceback.format_exc())
@@ -171,8 +192,12 @@ def main():
             for legislator in target_legislators:
                 try:
                     logger.info(f"開始爬取 {legislator} 的 PTT 資料")
-                    crawl_ptt(legislator)
+                    # 使用目標日期作為篩選條件
+                    crawl_ptt(legislator, last_crawled_time=target_date)
                     logger.info(f"{legislator} 的 PTT 資料爬取完成")
+                    # 每位立委處理後暫停5秒，避免過於頻繁的請求
+                    logger.info(f"暫停5秒後繼續處理下一位立委...")
+                    time.sleep(5)
                 except Exception as e:
                     logger.error(f"爬取 {legislator} 的 PTT 資料時發生錯誤: {e}")
                     logger.error(traceback.format_exc())
@@ -187,14 +212,25 @@ def main():
             if SELENIUM_AVAILABLE:
                 try:
                     driver = webdriver.Chrome()
-                    logged_in = login_to_threads(driver)
+                    if THREADS_EMAIL and THREADS_PASSWORD:
+                        logged_in = login_to_threads(driver, THREADS_EMAIL, THREADS_PASSWORD)
+                    else:
+                        logger.error("缺少 Threads 帳號密碼，請檢查 .env 文件")
+                        logged_in = False
                     
                     if logged_in:
                         for legislator in target_legislators:
                             try:
                                 logger.info(f"開始爬取 {legislator} 的 Threads 評論")
-                                crawl_threads_all_in_one(legislator, driver)
+                                # 使用目標日期作為篩選條件
+                                if args.yesterday_only:
+                                    crawl_threads_all_in_one(legislator, ext_driver=driver, last_crawled_time=datetime.strptime(yesterday, '%Y-%m-%d'))
+                                else:
+                                    crawl_threads_all_in_one(legislator, ext_driver=driver, last_crawled_time=datetime.strptime(target_date, '%Y-%m-%d'))
                                 logger.info(f"{legislator} 的 Threads 評論爬取完成")
+                                # 每位立委處理後暫停5秒，避免過於頻繁的請求
+                                logger.info(f"暫停5秒後繼續處理下一位立委...")
+                                time.sleep(5)
                             except Exception as e:
                                 logger.error(f"爬取 {legislator} 的 Threads 評論時發生錯誤: {e}")
                                 logger.error(traceback.format_exc())
@@ -222,6 +258,20 @@ def main():
         except Exception as e:
             logger.error(f"匯入資料到 MongoDB 時發生錯誤: {e}")
             logger.error(traceback.format_exc())
+    
+    # 運行資料清理與統計
+    try:
+        logger.info("開始運行資料清理與統計...")
+        clean_script_path = os.path.join(parent_dir, 'clean_and_upddate_legislators_data_local.py')
+        if os.path.exists(clean_script_path):
+            import subprocess
+            subprocess.run([sys.executable, clean_script_path])
+            logger.info("資料清理與統計完成")
+        else:
+            logger.error(f"找不到資料清理腳本: {clean_script_path}")
+    except Exception as e:
+        logger.error(f"執行資料清理與統計時發生錯誤: {e}")
+        logger.error(traceback.format_exc())
     
     logger.info(f"完成所有 {target_date} 的社群媒體資料爬取與匯入")
     return 0
