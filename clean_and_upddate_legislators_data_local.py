@@ -379,7 +379,7 @@ def extract_meaningful_keywords(text_content, min_count=2):
     meaningful_words.sort(key=lambda x: x[1], reverse=True)
     return meaningful_words
 
-def generate_word_frequency(text_list, max_words=20):
+def generate_word_frequency(text_list, max_words=50):
     """生成文字頻率統計，返回高頻詞彙列表 - 調用extract_meaningful_keywords以保持一致性"""
     if not text_list:
         return []
@@ -618,7 +618,7 @@ def analyze_legislator_data(legislator_name=None):
                 word_cloud = []
                 
                 if all_texts:
-                    word_cloud = generate_word_frequency(all_texts, max_words=20)
+                    word_cloud = generate_word_frequency(all_texts, max_words=50)
                     safe_log_info(f"已從爬蟲資料生成立委 {name} 的文字雲，共 {len(word_cloud)} 個詞")
                 else:
                     # 如果沒有從 crawler_data 獲取到文本，嘗試從 alldata 直接讀取
@@ -639,7 +639,7 @@ def analyze_legislator_data(legislator_name=None):
                                         file_texts.append(item[field])
                             
                             if file_texts:
-                                word_cloud = generate_word_frequency(file_texts, max_words=20)
+                                word_cloud = generate_word_frequency(file_texts, max_words=50)
                                 safe_log_info(f"已從檔案生成立委 {name} 的文字雲，共 {len(word_cloud)} 個詞")
                         except Exception as e:
                             logger.warning(f"從檔案生成文字雲時出錯: {e}")
@@ -716,6 +716,34 @@ def analyze_legislator_data(legislator_name=None):
         logger.error(f"處理立委統計資料時出錯: {e}", exc_info=True)
         raise
 
+def clean_old_data(keep_days=365):
+    """
+    清理超過指定天數的舊資料
+    
+    參數:
+        keep_days: 要保留的天數，預設為365天（一年）
+    
+    返回:
+        deleted_count: 刪除的文檔數量
+    """
+    try:
+        # 計算截止日期
+        cutoff_date = datetime.datetime.now() - datetime.timedelta(days=keep_days)
+        safe_log_info(f"開始清理 {cutoff_date.date()} 之前的舊資料")
+        
+        # 構建查詢條件
+        query = {'日期': {'$lt': cutoff_date}}
+        
+        # 刪除舊資料
+        result = crawler_col.delete_many(query)
+        deleted_count = result.deleted_count
+        
+        safe_log_info(f"清理完成，共刪除 {deleted_count} 筆超過 {keep_days} 天的舊資料")
+        return deleted_count
+    except Exception as e:
+        logger.error(f"清理舊資料時出錯: {e}", exc_info=True)
+        return 0
+
 def main():
     """主函數"""
     try:
@@ -731,7 +759,12 @@ def main():
         deleted_count = clean_future_dates(today)
         safe_log_info(f"清理完成，共刪除 {deleted_count} 筆資料")
         
-        # 2. 為每位立委生成統計數據
+        # 2. 清理超過一年的舊資料
+        safe_log_info("開始清理一年以上的舊資料...")
+        old_deleted_count = clean_old_data(keep_days=365)
+        safe_log_info(f"清理完成，共刪除 {old_deleted_count} 筆舊資料")
+        
+        # 3. 為每位立委生成統計數據
         safe_log_info("開始生成立委統計資料...")
         analyze_legislator_data()
         
