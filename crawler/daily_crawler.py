@@ -12,6 +12,7 @@ import logging
 import argparse
 import time
 import traceback  # 將 traceback 導入提到前面
+import subprocess
 from datetime import datetime, timedelta
 from dotenv import load_dotenv
 
@@ -51,18 +52,10 @@ except ImportError:
 # 載入相關模組
 try:
     # 優先嘗試相對導入（當作為模組運行時）
-    from crawler.fb_crawler import daily_crawler
-    from crawler.thread_crawler import crawl_threads_all_in_one, get_logged_in_cookies as th_get_cookies, set_cookies_to_driver as th_set_cookies, login_to_threads
-    from crawler.ptt_crawler import crawl_ptt
-    from crawler.yt_crawler import crawl_youtube_comments
     from crawler.crawler_app import LEGISLATORS, import_to_mongodb
 except ImportError as e:
     try:
         # 如果在爬蟲目錄內運行
-        from fb_crawler import daily_crawler
-        from thread_crawler import crawl_threads_all_in_one, get_logged_in_cookies as th_get_cookies, set_cookies_to_driver as th_set_cookies, login_to_threads
-        from ptt_crawler import crawl_ptt
-        from yt_crawler import crawl_youtube_comments
         from crawler_app import LEGISLATORS, import_to_mongodb
     except ImportError as e2:
         logger.error(f"無法導入所需模組: {e2}")
@@ -84,8 +77,36 @@ def parse_args():
     parser.add_argument('--legislators', nargs='+', help='只爬取指定的立委')
     parser.add_argument('--url-map', help='立委 Facebook URL 對照表文件路徑')
     parser.add_argument('--yesterday-only', action='store_true', help='只爬取昨天的資料')
+    parser.add_argument('--merge-after-each', action='store_true', help='在每個平台爬蟲完成後執行合併')
+    parser.add_argument('--skip-merge', action='store_true', help='跳過資料合併')
+    parser.add_argument('--merge-source', choices=['all', 'ptt', 'youtube', 'threads', 'fb'], 
+                        default='all', help='要合併的資料來源 (預設: all)')
     
     return parser.parse_args()
+
+def merge_data(source='all'):
+    """合併資料，可以選擇只合併特定來源"""
+    try:
+        logger.info(f"開始合併資料 (來源: {source})")
+        merge_script_path = os.path.join(current_dir, 'merge_all_data.py')
+        
+        if os.path.exists(merge_script_path):
+            cmd = [sys.executable, merge_script_path]
+            if source != 'all':
+                cmd.extend(['--source', source])
+            
+            process = subprocess.run(cmd, capture_output=True, text=True)
+            if process.returncode == 0:
+                logger.info(f"資料合併成功 (來源: {source})")
+                logger.info(process.stdout)
+            else:
+                logger.error(f"資料合併失敗 (來源: {source})")
+                logger.error(process.stderr)
+        else:
+            logger.error(f"找不到合併腳本: {merge_script_path}")
+    except Exception as e:
+        logger.error(f"執行資料合併時發生錯誤: {e}")
+        logger.error(traceback.format_exc())
 
 def main():
     """主函數：爬取前一天的資料並匯入資料庫"""
@@ -101,6 +122,13 @@ def main():
     # 獲取昨天的日期（用於增量更新）
     yesterday = (datetime.now() - timedelta(days=1)).strftime('%Y-%m-%d')
     yesterday_dt = datetime.strptime(yesterday, '%Y-%m-%d')
+    
+    # 如果指定了多天爬取（例如60天），則計算起始日期
+    crawl_days = int(os.environ.get('CRAWL_DAYS', '1'))  # 預設為1天
+    if crawl_days > 1:
+        start_date = (datetime.now() - timedelta(days=crawl_days)).strftime('%Y-%m-%d')
+        logger.info(f"多天爬取模式: 從 {start_date} 到 {yesterday} (共 {crawl_days} 天)")
+        target_date = start_date  # 使用最早的日期作為過濾條件
     
     logger.info(f"開始爬取 {target_date} 的社群媒體資料")
     if args.yesterday_only:
@@ -152,15 +180,37 @@ def main():
         logger.error("未指定要爬取的平台，退出爬蟲")
         return 1
     
-    logger.info(f"將爬取以下平台: {', '.join(platforms)}")      # 爬取 Facebook 資料
-    if crawl_fb:
+    logger.info(f"將爬取以下平台: {', '.join(platforms)}")
+    
+    # 依序爬取各平台，一次只執行一種平台爬蟲
+    
+    # 爬取 PTT 資料
+    if crawl_ptt:
         try:
-            logger.info(f"開始爬取 {target_date} 的 Facebook 資料")
-            # 使用 URL 對照表（如果有提供）
-            daily_crawler(target_legislators, target_date, args.url_map)
-            logger.info(f"完成爬取 {target_date} 的 Facebook 資料")
+            logger.info(f"開始爬取 {target_date} 的 PTT 資料")
+            for legislator in target_legislators:
+                try:
+                    logger.info(f"開始爬取 {legislator} 的 PTT 資料")
+                    
+                    # 從模組中獲取 ptt_crawler 函數
+                    from ptt_crawler import crawl_ptt as ptt_crawler_func
+                    
+                    # 使用目標日期作為篩選條件
+                    ptt_crawler_func(legislator, last_crawled_time=target_date, headless=True)
+                    logger.info(f"{legislator} 的 PTT 資料爬取完成")
+                    # 每位立委處理後暫停5秒，避免過於頻繁的請求
+                    logger.info(f"暫停5秒後繼續處理下一位立委...")
+                    time.sleep(1.5)
+                except Exception as e:
+                    logger.error(f"爬取 {legislator} 的 PTT 資料時發生錯誤: {e}")
+                    logger.error(traceback.format_exc())
+            logger.info(f"完成爬取 {target_date} 的 PTT 資料")
+            
+            # 每個平台爬取完成後進行合併
+            if args.merge_after_each and not args.skip_merge:
+                merge_data('ptt')
         except Exception as e:
-            logger.error(f"爬取 Facebook 資料時發生錯誤: {e}")
+            logger.error(f"爬取 PTT 資料時發生錯誤: {e}")
             logger.error(traceback.format_exc())
     
     # 爬取 YouTube 資料
@@ -170,50 +220,70 @@ def main():
             for legislator in target_legislators:
                 try:
                     logger.info(f"開始爬取 {legislator} 的 YouTube 評論")
-                    # YouTube 爬蟲不支援日期篩選，直接爬取所有資料
-                    crawl_youtube_comments(legislator, headless=True)
-                    # 注意：此處後續需要修改 yt_crawler.py 以支援日期篩選功能
+                    
+                    # 從模組中獲取 YouTube 爬蟲函數
+                    from yt_crawler import crawl_youtube_comments as yt_crawler_func
+                    
+                    # 根據指定的日期參數設置爬取行為
+                    if args.yesterday_only:
+                        logger.info(f"使用昨天日期作為篩選條件: {yesterday}")
+                        yt_crawler_func(legislator, headless=True, last_crawled_time=yesterday)
+                    else:
+                        logger.info(f"使用目標日期作為篩選條件: {target_date}")
+                        yt_crawler_func(legislator, headless=True, last_crawled_time=target_date)
+                    
                     logger.info(f"{legislator} 的 YouTube 評論爬取完成")
                     # 每位立委處理後暫停5秒，避免過於頻繁的請求
                     logger.info(f"暫停5秒後繼續處理下一位立委...")
-                    time.sleep(5)
+                    time.sleep(1.5)
                 except Exception as e:
                     logger.error(f"爬取 {legislator} 的 YouTube 評論時發生錯誤: {e}")
                     logger.error(traceback.format_exc())
             logger.info(f"完成爬取 {target_date} 的 YouTube 資料")
+            
+            # 每個平台爬取完成後進行合併
+            if args.merge_after_each and not args.skip_merge:
+                merge_data('youtube')
         except Exception as e:
             logger.error(f"爬取 YouTube 資料時發生錯誤: {e}")
             logger.error(traceback.format_exc())
-    
-    # 爬取 PTT 資料
-    if crawl_ptt:
+            
+    # 爬取 Facebook 資料
+    if crawl_fb:
         try:
-            logger.info(f"開始爬取 {target_date} 的 PTT 資料")
-            for legislator in target_legislators:
-                try:
-                    logger.info(f"開始爬取 {legislator} 的 PTT 資料")
-                    # 使用目標日期作為篩選條件
-                    crawl_ptt(legislator, last_crawled_time=target_date)
-                    logger.info(f"{legislator} 的 PTT 資料爬取完成")
-                    # 每位立委處理後暫停5秒，避免過於頻繁的請求
-                    logger.info(f"暫停5秒後繼續處理下一位立委...")
-                    time.sleep(5)
-                except Exception as e:
-                    logger.error(f"爬取 {legislator} 的 PTT 資料時發生錯誤: {e}")
-                    logger.error(traceback.format_exc())
-            logger.info(f"完成爬取 {target_date} 的 PTT 資料")
+            logger.info(f"開始爬取 {target_date} 的 Facebook 資料")
+            # 從模組中獲取 Facebook 爬蟲函數
+            from fb_crawler import daily_crawler as fb_crawler_func
+            
+            # 使用 URL 對照表（如果有提供）
+            fb_crawler_func(target_legislators, target_date, args.url_map)
+            logger.info(f"完成爬取 {target_date} 的 Facebook 資料")
+            
+            # 每個平台爬取完成後進行合併
+            if args.merge_after_each and not args.skip_merge:
+                merge_data('fb')
         except Exception as e:
-            logger.error(f"爬取 PTT 資料時發生錯誤: {e}")
-            logger.error(traceback.format_exc())      # 爬取 Threads 資料
+            logger.error(f"爬取 Facebook 資料時發生錯誤: {e}")
+            logger.error(traceback.format_exc())    # 爬取 Threads 資料
     if crawl_threads:
         try:
             logger.info(f"開始爬取 {target_date} 的 Threads 資料")
             
             if SELENIUM_AVAILABLE:
                 try:
-                    driver = webdriver.Chrome()
+                    # 使用優化的initialize_driver函數來創建headless模式的Chrome驅動
+                    from thread_crawler import initialize_driver
+                    
+                    driver = initialize_driver(headless=True)
+                    
                     if THREADS_EMAIL and THREADS_PASSWORD:
-                        logged_in = login_to_threads(driver, THREADS_EMAIL, THREADS_PASSWORD)
+                        # 從模組中獲取 login_to_threads 函數
+                        from thread_crawler import login_to_threads as threads_login_func
+                        
+                        # 登入到Threads
+                        threads_login_func(driver, THREADS_EMAIL, THREADS_PASSWORD)
+                        # 登入成功與否需要基於觀察頁面元素來判斷，這裡假設登入已嘗試
+                        logged_in = True
                     else:
                         logger.error("缺少 Threads 帳號密碼，請檢查 .env 文件")
                         logged_in = False
@@ -222,15 +292,33 @@ def main():
                         for legislator in target_legislators:
                             try:
                                 logger.info(f"開始爬取 {legislator} 的 Threads 評論")
+                                # 從模組中獲取 Threads 爬蟲函數
+                                from thread_crawler import crawl_threads_all_in_one as threads_crawler_func
+                                
                                 # 使用目標日期作為篩選條件
                                 if args.yesterday_only:
-                                    crawl_threads_all_in_one(legislator, ext_driver=driver, last_crawled_time=datetime.strptime(yesterday, '%Y-%m-%d'))
+                                    try:
+                                        # 轉換日期字符串為 datetime 對象
+                                        dt_yesterday = datetime.strptime(yesterday, '%Y-%m-%d')
+                                        logger.info(f"使用昨天日期作為篩選條件: {yesterday}")
+                                        threads_crawler_func(legislator, ext_driver=driver, last_crawled_time=dt_yesterday, headless=True)
+                                    except ValueError as e:
+                                        logger.error(f"日期格式轉換錯誤: {e}, 將使用不過濾模式")
+                                        threads_crawler_func(legislator, ext_driver=driver, headless=True)
                                 else:
-                                    crawl_threads_all_in_one(legislator, ext_driver=driver, last_crawled_time=datetime.strptime(target_date, '%Y-%m-%d'))
+                                    try:
+                                        # 轉換日期字符串為 datetime 對象
+                                        dt_target = datetime.strptime(target_date, '%Y-%m-%d')
+                                        logger.info(f"使用目標日期作為篩選條件: {target_date}")
+                                        threads_crawler_func(legislator, ext_driver=driver, last_crawled_time=dt_target, headless=True)
+                                    except ValueError as e:
+                                        logger.error(f"日期格式轉換錯誤: {e}, 將使用不過濾模式")
+                                        threads_crawler_func(legislator, ext_driver=driver, headless=True)
+                                        
                                 logger.info(f"{legislator} 的 Threads 評論爬取完成")
                                 # 每位立委處理後暫停5秒，避免過於頻繁的請求
                                 logger.info(f"暫停5秒後繼續處理下一位立委...")
-                                time.sleep(5)
+                                time.sleep(1.5)
                             except Exception as e:
                                 logger.error(f"爬取 {legislator} 的 Threads 評論時發生錯誤: {e}")
                                 logger.error(traceback.format_exc())
@@ -245,9 +333,17 @@ def main():
                 logger.error("Selenium 模組不可用，跳過 Threads 爬取")
                 
             logger.info(f"完成爬取 {target_date} 的 Threads 資料")
+            
+            # 每個平台爬取完成後進行合併
+            if args.merge_after_each and not args.skip_merge:
+                merge_data('threads')
         except Exception as e:
             logger.error(f"爬取 Threads 資料時發生錯誤: {e}")
             logger.error(traceback.format_exc())
+    
+    # 最後進行一次完整合併（如果沒有設置為每個平台後合併或沒有設置跳過合併）
+    if not args.merge_after_each and not args.skip_merge:
+        merge_data(args.merge_source)
     
     # 匯入資料到 MongoDB
     if not args.skip_import:

@@ -22,6 +22,7 @@ MarkupSafe==3.0.2
 numpy==2.3.0
 outcome==1.3.0.post0
 packaging==25.0
+psutil>=5.9.0; platform_system != "Emscripten" and platform_system != "Java" 
 pycparser==2.22
 pymongo==4.13.0
 PySocks==1.7.1

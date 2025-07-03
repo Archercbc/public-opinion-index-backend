@@ -1,82 +1,202 @@
 [
   {
-    "text": "德福",
-    "weight": 1447
-  },
-  {
-    "text": "永和",
-    "weight": 834
-  },
-  {
-    "text": "攤位",
-    "weight": 582
-  },
-  {
     "text": "吳崢",
-    "weight": 563
+    "weight": 263
   },
   {
-    "text": "現場",
-    "weight": 558
+    "text": "鐵證",
+    "weight": 147
   },
   {
-    "text": "人潮",
-    "weight": 520
-  },
-  {
-    "text": "架傅",
-    "weight": 518
-  },
-  {
-    "text": "中國",
-    "weight": 425
-  },
-  {
-    "text": "家族",
-    "weight": 407
-  },
-  {
-    "text": "民進黨",
-    "weight": 377
+    "text": "快訊",
+    "weight": 145
   },
   {
     "text": "新北",
-    "weight": 369
+    "weight": 131
   },
   {
-    "text": "志工",
-    "weight": 342
+    "text": "選區",
+    "weight": 129
   },
   {
-    "text": "林右昌",
-    "weight": 337
+    "text": "指控",
+    "weight": 127
+  },
+  {
+    "text": "邱臣遠",
+    "weight": 91
+  },
+  {
+    "text": "預算",
+    "weight": 67
+  },
+  {
+    "text": "缺席",
+    "weight": 67
+  },
+  {
+    "text": "公辦政",
+    "weight": 67
+  },
+  {
+    "text": "土皇帝",
+    "weight": 38
+  },
+  {
+    "text": "吳錚",
+    "weight": 36
+  },
+  {
+    "text": "財產",
+    "weight": 33
+  },
+  {
+    "text": "行人",
+    "weight": 23
+  },
+  {
+    "text": "民進黨",
+    "weight": 21
+  },
+  {
+    "text": "選舉",
+    "weight": 14
+  },
+  {
+    "text": "社區",
+    "weight": 12
+  },
+  {
+    "text": "法院",
+    "weight": 10
+  },
+  {
+    "text": "活動",
+    "weight": 7
+  },
+  {
+    "text": "八卦",
+    "weight": 7
+  },
+  {
+    "text": "家族",
+    "weight": 6
+  },
+  {
+    "text": "中和",
+    "weight": 6
+  },
+  {
+    "text": "民代",
+    "weight": 6
+  },
+  {
+    "text": "藍綠",
+    "weight": 6
+  },
+  {
+    "text": "政治",
+    "weight": 5
+  },
+  {
+    "text": "民眾黨",
+    "weight": 4
+  },
+  {
+    "text": "真永遠",
+    "weight": 4
+  },
+  {
+    "text": "台北市",
+    "weight": 4
+  },
+  {
+    "text": "公主",
+    "weight": 4
+  },
+  {
+    "text": "藍白",
+    "weight": 4
+  },
+  {
+    "text": "垃圾",
+    "weight": 4
+  },
+  {
+    "text": "人家",
+    "weight": 4
+  },
+  {
+    "text": "張慶忠",
+    "weight": 4
+  },
+  {
+    "text": "媒體",
+    "weight": 3
+  },
+  {
+    "text": "選民",
+    "weight": 3
+  },
+  {
+    "text": "影片",
+    "weight": 3
+  },
+  {
+    "text": "網軍",
+    "weight": 3
+  },
+  {
+    "text": "經費",
+    "weight": 3
+  },
+  {
+    "text": "社團",
+    "weight": 3
+  },
+  {
+    "text": "媽媽",
+    "weight": 3
+  },
+  {
+    "text": "兒子",
+    "weight": 3
+  },
+  {
+    "text": "意思",
+    "weight": 3
+  },
+  {
+    "text": "研究",
+    "weight": 3
+  },
+  {
+    "text": "政見",
+    "weight": 3
   },
   {
     "text": "土地",
-    "weight": 319
+    "weight": 3
   },
   {
-    "text": "全壘",
-    "weight": 316
+    "text": "戰國策",
+    "weight": 3
   },
   {
-    "text": "連署書",
-    "weight": 310
+    "text": "廢物",
+    "weight": 3
   },
   {
-    "text": "精彩",
-    "weight": 304
+    "text": "買票",
+    "weight": 3
+  },
+  {
+    "text": "尾牙",
+    "weight": 3
   },
   {
     "text": "人物",
-    "weight": 301
-  },
-  {
-    "text": "焦點",
-    "weight": 294
-  },
-  {
-    "text": "土城",
-    "weight": 277
+    "weight": 3
   }
 ]

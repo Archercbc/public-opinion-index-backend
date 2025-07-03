@@ -1,82 +1,202 @@
 [
   {
-    "text": "潛艦",
-    "weight": 4497
-  },
-  {
     "text": "捷克",
-    "weight": 2799
+    "weight": 2798
   },
   {
     "text": "外交部",
-    "weight": 2755
+    "weight": 2732
   },
   {
     "text": "密件",
-    "weight": 2711
+    "weight": 2698
   },
   {
-    "text": "中國",
-    "weight": 2337
+    "text": "潛艦",
+    "weight": 597
   },
   {
-    "text": "顧立雄",
-    "weight": 1999
+    "text": "學院",
+    "weight": 582
   },
   {
-    "text": "有作",
-    "weight": 1954
+    "text": "廠商",
+    "weight": 556
   },
   {
-    "text": "媽祖",
-    "weight": 1699
+    "text": "諜案",
+    "weight": 538
   },
   {
-    "text": "艦國",
-    "weight": 1662
-  },
-  {
-    "text": "記者",
-    "weight": 1598
-  },
-  {
-    "text": "插隊",
-    "weight": 1582
-  },
-  {
-    "text": "機密",
-    "weight": 1543
-  },
-  {
-    "text": "國防",
-    "weight": 1485
-  },
-  {
-    "text": "郭璽",
-    "weight": 1474
-  },
-  {
-    "text": "要聞",
-    "weight": 1468
+    "text": "綠養",
+    "weight": 537
   },
   {
     "text": "防部",
-    "weight": 1429
+    "weight": 339
   },
   {
-    "text": "白沙",
-    "weight": 1205
+    "text": "顧立雄",
+    "weight": 331
   },
   {
-    "text": "直播",
-    "weight": 1201
+    "text": "民進黨",
+    "weight": 330
   },
   {
-    "text": "屯媽",
-    "weight": 1180
+    "text": "機密",
+    "weight": 306
   },
   {
-    "text": "彰化",
-    "weight": 1165
+    "text": "民眾黨",
+    "weight": 303
+  },
+  {
+    "text": "事故",
+    "weight": 276
+  },
+  {
+    "text": "海虎",
+    "weight": 275
+  },
+  {
+    "text": "影射",
+    "weight": 256
+  },
+  {
+    "text": "水準",
+    "weight": 248
+  },
+  {
+    "text": "柴電",
+    "weight": 235
+  },
+  {
+    "text": "總統",
+    "weight": 209
+  },
+  {
+    "text": "有作",
+    "weight": 209
+  },
+  {
+    "text": "媽祖",
+    "weight": 195
+  },
+  {
+    "text": "證實",
+    "weight": 173
+  },
+  {
+    "text": "外交",
+    "weight": 165
+  },
+  {
+    "text": "太平",
+    "weight": 149
+  },
+  {
+    "text": "立院",
+    "weight": 126
+  },
+  {
+    "text": "劉德華",
+    "weight": 115
+  },
+  {
+    "text": "綠委",
+    "weight": 110
+  },
+  {
+    "text": "共藝人",
+    "weight": 110
+  },
+  {
+    "text": "中國",
+    "weight": 109
+  },
+  {
+    "text": "政府",
+    "weight": 103
+  },
+  {
+    "text": "羅致政",
+    "weight": 99
+  },
+  {
+    "text": "藍白國",
+    "weight": 96
+  },
+  {
+    "text": "軍火",
+    "weight": 94
+  },
+  {
+    "text": "共諜",
+    "weight": 93
+  },
+  {
+    "text": "掮客",
+    "weight": 92
+  },
+  {
+    "text": "國安局",
+    "weight": 92
+  },
+  {
+    "text": "何仁傑",
+    "weight": 87
+  },
+  {
+    "text": "教授",
+    "weight": 87
+  },
+  {
+    "text": "指導",
+    "weight": 86
+  },
+  {
+    "text": "志工",
+    "weight": 79
+  },
+  {
+    "text": "郭璽",
+    "weight": 78
+  },
+  {
+    "text": "骨折",
+    "weight": 78
+  },
+  {
+    "text": "秘密",
+    "weight": 76
+  },
+  {
+    "text": "垃圾",
+    "weight": 75
+  },
+  {
+    "text": "川普",
+    "weight": 75
+  },
+  {
+    "text": "國家",
+    "weight": 74
+  },
+  {
+    "text": "保密",
+    "weight": 70
+  },
+  {
+    "text": "蜜餞",
+    "weight": 69
+  },
+  {
+    "text": "連署書",
+    "weight": 68
+  },
+  {
+    "text": "青鳥",
+    "weight": 67
   }
 ]

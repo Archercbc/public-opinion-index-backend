@@ -147,7 +147,7 @@ def analyze_time_range_data(crawler_data, start_date=None, end_date=None):
     # 生成詞雲
     word_cloud = [
         {"text": word, "weight": count}
-        for word, count in word_counter.most_common(20)
+        for word, count in word_counter.most_common(50)
         if len(word) >= 2 and count > 1  # 確保只返回有意義的詞
     ]
     

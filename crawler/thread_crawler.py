@@ -23,26 +23,107 @@ import re
 THREADS_EMAIL = os.environ.get('THREADS_EMAIL')
 THREADS_PASSWORD = os.environ.get('THREADS_PASSWORD')
 
-def initialize_driver(headless=True):
-    options = Options()
+def initialize_driver(headless=True, retries=3, thread_id=None):
+    """
+    建立Chrome瀏覽器驅動，支援headless模式與自動重試
     
-    options.add_argument('--mute-audio')
-    options.add_argument('--headless') # 確保無頭模式被正確設置
-    options.add_argument("--headless")
-    options.add_argument("--no-sandbox")
-    options.add_argument("--disable-dev-shm-usage")
-    options.add_argument("--disable-extensions")
-    options.add_argument("--disable-infobars")
-    options.add_argument("user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36")
-    options.add_argument("--window-size=1920,1080")
-    options.add_argument("--log-level=3")
-    try:
-        service = Service(ChromeDriverManager().install())
-        driver = webdriver.Chrome(service=service, options=options)
-        return driver
-    except SessionNotCreatedException as e:
-        print(f"創建 WebDriver 會話失敗: {e}")
-        return None
+    參數:
+        headless: 是否使用無頭模式 (預設為True)
+        retries: 重試次數 (預設為3次)
+        thread_id: 執行緒ID，用於生成唯一的 remote-debugging-port
+        
+    返回:
+        webdriver: Chrome瀏覽器驅動實例
+    """
+    # 設定獨立的臨時目錄以避免多執行緒衝突
+    import tempfile
+    
+    for attempt in range(retries):
+        temp_dir = None
+        try:
+            # 為每個執行緒創建一個臨時目錄
+            temp_dir = tempfile.mkdtemp(prefix=f"threads_crawler_{thread_id or 'main'}_")
+            print(f"使用臨時目錄: {temp_dir}")
+            
+            options = Options()
+            
+            # 設定 headless 模式
+            if headless:
+                options.add_argument("--headless=new")  # 使用新版 headless 模式
+            
+            # 基本設定
+            options.add_argument('--mute-audio')
+            options.add_argument("--no-sandbox")
+            options.add_argument("--disable-dev-shm-usage")
+            options.add_argument("--disable-gpu")  # 避免 GPU 相關問題
+            options.add_argument("--disable-extensions")
+            options.add_argument("--disable-infobars")
+            
+            # 設定唯一的 remote-debugging-port 以避免衝突
+            port = 9222 + (thread_id or 0) % 1000  # 確保端口在一個合理範圍內
+            options.add_argument(f"--remote-debugging-port={port}")
+            
+            # 使用臨時目錄作為用戶數據目錄
+            options.add_argument(f"--user-data-dir={temp_dir}")
+            options.add_argument(f"--disk-cache-dir={os.path.join(temp_dir, 'cache')}")
+            
+            options.add_argument("user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+            options.add_argument("--window-size=1920,1080")
+            options.add_argument("--log-level=3")
+            
+            # 禁用可能導致 WebDriver 會話問題的功能
+            options.add_argument("--disable-features=NetworkService,NetworkServiceInProcess")
+            options.add_argument("--disable-background-networking")
+            
+            # 添加性能優化選項
+            options.add_argument("--disable-default-apps")
+            options.add_argument("--disable-popup-blocking")
+            options.add_argument("--disable-sync")
+            options.add_argument("--disable-translate")
+            
+            # 通過環境變量禁用共享內存使用
+            os.environ['CHROME_SHARED_MEM_TYPE'] = 'none'
+            
+            # 使用明確的 chromedriver 路徑
+            service = Service(ChromeDriverManager().install())
+            
+            # 設置明確的超時，避免卡住
+            service.start()
+            
+            driver = webdriver.Chrome(service=service, options=options)
+            driver._temp_dir = temp_dir  # 存儲臨時目錄以便稍後清理
+            print(f"成功建立Threads爬蟲Chrome瀏覽器驅動 (執行緒ID: {thread_id or 'main'}){' (headless模式)' if headless else ''}")
+            return driver
+        except SessionNotCreatedException as e:
+            if attempt < retries - 1:
+                print(f"建立Threads爬蟲Chrome瀏覽器驅動失敗 (嘗試 {attempt+1}/{retries}): {e}")
+                # 在重試前等待一些時間，避免短時間內創建過多瀏覽器實例
+                time.sleep(2 + attempt * 2)  # 隨著重試次數增加等待時間
+                
+                # 清理臨時目錄
+                if temp_dir and os.path.exists(temp_dir):
+                    try:
+                        import shutil
+                        shutil.rmtree(temp_dir, ignore_errors=True)
+                    except:
+                        pass
+            else:
+                print(f"在 {retries} 次嘗試後無法建立Threads爬蟲Chrome瀏覽器驅動: {e}")
+                raise
+        except Exception as e:
+            print(f"建立Threads爬蟲Chrome瀏覽器驅動時發生非預期錯誤: {e}")
+            if attempt < retries - 1:
+                time.sleep(2 + attempt * 2)
+                
+                # 清理臨時目錄
+                if temp_dir and os.path.exists(temp_dir):
+                    try:
+                        import shutil
+                        shutil.rmtree(temp_dir, ignore_errors=True)
+                    except:
+                        pass
+            else:
+                raise
 
 def login_to_threads(driver, username, password):
     driver.set_window_size(1920, 1080)
@@ -250,92 +331,213 @@ def extract_post_id_from_url(url):
     return None
 
 def crawl_single_url(driver, url, cookies):
+    """
+    爬取單一 Threads 貼文 URL
+    
+    參數:
+        driver: WebDriver 實例
+        url: 要爬取的 URL
+        cookies: 登入 cookies
+    
+    返回:
+        (貼文資料, 錯誤訊息)
+    """
+    # 設置頁面加載超時
     driver.set_page_load_timeout(30)
-    set_cookies_to_driver(driver, cookies)
+    
+    # 設置 cookies
+    try:
+        set_cookies_to_driver(driver, cookies)
+    except Exception as e:
+        print(f"設置 cookies 時出錯: {e}")
+    
     retry_count = 0
     max_retries = 3
+    last_error = None
+    
     while retry_count < max_retries:
         try:
+            # 嘗試載入頁面
+            print(f"嘗試載入頁面: {url} (嘗試 {retry_count+1}/{max_retries})")
             driver.get(url)
-            WebDriverWait(driver, 100).until(EC.presence_of_element_located((By.CSS_SELECTOR, '.x6s0dn4.x78zum5.x1q0g3np')))
-            time.sleep(random.uniform(2, 4))
+            
+            # 等待頁面主要元素加載
+            element_present = False
+            wait_time = 30  # 初始等待時間
+            
+            try:
+                WebDriverWait(driver, wait_time).until(
+                    EC.presence_of_element_located((By.CSS_SELECTOR, '.x6s0dn4.x78zum5.x1q0g3np'))
+                )
+                element_present = True
+            except TimeoutException:
+                # 如果超時，增加等待時間再試一次
+                try:
+                    print(f"頁面載入超時 ({wait_time}秒)，增加等待時間再試一次...")
+                    WebDriverWait(driver, wait_time * 2).until(
+                        EC.presence_of_element_located((By.CSS_SELECTOR, '.x6s0dn4.x78zum5.x1q0g3np'))
+                    )
+                    element_present = True
+                except TimeoutException:
+                    print(f"頁面載入超時 ({wait_time*2}秒)，可能是網絡問題或頁面結構變化")
+            
+            # 如果頁面元素未載入，重試
+            if not element_present:
+                retry_count += 1
+                print(f"頁面未完全載入，將重試 ({retry_count}/{max_retries})")
+                # 清除瀏覽器緩存和cookies，重新設置
+                try:
+                    driver.delete_all_cookies()
+                    driver.execute_script("window.localStorage.clear();")
+                    driver.execute_script("window.sessionStorage.clear();")
+                    set_cookies_to_driver(driver, cookies)
+                except Exception as e:
+                    print(f"清除瀏覽器狀態時出錯: {e}")
+                time.sleep(5)  # 等待一段時間後重試
+                continue
+            
+            # 給頁面一些額外時間完全載入JS和動態內容
+            time.sleep(random.uniform(3, 5))
 
             # 在這裡獲取爬取當下時間作為基準
             current_scrape_time = datetime.now()
             
             # 提取貼文 ID
             post_id = extract_post_id_from_url(url)
+            if not post_id:
+                print(f"無法從URL提取貼文ID: {url}")
 
-            unique_users = fetch_users(driver)
-            unique_article = fetch_comments(driver)
-            likes = fetch_likes(driver)
-            unique_times = fetch_times(driver)
-
-            final_likes = [likes[i] if i < len(likes) else 0 for i in range(len(unique_article))]
-            user_comments = clean_comments1(unique_article)
-
-            # 為確保用戶列表與評論匹配，如果用戶列表不足，補齊空字串
-            for i in range(len(user_comments)):
-                if i >= len(unique_users):
-                    unique_users.append('')
-
-            # --- 時間轉換應用於抓取到的數據 ---
-            converted_main_post_time = convert_relative_time_to_datetime(unique_times[0] if unique_times else '', current_scrape_time)
-            main_post_formatted_time = converted_main_post_time.strftime("%Y-%m-%d") if isinstance(converted_main_post_time, datetime) else converted_main_post_time
-
-            converted_reply_times = []
-            for i in range(1, len(unique_times)): # 從第二個時間（回覆時間）開始
-                converted_time = convert_relative_time_to_datetime(unique_times[i], current_scrape_time)
-                formatted_time = converted_time.strftime("%Y-%m-%d") if isinstance(converted_time, datetime) else converted_time
-                converted_reply_times.append(formatted_time)
-            # --- 時間轉換結束 ---
-            
-            # 為每個回覆生成唯一 ID
-            replies_with_ids = []
-            for i in range(len(user_comments) - 1):
-                reply_id = None
-                if post_id and unique_users[i+1] and i < len(converted_reply_times):
-                    # 創建唯一 ID：貼文ID-用戶名-時間戳
-                    reply_id = f"{post_id}-{unique_users[i+1]}-{converted_reply_times[i]}"
+            try:
+                # 抓取頁面數據
+                unique_users = fetch_users(driver)
+                unique_article = fetch_comments(driver)
+                likes = fetch_likes(driver)
+                unique_times = fetch_times(driver)
                 
-                replies_with_ids.append({
-                    "threads_comment_id": reply_id,
-                    "用戶": unique_users[i+1] if i + 1 < len(unique_users) else '',
-                    "留言": user_comments[i+1],
-                    "按讚數": final_likes[i+1] if i + 1 < len(final_likes) else 0,
-                    "時間": converted_reply_times[i] if i < len(converted_reply_times) else ''
-                })
+                # 檢查是否成功抓取到主要數據
+                if not unique_users or not unique_article:
+                    print(f"未能獲取到足夠的數據, 用戶: {len(unique_users)}, 文章: {len(unique_article)}")
+                    # 捲動頁面嘗試加載更多內容
+                    driver.execute_script("window.scrollTo(0, document.body.scrollHeight);")
+                    time.sleep(2)
+                    driver.execute_script("window.scrollTo(0, 0);")
+                    time.sleep(2)
+                    
+                    # 再次嘗試抓取
+                    unique_users = fetch_users(driver)
+                    unique_article = fetch_comments(driver)
+                    likes = fetch_likes(driver)
+                    unique_times = fetch_times(driver)
+                
+                # 處理獲取到的數據
+                final_likes = [likes[i] if i < len(likes) else 0 for i in range(len(unique_article))]
+                user_comments = clean_comments1(unique_article)
 
-            post_data = {
-                "source": "threads",
-                "threads_post_id": post_id,
-                "threads_post_url": url,
-                "主貼文": {
-                    "用戶": unique_users[0] if unique_users else '',
-                    "時間": main_post_formatted_time,
-                    "內容": user_comments[0] if user_comments else ''
-                },
-                "回覆": replies_with_ids
-            }
-            is_main_post_empty = not any(post_data["主貼文"].values())
-            is_replies_empty = not post_data["回覆"]
-            if not is_main_post_empty and not is_replies_empty:
-                return post_data, None
-            break
+                # 為確保用戶列表與評論匹配，如果用戶列表不足，補齊空字串
+                for i in range(len(user_comments)):
+                    if i >= len(unique_users):
+                        unique_users.append('')
+
+                # 處理時間數據
+                converted_main_post_time = None
+                main_post_formatted_time = ''
+                
+                if unique_times and len(unique_times) > 0:
+                    converted_main_post_time = convert_relative_time_to_datetime(unique_times[0], current_scrape_time)
+                    main_post_formatted_time = converted_main_post_time.strftime("%Y-%m-%d") if isinstance(converted_main_post_time, datetime) else converted_main_post_time
+
+                converted_reply_times = []
+                for i in range(1, len(unique_times)): # 從第二個時間（回覆時間）開始
+                    converted_time = convert_relative_time_to_datetime(unique_times[i], current_scrape_time)
+                    formatted_time = converted_time.strftime("%Y-%m-%d") if isinstance(converted_time, datetime) else converted_time
+                    converted_reply_times.append(formatted_time)
+                
+                # 為每個回覆生成唯一 ID
+                replies_with_ids = []
+                for i in range(len(user_comments) - 1):
+                    reply_id = None
+                    if post_id and unique_users[i+1] and i < len(converted_reply_times):
+                        # 創建唯一 ID：貼文ID-用戶名-時間戳
+                        reply_id = f"{post_id}-{unique_users[i+1]}-{converted_reply_times[i]}"
+                    
+                    replies_with_ids.append({
+                        "threads_comment_id": reply_id,
+                        "用戶": unique_users[i+1] if i + 1 < len(unique_users) else '',
+                        "留言": user_comments[i+1],
+                        "按讚數": final_likes[i+1] if i + 1 < len(final_likes) else 0,
+                        "時間": converted_reply_times[i] if i < len(converted_reply_times) else ''
+                    })
+
+                # 構建最終數據結構
+                post_data = {
+                    "source": "threads",
+                    "threads_post_id": post_id,
+                    "threads_post_url": url,
+                    "主貼文": {
+                        "用戶": unique_users[0] if unique_users else '',
+                        "時間": main_post_formatted_time,
+                        "內容": user_comments[0] if user_comments else ''
+                    },
+                    "回覆": replies_with_ids,
+                    "抓取時間": current_scrape_time.strftime("%Y-%m-%d %H:%M:%S")
+                }
+                
+                # 檢查數據是否有效
+                is_main_post_empty = not any(post_data["主貼文"].values())
+                is_replies_empty = not post_data["回覆"]
+                
+                if not is_main_post_empty:  # 只要主貼文有內容就接受
+                    return post_data, None
+                else:
+                    print(f"主貼文內容為空，可能未能正確抓取: {url}")
+                    retry_count += 1
+            except Exception as e:
+                print(f"處理頁面數據時出錯: {e}")
+                last_error = f"處理數據錯誤: {str(e)}"
+                retry_count += 1
+                time.sleep(3)  # 等待一段時間後重試
+                
         except TimeoutException as te:
+            print(f"頁面載入超時: {te}")
+            last_error = f"頁面載入超時: {str(te)}"
             retry_count += 1
-            driver.quit()
-            driver = initialize_driver(True)
-            if driver is not None:
-                driver.set_page_load_timeout(30)
-                set_cookies_to_driver(driver, cookies)
-            time.sleep(5)
+            
+            # 重新初始化瀏覽器
+            try:
+                driver.quit()
+                driver = initialize_driver(True)
+                if driver is not None:
+                    driver.set_page_load_timeout(30)
+                    set_cookies_to_driver(driver, cookies)
+            except Exception as e:
+                print(f"重新初始化瀏覽器時出錯: {e}")
+                
+            time.sleep(5)  # 等待一段時間後重試
+            
         except Exception as e:
-            break
-    return None, f"重試{max_retries}次失敗"
+            print(f"爬取URL時發生未預期錯誤: {e}")
+            last_error = f"未預期錯誤: {str(e)}"
+            retry_count += 1
+            time.sleep(3)  # 等待一段時間後重試
+    
+    # 如果所有重試都失敗
+    return None, last_error or f"重試{max_retries}次後仍然失敗"
 
 def fetch_url_with_timeout(target, args=(), timeout=180):
+    """
+    帶超時功能的URL抓取函数，避免執行緒卡住
+    
+    參數:
+        target: 目標函數
+        args: 傳遞給目標函數的參數
+        timeout: 超時時間（秒）
+    
+    返回:
+        (結果, 錯誤訊息)
+    """
     result = {}
+    event = threading.Event()
+    
     def wrapper():
         try:
             value, error = target(*args)
@@ -343,76 +545,258 @@ def fetch_url_with_timeout(target, args=(), timeout=180):
             result['error'] = error
         except Exception as e:
             result['value'] = None
-            result['error'] = e
-    t = threading.Thread(target=wrapper)
+            result['error'] = str(e)
+        finally:
+            event.set()  # 告訴主執行緒此工作已完成
+    
+    # 創建一個執行緒運行目標函數
+    t = threading.Thread(target=wrapper, daemon=True)
     t.start()
-    t.join(timeout)
-    if t.is_alive():
-        return None, 'timeout'
+    
+    # 等待執行緒完成或超時
+    is_timeout = not event.wait(timeout)
+    
+    # 如果執行緒仍在運行，表示發生超時
+    if is_timeout:
+        driver = args[0] if args and isinstance(args[0], webdriver.Chrome) else None
+        if driver:
+            try:
+                # 嘗試強制關閉頁面
+                print(f"操作超時 ({timeout}秒)，嘗試強制停止頁面載入...")
+                driver.execute_script("window.stop();")
+                
+                # 嘗試使用新的執行緒優雅地關閉瀏覽器
+                def close_browser():
+                    try:
+                        driver.close()
+                    except:
+                        try:
+                            driver.quit()
+                        except:
+                            pass
+                
+                # 不阻塞主執行緒，嘗試關閉瀏覽器
+                threading.Thread(target=close_browser, daemon=True).start()
+            except:
+                pass
+        return None, f'操作超時（{timeout}秒）'
+    
+    # 檢查結果中是否有錯誤
+    if 'error' in result and result['error']:
+        return result.get('value'), result.get('error')
+    
     return result.get('value'), result.get('error')
 
-def crawl_worker(url_queue, cookies, headless, result_list, lock, failed_log_path=None, name=None, last_crawled_time=None):
-    while True:
-        url = url_queue.get()
-        if url is None:
-            url_queue.task_done()
-            break
-        driver = initialize_driver(headless)
-        if driver is None:
-            url_queue.task_done()
-            continue
-        try:
-            post_data, error = fetch_url_with_timeout(
-                crawl_single_url, args=(driver, url, cookies), timeout=180
-            )
-            if post_data:
-                # 檢查貼文日期是否晚於上次爬取時間
-                should_add = True
-                if last_crawled_time:
-                    main_post_time_str = post_data["主貼文"]["時間"]
-                    try:
-                        main_post_time = datetime.strptime(main_post_time_str, "%Y-%m-%d")
-                        if main_post_time <= last_crawled_time:
-                            print(f"跳過舊貼文: {url}, 日期為 {main_post_time_str}")
-                            should_add = False
-                    except (ValueError, TypeError):
-                        # 如果日期格式無法解析，仍然保留貼文
-                        pass
+def crawl_worker(url_queue, cookies, headless, result_list, lock, failed_log_path=None, name=None, last_crawled_time=None, worker_id=1):
+    """
+    工作執行緒函數：處理佇列中的URL
+    
+    參數:
+        url_queue: URL佇列
+        cookies: 已登入的cookies
+        headless: 是否使用無界面模式
+        result_list: 結果列表
+        lock: 執行緒鎖
+        failed_log_path: 失敗URL日誌路徑
+        name: 搜尋關鍵字
+        last_crawled_time: 上次爬取時間
+        worker_id: 工作執行緒ID
+    """
+    print(f"Threads爬蟲工作執行緒 {worker_id} 開始執行")
+    driver = None
+    processed_urls = 0
+    last_driver_restart = time.time()
+    max_driver_time = 30 * 60  # 30分鐘後強制重啟瀏覽器
+    
+    try:
+        while True:
+            try:
+                # 設置超時，避免佇列卡住
+                url = url_queue.get(timeout=10)  # 設置10秒超時，避免永久阻塞
+            except queue.Empty:
+                print(f"Threads爬蟲工作執行緒 {worker_id} 佇列為空，退出")
+                break
                 
-                if should_add:
-                    with lock:
-                        # 檢查這個貼文 ID 是否已經存在於結果列表中
-                        post_id = post_data.get("threads_post_id")
-                        existing_post = next((p for p in result_list if p.get("threads_post_id") == post_id), None)
-                        
-                        if existing_post:
-                            # 更新現有貼文
-                            existing_post.update(post_data)
-                            print(f"更新貼文: {url}")
+            if url is None:
+                url_queue.task_done()
+                print(f"Threads爬蟲工作執行緒 {worker_id} 收到退出信號")
+                break
+                
+            # 檢查是否需要重啟瀏覽器
+            current_time = time.time()
+            driver_running_time = current_time - last_driver_restart
+            
+            # 如果瀏覽器運行時間超過閾值或處理了5個URL，則重啟瀏覽器
+            need_restart = (processed_urls > 0 and processed_urls % 5 == 0) or (driver_running_time > max_driver_time)
+            
+            # 如果需要重啟或還沒有創建瀏覽器，則初始化瀏覽器
+            if driver is None or need_restart:
+                # 先關閉現有瀏覽器（如果有）
+                if driver is not None:
+                    try:
+                        print(f"Threads爬蟲工作執行緒 {worker_id} 重啟瀏覽器 (已處理 {processed_urls} URLs, 運行時間 {driver_running_time:.1f} 秒)")
+                        driver.quit()
+                        # 清理臨時目錄
+                        if hasattr(driver, '_temp_dir') and driver._temp_dir and os.path.exists(driver._temp_dir):
+                            try:
+                                import shutil
+                                shutil.rmtree(driver._temp_dir, ignore_errors=True)
+                            except Exception as e:
+                                print(f"清理臨時目錄時出錯: {e}")
+                    except Exception as e:
+                        print(f"關閉瀏覽器時出錯: {e}")
+                    driver = None
+                
+                # 創建新的瀏覽器實例
+                max_retries = 3
+                for attempt in range(max_retries):
+                    try:
+                        # 使用執行緒ID初始化瀏覽器
+                        driver = initialize_driver(headless, thread_id=worker_id)
+                        print(f"Threads爬蟲工作執行緒 {worker_id} 成功建立瀏覽器")
+                        last_driver_restart = time.time()
+                        break
+                    except Exception as e:
+                        print(f"Threads爬蟲工作執行緒 {worker_id} 嘗試 {attempt+1}/{max_retries} 建立瀏覽器失敗: {e}")
+                        if attempt < max_retries - 1:
+                            time.sleep(3 * (attempt + 1))  # 逐漸增加等待時間
                         else:
-                            # 添加新貼文
-                            result_list.append(post_data)
-                            print(f"添加新貼文: {url}")
-            else:
-                print(f"Thread {threading.get_ident()}: {url} 失敗，原因: {error}")
-                if failed_log_path is not None:
+                            # 最後一次嘗試失敗，記錄錯誤並繼續下一個URL
+                            print(f"Threads爬蟲工作執行緒 {worker_id} 建立瀏覽器失敗")
+                
+            # 如果仍然無法建立瀏覽器，跳過此URL
+            if driver is None:
+                print(f"Threads爬蟲工作執行緒 {worker_id} 無法建立瀏覽器，跳過URL: {url}")
+                url_queue.task_done()
+                # 將URL標記為失敗並記錄
+                if failed_log_path and name:
                     with lock:
-                        if os.path.exists(failed_log_path):
-                            with open(failed_log_path, 'r', encoding='utf-8') as f:
+                        record_failed_url(failed_log_path, name, url, "無法建立瀏覽器")
+                continue
+                
+            try:
+                print(f"Threads爬蟲工作執行緒 {worker_id} 處理URL: {url}")
+                post_data, error = fetch_url_with_timeout(
+                    crawl_single_url, args=(driver, url, cookies), timeout=180
+                )
+                processed_urls += 1
+                
+                if post_data:
+                    # 檢查貼文日期是否晚於上次爬取時間
+                    should_add = True
+                    if last_crawled_time:
+                        main_post_time_str = post_data["主貼文"]["時間"]
+                        try:
+                            # 嘗試多種日期格式
+                            main_post_time = None
+                            for date_format in ['%Y-%m-%d', '%Y/%m/%d', '%m/%d/%Y', '%d/%m/%Y', '%Y年%m月%d日']:
                                 try:
-                                    failed_data = json.load(f)
-                                except Exception:
-                                    failed_data = {}
-                        else:
-                            failed_data = {}
-                        if name not in failed_data:
-                            failed_data[name] = []
-                        failed_data[name].append(url)
-                        with open(failed_log_path, 'w', encoding='utf-8') as f:
-                            json.dump(failed_data, f, ensure_ascii=False, indent=2)
-        finally:
-            driver.quit()
-            url_queue.task_done()
+                                    main_post_time = datetime.strptime(main_post_time_str, date_format)
+                                    break
+                                except ValueError:
+                                    continue
+                            
+                            # 如果上述格式都不匹配，嘗試使用更寬鬆的解析
+                            if main_post_time is None:
+                                # 從字符串中提取日期部分
+                                date_match = re.search(r'(\d{4})[/-](\d{1,2})[/-](\d{1,2})', main_post_time_str)
+                                if date_match:
+                                    year, month, day = map(int, date_match.groups())
+                                    main_post_time = datetime(year, month, day)
+                        
+                            if main_post_time and main_post_time <= last_crawled_time:
+                                print(f"跳過舊貼文: {url}, 日期為 {main_post_time.strftime('%Y-%m-%d')} (早於 {last_crawled_time.strftime('%Y-%m-%d')})")
+                                should_add = False
+                            elif main_post_time:
+                                print(f"處理新貼文: {url}, 日期為 {main_post_time.strftime('%Y-%m-%d')} (晚於 {last_crawled_time.strftime('%Y-%m-%d')})")
+                        except (ValueError, TypeError, AttributeError) as e:
+                            print(f"解析貼文日期時出錯: {main_post_time_str}, 錯誤: {e}")
+                            # 如果日期格式無法解析，仍然保留貼文
+                            print(f"無法解析日期，預設處理貼文: {url}")
+                            pass
+                    
+                    if should_add:
+                        with lock:
+                            # 檢查這個貼文 ID 是否已經存在於結果列表中
+                            post_id = post_data.get("threads_post_id")
+                            existing_post = next((p for p in result_list if p.get("threads_post_id") == post_id), None)
+                            
+                            if existing_post:
+                                # 更新現有貼文
+                                existing_post.update(post_data)
+                                print(f"更新貼文: {url}")
+                            else:
+                                # 添加新貼文
+                                result_list.append(post_data)
+                                print(f"添加新貼文: {url}")
+                else:
+                    print(f"Threads爬蟲工作執行緒 {worker_id}: {url} 失敗，原因: {error}")
+                    if failed_log_path is not None and name is not None:
+                        with lock:
+                            record_failed_url(failed_log_path, name, url, error)
+            except Exception as e:
+                print(f"Threads爬蟲工作執行緒 {worker_id} 處理URL時發生錯誤: {url}, 錯誤: {e}")
+                if failed_log_path is not None and name is not None:
+                    with lock:
+                        record_failed_url(failed_log_path, name, url, str(e))
+            finally:
+                # 清除緩存，釋放記憶體
+                if driver:
+                    try:
+                        driver.execute_script("window.sessionStorage.clear();")
+                        driver.execute_script("window.localStorage.clear();")
+                        driver.execute_script("window.stop();")
+                    except Exception as e:
+                        print(f"清除瀏覽器緩存時出錯: {e}")
+                
+                # 關閉當前 URL 的處理
+                url_queue.task_done()
+    except Exception as e:
+        print(f"Threads爬蟲工作執行緒 {worker_id} 發生未預期錯誤: {e}")
+        import traceback
+        traceback.print_exc()
+    finally:
+        # 爬蟲執行結束，關閉瀏覽器
+        if driver:
+            try:
+                print(f"Threads爬蟲工作執行緒 {worker_id} 結束工作，關閉瀏覽器")
+                driver.quit()
+                # 清理臨時目錄
+                if hasattr(driver, '_temp_dir') and driver._temp_dir and os.path.exists(driver._temp_dir):
+                    try:
+                        import shutil
+                        shutil.rmtree(driver._temp_dir, ignore_errors=True)
+                    except Exception as e:
+                        print(f"清理臨時目錄時出錯: {e}")
+            except Exception as e:
+                print(f"Threads爬蟲工作執行緒 {worker_id} 關閉瀏覽器時出錯: {e}")
+
+def record_failed_url(log_path, name, url, error):
+    """記錄失敗的URL到日誌文件"""
+    try:
+        if os.path.exists(log_path):
+            with open(log_path, 'r', encoding='utf-8') as f:
+                try:
+                    failed_data = json.load(f)
+                except Exception:
+                    failed_data = {}
+        else:
+            failed_data = {}
+        
+        if name not in failed_data:
+            failed_data[name] = []
+        
+        # 添加帶有時間戳和錯誤信息的失敗記錄
+        failed_data[name].append({
+            "url": url,
+            "error": str(error),
+            "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        })
+        
+        with open(log_path, 'w', encoding='utf-8') as f:
+            json.dump(failed_data, f, ensure_ascii=False, indent=2)
+    except Exception as e:
+        print(f"記錄失敗URL時出錯: {e}")
 
 def multi_thread_crawl_posts(post_urls, cookies, output_path, headless=True, num_threads=1, name=None, 
                        last_crawled_time=None, processed_post_ids=None):
@@ -429,6 +813,12 @@ def multi_thread_crawl_posts(post_urls, cookies, output_path, headless=True, num
         last_crawled_time: 上次爬取的時間點
         processed_post_ids: 已處理過的貼文ID集合
     """
+    start_time = time.time()
+    print(f"開始多執行緒爬取，使用 {num_threads} 個執行緒，headless={headless}")
+    
+    # 建立輸出目錄（如果不存在）
+    os.makedirs(os.path.dirname(output_path), exist_ok=True)
+    
     # 載入已有的資料（如果存在）
     results = []
     if os.path.exists(output_path):
@@ -438,19 +828,62 @@ def multi_thread_crawl_posts(post_urls, cookies, output_path, headless=True, num
             print(f"已載入 {len(results)} 筆現有資料")
         except Exception as e:
             print(f"載入現有資料時出錯: {e}")
+            # 如果檔案損壞，建立備份並從頭開始
+            if os.path.getsize(output_path) > 0:
+                backup_path = f"{output_path}.bak.{int(time.time())}"
+                try:
+                    import shutil
+                    shutil.copy2(output_path, backup_path)
+                    print(f"已建立損壞檔案的備份: {backup_path}")
+                except Exception as be:
+                    print(f"建立備份時出錯: {be}")
     
-    # 初始化線程安全的資源
+    # 檢查URL列表
+    if not post_urls:
+        print("沒有URL需要處理")
+        return results
+    
+    print(f"共有 {len(post_urls)} 個URL需要處理")
+    
+    # 初始化執行緒安全的資源
     lock = threading.Lock()
     url_queue = queue.Queue()
     
-    # 將URL加入佇列
+    # 將URL加入佇列，同時過濾已處理的貼文
+    urls_to_process = []
     for url in post_urls:
         # 檢查URL是否包含已處理過的貼文ID
         post_id = extract_post_id_from_url(url)
         if processed_post_ids and post_id in processed_post_ids:
             print(f"跳過已處理過的貼文: {post_id}")
             continue
+        urls_to_process.append(url)
+    
+    print(f"過濾後實際需要處理的URL數量: {len(urls_to_process)}")
+    
+    # 如果沒有URL需要處理，直接返回
+    if not urls_to_process:
+        print("過濾後沒有URL需要處理")
+        return results
+    
+    # 根據URL數量調整執行緒數
+    adjusted_num_threads = min(num_threads, len(urls_to_process))
+    if adjusted_num_threads < num_threads:
+        print(f"由於URL數量較少，調整執行緒數量為: {adjusted_num_threads}")
+        num_threads = adjusted_num_threads
+    
+    # 計算每個執行緒要處理的URL數量，進行分批處理
+    batch_size = max(1, min(20, len(urls_to_process) // num_threads))  # 每批最多20個URL
+    print(f"每個執行緒將分批處理，每批 {batch_size} 個URL")
+    
+    # 分批加入佇列，避免一次性加入太多URL
+    for i, url in enumerate(urls_to_process):
         url_queue.put(url)
+        
+        # 每加入一批URL，就暫停一下，避免佇列一次性填充太多
+        if (i + 1) % (batch_size * num_threads) == 0 and i < len(urls_to_process) - 1:
+            print(f"已加入 {i+1} 個URL到佇列，暫停一下...")
+            time.sleep(1)  # 短暫暫停，讓執行緒有機會處理佇列
     
     # 添加結束標記
     for _ in range(num_threads):
@@ -460,23 +893,131 @@ def multi_thread_crawl_posts(post_urls, cookies, output_path, headless=True, num
     threads = []
     
     # 啟動工作執行緒
-    for _ in range(num_threads):
+    for i in range(num_threads):
+        worker_id = i + 1
         t = threading.Thread(
             target=crawl_worker, 
-            args=(url_queue, cookies, headless, results, lock, failed_log_path, name, last_crawled_time), 
-            daemon=True
+            args=(url_queue, cookies, headless, results, lock, failed_log_path, name, last_crawled_time, worker_id), 
+            daemon=True,
+            name=f"Threads-Worker-{worker_id}"  # 為執行緒設置名稱，方便調試
         )
         threads.append(t)
         t.start()
+        # 添加更長的延遲，避免同時啟動多個瀏覽器造成資源競爭
+        time.sleep(3)
     
-    # 等待所有URL處理完成
-    for t in threads:
-        t.join()
+    # 定期保存中間結果，避免長時間爬蟲中斷導致的資料丟失
+    total_urls = len(urls_to_process)
+    save_interval = max(1, min(50, total_urls // 10))  # 每完成約10%的工作就保存一次，但最多50條
     
-    # 儲存結果
-    with open(output_path, 'w', encoding='utf-8') as f:
-        json.dump(results, f, ensure_ascii=False, indent=2)
-    print(f'已儲存 {output_path}，共 {len(results)} 筆資料')
+    try:
+        # 監控爬蟲進度
+        last_remaining = url_queue.qsize() - num_threads  # 減去結束標記
+        last_save_time = time.time()
+        last_active_check = time.time()
+        stalled_count = 0
+        
+        while any(t.is_alive() for t in threads):
+            try:
+                # 每3秒檢查一次進度
+                time.sleep(3)
+                
+                # 計算進度
+                remaining = url_queue.qsize() - num_threads  # 減去結束標記
+                remaining = max(0, remaining)  # 確保不是負數
+                processed = total_urls - remaining
+                
+                # 檢查是否有進度變化
+                progress_changed = remaining != last_remaining
+                
+                # 如果進度有變化，輸出進度信息
+                if progress_changed:
+                    progress = (processed / total_urls) * 100 if total_urls > 0 else 100
+                    elapsed = time.time() - start_time
+                    speed = processed / elapsed if elapsed > 0 else 0
+                    
+                    print(f"進度: {processed}/{total_urls} ({progress:.1f}%), "
+                          f"速度: {speed:.2f} URLs/秒, 已用時間: {elapsed:.1f}秒")
+                    
+                    # 如果處理了足夠多的URL或者過了足夠長的時間，保存中間結果
+                    if (processed % save_interval == 0 or 
+                            time.time() - last_save_time > 300):  # 5分鐘自動保存一次
+                        with lock:
+                            try:
+                                with open(output_path, 'w', encoding='utf-8') as f:
+                                    json.dump(results, f, ensure_ascii=False, indent=2)
+                                print(f"已儲存中間結果，共 {len(results)} 筆資料")
+                                last_save_time = time.time()
+                            except Exception as e:
+                                print(f"儲存中間結果時出錯: {e}")
+                    
+                    last_remaining = remaining
+                    stalled_count = 0  # 重置停滯計數
+                else:
+                    # 如果超過一定時間沒有進度變化，檢查執行緒健康狀況
+                    current_time = time.time()
+                    if current_time - last_active_check > 60:  # 每分鐘檢查一次
+                        print("檢查執行緒活動狀態...")
+                        active_threads = [t for t in threads if t.is_alive()]
+                        print(f"當前活動執行緒數: {len(active_threads)}/{len(threads)}")
+                        
+                        # 記錄沒有進度的次數
+                        stalled_count += 1
+                        
+                        # 如果連續10分鐘沒有進度，可能是卡住了
+                        if stalled_count >= 10:
+                            print(f"警告: 爬蟲似乎已停滯 {stalled_count} 分鐘，考慮重啟...")
+                            # 這裡可以添加重啟邏輯，例如保存當前進度並重新啟動爬蟲
+                        
+                        last_active_check = current_time
+                        
+                        # 即使沒有進度也定期保存
+                        if current_time - last_save_time > 600:  # 10分鐘強制保存一次
+                            with lock:
+                                try:
+                                    with open(output_path, 'w', encoding='utf-8') as f:
+                                        json.dump(results, f, ensure_ascii=False, indent=2)
+                                    print(f"已強制儲存中間結果，共 {len(results)} 筆資料")
+                                    last_save_time = current_time
+                                except Exception as e:
+                                    print(f"強制儲存中間結果時出錯: {e}")
+            except Exception as e:
+                print(f"監控爬蟲進度時出錯: {e}")
+                
+            # 檢查是否所有執行緒都已完成或卡住
+            if all(not t.is_alive() for t in threads):
+                print("所有執行緒已完成")
+                break
+                
+    except KeyboardInterrupt:
+        print("收到中斷信號，等待執行緒安全退出...")
+        # 讓執行緒有時間安全退出
+        for t in threads:
+            t.join(timeout=30)
+        print("執行緒已安全退出")
+    finally:
+        # 等待所有執行緒結束
+        for t in threads:
+            try:
+                t.join(timeout=10)
+            except:
+                pass
+                
+        # 不管發生什麼，都確保儲存目前的結果
+        try:
+            with lock:
+                with open(output_path, 'w', encoding='utf-8') as f:
+                    json.dump(results, f, ensure_ascii=False, indent=2)
+                print(f"已儲存最終結果，共 {len(results)} 筆資料")
+        except Exception as e:
+            print(f"儲存最終結果時出錯: {e}")
+    
+    # 計算總耗時
+    total_time = time.time() - start_time
+    print(f"多執行緒爬取完成! 共處理 {total_urls} 個URL，耗時 {total_time:.1f} 秒，"
+          f"平均速度: {total_urls/total_time:.2f} URLs/秒 (最終結果數: {len(results)})")
+    
+    return results
 
 def crawl_threads_all_in_one(
     name,
@@ -499,23 +1040,74 @@ def crawl_threads_all_in_one(
         ext_cookies: 外部提供的 cookies
         last_crawled_time: 上次爬取的時間點 (datetime 物件)
     """
-    options = Options()
-    if headless:
-        options.add_argument('--headless')
-        options.add_argument('--mute-audio')
-    service = Service(ChromeDriverManager().install())
-    if ext_driver is not None:
-        driver = ext_driver
-    else:
-        driver = webdriver.Chrome(service=service, options=options)
+    start_time = time.time()
+    print(f"開始爬取 Threads 關鍵字: {name}, headless={headless}, 執行緒數量={num_threads}")
+    
+    # 確保輸出目錄存在
+    os.makedirs(output_dir, exist_ok=True)
+    
+    # 建立href目錄
+    href_dir = os.path.join(os.path.dirname(output_dir), 'href', 'threads')
+    os.makedirs(href_dir, exist_ok=True)
+    
+    # 輸出和URL檔案路徑
+    out_path = os.path.join(output_dir, f'threads_{name}.json')
+    post_urls_path = os.path.join(href_dir, f'threads_{name}_post_urls.json')
+    
+    driver = None
+    close_driver = False
+    
     try:
-        if ext_cookies is not None:
-            set_cookies_to_driver(driver, ext_cookies)
+        # 使用外部提供的 driver 或建立新的 driver
+        if ext_driver is not None:
+            driver = ext_driver
+            print("使用外部提供的 WebDriver")
         else:
-            login_to_threads(driver, THREADS_EMAIL, THREADS_PASSWORD)
-            time.sleep(10) # 給予足夠時間登入完成
-        search_in_threads(driver, name)
-        post_urls = scrape_post_urls(driver, max_scroll_attempts=10)
+            try:
+                print("為搜尋階段建立新的 WebDriver...")
+                driver = initialize_driver(headless=headless, thread_id=0)  # 使用thread_id=0表示主執行緒
+                close_driver = True  # 標記需要在結束時關閉 driver
+                print("已建立新的 WebDriver")
+            except Exception as e:
+                print(f"建立 WebDriver 失敗: {e}")
+                return None
+        
+        # 設置 cookies 或登入
+        try:
+            if ext_cookies is not None:
+                set_cookies_to_driver(driver, ext_cookies)
+                print("已設置外部提供的 cookies")
+            else:
+                if not THREADS_EMAIL or not THREADS_PASSWORD:
+                    print("缺少 Threads 帳號或密碼，請檢查環境變數")
+                    return None
+                
+                print(f"使用帳號 {THREADS_EMAIL} 登入 Threads...")
+                login_to_threads(driver, THREADS_EMAIL, THREADS_PASSWORD)
+                print("登入完成，等待頁面載入...")
+                time.sleep(10)  # 給予足夠時間登入完成
+        except Exception as e:
+            print(f"設置 cookies 或登入時出錯: {e}")
+            return None
+            
+        # 搜尋並抓取貼文 URL
+        post_urls = []
+        try:
+            print(f"搜尋關鍵字: {name}")
+            search_in_threads(driver, name)
+            print("抓取貼文 URL...")
+            post_urls = scrape_post_urls(driver, max_scroll_attempts=10)
+            print(f"找到 {len(post_urls)} 個貼文 URL")
+            
+            # 檢查是否找到任何URL
+            if not post_urls:
+                print(f"警告: 未找到任何貼文URL，關鍵字 '{name}' 可能沒有匹配的結果")
+                return []
+        except Exception as e:
+            print(f"搜尋或抓取貼文 URL 時出錯: {e}")
+            import traceback
+            traceback.print_exc()
+            return None
         
         # 如果存在上次爬取時間，嘗試載入先前爬取的貼文列表以進行對比
         processed_post_ids = set()
@@ -523,9 +1115,8 @@ def crawl_threads_all_in_one(
             print(f"增量式更新模式，過濾上次爬取（{last_crawled_time}）之前的貼文")
             # 嘗試載入先前的資料以檢查已處理的貼文ID
             try:
-                output_path = os.path.join(output_dir, f'threads_{name}.json')
-                if os.path.exists(output_path):
-                    with open(output_path, 'r', encoding='utf-8') as f:
+                if os.path.exists(out_path):
+                    with open(out_path, 'r', encoding='utf-8') as f:
                         previous_data = json.load(f)
                         for post in previous_data:
                             if 'threads_post_id' in post:
@@ -535,20 +1126,111 @@ def crawl_threads_all_in_one(
                 print(f"載入先前資料時出錯: {e}")
         
         # 儲存 post_urls 到 href/threads
-        href_dir = os.path.join(os.path.dirname(output_dir), 'href', 'threads')
-        os.makedirs(href_dir, exist_ok=True)
-        post_urls_path = os.path.join(href_dir, f'threads_{name}_post_urls.json')
-        with open(post_urls_path, 'w', encoding='utf-8') as f:
-            json.dump(post_urls, f, ensure_ascii=False, indent=2)
+        try:
+            with open(post_urls_path, 'w', encoding='utf-8') as f:
+                json.dump(post_urls, f, ensure_ascii=False, indent=2)
+            print(f"已儲存貼文 URL 到 {post_urls_path}")
+        except Exception as e:
+            print(f"儲存貼文 URL 時出錯: {e}")
         
+        # 獲取 cookies
         cookies = ext_cookies if ext_cookies is not None else get_logged_in_cookies(driver)
-        out_path = os.path.join(output_dir, f'threads_{name}.json')
-        multi_thread_crawl_posts(post_urls, cookies, out_path, headless=headless, num_threads=num_threads, name=name, 
-                                last_crawled_time=last_crawled_time, processed_post_ids=processed_post_ids)
+        
+        # 如果我們使用外部提供的 driver，或者已經完成搜尋階段，可以關閉它了
+        if ext_driver is None and close_driver:
+            try:
+                driver.quit()
+                # 清理臨時目錄
+                if hasattr(driver, '_temp_dir') and driver._temp_dir and os.path.exists(driver._temp_dir):
+                    try:
+                        import shutil
+                        shutil.rmtree(driver._temp_dir, ignore_errors=True)
+                    except Exception as e:
+                        print(f"清理臨時目錄時出錯: {e}")
+                driver = None
+                print("已關閉搜尋用的 WebDriver")
+            except Exception as e:
+                print(f"關閉 WebDriver 時出錯: {e}")
+        
+        # 檢查是否有足夠的記憶體和 CPU 資源進行多執行緒爬取
+        try:
+            # 嘗試導入 psutil 模組，但這不是必要的
+            try:
+                import psutil
+                
+                # 獲取系統資源狀態
+                memory = psutil.virtual_memory()
+                cpu_percent = psutil.cpu_percent(interval=1)
+                
+                # 如果記憶體使用率超過 85% 或 CPU 使用率超過 90%，減少執行緒數量
+                if memory.percent > 85 or cpu_percent > 90:
+                    old_num_threads = num_threads
+                    num_threads = max(1, num_threads // 2)
+                    print(f"系統資源不足 (記憶體: {memory.percent}%, CPU: {cpu_percent}%)，"
+                        f"減少執行緒數量: {old_num_threads} -> {num_threads}")
+            except ImportError:
+                print("未安裝 psutil 模組，無法檢查系統資源狀態。若要增強資源管理，可以安裝: pip install psutil")
+        except Exception as e:
+            print(f"檢查系統資源時出錯: {e}")
+            
+        # 進行網路連線測試
+        try:
+            import socket
+            socket.create_connection(("www.threads.net", 443), timeout=10)
+            print("網路連線測試成功")
+        except Exception as e:
+            print(f"網路連線測試失敗: {e}")
+            print("繼續執行，但可能會出現網路問題")
+        
+        # 執行多執行緒爬取
+        print(f"開始多執行緒爬取，使用 {num_threads} 個執行緒")
+        results = multi_thread_crawl_posts(
+            post_urls, cookies, out_path, 
+            headless=headless, 
+            num_threads=num_threads, 
+            name=name, 
+            last_crawled_time=last_crawled_time, 
+            processed_post_ids=processed_post_ids
+        )
+        
+        # 檢查結果
+        if results is None:
+            print("爬取過程中發生錯誤，返回 None")
+            return None
+            
+        if not results:
+            print("爬取完成，但沒有獲取到任何結果")
+        
+        # 計算總耗時
+        total_time = time.time() - start_time
+        print(f"完成爬取 Threads 關鍵字: {name}, 共 {len(results)} 筆資料, "
+              f"耗時 {total_time:.1f} 秒")
+        
+        return results
+    except Exception as e:
+        print(f"爬取 Threads 時發生未預期錯誤: {e}")
+        import traceback
+        traceback.print_exc()
+        return None
     finally:
-        if ext_driver is None:
-            driver.quit()
-
-if __name__ == '__main__':
-    # 設置為單執行緒以方便調試，如果需要多執行緒，請將 num_threads 改回你想要的值
-    crawl_threads_all_in_one('謝國樑', num_threads=4)
+        # 確保 driver 被正確關閉（如果是我們建立的）
+        if driver is not None and close_driver:
+            try:
+                driver.quit()
+                # 清理臨時目錄
+                if hasattr(driver, '_temp_dir') and driver._temp_dir and os.path.exists(driver._temp_dir):
+                    try:
+                        import shutil
+                        shutil.rmtree(driver._temp_dir, ignore_errors=True)
+                    except Exception as e:
+                        print(f"清理臨時目錄時出錯: {e}")
+                print("已關閉 WebDriver")
+            except Exception as e:
+                print(f"關閉 WebDriver 時出錯: {e}")
+        
+        # 釋放記憶體
+        try:
+            import gc
+            gc.collect()
+        except:
+            pass

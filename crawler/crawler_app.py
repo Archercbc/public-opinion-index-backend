@@ -103,32 +103,52 @@ def init_mongodb():
 
 # 爬蟲功能
 def crawl_all_platforms(legislators, skip_ptt=False, skip_yt=False, skip_fb=False, skip_threads=False):
-    """執行爬蟲任務，預設抓取所有平台資料"""
+    """執行爬蟲任務，一次執行一種平台的爬蟲"""
     try:
         logger.info("開始執行爬蟲任務...")
         
         # 建立必要的目錄
         os.makedirs('fbdata', exist_ok=True)
         os.makedirs('alldata', exist_ok=True)
-        
-        # 確保 cls_data 目錄存在
         os.makedirs(os.path.join(current_dir, 'cls_data'), exist_ok=True)
         os.makedirs(os.path.join(current_dir, 'cls_data', 'all_user_data_parsed2'), exist_ok=True)
-        
-        # 確保 user_cls 目錄存在
         os.makedirs(os.path.join(current_dir, 'user_cls'), exist_ok=True)
         
-        # 根據參數決定抓取哪些平台
-        # 抓取 PTT 資料
+        # 連接MongoDB獲取上次爬取時間
+        db_client = init_mongodb()
+        if not db_client:
+            logger.error("無法連接MongoDB，將無法追蹤上次爬取時間")
+            db = None
+        else:
+            db = db_client.get_database()
+            legislators_col = db['legislators']
+        
+        # 1. 抓取 PTT 資料
         if not skip_ptt:
             logger.info("開始爬取 PTT 資料...")
             try:
-                # 這裡應該實現 PTT 爬蟲的邏輯
-                # 例如: crawl_ptt(legislators)
                 for legislator in legislators:
                     try:
-                        logger.info(f"開始爬取 {legislator} 的 PTT 資料")
-                        crawl_ptt(legislator)
+                        # 獲取上次PTT爬取時間
+                        last_crawled_time = None
+                        if db:
+                            legislator_doc = legislators_col.find_one({'name': legislator})
+                            if legislator_doc and 'last_crawled_times' in legislator_doc:
+                                last_crawled_time = legislator_doc['last_crawled_times'].get('ptt')
+                        
+                        logger.info(f"開始爬取 {legislator} 的 PTT 資料，上次爬取時間: {last_crawled_time}")
+                        
+                        # 帶入上次爬取時間，啟用headless模式
+                        crawl_ptt(legislator, last_crawled_time=last_crawled_time, headless=True)
+                        
+                        # 更新爬取時間
+                        if db:
+                            legislators_col.update_one(
+                                {'name': legislator},
+                                {'$set': {'last_crawled_times.ptt': datetime.now()}},
+                                upsert=True
+                            )
+                        
                         logger.info(f"{legislator} 的 PTT 資料爬取完成")
                     except Exception as e:
                         logger.error(f"爬取 {legislator} 的 PTT 資料時發生錯誤: {e}")
@@ -139,17 +159,42 @@ def crawl_all_platforms(legislators, skip_ptt=False, skip_yt=False, skip_fb=Fals
                 logger.error(traceback.format_exc())
         else:
             logger.info("已跳過 PTT 資料爬取")
+            
+        # 在這裡合併 PTT 資料，這樣如果只要 PTT 資料，也能使用
+        logger.info("開始合併 PTT 資料到 alldata 目錄...")
+        try:
+            merge_all_data(sources=['ptt'])
+            logger.info("PTT 資料合併完成")
+        except Exception as e:
+            logger.error(f"合併 PTT 資料時發生錯誤: {e}")
+            logger.error(traceback.format_exc())
         
-        # 抓取 YouTube 評論
+        # 2. 抓取 YouTube 評論
         if not skip_yt:
             logger.info("開始爬取 YouTube 評論...")
             try:
-                # 這裡應該實現 YouTube 爬蟲的邏輯
-                # 例如: crawl_youtube_comments(legislators)
                 for legislator in legislators:
                     try:
-                        logger.info(f"開始爬取 {legislator} 的 YouTube 評論")
-                        crawl_youtube_comments(legislator)
+                        # 獲取上次YouTube爬取時間
+                        last_crawled_time = None
+                        if db:
+                            legislator_doc = legislators_col.find_one({'name': legislator})
+                            if legislator_doc and 'last_crawled_times' in legislator_doc:
+                                last_crawled_time = legislator_doc['last_crawled_times'].get('youtube')
+                                
+                        logger.info(f"開始爬取 {legislator} 的 YouTube 評論，上次爬取時間: {last_crawled_time}")
+                        
+                        # 帶入上次爬取時間，啟用headless模式
+                        crawl_youtube_comments(legislator, last_crawled_time=last_crawled_time, headless=True)
+                        
+                        # 更新爬取時間
+                        if db:
+                            legislators_col.update_one(
+                                {'name': legislator},
+                                {'$set': {'last_crawled_times.youtube': datetime.now()}},
+                                upsert=True
+                            )
+                            
                         logger.info(f"{legislator} 的 YouTube 評論爬取完成")
                     except Exception as e:
                         logger.error(f"爬取 {legislator} 的 YouTube 評論時發生錯誤: {e}")
@@ -160,32 +205,51 @@ def crawl_all_platforms(legislators, skip_ptt=False, skip_yt=False, skip_fb=Fals
                 logger.error(traceback.format_exc())
         else:
             logger.info("已跳過 YouTube 評論爬取")
+            
+        # 合併 YouTube 資料
+        logger.info("開始合併 YouTube 資料到 alldata 目錄...")
+        try:
+            merge_all_data(sources=['youtube'])
+            logger.info("YouTube 資料合併完成")
+        except Exception as e:
+            logger.error(f"合併 YouTube 資料時發生錯誤: {e}")
+            logger.error(traceback.format_exc())
         
-        # 抓取 Threads 評論
+        # 3. 抓取 Threads 評論
         if not skip_threads:
             logger.info("開始爬取 Threads 評論...")
             try:
-                # 這裡應該實現 Threads 爬蟲的邏輯
-                # 例如: crawl_threads_all_in_one(legislators)
+                th_cookies = th_get_cookies()  # 獲取 Threads 的 cookies
+                
                 for legislator in legislators:
                     try:
-                        logger.info(f"開始爬取 {legislator} 的 Threads 評論")
-                        # 嘗試登入 Threads
-                        driver = webdriver.Chrome()
-                        # 從環境變數獲取 Threads 帳號密碼
-                        threads_email = os.environ.get('THREADS_EMAIL')
-                        threads_password = os.environ.get('THREADS_PASSWORD')
+                        # 獲取上次Threads爬取時間
+                        last_crawled_time = None
+                        if db:
+                            legislator_doc = legislators_col.find_one({'name': legislator})
+                            if legislator_doc and 'last_crawled_times' in legislator_doc:
+                                last_crawled_time = legislator_doc['last_crawled_times'].get('threads')
+                                
+                        logger.info(f"開始爬取 {legislator} 的 Threads 評論，上次爬取時間: {last_crawled_time}")
                         
-                        if not threads_email or not threads_password:
-                            logger.error(f"Threads 帳號或密碼未設置，請檢查 .env 文件")
-                            continue
+                        # 帶入上次爬取時間和cookies
+                        crawl_threads_all_in_one(
+                            legislator, 
+                            output_dir='./threads', 
+                            headless=True, 
+                            num_threads=4, 
+                            ext_cookies=th_cookies,
+                            last_crawled_time=last_crawled_time
+                        )
+                        
+                        # 更新爬取時間
+                        if db:
+                            legislators_col.update_one(
+                                {'name': legislator},
+                                {'$set': {'last_crawled_times.threads': datetime.now()}},
+                                upsert=True
+                            )
                             
-                        logged_in = login_to_threads(driver, threads_email, threads_password)
-                        if logged_in:
-                            crawl_threads_all_in_one(legislator, driver)
-                        else:
-                            logger.error(f"無法登入 Threads，跳過 {legislator} 的 Threads 爬取")
-                        driver.quit()
                         logger.info(f"{legislator} 的 Threads 評論爬取完成")
                     except Exception as e:
                         logger.error(f"爬取 {legislator} 的 Threads 評論時發生錯誤: {e}")
@@ -195,18 +259,51 @@ def crawl_all_platforms(legislators, skip_ptt=False, skip_yt=False, skip_fb=Fals
                 logger.error(f"爬取 Threads 評論時發生錯誤: {e}")
                 logger.error(traceback.format_exc())
         else:
-            logger.info("已跳過 Threads 評論爬取")        
-        # 合併所有資料到 alldata 目錄
-        logger.info("開始合併資料到 alldata 目錄...")
-        try:
-            merge_all_data()
-            logger.info("資料合併完成")
-        except Exception as e:
-            logger.error(f"合併資料時發生錯誤: {e}")
-            logger.error(traceback.format_exc())
-            raise
+            logger.info("已跳過 Threads 評論爬取")
             
-        # 用戶資料統整與時間處理，並儲存到 cls_data/all_user_data_parsed2
+        # 合併 Threads 資料
+        logger.info("開始合併 Threads 資料到 alldata 目錄...")
+        try:
+            merge_all_data(sources=['threads'])
+            logger.info("Threads 資料合併完成")
+        except Exception as e:
+            logger.error(f"合併 Threads 資料時發生錯誤: {e}")
+            logger.error(traceback.format_exc())
+        
+        # 4. 抓取 Facebook 資料 (如果不跳過)
+        if not skip_fb:
+            logger.info("開始爬取 Facebook 資料...")
+            try:
+                # 每日爬蟲功能已經支援多位立委的連續爬取
+                results = daily_crawler(legislators)
+                
+                # 更新爬取時間
+                if db:
+                    current_time = datetime.now()
+                    for legislator in legislators:
+                        legislators_col.update_one(
+                            {'name': legislator},
+                            {'$set': {'last_crawled_times.facebook': current_time}},
+                            upsert=True
+                        )
+                        
+                logger.info("Facebook 資料爬取完成")
+            except Exception as e:
+                logger.error(f"爬取 Facebook 資料時發生錯誤: {e}")
+                logger.error(traceback.format_exc())
+        else:
+            logger.info("已跳過 Facebook 資料爬取")
+            
+        # 合併 Facebook 資料
+        logger.info("開始合併 Facebook 資料到 alldata 目錄...")
+        try:
+            merge_all_data(sources=['facebook'])
+            logger.info("Facebook 資料合併完成")
+        except Exception as e:
+            logger.error(f"合併 Facebook 資料時發生錯誤: {e}")
+            logger.error(traceback.format_exc())
+        
+        # 最後，進行用戶資料統整與時間處理
         logger.info("開始進行用戶資料統整與時間處理...")
         try:
             consolidate_and_save_user_data()
@@ -222,7 +319,6 @@ def crawl_all_platforms(legislators, skip_ptt=False, skip_yt=False, skip_fb=Fals
         logger.error(f"執行爬蟲任務時發生錯誤: {e}")
         logger.error(traceback.format_exc())
         return False
-
 def consolidate_and_save_user_data():
     """整合用戶資料並儲存"""
     try:

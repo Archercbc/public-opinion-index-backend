@@ -15,22 +15,63 @@ from selenium.common.exceptions import NoSuchElementException
 from webdriver_manager.chrome import ChromeDriverManager
 from selenium.webdriver.common.action_chains import ActionChains
 
-def initialize_driver(headless=True):
-    options = webdriver.ChromeOptions()
+def initialize_driver(headless=True, retries=3):
+    """
+    建立Chrome瀏覽器驅動，支援headless模式與自動重試
+    
+    參數:
+        headless: 是否使用無頭模式 (預設為True)
+        retries: 重試次數 (預設為3次)
         
-    options.add_argument('--mute-audio')
-    options.add_argument('--headless') # 確保無頭模式被正確設置
-    options.add_argument("--no-sandbox")
-    options.add_argument("--disable-dev-shm-usage")
-    options.add_argument("--disable-extensions")
-    options.add_argument("--disable-infobars")
-    options.add_argument("user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36")
-    options.add_argument("--window-size=1920,1080")
-    options.add_argument("--log-level=3")
-
-    driver = webdriver.Chrome(options=options)
-    driver.maximize_window()
-    return driver
+    返回:
+        webdriver: Chrome瀏覽器驅動實例
+    """
+    for attempt in range(retries):
+        try:
+            options = webdriver.ChromeOptions()
+            
+            # 設定 headless 模式
+            if headless:
+                options.add_argument("--headless=new")  # 使用新版 headless 模式
+            
+            # 基本設定
+            options.add_argument('--mute-audio')
+            options.add_argument("--no-sandbox")
+            options.add_argument("--disable-dev-shm-usage")
+            options.add_argument("--disable-gpu")  # 避免 GPU 相關問題
+            options.add_argument("--disable-extensions")
+            options.add_argument("--disable-infobars")
+            options.add_argument("--remote-debugging-port=0")  # 避免端口衝突
+            options.add_argument("user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+            options.add_argument("--window-size=1920,1080")
+            options.add_argument("--log-level=3")
+            
+            # 添加專門用於多執行緒環境的設定
+            options.add_argument("--single-process")  # 單進程模式，避免多進程衝突
+            options.add_argument("--disable-features=NetworkService")  # 禁用網絡服務，減少資源使用
+            
+            # 添加性能優化選項
+            options.add_argument("--disable-default-apps")
+            options.add_argument("--disable-popup-blocking")
+            options.add_argument("--disable-sync")
+            options.add_argument("--disable-translate")
+            
+            driver = webdriver.Chrome(options=options)
+            
+            if not headless:
+                driver.maximize_window()
+                
+            print(f"成功建立YouTube爬蟲Chrome瀏覽器驅動{' (headless模式)' if headless else ''}")
+            return driver
+            
+        except Exception as e:
+            if attempt < retries - 1:
+                print(f"建立YouTube爬蟲Chrome瀏覽器驅動失敗 (嘗試 {attempt+1}/{retries}): {e}")
+                # 在重試前等待一些時間，避免短時間內創建過多瀏覽器實例
+                time.sleep(2 + attempt * 2)  # 隨著重試次數增加等待時間
+            else:
+                print(f"在 {retries} 次嘗試後無法建立YouTube爬蟲Chrome瀏覽器驅動: {e}")
+                raise
 
 def search_youtube_videos(name, output_dir='./href/youtube_urls', headless=True):
     os.makedirs(output_dir, exist_ok=True)
@@ -112,54 +153,136 @@ def get_buttons( driver):
     return reply_buttons + more_reply_buttons + show_more_buttons, last_height  # 返回按鈕與最終頁面高度
 
 def click_buttons(driver):
-    """按順序逐一點擊按鈕，直到按鈕數量不再變化或已經點擊所有按鈕"""
-    wait = WebDriverWait(driver, 20)  # 增加等待時間
+    """
+    按順序逐一點擊按鈕，直到按鈕數量不再變化或已經點擊所有按鈕，加入錯誤處理和重試機制
+    
+    Args:
+        driver: Selenium WebDriver 實例
+        
+    Returns:
+        None
+    """
+    wait = WebDriverWait(driver, 20)
     actions = ActionChains(driver)
-    last_height = 0  # 用來儲存上一輪的頁面高度
-    initial_buttons, _ = get_buttons(driver)  # 計算最初的按鈕數量
-    total_buttons = len(initial_buttons)  # 記錄總共需要點擊的按鈕數量
-    clicked_buttons = 0  # 記錄已點擊的按鈕數量
-    while True:
-        buttons, current_height = get_buttons(driver)  # 獲取所有可點擊的按鈕及當前頁面高度
+    last_height = 0
+    initial_buttons, _ = get_buttons(driver)
+    total_buttons = len(initial_buttons)
+    clicked_buttons = 0
+    max_retries = 3  # 最大重試次數
+    
+    # 添加循環計數器，避免無限循環
+    max_loops = 100  # 最大循環次數
+    loop_count = 0
+    
+    while loop_count < max_loops:
+        loop_count += 1
+        try:
+            buttons, current_height = get_buttons(driver)
 
-        if len(buttons) == 0:
-            print("沒有找到可點擊的按鈕，退出點擊循環")
-            break
+            if len(buttons) == 0:
+                print("沒有找到可點擊的按鈕，退出點擊循環")
+                break
 
-        # 判斷是否頁面滾動到底部
-        if current_height == last_height:
-            break
+            # 判斷是否頁面滾動到底部或按鈕數量沒有變化
+            if current_height == last_height:
+                print(f"頁面高度沒有變化，可能已經到底部：{current_height}")
+                # 多滾動幾次，確保真的到底部了
+                for _ in range(3):
+                    driver.execute_script("window.scrollBy(0, 500);")
+                    time.sleep(1)
+                new_height = driver.execute_script("return document.documentElement.scrollHeight")
+                if new_height == current_height:
+                    break
+                else:
+                    current_height = new_height
+                    # 繼續處理
 
-        # 比較目前按鈕數量與已計算的數量
-        if len(buttons) == clicked_buttons:
-            break
-        # 比較目前按鈕數量與已計算的數量
-        if clicked_buttons == total_buttons:
-            break
-        clicked = False
-        for i, button in enumerate(buttons):
-            if i % 2 == 0:  
-                try:                    
-                    actions.move_to_element(button).perform()                                        
-                    wait.until(EC.element_to_be_clickable(button))                                           
-                    button.click()
-                    clicked = True
-                    clicked_buttons += 1
-                    actions.move_to_element(button).perform()
-                    wait.until(EC.element_to_be_clickable(button))
-                    break  # 點擊一個按鈕後結束當前循環
-                except Exception as e:
-                    continue
+            # 比較目前按鈕數量與已計算的數量
+            if len(buttons) <= clicked_buttons:
+                print(f"已點擊按鈕數量：{clicked_buttons}，當前按鈕數量：{len(buttons)}，可能沒有新按鈕")
+                break
+            
+            # 如果已經點擊了所有初始按鈕，也可以退出
+            if clicked_buttons >= total_buttons and total_buttons > 0:
+                print(f"已點擊所有初始按鈕（{total_buttons}個）")
+                break
+            
+            clicked = False
+            for i, button in enumerate(buttons):
+                if i % 2 == 0:  # 每隔一個按鈕點擊，避免點擊過於頻繁
+                    retry_count = 0
+                    while retry_count < max_retries:
+                        try:                    
+                            # 先捲動到按鈕附近，確保它在視窗內
+                            driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", button)
+                            time.sleep(0.5)
+                            
+                            # 移動到按鈕並嘗試點擊
+                            actions.move_to_element(button).perform()
+                            time.sleep(0.5)
+                            
+                            # 確保按鈕可點擊
+                            wait.until(EC.element_to_be_clickable(button))
+                            
+                            # 嘗試用JavaScript點擊，這通常更可靠
+                            driver.execute_script("arguments[0].click();", button)
+                            clicked = True
+                            clicked_buttons += 1
+                            print(f"成功點擊第 {clicked_buttons} 個按鈕")
+                            
+                            # 給予頁面響應時間
+                            time.sleep(1)
+                            break  # 成功點擊，跳出重試循環
+                        except Exception as e:
+                            retry_count += 1
+                            print(f"點擊按鈕時發生錯誤 (重試 {retry_count}/{max_retries}): {e}")
+                            # 短暫暫停後重試
+                            time.sleep(1)
+                            
+                            # 如果已經重試到最大次數，則嘗試下一個按鈕
+                            if retry_count >= max_retries:
+                                print(f"放棄點擊當前按鈕，嘗試下一個")
+                                continue
+                    
+                    if clicked:
+                        break  # 點擊一個按鈕後結束當前循環
 
-        if not clicked:
-            break  # 如果沒有可點擊的按鈕，結束程式
+            # 如果沒有成功點擊任何按鈕，嘗試滾動頁面並重新獲取按鈕
+            if not clicked:
+                print("當前循環中沒有點擊任何按鈕，嘗試滾動頁面")
+                driver.execute_script("window.scrollBy(0, 500);")
+                time.sleep(2)
+                # 再檢查一次是否有新的按鈕
+                new_buttons, _ = get_buttons(driver)
+                if len(new_buttons) <= len(buttons):
+                    print("滾動後沒有發現新按鈕，退出循環")
+                    break
+            
+            last_height = current_height
+            time.sleep(2)  # 等待頁面載入
+            
+        except Exception as e:
+            print(f"點擊按鈕過程中發生錯誤: {e}")
+            # 不中斷循環，繼續嘗試點擊其他按鈕
+            time.sleep(2)
 
-        driver.execute_script("window.scrollBy(0, 300);")  # 向下滾動，便於加載新內容
+        # 向下滾動，便於加載新內容
+        driver.execute_script("window.scrollBy(0, 300);")
         time.sleep(2)
 
-        last_height = current_height  # 更新頁面高度
+    print(f"點擊按鈕程序結束：共點擊了 {clicked_buttons} 個按鈕，總共處理了 {loop_count} 個循環")
 
 def convert_relative_time(relative_time):
+    """
+    將相對時間（如 '3 天前'）轉換為日期字符串（如 '2023-05-01'）
+    支持多種格式，包括常見的中文相對時間表達
+    
+    Args:
+        relative_time: 相對時間字符串
+        
+    Returns:
+        日期字符串，格式為 YYYY-MM-DD
+    """
     now = datetime.now()
     if "天前" in relative_time:
         days = int(re.search(r'(\d+) 天前', relative_time).group(1))
@@ -186,34 +309,149 @@ def convert_relative_time(relative_time):
         actual_time = now  # 如果無法解析，則返回當前時間
     return actual_time.strftime('%Y-%m-%d')
 
-def crawl_youtube_comments(name, headless=True, num_threads=4):
+def crawl_youtube_comments(name, headless=True, num_threads=4, last_crawled_time=None):
+    """
+    爬取 YouTube 評論，支援日期篩選
+    
+    參數:
+        name: 要搜尋的關鍵字
+        headless: 是否使用無界面模式
+        num_threads: 執行緒數量
+        last_crawled_time: 上次爬取的時間點 (datetime 物件或字串)，如果提供，只爬取此時間後的影片
+    """
+    # 處理 last_crawled_time 參數
+    cutoff_date = None
+    if last_crawled_time:
+        if isinstance(last_crawled_time, str):
+            try:
+                # 嘗試多種常見的日期格式
+                for date_format in ['%Y-%m-%d', '%Y/%m/%d', '%m/%d/%Y', '%d/%m/%Y', '%Y%m%d']:
+                    try:
+                        cutoff_date = datetime.strptime(last_crawled_time, date_format)
+                        print(f"成功解析日期: {last_crawled_time} -> {cutoff_date.strftime('%Y-%m-%d')}")
+                        break
+                    except ValueError:
+                        continue
+                
+                # 如果以上格式都不符合，嘗試 ISO 格式
+                if cutoff_date is None:
+                    cutoff_date = datetime.fromisoformat(last_crawled_time.replace('Z', '+00:00'))
+                    print(f"使用 ISO 格式解析日期: {last_crawled_time} -> {cutoff_date.strftime('%Y-%m-%d')}")
+            except Exception as e:
+                print(f"無法解析日期格式: {last_crawled_time}，錯誤: {e}")
+                print("將不使用日期篩選")
+                cutoff_date = None
+        elif isinstance(last_crawled_time, datetime):
+            cutoff_date = last_crawled_time
+            print(f"使用提供的 datetime 物件作為日期篩選: {cutoff_date.strftime('%Y-%m-%d')}")
+    
+    if cutoff_date:
+        print(f"將篩選 {cutoff_date.strftime('%Y-%m-%d')} 之後的影片")
+    else:
+        print("未指定日期篩選，將爬取所有影片")
+    
+    # 第一步：獲取所有影片 URL
+    print(f"正在搜尋 {name} 的 YouTube 影片...")
     url_json_file, url_data = search_youtube_videos(name, headless=headless)
-    filtered_urls = [item["url"] for item in url_data if "/shorts/" not in item["url"]]
+    
+    # 第二步：從爬取的 URL 數據中排除 shorts
+    all_urls = [item["url"] for item in url_data if "/shorts/" not in item["url"]]
+    print(f"找到 {len(all_urls)} 個影片 URL（排除 shorts）")
+    
+    # 第三步：如果已存在輸出文件，讀取以避免重複處理
     output_dir = './youtube_data'
     os.makedirs(output_dir, exist_ok=True)
-    nowtime = datetime.now().strftime("%Y%m%d")
     output_file = f'{output_dir}/youtube_{name}.json'
-    all_videos_data = []
-    all_videos_data_lock = threading.Lock()
-    def process_video_url(url_list, thread_id):
-        driver = initialize_driver(headless)
+    processed_video_urls = set()
+    existing_videos_data = []
+    
+    if os.path.exists(output_file):
         try:
-            for url in url_list:
+            with open(output_file, 'r', encoding='utf-8') as f:
+                existing_videos_data = json.load(f)
+                
+            # 從現有數據中提取已處理的視頻信息
+            for video_data in existing_videos_data:
+                # 假設有一個字段存儲了原始URL，如果沒有可以修改此邏輯
+                if 'video_url' in video_data:
+                    processed_video_urls.add(video_data['video_url'])
+                    
+            print(f"從現有數據中找到 {len(processed_video_urls)} 個已處理的影片")
+        except Exception as e:
+            print(f"讀取現有數據時出錯: {e}")
+    
+    # 第四步：準備要爬取的 URL 列表
+    to_crawl_urls = []
+    for url in all_urls:
+        # 跳過已處理的URL
+        if url in processed_video_urls:
+            continue
+        
+        # 如果有時間資訊，可以在這裡進行初步篩選
+        # 由於 url_data 中的時間不一定準確，將在實際爬取時再做詳細篩選
+        to_crawl_urls.append(url)
+    
+    print(f"需要爬取 {len(to_crawl_urls)} 個新影片")
+    
+    # 如果沒有新影片需要爬取，直接返回
+    if not to_crawl_urls:
+        print(f"沒有新影片需要爬取，返回現有數據")
+        return output_file
+    
+    # 第五步：設置多執行緒爬取影片
+    all_videos_data = existing_videos_data.copy()
+    all_videos_data_lock = threading.Lock()
+    
+    def process_video_url(url_list, thread_id):
+        """處理一組YouTube URLs的工作執行緒函數"""
+        print(f"執行緒 {thread_id} 開始處理 {len(url_list)} 個影片URL")
+        
+        # 嘗試建立瀏覽器，最多重試3次
+        driver = None
+        max_retries = 3
+        for attempt in range(max_retries):
+            try:
+                driver = initialize_driver(headless)
+                print(f"執行緒 {thread_id} 成功建立瀏覽器")
+                break
+            except Exception as e:
+                print(f"執行緒 {thread_id} 嘗試 {attempt+1}/{max_retries} 建立瀏覽器失敗: {e}")
+                if attempt < max_retries - 1:
+                    time.sleep(3 * (attempt + 1))  # 逐漸增加等待時間
+                else:
+                    print(f"執行緒 {thread_id} 無法建立瀏覽器，放棄執行")
+                    return
+        
+        try:
+            for i, url in enumerate(url_list):
                 try:
+                    print(f"執行緒 {thread_id} 處理第 {i+1}/{len(url_list)} 個URL: {url}")
                     driver.get(url)
-                    time.sleep(100)
+                    time.sleep(10)  # 初始等待頁面加載
+                    
+                    # 嘗試暫停影片播放
                     try:
                         video_element = driver.find_element(By.CSS_SELECTOR, 'video')
                         driver.execute_script("arguments[0].pause();", video_element)
+                        print(f"執行緒 {thread_id}: 已暫停影片播放")
                     except Exception as e:
-                        print(f"線程 {thread_id}: 無法暫停影片: {e}")
+                        print(f"執行緒 {thread_id}: 無法暫停影片: {e}")
+                    
+                    # 慢慢滾動頁面以確保加載留言
+                    driver.execute_script("window.scrollBy(0, 450);")
                     time.sleep(5)
-                    driver.execute_script(f"window.scrollBy(0, 450);")
-                    time.sleep(15)  # 等待頁面加載
+                    driver.execute_script("window.scrollBy(0, 450);")
+                    time.sleep(5)
+                    
+                    # 獲取影片標題
                     try:
-                        title_element = driver.find_element(By.CSS_SELECTOR, '#title.style-scope.ytd-watch-metadata')
+                        title_element = WebDriverWait(driver, 10).until(
+                            EC.presence_of_element_located((By.CSS_SELECTOR, '#title.style-scope.ytd-watch-metadata'))
+                        )
                         video_title = title_element.text
-                    except NoSuchElementException:
+                        print(f"執行緒 {thread_id}: 成功獲取影片標題: {video_title[:30]}...")
+                    except Exception as e:
+                        print(f"執行緒 {thread_id}: 無法獲取影片標題: {e}")
                         continue
                     try:
                         parent_element = driver.find_element(By.CSS_SELECTOR, 'div#leading-section')
@@ -248,6 +486,29 @@ def crawl_youtube_comments(name, headless=True, num_threads=4):
                         video_publish_time = post_time_element.text
                     except NoSuchElementException:
                         video_publish_time = "未知"
+                    
+                    # 日期篩選邏輯
+                    if cutoff_date and video_publish_time != "未知":
+                        try:
+                            # 嘗試更健壯的方式解析日期
+                            video_date_str = convert_relative_time(video_publish_time)
+                            video_datetime = datetime.strptime(video_date_str, '%Y-%m-%d')
+                            
+                            if video_datetime < cutoff_date:
+                                print(f"跳過舊影片: {video_title} (發布於 {video_date_str}，早於篩選日期 {cutoff_date.strftime('%Y-%m-%d')})")
+                                continue
+                            else:
+                                print(f"處理新影片: {video_title} (發布於 {video_date_str}，晚於或等於篩選日期 {cutoff_date.strftime('%Y-%m-%d')})")
+                        except Exception as e:
+                            print(f"解析影片日期時發生錯誤: {e}")
+                            print(f"原始日期字串: '{video_publish_time}'")
+                            # 由於無法確定日期，我們默認處理此影片
+                            print(f"無法確定日期，將處理影片: {video_title}")
+                    else:
+                        if cutoff_date:
+                            print(f"處理影片 (未知發布日期): {video_title}")
+                        else:
+                            print(f"處理所有影片 (未指定日期篩選): {video_title}")
                     try:
                         video_like_element = driver.find_element(By.XPATH, '//*[@id="top-level-buttons-computed"]/segmented-like-dislike-button-view-model/yt-smartimation/div/div/like-button-view-model/toggle-button-view-model/button-view-model/button/div[2]')
                         video_like = video_like_element.text
@@ -324,27 +585,36 @@ def crawl_youtube_comments(name, headless=True, num_threads=4):
                         '影片觀看次數': view_count,
                         '影片按讚數': video_like,
                         '影片發布時間': video_publish_time,
-                        '留言資料': comments_data
+                        '留言資料': comments_data,
+                        'video_url': url  # 添加URL以方便將來識別
                     }
                     with all_videos_data_lock:
                         all_videos_data.append(video_data)
                         with open(output_file, 'w', encoding='utf-8') as json_file:
                             json.dump(all_videos_data, json_file, ensure_ascii=False, indent=4)
                 except Exception as e:
-                    print(f'爬取 {url} 時出錯: {e}')
+                    print(f'執行緒 {thread_id} 爬取 {url} 時出錯: {e}')
+                    import traceback
+                    traceback.print_exc()
         finally:
-            driver.quit()
+            if driver:
+                try:
+                    print(f"執行緒 {thread_id} 結束工作，關閉瀏覽器")
+                    driver.quit()
+                except Exception as e:
+                    print(f"執行緒 {thread_id} 關閉瀏覽器時出錯: {e}")
+    
     # 多執行緒分配
-    num_threads = min(num_threads, len(filtered_urls))
+    num_threads = min(num_threads, len(to_crawl_urls))
     if num_threads < 1:
         num_threads = 1
-    chunk_size = len(filtered_urls) // num_threads
-    remainder = len(filtered_urls) % num_threads
+    chunk_size = len(to_crawl_urls) // num_threads
+    remainder = len(to_crawl_urls) % num_threads
     url_chunks = []
     start = 0
     for i in range(num_threads):
         end = start + chunk_size + (1 if i < remainder else 0)
-        url_chunks.append(filtered_urls[start:end])
+        url_chunks.append(to_crawl_urls[start:end])
         start = end
     threads = []
     for i in range(num_threads):
@@ -358,4 +628,4 @@ def crawl_youtube_comments(name, headless=True, num_threads=4):
     return output_file
 
 if __name__ == '__main__':
-    crawl_youtube_comments('葉元之') 
+    crawl_youtube_comments('葉元之',True ,4, '2025-06-29') 
