@@ -1,82 +1,202 @@
 [
   {
     "text": "民進黨",
-    "weight": 4566
-  },
-  {
-    "text": "新聞面",
-    "weight": 3717
+    "weight": 3769
   },
   {
     "text": "財政部",
-    "weight": 3525
+    "weight": 3524
   },
   {
     "text": "賴清德",
-    "weight": 3299
-  },
-  {
-    "text": "亞亞",
-    "weight": 3149
+    "weight": 3112
   },
   {
     "text": "綠委",
-    "weight": 2995
-  },
-  {
-    "text": "精彩",
-    "weight": 2790
-  },
-  {
-    "text": "柴火",
-    "weight": 2344
-  },
-  {
-    "text": "國家",
-    "weight": 2283
+    "weight": 2851
   },
   {
     "text": "發票",
-    "weight": 2278
+    "weight": 2276
   },
   {
     "text": "沈伯洋",
-    "weight": 2255
+    "weight": 2254
   },
   {
     "text": "柯文哲",
-    "weight": 2229
+    "weight": 2190
   },
   {
     "text": "預算",
-    "weight": 1845
+    "weight": 1796
   },
   {
     "text": "立院",
-    "weight": 1783
+    "weight": 1692
+  },
+  {
+    "text": "國家",
+    "weight": 1617
   },
   {
     "text": "弊案",
-    "weight": 1523
+    "weight": 1515
   },
   {
     "text": "獎金",
-    "weight": 1507
+    "weight": 1503
   },
   {
     "text": "法定",
-    "weight": 1476
+    "weight": 1466
   },
   {
     "text": "假消息",
-    "weight": 1459
+    "weight": 1457
   },
   {
     "text": "消防",
-    "weight": 1411
+    "weight": 1382
+  },
+  {
+    "text": "活動",
+    "weight": 1222
+  },
+  {
+    "text": "改口",
+    "weight": 1183
+  },
+  {
+    "text": "王必勝",
+    "weight": 1122
+  },
+  {
+    "text": "吳思瑤",
+    "weight": 1118
+  },
+  {
+    "text": "醫師",
+    "weight": 1111
+  },
+  {
+    "text": "垃圾",
+    "weight": 950
+  },
+  {
+    "text": "青鳥",
+    "weight": 930
+  },
+  {
+    "text": "黃捷",
+    "weight": 900
+  },
+  {
+    "text": "川普",
+    "weight": 892
   },
   {
     "text": "政府",
-    "weight": 1349
+    "weight": 850
+  },
+  {
+    "text": "郭智輝",
+    "weight": 829
+  },
+  {
+    "text": "中獎",
+    "weight": 810
+  },
+  {
+    "text": "林楚茵",
+    "weight": 808
+  },
+  {
+    "text": "徹查",
+    "weight": 749
+  },
+  {
+    "text": "大學",
+    "weight": 749
+  },
+  {
+    "text": "下巴",
+    "weight": 733
+  },
+  {
+    "text": "蔡英文",
+    "weight": 732
+  },
+  {
+    "text": "雲豹",
+    "weight": 707
+  },
+  {
+    "text": "香蕉",
+    "weight": 696
+  },
+  {
+    "text": "菲律賓",
+    "weight": 691
+  },
+  {
+    "text": "司法",
+    "weight": 689
+  },
+  {
+    "text": "民主",
+    "weight": 688
+  },
+  {
+    "text": "升官",
+    "weight": 675
+  },
+  {
+    "text": "柯建銘",
+    "weight": 663
+  },
+  {
+    "text": "議場",
+    "weight": 658
+  },
+  {
+    "text": "先知",
+    "weight": 629
+  },
+  {
+    "text": "公益",
+    "weight": 614
+  },
+  {
+    "text": "職務",
+    "weight": 608
+  },
+  {
+    "text": "醫療",
+    "weight": 593
+  },
+  {
+    "text": "計畫",
+    "weight": 582
+  },
+  {
+    "text": "美女",
+    "weight": 576
+  },
+  {
+    "text": "調查",
+    "weight": 569
+  },
+  {
+    "text": "賴皮",
+    "weight": 562
+  },
+  {
+    "text": "辣妹",
+    "weight": 551
+  },
+  {
+    "text": "身分",
+    "weight": 548
   }
 ]

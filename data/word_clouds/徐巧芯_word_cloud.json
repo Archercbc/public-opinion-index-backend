@@ -1,82 +1,202 @@
 [
   {
-    "text": "民進黨",
-    "weight": 10353
-  },
-  {
     "text": "快訊",
-    "weight": 9769
+    "weight": 9758
   },
   {
     "text": "黃捷",
-    "weight": 8934
+    "weight": 8909
   },
   {
-    "text": "曹興誠",
-    "weight": 8227
+    "text": "民進黨",
+    "weight": 8272
   },
   {
     "text": "外交部",
-    "weight": 8034
-  },
-  {
-    "text": "共諜",
-    "weight": 6102
+    "weight": 7412
   },
   {
     "text": "大姑",
-    "weight": 5772
-  },
-  {
-    "text": "博雅",
-    "weight": 5679
+    "weight": 5765
   },
   {
     "text": "早餐",
-    "weight": 4902
+    "weight": 4764
   },
   {
     "text": "老公",
-    "weight": 4888
+    "weight": 4740
   },
   {
-    "text": "柯建銘",
-    "weight": 4640
-  },
-  {
-    "text": "王義川",
-    "weight": 4393
-  },
-  {
-    "text": "林秉文",
-    "weight": 4314
+    "text": "博雅",
+    "weight": 4305
   },
   {
     "text": "溫朗東",
-    "weight": 4245
+    "weight": 4241
   },
   {
-    "text": "領銜",
-    "weight": 4223
+    "text": "柯建銘",
+    "weight": 3958
+  },
+  {
+    "text": "林秉文",
+    "weight": 3899
   },
   {
     "text": "唐鳳",
     "weight": 3786
   },
   {
-    "text": "網軍",
-    "weight": 3635
-  },
-  {
     "text": "喊告",
     "weight": 3620
   },
   {
+    "text": "網軍",
+    "weight": 3509
+  },
+  {
+    "text": "王義川",
+    "weight": 2856
+  },
+  {
+    "text": "私信",
+    "weight": 2846
+  },
+  {
+    "text": "警察局",
+    "weight": 2656
+  },
+  {
+    "text": "王必勝",
+    "weight": 2594
+  },
+  {
+    "text": "全身",
+    "weight": 2548
+  },
+  {
+    "text": "德州",
+    "weight": 2442
+  },
+  {
+    "text": "北市",
+    "weight": 2358
+  },
+  {
+    "text": "助理",
+    "weight": 2321
+  },
+  {
+    "text": "規劃",
+    "weight": 2280
+  },
+  {
+    "text": "秘密",
+    "weight": 2253
+  },
+  {
+    "text": "賴清德",
+    "weight": 2245
+  },
+  {
+    "text": "苦苓",
+    "weight": 2172
+  },
+  {
+    "text": "奢侈品",
+    "weight": 2141
+  },
+  {
+    "text": "黃國昌",
+    "weight": 2128
+  },
+  {
     "text": "綠委",
-    "weight": 3157
+    "weight": 2114
+  },
+  {
+    "text": "吳釗燮",
+    "weight": 2045
+  },
+  {
+    "text": "八卦",
+    "weight": 1965
+  },
+  {
+    "text": "立院",
+    "weight": 1964
+  },
+  {
+    "text": "垃圾",
+    "weight": 1940
+  },
+  {
+    "text": "柯文哲",
+    "weight": 1937
+  },
+  {
+    "text": "曹興誠",
+    "weight": 1930
   },
   {
     "text": "政府",
-    "weight": 2886
+    "weight": 1923
+  },
+  {
+    "text": "公室",
+    "weight": 1886
+  },
+  {
+    "text": "劉彥澧",
+    "weight": 1881
+  },
+  {
+    "text": "官員",
+    "weight": 1776
+  },
+  {
+    "text": "詐騙",
+    "weight": 1759
+  },
+  {
+    "text": "共諜",
+    "weight": 1757
+  },
+  {
+    "text": "警告",
+    "weight": 1744
+  },
+  {
+    "text": "巧芯",
+    "weight": 1723
+  },
+  {
+    "text": "捷克",
+    "weight": 1718
+  },
+  {
+    "text": "曝光",
+    "weight": 1657
+  },
+  {
+    "text": "高達",
+    "weight": 1643
+  },
+  {
+    "text": "月租金",
+    "weight": 1642
+  },
+  {
+    "text": "林楚茵",
+    "weight": 1620
+  },
+  {
+    "text": "塔綠班",
+    "weight": 1578
+  },
+  {
+    "text": "數發部",
+    "weight": 1578
   }
 ]

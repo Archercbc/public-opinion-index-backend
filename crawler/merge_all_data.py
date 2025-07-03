@@ -1,12 +1,14 @@
 import os
 import json
 import re
+import argparse
 from datetime import datetime, timedelta
 
 # 來源資料夾
 PTT_DIR = './pttdata'
 THREADS_DIR = './threads'
 YOUTUBE_DIR = './youtube_data'
+FB_DIR = './facebook_data'
 OUTPUT_DIR = './alldata'
 
 # 日期正則
@@ -143,27 +145,109 @@ def parse_threads(file_path):
             print(f"警告: 檔案 '{file_path}' 中發現非字典型態的 Threads 項目，已跳過: {item}")
     return result
 
+def parse_facebook(file_path):
+    """解析 Facebook 資料檔案"""
+    with open(file_path, encoding='utf-8') as f:
+        data = json.load(f)
+    result = []
+    for item in data:
+        if isinstance(item, dict):
+            result.append({
+                '標題': item.get('標題', ''),
+                '留言內容': item.get('留言內容', ''),
+                '情感標籤': '',
+                '情緒': '',
+                '日期': parse_relative_date(item.get('日期', '')),
+                '用戶': item.get('用戶', ''),
+                '上文留言': '',
+                'source': 'fb'
+            })
+    return result
+
 def main():
+    # 設定命令列參數
+    parser = argparse.ArgumentParser(description='合併社群媒體資料')
+    parser.add_argument('--source', choices=['all', 'ptt', 'youtube', 'threads', 'fb'], 
+                        default='all', help='要合併的資料來源 (預設: all)')
+    args = parser.parse_args()
+    
+    # 獲取所有名稱
     ptt_names = get_names_from_dir(PTT_DIR, 'ptt_')
     threads_names = get_names_from_dir(THREADS_DIR, 'threads_')
     youtube_names = get_names_from_dir(YOUTUBE_DIR, 'youtube_')
-    all_names = ptt_names | threads_names | youtube_names
+    
+    # 根據選擇的來源篩選名稱
+    if args.source == 'all':
+        all_names = ptt_names | threads_names | youtube_names
+        sources_to_process = ['ptt', 'threads', 'youtube', 'fb']
+    elif args.source == 'ptt':
+        all_names = ptt_names
+        sources_to_process = ['ptt']
+    elif args.source == 'youtube':
+        all_names = youtube_names
+        sources_to_process = ['youtube']
+    elif args.source == 'threads':
+        all_names = threads_names
+        sources_to_process = ['threads']
+    elif args.source == 'fb':
+        # 對於 Facebook，可能需要特殊處理，這裡只是示例
+        all_names = ptt_names  # 使用相同的名稱
+        sources_to_process = ['fb']
+    
+    print(f"開始合併 {args.source} 資料...")
     os.makedirs(OUTPUT_DIR, exist_ok=True)
+    
     for name in all_names:
         merged = []
-        ptt_file = os.path.join(PTT_DIR, f'ptt_{name}.json')
-        if os.path.exists(ptt_file):
-            merged.extend(parse_ptt(ptt_file))
-        threads_file = os.path.join(THREADS_DIR, f'threads_{name}.json')
-        if os.path.exists(threads_file):
-            merged.extend(parse_threads(threads_file))
-        youtube_file = os.path.join(YOUTUBE_DIR, f'youtube_{name}.json')
-        if os.path.exists(youtube_file):
-            merged.extend(parse_youtube(youtube_file))
+        
+        # 處理 PTT 資料
+        if 'ptt' in sources_to_process:
+            ptt_file = os.path.join(PTT_DIR, f'ptt_{name}.json')
+            if os.path.exists(ptt_file):
+                ptt_data = parse_ptt(ptt_file)
+                merged.extend(ptt_data)
+                print(f"已合併 {name} 的 PTT 資料 ({len(ptt_data)} 筆)")
+        
+        # 處理 Threads 資料
+        if 'threads' in sources_to_process:
+            threads_file = os.path.join(THREADS_DIR, f'threads_{name}.json')
+            if os.path.exists(threads_file):
+                threads_data = parse_threads(threads_file)
+                merged.extend(threads_data)
+                print(f"已合併 {name} 的 Threads 資料 ({len(threads_data)} 筆)")
+        
+        # 處理 YouTube 資料
+        if 'youtube' in sources_to_process:
+            youtube_file = os.path.join(YOUTUBE_DIR, f'youtube_{name}.json')
+            if os.path.exists(youtube_file):
+                youtube_data = parse_youtube(youtube_file)
+                merged.extend(youtube_data)
+                print(f"已合併 {name} 的 YouTube 資料 ({len(youtube_data)} 筆)")
+        
+        # 處理 Facebook 資料
+        if 'fb' in sources_to_process:
+            # 檢查 FB_DIR 目錄
+            fb_file = os.path.join(FB_DIR, f'fb_{name}.json')
+            if os.path.exists(fb_file):
+                fb_data = parse_facebook(fb_file)
+                merged.extend(fb_data)
+                print(f"已合併 {name} 的 Facebook 資料 ({len(fb_data)} 筆)")
+            else:
+                # 嘗試在 PTT_DIR 中尋找 Facebook 資料（兼容舊版路徑）
+                fb_file = os.path.join(PTT_DIR, f'fb_{name}.json')
+                if os.path.exists(fb_file):
+                    fb_data = parse_facebook(fb_file)
+                    merged.extend(fb_data)
+                    print(f"已合併 {name} 的 Facebook 資料 (從舊路徑, {len(fb_data)} 筆)")
+        
+        # 寫入合併後的資料
         if merged:
-            with open(os.path.join(OUTPUT_DIR, f'{name}.json'), 'w', encoding='utf-8') as f:
+            output_file = os.path.join(OUTPUT_DIR, f'{name}.json')
+            with open(output_file, 'w', encoding='utf-8') as f:
                 json.dump(merged, f, ensure_ascii=False, indent=2)
+            print(f"已將 {name} 的合併資料 ({len(merged)} 筆) 寫入 {output_file}")
+    
     print('合併完成！')
 
 if __name__ == '__main__':
-    main() 
+    main()

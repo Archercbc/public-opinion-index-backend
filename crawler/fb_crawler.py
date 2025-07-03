@@ -1220,7 +1220,7 @@ def process_post_urls(driver, name):
     
     return processed_count
 
-def crawl_facebook_with_urls(name, output_dir='./fbdata', headless=False, max_posts=50, driver=None, quit_driver=True, url_map=None):
+def crawl_facebook_with_urls(name, output_dir='./fbdata', headless=True, max_posts=50, driver=None, quit_driver=True, url_map=None):
     """
     使用兩步驟策略爬取 Facebook :
     1. 先提取所有貼文 URL
@@ -1322,7 +1322,7 @@ def crawl_facebook_with_urls(name, output_dir='./fbdata', headless=False, max_po
             logger.info(f"保留瀏覽器會話以供後續使用")
             result["driver"] = driver
 
-def crawl_multiple_legislators(legislators, max_posts=30, headless=False, url_map_file=None):
+def crawl_multiple_legislators(legislators, max_posts=30, headless=True, url_map_file=None):
     """
     使用單一瀏覽器會話連續爬取多位立委的 Facebook 資料
     
@@ -1420,7 +1420,7 @@ def daily_crawler(legislators, target_date=None, url_map_file=None):
     results = crawl_multiple_legislators(
         legislators, 
         max_posts=10,  # 每位立委爬取的最大貼文數量
-        headless=False,  # 是否使用無頭模式
+        headless=True,  # 是否使用無頭模式
         url_map_file=url_map_file  # 使用 URL 對照表
     )
     

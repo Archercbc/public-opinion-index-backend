@@ -38,53 +38,42 @@ def ensure_visitor_counter_initialized():
         # 檢查是否已有總訪問記錄
         total_doc = visits_col.find_one({'page': 'total'})
         if not total_doc:
-            # 如果沒有，創建一個初始值為1的總訪問記錄
+            # 如果沒有，創建一個初始值為0的總訪問記錄
             visits_col.insert_one({
                 'page': 'total',
-                'count': 1,  # 初始值
+                'count': 0,  # 初始值為0
                 'created_at': datetime.now()
             })
             logger.info('已初始化訪問計數器 - 總訪問記錄')
             
-            # 初始化當日訪問記錄
-            today = datetime.now().strftime('%Y-%m-%d')
+        # 檢查今日訪客記錄
+        today = datetime.now().strftime('%Y-%m-%d')
+        today_doc = visits_col.find_one({'date': today, 'page': 'daily_visitors'})
+        if not today_doc:
+            # 創建今日訪客記錄
             visits_col.insert_one({
                 'date': today,
-                'page': 'all',
-                'count': 1,  # 初始值為 1，表示至少有一個訪客
+                'page': 'daily_visitors',
+                'count': 0,
                 'visitors': [],
                 'created_at': datetime.now()
             })
-            logger.info(f'已初始化{today}的訪問記錄')
-            return True
-        else:
-            # 確保今日訪問記錄存在
-            today = datetime.now().strftime('%Y-%m-%d')
-            today_doc = visits_col.find_one({'date': today, 'page': 'all'})
-            if not today_doc:
-                visits_col.insert_one({
-                    'date': today,
-                    'page': 'all',
-                    'count': 1,  # 初始值為 1，表示至少有一個訪客
-                    'visitors': [],
-                    'created_at': datetime.now()
-                })
-                logger.info(f'已初始化{today}的訪問記錄')
-                return True
-                
-            logger.debug('訪問計數器已存在，無需初始化')
-            return False
+            logger.info(f'已初始化今日({today})訪客記錄')
+            
+        return True
+
     except Exception as e:
         logger.error(f'初始化訪問計數器時出錯: {e}')
         return False
 
 def _record_visit(page=None, user_agent=None, ip=None):
     """
-    記錄一次網站訪問 - 所有頁面共用同一個計數器
-    每個用戶每天只計算一次訪問
+    記錄一次網站訪問
+    - 總訪問：每次進入頁面/刷新網頁都 +1
+    - 今日訪客：每天歸0重新計算，同一用戶在當天內多次訪問只計算一次
     
     參數:
-        page: 訪問的頁面路徑 (僅用於日誌，不影響計數)
+        page: 訪問的頁面路徑 (僅用於日誌)
         user_agent: 瀏覽器 User-Agent
         ip: 用戶 IP 地址 (已匿名化)
     
@@ -98,48 +87,56 @@ def _record_visit(page=None, user_agent=None, ip=None):
         # 當前日期 (YYYY-MM-DD 格式)
         today = datetime.now().strftime('%Y-%m-%d')
         
-        # 生成用戶指紋 (簡化版)，實際可能需要更複雜的方法
-        visitor_id = hash(f"{ip}_{user_agent}")
-        
-        # 檢查此訪客今天是否已經被計數過
-        today_doc = visits_col.find_one({'date': today, 'page': 'all'})
-        visitor_already_counted = today_doc and 'visitors' in today_doc and visitor_id in today_doc.get('visitors', [])
-        
-        # 更新今日訪問記錄 - 使用 'all' 作為頁面標識，確保所有頁面共用相同統計
-        update_result = visits_col.update_one(
-            {'date': today, 'page': 'all'},
-            {
-                # 在訪客不存在時增加計數
-                '$inc': {'count': 0 if visitor_already_counted else 1},  # 修正：未計數時才增加
-                '$addToSet': {'visitors': visitor_id}
-            },
+        # 1. 總訪問數：每次訪問都 +1 (不管是否同一用戶)
+        visits_col.update_one(
+            {'page': 'total'},
+            {'$inc': {'count': 1}},
             upsert=True
         )
         
-        # 只有在用戶今天首次訪問時才增加總計數
-        if not visitor_already_counted:
-            visits_col.update_one(
-                {'page': 'total'},
-                {'$inc': {'count': 1}},
-                upsert=True
-            )
-            logger.info(f"記錄新訪客: {ip} - {page}")
-        else:
-            logger.debug(f"訪客已計數過: {ip} - {page}")
+        # 2. 今日訪客數：同一用戶在當天內多次訪問只計算一次
+        # 使用 IP 作為用戶標識 (簡化版，也可以結合 user_agent)
+        user_identifier = f"{ip}_{user_agent}" if user_agent else ip
         
-        # 獲取今日和總訪問計數 - 確保更新後的數據
-        today_stats = visits_col.find_one({'date': today, 'page': 'all'})
-        total_stats = visits_col.find_one({'page': 'total'})
+        # 檢查今天是否已記錄此用戶
+        today_doc = visits_col.find_one({'date': today, 'page': 'daily_visitors'})
         
-        # 計算今日訪客數，使用 visitors 陣列長度，確保至少為 1
-        today_visitors = len(today_stats.get('visitors', [])) if today_stats and 'visitors' in today_stats else 0
-        # 如果當前用戶已訪問但計數為 0，則至少應為 1
-        if today_visitors == 0 and visitor_id:
+        if not today_doc:
+            # 今天第一個訪客
+            visits_col.insert_one({
+                'date': today,
+                'page': 'daily_visitors',
+                'count': 1,
+                'visitors': [user_identifier],  # 存儲今日訪客列表
+                'created_at': datetime.now()
+            })
             today_visitors = 1
-            
+        else:
+            # 檢查用戶是否已在今日訪客列表中
+            existing_visitors = today_doc.get('visitors', [])
+            if user_identifier not in existing_visitors:
+                # 新訪客，增加計數並添加到列表
+                visits_col.update_one(
+                    {'date': today, 'page': 'daily_visitors'},
+                    {
+                        '$inc': {'count': 1},
+                        '$push': {'visitors': user_identifier}
+                    }
+                )
+                today_visitors = today_doc.get('count', 0) + 1
+            else:
+                # 已存在的訪客，不增加計數
+                today_visitors = today_doc.get('count', 0)
+        
+        # 獲取總訪問數
+        total_stats = visits_col.find_one({'page': 'total'})
+        total_visits = total_stats.get('count', 0) if total_stats else 0
+        
+        logger.info(f"記錄訪問: {ip} - {page} | 總訪問: {total_visits} | 今日訪客: {today_visitors}")
+        
         return {
             'today_visitors': today_visitors,
-            'total_visits': total_stats.get('count', 0) if total_stats else 0
+            'total_visits': total_visits
         }
     except Exception as e:
         logger.error(f"記錄訪問數據時出錯: {e}")
@@ -163,43 +160,16 @@ def _get_visit_stats():
         total_stats = visits_col.find_one({'page': 'total'})
         total_count = total_stats.get('count', 0) if total_stats else 0
         
-        # 獲取當日訪問次數和訪客數
+        # 獲取當日訪客數
         today = datetime.now().strftime('%Y-%m-%d')
+        today_doc = visits_col.find_one({'date': today, 'page': 'daily_visitors'})
         
-        # 獲取今日全站訪客數 (不再累加所有頁面，使用單一 'all' 頁面記錄)
-        today_doc = visits_col.find_one({'date': today, 'page': 'all'})
-        
-        # 如果找不到今日記錄，創建一個
         if not today_doc:
-            today_doc = {
-                'date': today,
-                'page': 'all',
-                'count': 1,  # 初始值至少為 1，表示當前用戶
-                'visitors': [],
-                'created_at': datetime.now()
-            }
-            visits_col.insert_one(today_doc)
-            logger.info(f'自動創建今日({today})訪問記錄')
-        
-        # 計算今日訪客數，優先使用 visitors 數組長度
-        if 'visitors' in today_doc and isinstance(today_doc['visitors'], list):
-            today_visitors = len(today_doc['visitors'])
+            # 今天還沒有訪客
+            today_visitors = 0
         else:
-            # 如果沒有 visitors 字段或格式不正確，使用 count 字段
             today_visitors = today_doc.get('count', 0)
         
-        # 如果沒有訪客，但已有人訪問頁面，則至少應該有 1 個訪客
-        if today_visitors == 0 and total_count > 0:
-            today_visitors = 1
-            # 更新數據庫，確保下次獲取時也是正確的
-            visits_col.update_one(
-                {'date': today, 'page': 'all'},
-                {'$set': {'count': 1}},
-                upsert=True
-            )
-            logger.info(f'自動修正今日({today})訪客數為 1')
-        
-        # 簡化返回的數據
         return {
             'total_visits': total_count,
             'today_visitors': today_visitors,

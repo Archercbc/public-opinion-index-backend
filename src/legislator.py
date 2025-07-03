@@ -716,7 +716,7 @@ def get_legislator_time_series(identifier):
 
             word_cloud = [
                 {"text": word, "weight": count}
-                for word, count in word_counter.most_common(15)
+                for word, count in word_counter.most_common(50)
                 if len(word) >= 2 and len(word) <= 6  # 確保是短詞或單字
             ]
 
@@ -1028,11 +1028,11 @@ def analyze_full_time_series(all_data, identifier):
         else: # 任何不在允許情緒中的都歸為 neutral
             final_negative_emotion_counts['neutral'] += count
 
-    # 生成詞雲數據（取前20個最常見的詞）- 使用統一函數
+    # 生成詞雲數據（取前50個最常見的詞）- 使用統一函數
     # 直接使用word_counter的結果，因為extract_meaningful_keywords已經過濾過了
     word_cloud = [
         {"text": word, "weight": count}
-        for word, count in word_counter.most_common(20)
+        for word, count in word_counter.most_common(50)
     ]
     # 生成動態時間序列圖表
     time_series_chart = generate_time_series_chart(time_series_data, min(dates) if dates else None, max(dates) if dates else None)
@@ -1595,7 +1595,7 @@ def process_data_parallel(crawler_data, start_date, end_date):
         # 生成詞雲
         word_cloud = [
             {"text": word, "weight": count}
-            for word, count in word_counter.most_common(20)
+            for word, count in word_counter.most_common(50)
             if len(word) >= 2 and count > 1  # 確保只返回有意義的詞
         ]
         

@@ -1,82 +1,202 @@
 [
   {
-    "text": "淡水",
-    "weight": 3639
-  },
-  {
-    "text": "隊伍",
-    "weight": 2708
+    "text": "市長",
+    "weight": 874
   },
   {
     "text": "民進黨",
-    "weight": 1376
-  },
-  {
-    "text": "水表",
-    "weight": 1089
-  },
-  {
-    "text": "市長",
-    "weight": 1002
-  },
-  {
-    "text": "人民",
-    "weight": 821
-  },
-  {
-    "text": "台積",
-    "weight": 756
-  },
-  {
-    "text": "政治",
-    "weight": 724
-  },
-  {
-    "text": "朱立倫",
-    "weight": 721
-  },
-  {
-    "text": "黃國昌",
-    "weight": 612
-  },
-  {
-    "text": "拳痛",
-    "weight": 592
-  },
-  {
-    "text": "立院",
-    "weight": 580
+    "weight": 573
   },
   {
     "text": "區域",
-    "weight": 567
-  },
-  {
-    "text": "綠委",
-    "weight": 558
-  },
-  {
-    "text": "團體",
-    "weight": 549
+    "weight": 548
   },
   {
     "text": "接棒",
     "weight": 546
   },
   {
-    "text": "排隊",
+    "text": "綠委",
+    "weight": 541
+  },
+  {
+    "text": "黃國昌",
     "weight": 512
   },
   {
-    "text": "中國",
-    "weight": 498
+    "text": "台電員工",
+    "weight": 395
   },
   {
-    "text": "人潮",
-    "weight": 481
+    "text": "政治",
+    "weight": 314
   },
   {
-    "text": "門檻",
-    "weight": 438
+    "text": "台積",
+    "weight": 290
+  },
+  {
+    "text": "修憲",
+    "weight": 289
+  },
+  {
+    "text": "人格",
+    "weight": 286
+  },
+  {
+    "text": "陣營",
+    "weight": 286
+  },
+  {
+    "text": "國會",
+    "weight": 272
+  },
+  {
+    "text": "吳沛憶",
+    "weight": 268
+  },
+  {
+    "text": "明哲",
+    "weight": 267
+  },
+  {
+    "text": "陳雪生",
+    "weight": 267
+  },
+  {
+    "text": "團體",
+    "weight": 266
+  },
+  {
+    "text": "陳亭妃",
+    "weight": 261
+  },
+  {
+    "text": "主委",
+    "weight": 260
+  },
+  {
+    "text": "廟鎖門",
+    "weight": 253
+  },
+  {
+    "text": "張麗善",
+    "weight": 234
+  },
+  {
+    "text": "炸鍋",
+    "weight": 216
+  },
+  {
+    "text": "分析",
+    "weight": 192
+  },
+  {
+    "text": "綠營",
+    "weight": 183
+  },
+  {
+    "text": "內閣",
+    "weight": 183
+  },
+  {
+    "text": "機密",
+    "weight": 175
+  },
+  {
+    "text": "業務",
+    "weight": 172
+  },
+  {
+    "text": "台股",
+    "weight": 169
+  },
+  {
+    "text": "半導體",
+    "weight": 167
+  },
+  {
+    "text": "電機",
+    "weight": 145
+  },
+  {
+    "text": "改革",
+    "weight": 141
+  },
+  {
+    "text": "柯建銘",
+    "weight": 141
+  },
+  {
+    "text": "記者",
+    "weight": 131
+  },
+  {
+    "text": "立院",
+    "weight": 126
+  },
+  {
+    "text": "孟楷索",
+    "weight": 125
+  },
+  {
+    "text": "股價",
+    "weight": 124
+  },
+  {
+    "text": "政府",
+    "weight": 121
+  },
+  {
+    "text": "電資料",
+    "weight": 119
+  },
+  {
+    "text": "垃圾",
+    "weight": 115
+  },
+  {
+    "text": "側翼",
+    "weight": 108
+  },
+  {
+    "text": "補質",
+    "weight": 108
+  },
+  {
+    "text": "聯誼會",
+    "weight": 107
+  },
+  {
+    "text": "王鴻",
+    "weight": 106
+  },
+  {
+    "text": "陳梅慧",
+    "weight": 99
+  },
+  {
+    "text": "總統",
+    "weight": 93
+  },
+  {
+    "text": "卓榮泰",
+    "weight": 93
+  },
+  {
+    "text": "輸球",
+    "weight": 91
+  },
+  {
+    "text": "中華隊",
+    "weight": 90
+  },
+  {
+    "text": "救命",
+    "weight": 88
+  },
+  {
+    "text": "詐騙",
+    "weight": 87
   }
 ]
