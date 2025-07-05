@@ -3,21 +3,38 @@
 用戶留言資料處理工具
 
 功能：
-1. 從 alldata 讀取已合併的原始資料
-2. 統整每個用戶的留言內容，處理時間格式
-3. 生成用戶留言統整結果，儲存至 cls_data/all_user_data_parsed2 目錄
+1. 合併各大平台的原始資料（YouTube、PTT、Threads、Facebook）到 alldata
+2. 從 alldata 讀取已合併的原始資料
+3. 統整每個用戶的留言內容，處理時間格式
+4. 生成用戶留言統整結果，儲存至 processed/user_data 目錄
 
 用法：
-python user_data_processor.py
+python user_data_processor.py [--merge-first] [--legislators 立委名稱...]
 """
 
+import argparse
 import os
 import sys
-import json
 import logging
+import json
 import re
+import glob
+from collections import defaultdict
 from datetime import datetime
-from collections import defaultdict, Counter
+
+# 增加命令列參數支援
+def parse_arguments():
+    """解析命令列參數"""
+    parser = argparse.ArgumentParser(description='用戶留言資料處理工具')
+    parser.add_argument('--legislators', nargs='+', 
+                       help='指定處理特定立委 (預設: 處理所有立委)')
+    parser.add_argument('--force-reprocess', action='store_true',
+                       help='強制重新處理所有資料')
+    parser.add_argument('--merge-first', action='store_true',
+                       help='先執行各平台資料合併再處理用戶資料')
+    parser.add_argument('--quiet', action='store_true',
+                       help='減少輸出訊息')
+    return parser.parse_args()
 
 # 設置日誌
 logging.basicConfig(
@@ -32,14 +49,315 @@ logger = logging.getLogger('user_data_processor')
 
 # 設定路徑
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
-ALLDATA_DIR = os.path.join(CURRENT_DIR, 'alldata')
-OUTPUT_DIR = os.path.join(CURRENT_DIR, 'cls_data')
+DATA_DIR = os.path.join(CURRENT_DIR, 'data')  # 各平台原始資料
+ALLDATA_DIR = os.path.join(CURRENT_DIR, 'processed', 'alldata')
+OUTPUT_DIR = os.path.join(CURRENT_DIR, 'processed', 'user_data')
 USER_DATA_OUTPUT = os.path.join(OUTPUT_DIR, 'all_user_data_parsed2')
-USER_CLS_DIR = os.path.join(CURRENT_DIR, 'user_cls')
+
+def merge_platform_data():
+    """
+    合併各大平台的資料到 alldata 目錄
+    
+    資料來源：
+    - data/youtube/: YouTube 留言資料
+    - data/ptt/: PTT 推文資料  
+    - data/threads/: Threads 回覆資料
+    - data/facebook/: Facebook 留言資料
+    
+    輸出：
+    - processed/alldata/{立委名稱}.json: 合併後的資料
+    """
+    logger.info("🔄 開始合併各平台資料...")
+    
+    # 確保輸出目錄存在
+    os.makedirs(ALLDATA_DIR, exist_ok=True)
+    
+    # 平台資料目錄映射
+    platforms = {
+        'youtube': os.path.join(DATA_DIR, 'youtube'),
+        'ptt': os.path.join(DATA_DIR, 'ptt'),
+        'threads': os.path.join(DATA_DIR, 'threads'),
+        'facebook': os.path.join(DATA_DIR, 'facebook')
+    }
+    
+    # 儲存每個立委的合併資料
+    legislators_data = defaultdict(list)
+    
+    # 遍歷各平台
+    for platform_name, platform_dir in platforms.items():
+        if not os.path.exists(platform_dir):
+            logger.warning(f"⚠️  平台目錄不存在: {platform_dir}")
+            continue
+            
+        logger.info(f"📋 處理 {platform_name.upper()} 平台資料...")
+        
+        # 查找該平台的所有JSON檔案
+        json_files = glob.glob(os.path.join(platform_dir, '*.json'))
+        
+        for json_file in json_files:
+            filename = os.path.basename(json_file)
+            logger.info(f"   📄 處理檔案: {filename}")
+            
+            try:
+                with open(json_file, 'r', encoding='utf-8') as f:
+                    data = json.load(f)
+                
+                # 根據平台類型處理資料格式
+                processed_data = process_platform_data(data, platform_name, filename)
+                
+                # 提取立委名稱（通常檔案名就包含立委名稱）
+                legislator_name = extract_legislator_name(filename, platform_name)
+                
+                if legislator_name and processed_data:
+                    legislators_data[legislator_name].extend(processed_data)
+                    logger.info(f"   ✅ {legislator_name}: 新增 {len(processed_data)} 筆資料")
+                    
+            except json.JSONDecodeError as e:
+                logger.error(f"   ❌ JSON 格式錯誤: {filename} - {e}")
+            except Exception as e:
+                logger.error(f"   ❌ 處理檔案錯誤: {filename} - {e}")
+    
+    # 儲存合併後的資料
+    total_legislators = 0
+    total_comments = 0
+    
+    for legislator_name, comments in legislators_data.items():
+        output_file = os.path.join(ALLDATA_DIR, f"{legislator_name}.json")
+        
+        try:
+            # 如果檔案已存在，合併資料
+            existing_data = []
+            if os.path.exists(output_file):
+                with open(output_file, 'r', encoding='utf-8') as f:
+                    existing_data = json.load(f)
+                logger.info(f"   📝 合併現有資料: {legislator_name} ({len(existing_data)} 筆)")
+            
+            # 合併並去重
+            all_comments = existing_data + comments
+            unique_comments = remove_duplicates(all_comments)
+            
+            with open(output_file, 'w', encoding='utf-8') as f:
+                json.dump(unique_comments, f, ensure_ascii=False, indent=2)
+            
+            total_legislators += 1
+            total_comments += len(unique_comments)
+            logger.info(f"   💾 儲存: {legislator_name}.json ({len(unique_comments)} 筆資料)")
+            
+        except Exception as e:
+            logger.error(f"   ❌ 儲存失敗: {legislator_name} - {e}")
+    
+    logger.info(f"✅ 資料合併完成！")
+    logger.info(f"   📊 處理立委數: {total_legislators}")
+    logger.info(f"   💬 總留言數: {total_comments}")
+    logger.info(f"   📁 輸出目錄: {ALLDATA_DIR}")
+
+def process_platform_data(data, platform, filename):
+    """
+    根據平台類型處理資料格式，統一化資料結構
+    
+    Args:
+        data: 原始資料
+        platform: 平台名稱 ('youtube', 'ptt', 'threads', 'facebook')
+        filename: 檔案名稱
+    
+    Returns:
+        list: 統一格式的留言資料列表
+    """
+    processed_comments = []
+    
+    try:
+        if platform == 'youtube':
+            processed_comments = process_youtube_data(data, filename)
+        elif platform == 'ptt':
+            processed_comments = process_ptt_data(data, filename)
+        elif platform == 'threads':
+            processed_comments = process_threads_data(data, filename)
+        elif platform == 'facebook':
+            processed_comments = process_facebook_data(data, filename)
+        else:
+            logger.warning(f"   ⚠️  未知平台: {platform}")
+            
+    except Exception as e:
+        logger.error(f"   ❌ {platform} 資料處理錯誤: {e}")
+    
+    return processed_comments
+
+def process_youtube_data(data, filename):
+    """處理YouTube資料格式"""
+    comments = []
+    
+    if isinstance(data, list):
+        # 新格式：直接是評論列表
+        for item in data:
+            if isinstance(item, dict):
+                comment = {
+                    "用戶": item.get('用戶', item.get('user', '')),
+                    "標題": item.get('影片標題', item.get('video_title', '')),
+                    "留言內容": item.get('留言內容', item.get('text', item.get('content', ''))),
+                    "日期": item.get('日期', item.get('date', item.get('crawl_time', ''))),
+                    "source": "youtube",
+                    "url": item.get('video_url', ''),
+                    "按讚數": item.get('按讚數', item.get('likes', '0'))
+                }
+                if comment["留言內容"]:  # 只保留有內容的留言
+                    comments.append(comment)
+    
+    elif isinstance(data, dict):
+        # 舊格式：可能是影片資料結構
+        for video_title, video_data in data.items():
+            if isinstance(video_data, dict) and '留言資料' in video_data:
+                for comment_thread in video_data['留言資料']:
+                    # 主留言
+                    if '主留言' in comment_thread:
+                        main_comment = comment_thread['主留言']
+                        comment = {
+                            "用戶": main_comment.get('用戶名', ''),
+                            "標題": video_title,
+                            "留言內容": main_comment.get('留言內容', ''),
+                            "日期": main_comment.get('留言時間', ''),
+                            "source": "youtube",
+                            "按讚數": main_comment.get('按讚數', '0')
+                        }
+                        if comment["留言內容"]:
+                            comments.append(comment)
+                    
+                    # 回覆留言
+                    if '回覆' in comment_thread:
+                        for reply in comment_thread['回覆']:
+                            comment = {
+                                "用戶": reply.get('回覆留言者', ''),
+                                "標題": video_title,
+                                "留言內容": reply.get('回覆留言內容', ''),
+                                "日期": reply.get('回覆留言時間', ''),
+                                "source": "youtube",
+                                "按讚數": reply.get('回覆留言按讚數', '0')
+                            }
+                            if comment["留言內容"]:
+                                comments.append(comment)
+    
+    return comments
+
+def process_ptt_data(data, filename):
+    """處理PTT資料格式"""
+    comments = []
+    
+    if isinstance(data, list):
+        for item in data:
+            if isinstance(item, dict):
+                comment = {
+                    "用戶": item.get('用戶', item.get('user', item.get('author', ''))),
+                    "標題": item.get('標題', item.get('title', '')),
+                    "留言內容": item.get('留言內容', item.get('content', item.get('text', ''))),
+                    "日期": item.get('日期', item.get('date', item.get('time', ''))),
+                    "source": "ptt",
+                    "url": item.get('url', ''),
+                    "推噓": item.get('推噓', item.get('score', ''))
+                }
+                if comment["留言內容"]:
+                    comments.append(comment)
+    
+    return comments
+
+def process_threads_data(data, filename):
+    """處理Threads資料格式"""
+    comments = []
+    
+    if isinstance(data, list):
+        for item in data:
+            if isinstance(item, dict):
+                comment = {
+                    "用戶": item.get('用戶', item.get('user', item.get('author', ''))),
+                    "標題": item.get('標題', item.get('title', '')),
+                    "留言內容": item.get('留言內容', item.get('content', item.get('text', ''))),
+                    "日期": item.get('日期', item.get('date', item.get('time', ''))),
+                    "source": "threads",
+                    "url": item.get('url', ''),
+                    "按讚數": item.get('按讚數', item.get('likes', '0'))
+                }
+                if comment["留言內容"]:
+                    comments.append(comment)
+    
+    return comments
+
+def process_facebook_data(data, filename):
+    """處理Facebook資料格式"""
+    comments = []
+    
+    if isinstance(data, list):
+        for item in data:
+            if isinstance(item, dict):
+                comment = {
+                    "用戶": item.get('用戶', item.get('user', item.get('author', ''))),
+                    "標題": item.get('標題', item.get('title', '')),
+                    "留言內容": item.get('留言內容', item.get('content', item.get('text', ''))),
+                    "日期": item.get('日期', item.get('date', item.get('time', ''))),
+                    "source": "facebook",
+                    "url": item.get('url', ''),
+                    "按讚數": item.get('按讚數', item.get('likes', '0'))
+                }
+                if comment["留言內容"]:
+                    comments.append(comment)
+    
+    return comments
+
+def extract_legislator_name(filename, platform):
+    """
+    從檔案名稱提取立委名稱
+    
+    常見格式：
+    - youtube_comments_葉元之_20250101_120000.json
+    - ptt_葉元之_20250101.json
+    - threads_葉元之.json
+    - 葉元之_facebook.json
+    """
+    # 移除副檔名
+    name = os.path.splitext(filename)[0]
+    
+    # 移除時間戳記 (YYYYMMDD_HHMMSS 或 YYYYMMDD)
+    name = re.sub(r'_\d{8}(_\d{6})?$', '', name)
+    
+    # 移除平台前綴
+    for prefix in ['youtube_comments_', 'youtube_', 'ptt_', 'threads_', 'facebook_']:
+        if name.startswith(prefix):
+            name = name[len(prefix):]
+            break
+    
+    # 移除平台後綴
+    for suffix in ['_youtube', '_ptt', '_threads', '_facebook']:
+        if name.endswith(suffix):
+            name = name[:-len(suffix)]
+            break
+    
+    # 清理多餘的底線
+    name = name.strip('_')
+    
+    return name if name else None
+
+def remove_duplicates(comments):
+    """
+    移除重複的留言資料
+    根據用戶、內容、日期來判斷是否重複
+    """
+    seen = set()
+    unique_comments = []
+    
+    for comment in comments:
+        # 建立唯一識別鍵
+        key = (
+            comment.get('用戶', ''),
+            comment.get('留言內容', ''),
+            comment.get('日期', ''),
+            comment.get('source', '')
+        )
+        
+        if key not in seen:
+            seen.add(key)
+            unique_comments.append(comment)
+    
+    return unique_comments
 
 # 確保輸出目錄存在
 os.makedirs(USER_DATA_OUTPUT, exist_ok=True)
-os.makedirs(USER_CLS_DIR, exist_ok=True)
 
 # 日期解析相關的正則表達式
 DATE_PATTERNS = [
@@ -199,17 +517,113 @@ def process_all_legislators():
     logger.info("用戶留言資料處理完成")
     return True
 
-def main():
-    """主函數"""
-    print("\n===== 用戶留言資料處理工具 =====\n")
-    print("本工具從 alldata 讀取已合併的原始資料，統整用戶留言並儲存結果到 cls_data/all_user_data_parsed2 目錄。")
-    print("\n處理中，請稍候...")
+def process_legislators_data(legislators=None, force_reprocess=False, quiet=False):
+    """
+    統一的立委資料處理接口
     
-    # 執行用戶留言資料處理
-    if process_all_legislators():
-        print("\n處理完成！資料已儲存到 cls_data/all_user_data_parsed2 目錄")
+    Args:
+        legislators: 要處理的立委列表，None表示處理所有立委
+        force_reprocess: 是否強制重新處理
+        quiet: 是否使用安靜模式
+    
+    Returns:
+        bool: 處理是否成功
+    """
+    if quiet:
+        logger.setLevel(logging.WARNING)
+    
+    logger.info(f"開始處理用戶資料：{legislators or '所有立委'}")
+    
+    try:
+        # 目前的實作是處理所有立委，未來可以擴展為處理特定立委
+        success = process_all_legislators()
+        
+        if success:
+            logger.info("用戶資料處理完成")
+        else:
+            logger.error("用戶資料處理失敗")
+            
+        return success
+        
+    except Exception as e:
+        logger.error(f"處理用戶資料時發生錯誤: {e}")
+        return False
+
+def main():
+    """主程式"""
+    args = parse_arguments()
+    
+    if args.quiet:
+        logger.setLevel(logging.WARNING)
+    
+    if not args.quiet:
+        print("\n===== 用戶留言資料處理工具 =====\n")
+        print("功能：")
+        print("1. 合併各大平台資料到 alldata")
+        print("2. 統整用戶留言並儲存結果到 processed/user_data 目錄")
+        print("\n處理中，請稍候...")
+    
+    # 步驟1：如果指定了 --merge-first，先執行資料合併
+    if args.merge_first:
+        if not args.quiet:
+            print("\n🔄 步驟1: 合併各平台資料...")
+        try:
+            merge_platform_data()
+            if not args.quiet:
+                print("✅ 資料合併完成!")
+        except Exception as e:
+            logger.error(f"資料合併失敗: {e}")
+            if not args.quiet:
+                print("❌ 資料合併失敗，請查看日誌")
+            return
+    
+    # 步驟2：執行用戶留言資料處理
+    if not args.quiet:
+        print("\n📊 步驟2: 處理用戶留言資料...")
+    
+    success = False
+    if args.legislators:
+        # 處理指定立委
+        for legislator in args.legislators:
+            if not args.quiet:
+                print(f"處理立委: {legislator}")
+            # 處理特定立委的邏輯
+            success = process_all_legislators()
     else:
-        print("\n處理過程中發生錯誤，請查看日誌檔案")
+        # 處理所有立委
+        success = process_all_legislators()
+    
+    if success:
+        if not args.quiet:
+            print("\n✅ 處理完成！資料已儲存到 processed/user_data 目錄")
+    else:
+        if not args.quiet:
+            print("\n❌ 處理過程中發生錯誤，請查看日誌檔案")
+
+def process_legislators_data():
+    """
+    提供給 main.py 調用的函數
+    合併各平台資料並處理用戶留言資料
+    """
+    logger.info("🔄 開始處理立委資料...")
+    
+    try:
+        # 先合併各平台資料
+        merge_platform_data()
+        
+        # 再處理用戶留言資料
+        success = process_all_legislators()
+        
+        if success:
+            logger.info("✅ 立委資料處理完成")
+            return True
+        else:
+            logger.error("❌ 用戶資料處理失敗")
+            return False
+            
+    except Exception as e:
+        logger.error(f"❌ 處理立委資料時發生錯誤: {e}")
+        return False
 
 if __name__ == "__main__":
     main()

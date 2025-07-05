@@ -28,73 +28,141 @@ def initialize_driver(headless=True, retries=3):
     """
     for attempt in range(retries):
         try:
-            options = webdriver.ChromeOptions()
+            chrome_options = Options()
             
             # 設定 headless 模式
             if headless:
-                options.add_argument("--headless=new")  # 使用新版 headless 模式
+                chrome_options.add_argument("--headless=new")  # 使用新版 headless 模式
+                print("使用headless模式")
+            else:
+                print("使用非headless模式 (可見瀏覽器)")
             
             # 基本設定
-            options.add_argument('--mute-audio')
-            options.add_argument("--no-sandbox")
-            options.add_argument("--disable-dev-shm-usage")
-            options.add_argument("--disable-gpu")  # 避免 GPU 相關問題
-            options.add_argument("--disable-extensions")
-            options.add_argument("--disable-infobars")
-            options.add_argument("--remote-debugging-port=0")  # 避免端口衝突
-            options.add_argument("user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
-            options.add_argument("--window-size=1920,1080")
-            options.add_argument("--log-level=3")
+            chrome_options.add_argument('--ignore-certificate-errors')
+            chrome_options.add_argument('--ignore-ssl-errors')
+            chrome_options.add_argument("--no-sandbox")
+            chrome_options.add_argument("--disable-dev-shm-usage")
+            chrome_options.add_argument("--disable-gpu")  # 避免 GPU 相關問題
+            chrome_options.add_argument("--disable-extensions")
+            chrome_options.add_argument("--disable-infobars")
             
-            # 添加專門用於多執行緒環境的設定
-            options.add_argument("--single-process")  # 單進程模式，避免多進程衝突
-            options.add_argument("--disable-features=NetworkService")  # 禁用網絡服務，減少資源使用
+            # 為每個瀏覽器實例分配不同的調試端口，避免衝突
+            import random
+            debug_port = random.randint(9000, 19000)
+            chrome_options.add_argument(f"--remote-debugging-port={debug_port}")
+            
+            chrome_options.add_argument("user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+            chrome_options.add_argument("--window-size=1920,1080")
+            chrome_options.add_argument("--start-maximized")  # 啟動時最大化
+            chrome_options.add_argument("--log-level=3")
+            
+            # 移除可能導致多執行緒問題的選項
+            # chrome_options.add_argument("--single-process")  # 移除此選項，因為可能導致多執行緒共享問題
             
             # 添加性能優化選項
-            options.add_argument("--disable-default-apps")
-            options.add_argument("--disable-popup-blocking")
-            options.add_argument("--disable-sync")
-            options.add_argument("--disable-translate")
+            chrome_options.add_argument("--disable-default-apps")
+            chrome_options.add_argument("--disable-popup-blocking")
+            chrome_options.add_argument("--disable-sync")
+            chrome_options.add_argument("--disable-translate")
             
-            driver = webdriver.Chrome(options=options)
+            # 添加 webdriver 管理相關選項
+            chrome_options.add_argument("--disable-blink-features=AutomationControlled")
+            chrome_options.add_experimental_option("excludeSwitches", ["enable-automation"])
+            chrome_options.add_experimental_option("useAutomationExtension", False)
             
-            if not headless:
-                driver.maximize_window()
-                
-            print(f"成功建立YouTube爬蟲Chrome瀏覽器驅動{' (headless模式)' if headless else ''}")
+            # 使用 webdriver-manager 和 Service
+            service = Service(ChromeDriverManager().install())
+            driver = webdriver.Chrome(service=service, options=chrome_options)
+            
+            # 強制設置視窗大小
+            driver.maximize_window()
+            driver.set_window_size(1920, 1080)
+            print("🖥️  已設定瀏覽器視窗大小為 1920x1080")
+            
+            # 設置頁面加載超時
+            driver.set_page_load_timeout(30)
+            
+            print(f"✅ 成功建立YouTube爬蟲Chrome瀏覽器驅動{' (headless模式)' if headless else ''}")
             return driver
             
         except Exception as e:
             if attempt < retries - 1:
-                print(f"建立YouTube爬蟲Chrome瀏覽器驅動失敗 (嘗試 {attempt+1}/{retries}): {e}")
+                print(f"⚠️  建立YouTube爬蟲Chrome瀏覽器驅動失敗 (嘗試 {attempt+1}/{retries}): {e}")
                 # 在重試前等待一些時間，避免短時間內創建過多瀏覽器實例
                 time.sleep(2 + attempt * 2)  # 隨著重試次數增加等待時間
             else:
-                print(f"在 {retries} 次嘗試後無法建立YouTube爬蟲Chrome瀏覽器驅動: {e}")
+                print(f"❌ 在 {retries} 次嘗試後無法建立YouTube爬蟲Chrome瀏覽器驅動: {e}")
                 raise
 
-def search_youtube_videos(name, output_dir='./href/youtube_urls', headless=True):
+def search_youtube_videos(name, output_dir=None, headless=True):
+    # 如果沒有指定輸出目錄，使用標準路徑
+    if output_dir is None:
+        current_dir = os.path.dirname(os.path.abspath(__file__))
+        output_dir = os.path.join(current_dir, 'href', 'youtube')
+    
     os.makedirs(output_dir, exist_ok=True)
     driver = initialize_driver(headless)
+    
+    # 強制設置視窗大小
+    if not headless:
+        driver.maximize_window()
+        driver.set_window_size(1920, 1080)
+        print("🖥️  已設定瀏覽器視窗大小為 1920x1080")
+    
     driver.get("https://www.youtube.com/")
     time.sleep(3)
+    
+    # 搜尋
     search_box = driver.find_element(By.NAME, "search_query")
     search_box.clear()
     search_box.send_keys(name)
     search_box.send_keys(Keys.RETURN)
-    time.sleep(3)
+    time.sleep(5)
+    
+    # 不進行任何篩選，保持搜尋結果的原始排序，讓爬蟲收集所有結果
+    print("📝 保持原始搜尋排序，不進行日期篩選")
+    
     video_data = []
     processed_urls = set()
     last_new_url_time = time.time()
     max_scrolls = 100
-    max_wait_time = 10
+    max_wait_time = 30  # 增加等待時間
     counter = 0
+    
+    # 準備即時寫入href檔案
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    filename = f"{output_dir}/video_urls_{name}_{timestamp}.json"
+    
+    print(f"📁 href檔案路徑: {filename}")
+    
+    # 超時控制
+    timeout_start = time.time()
+    max_total_time = 300  # 5分鐘超時
+    
+    print(f"🔍 開始收集 {name} 的YouTube影片URL...")
+    
     while counter <= max_scrolls:
+        # 檢查總時間超時
+        if time.time() - timeout_start > max_total_time:
+            print(f"⏰ YouTube搜尋超時（{max_total_time}秒），結束搜尋")
+            break
+            
         try:
+            # 滾動頁面載入更多影片
             driver.execute_script("window.scrollBy(0, 3000)")
             time.sleep(2)
+            
+            # 檢查是否有「沒有更多結果」的提示
+            no_more_results = driver.find_elements(By.XPATH, "//span[contains(text(), '沒有更多結果') or contains(text(), 'No more results')]")
+            if no_more_results:
+                print("📄 YouTube: 已到達搜尋結果底部")
+                break
+            
             video_containers = driver.find_elements(By.CSS_SELECTOR, "ytd-video-renderer")
             new_url_found = False
+            
+            print(f"🔍 YouTube: 第{counter+1}次滾動，找到 {len(video_containers)} 個影片容器")
+            
             for container in video_containers:
                 try:
                     thumbnail = container.find_element(By.CSS_SELECTOR, "a#thumbnail")
@@ -102,26 +170,63 @@ def search_youtube_videos(name, output_dir='./href/youtube_urls', headless=True)
                     try:
                         time_element = container.find_element(By.XPATH, ".//span[contains(@class, 'style-scope ytd-video-meta-block')][2]")
                         upload_time = time_element.text
+                        # 不做日期篩選，只轉換格式
+                        actual_date = convert_relative_time(upload_time)
                     except:
                         upload_time = "Unknown"
+                        actual_date = datetime.now().strftime('%Y-%m-%d')
+                    
                     if url and url not in processed_urls:
+                        # 過濾掉 YouTube Shorts（靜默過濾）
+                        if '/shorts/' in url:
+                            continue
+                            
                         processed_urls.add(url)
-                        data_entry = {'url': url, 'time': upload_time}
+                        data_entry = {
+                            'url': url, 
+                            'time': upload_time, 
+                            'date': actual_date
+                        }
                         video_data.append(data_entry)
                         new_url_found = True
                         last_new_url_time = time.time()
+                        
+                        # 即時寫入href檔案（每收集5個URL就寫入一次）
+                        if len(video_data) % 5 == 0:
+                            with open(filename, 'w', encoding='utf-8') as f:
+                                json.dump(video_data, f, ensure_ascii=False, indent=4)
+                            print(f"� YouTube: 已收集 {len(video_data)} 個影片URL，即時更新href檔案")
+                        elif len(video_data) % 3 == 0:
+                            print(f"🔄 YouTube: 已收集 {len(video_data)} 個影片URL（持續搜尋中...）")
                 except Exception:
                     continue
+            # 檢查是否需要繼續滾動
             if not new_url_found and (time.time() - last_new_url_time) > max_wait_time:
+                print(f"⏰ YouTube: {max_wait_time}秒內沒有新影片，結束搜尋")
                 break
+            
+            # 檢查影片數量是否足夠
+            if len(video_data) >= 1000:  # 限制最大影片數量
+                print(f"📊 YouTube: 已收集足夠影片數量({len(video_data)})，結束搜尋")
+                break
+                
             counter += 1
-        except Exception:
+            
+            # 每10次滾動輸出進度
+            if counter % 10 == 0:
+                print(f"📄 YouTube: 已滾動 {counter} 次，收集到 {len(video_data)} 個影片")
+                
+        except Exception as e:
+            print(f"⚠️  YouTube滾動時發生錯誤: {e}")
             time.sleep(2)
+    
     driver.quit()
-    timestamp = datetime.now().strftime("%Y%m%d")
-    filename = f"{output_dir}/video_urls_{name}.json"
+    
+    # 最終寫入所有數據
     with open(filename, 'w', encoding='utf-8') as f:
         json.dump(video_data, f, ensure_ascii=False, indent=4)
+    print(f"✅ YouTube: 搜尋完成，共收集 {len(video_data)} 個影片URL")
+    
     return filename, video_data
 def scroll_to_bottom( driver):
         """滾動到底部，直到沒有新留言載入，並記錄最終的頁面高度"""
@@ -510,7 +615,7 @@ def crawl_youtube_comments(name, headless=True, num_threads=4, last_crawled_time
                         else:
                             print(f"處理所有影片 (未指定日期篩選): {video_title}")
                     try:
-                        video_like_element = driver.find_element(By.XPATH, '//*[@id="top-level-buttons-computed"]/segmented-like-dislike-button-view-model/yt-smartimation/div/div/like-button-view-model/toggle-button-view-model/button-view-model/button/div[2]')
+                        video_like_element = driver.find_element(By.XPATH, '//*[@id="top-level-buttons-computed"]/segmented-like-dislike-button-view-model/yt-smartination/div/div/like-button-view-model/toggle-button-view-model/button-view-model/button/div[2]')
                         video_like = video_like_element.text
                     except NoSuchElementException:
                         video_like = "未知"
@@ -627,5 +732,193 @@ def crawl_youtube_comments(name, headless=True, num_threads=4, last_crawled_time
     print(f'已儲存 {output_file}')
     return output_file
 
+def crawl_youtube_comments_with_pool(name, webdriver_pool, last_crawled_time=None, max_threads=3):
+    """
+    使用 WebDriver 池爬取 YouTube 評論，支援多線程優化
+    
+    參數:
+        name: 要搜尋的關鍵字
+        webdriver_pool: WebDriver 池實例
+        last_crawled_time: 上次爬取的時間點
+        max_threads: 最大線程數
+    """
+    import threading
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    
+    print(f"🚀 使用 WebDriver 池爬取 YouTube: {name}")
+    
+    # 第一步：搜尋影片 URL
+    video_urls = []
+    try:
+        with webdriver_pool.get_driver() as driver:
+            print(f"🔍 搜尋 {name} 的 YouTube 影片...")
+            
+            # 處理 last_crawled_time 參數
+            cutoff_date = None
+            if last_crawled_time:
+                if isinstance(last_crawled_time, str):
+                    try:
+                        cutoff_date = datetime.strptime(last_crawled_time, '%Y-%m-%d')
+                    except:
+                        cutoff_date = None
+                elif hasattr(last_crawled_time, 'strftime'):
+                    cutoff_date = last_crawled_time
+                    print(f"使用提供的 datetime 物件作為日期篩選: {cutoff_date.strftime('%Y-%m-%d')}")
+            
+            if cutoff_date:
+                cutoff_timestamp = cutoff_date.timestamp()
+                print(f"將篩選 {cutoff_date.strftime('%Y-%m-%d')} 之後的影片")
+                print(f"將篩選時間戳記 {cutoff_timestamp} ({cutoff_date.strftime('%Y-%m-%d')}) 之後的文章")
+            
+            # 搜尋影片
+            search_url = f"https://www.youtube.com/results?search_query={name}"
+            driver.get(search_url)
+            time.sleep(3)
+            
+            # 滾動並收集影片 URL
+            processed_urls = set()
+            scroll_attempts = 20
+            
+            for attempt in range(scroll_attempts):
+                try:
+                    # 找到影片容器
+                    video_containers = driver.find_elements(By.XPATH, "//ytd-video-renderer")
+                    
+                    for container in video_containers:
+                        try:
+                            # 獲取影片連結
+                            thumbnail = container.find_element(By.XPATH, ".//a[@id='thumbnail']")
+                            url = thumbnail.get_attribute('href')
+                            
+                            # 獲取上傳時間
+                            try:
+                                time_element = container.find_element(By.XPATH, ".//span[contains(@class, 'style-scope ytd-video-meta-block')][2]")
+                                upload_time = time_element.text
+                                actual_date = convert_relative_time(upload_time)
+                                
+                                # 日期篩選
+                                if cutoff_date:
+                                    video_date = datetime.strptime(actual_date, '%Y-%m-%d')
+                                    if video_date < cutoff_date:
+                                        continue
+                                        
+                            except:
+                                upload_time = "Unknown"
+                                actual_date = datetime.now().strftime('%Y-%m-%d')
+                            
+                            if url and url not in processed_urls:
+                                processed_urls.add(url)
+                                video_urls.append({
+                                    'url': url,
+                                    'time': upload_time,
+                                    'date': actual_date
+                                })
+                                
+                        except Exception:
+                            continue
+                    
+                    # 滾动页面
+                    driver.execute_script("window.scrollBy(0, 1000);")
+                    time.sleep(1)
+                    
+                except Exception as e:
+                    print(f"搜尋過程中出錯: {e}")
+                    continue
+            
+            print(f"✅ 找到 {len(video_urls)} 個影片")
+            
+    except Exception as e:
+        print(f"❌ 搜尋影片時出錯: {e}")
+        return None
+    
+    if not video_urls:
+        print("⚠️  沒有找到任何影片")
+        return None
+    
+    # 第二步：並行爬取影片評論
+    all_comments = []
+    successful_videos = 0
+    
+    def crawl_single_video(video_info):
+        """爬取單個影片的評論"""
+        try:
+            with webdriver_pool.get_driver() as video_driver:
+                url = video_info['url']
+                print(f"🎬 爬取影片評論: {url}")
+                
+                video_driver.get(url)
+                time.sleep(3)
+                
+                # 滾动到評論區
+                video_driver.execute_script("window.scrollTo(0, 800);")
+                time.sleep(2)
+                
+                # 點擊按鈕展開評論
+                click_buttons(video_driver)
+                
+                # 收集評論
+                comments = video_driver.find_elements(By.XPATH, '//*[@id="content-text"]')
+                video_comments = []
+                
+                for comment in comments:
+                    try:
+                        comment_text = comment.text.strip()
+                        if comment_text and len(comment_text) > 5:  # 過濾太短的評論
+                            video_comments.append({
+                                'text': comment_text,
+                                'video_url': url,
+                                'video_date': video_info.get('date', ''),
+                                'crawl_time': datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+                            })
+                    except:
+                        continue
+                
+                print(f"✅ 影片爬取完成，收集到 {len(video_comments)} 條評論")
+                return video_comments
+                
+        except Exception as e:
+            print(f"❌ 爬取影片評論時出錯: {e}")
+            return []
+    
+    # 使用線程池並行處理
+    print(f"🔄 使用 {max_threads} 個線程並行爬取評論...")
+    
+    with ThreadPoolExecutor(max_workers=max_threads) as executor:
+        future_to_video = {
+            executor.submit(crawl_single_video, video_info): video_info
+            for video_info in video_urls[:20]  # 限制處理前20個影片
+        }
+        
+        for future in as_completed(future_to_video):
+            video_info = future_to_video[future]
+            try:
+                comments = future.result()
+                if comments:
+                    all_comments.extend(comments)
+                    successful_videos += 1
+            except Exception as e:
+                print(f"❌ 線程執行失敗: {e}")
+    
+    # 第三步：保存結果
+    if all_comments:
+        output_dir = os.path.join(os.path.dirname(__file__), 'data', 'youtube')
+        os.makedirs(output_dir, exist_ok=True)
+        
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        output_file = os.path.join(output_dir, f'youtube_comments_{name}_{timestamp}.json')
+        
+        with open(output_file, 'w', encoding='utf-8') as f:
+            json.dump(all_comments, f, ensure_ascii=False, indent=2)
+        
+        print(f"✅ YouTube 爬取完成")
+        print(f"   處理影片數: {successful_videos}/{len(video_urls)}")
+        print(f"   收集評論數: {len(all_comments)}")
+        print(f"   輸出檔案: {output_file}")
+        
+        return output_file
+    else:
+        print("⚠️  沒有收集到任何評論")
+        return None
+
 if __name__ == '__main__':
-    crawl_youtube_comments('葉元之',True ,4, '2025-06-29') 
+    crawl_youtube_comments('葉元之',False ,4, '2025-06-29')

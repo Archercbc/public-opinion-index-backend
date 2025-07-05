@@ -9,12 +9,15 @@ MongoDB 資料清理與統計腳本
 
 用法：
 python clean_and_upddate_legislators_data.py
+python clean_and_upddate_legislators_data.py --legislators 高虹安
+python clean_and_upddate_legislators_data.py --legislators 高虹安 柯文哲 --quiet
 """
 
 import os
 import sys
 import json
 import datetime
+import argparse
 import re
 from collections import Counter, defaultdict
 import jieba
@@ -24,6 +27,20 @@ from pymongo import MongoClient
 from dotenv import load_dotenv
 import logging
 import traceback
+
+# 命令列參數支援
+def parse_arguments():
+    """解析命令列參數"""
+    parser = argparse.ArgumentParser(description='MongoDB 資料清理與統計工具')
+    parser.add_argument('--legislators', nargs='+', 
+                       help='指定處理特定立委 (預設: 處理所有立委)')
+    parser.add_argument('--force-reprocess', action='store_true',
+                       help='強制重新處理所有資料')
+    parser.add_argument('--quiet', action='store_true',
+                       help='減少輸出訊息')
+    parser.add_argument('--skip-cleanup', action='store_true',
+                       help='跳過資料清理階段')
+    return parser.parse_args()
 
 # 載入環境變數
 load_dotenv()
@@ -379,7 +396,7 @@ def extract_meaningful_keywords(text_content, min_count=2):
     meaningful_words.sort(key=lambda x: x[1], reverse=True)
     return meaningful_words
 
-def generate_word_frequency(text_list, max_words=50):
+def generate_word_frequency(text_list, max_words=20):
     """生成文字頻率統計，返回高頻詞彙列表 - 調用extract_meaningful_keywords以保持一致性"""
     if not text_list:
         return []
@@ -618,7 +635,7 @@ def analyze_legislator_data(legislator_name=None):
                 word_cloud = []
                 
                 if all_texts:
-                    word_cloud = generate_word_frequency(all_texts, max_words=50)
+                    word_cloud = generate_word_frequency(all_texts, max_words=20)
                     safe_log_info(f"已從爬蟲資料生成立委 {name} 的文字雲，共 {len(word_cloud)} 個詞")
                 else:
                     # 如果沒有從 crawler_data 獲取到文本，嘗試從 alldata 直接讀取
@@ -639,7 +656,7 @@ def analyze_legislator_data(legislator_name=None):
                                         file_texts.append(item[field])
                             
                             if file_texts:
-                                word_cloud = generate_word_frequency(file_texts, max_words=50)
+                                word_cloud = generate_word_frequency(file_texts, max_words=20)
                                 safe_log_info(f"已從檔案生成立委 {name} 的文字雲，共 {len(word_cloud)} 個詞")
                         except Exception as e:
                             logger.warning(f"從檔案生成文字雲時出錯: {e}")
@@ -716,34 +733,6 @@ def analyze_legislator_data(legislator_name=None):
         logger.error(f"處理立委統計資料時出錯: {e}", exc_info=True)
         raise
 
-def clean_old_data(keep_days=365):
-    """
-    清理超過指定天數的舊資料
-    
-    參數:
-        keep_days: 要保留的天數，預設為365天（一年）
-    
-    返回:
-        deleted_count: 刪除的文檔數量
-    """
-    try:
-        # 計算截止日期
-        cutoff_date = datetime.datetime.now() - datetime.timedelta(days=keep_days)
-        safe_log_info(f"開始清理 {cutoff_date.date()} 之前的舊資料")
-        
-        # 構建查詢條件
-        query = {'日期': {'$lt': cutoff_date}}
-        
-        # 刪除舊資料
-        result = crawler_col.delete_many(query)
-        deleted_count = result.deleted_count
-        
-        safe_log_info(f"清理完成，共刪除 {deleted_count} 筆超過 {keep_days} 天的舊資料")
-        return deleted_count
-    except Exception as e:
-        logger.error(f"清理舊資料時出錯: {e}", exc_info=True)
-        return 0
-
 def main():
     """主函數"""
     try:
@@ -754,19 +743,20 @@ def main():
         today = datetime.datetime.now().date()
         safe_log_info(f"開始執行主函數，當前日期: {today}")
         
+        # 解析命令列參數
+        args = parse_arguments()
+        
         # 1. 清理未來日期資料
-        safe_log_info("開始清理未來日期資料...")
-        deleted_count = clean_future_dates(today)
-        safe_log_info(f"清理完成，共刪除 {deleted_count} 筆資料")
+        if not args.skip_cleanup:
+            safe_log_info("開始清理未來日期資料...")
+            deleted_count = clean_future_dates(today)
+            safe_log_info(f"清理完成，共刪除 {deleted_count} 筆資料")
+        else:
+            safe_log_info("跳過資料清理階段")
         
-        # 2. 清理超過一年的舊資料
-        safe_log_info("開始清理一年以上的舊資料...")
-        old_deleted_count = clean_old_data(keep_days=365)
-        safe_log_info(f"清理完成，共刪除 {old_deleted_count} 筆舊資料")
-        
-        # 3. 為每位立委生成統計數據
+        # 2. 為每位立委生成統計數據
         safe_log_info("開始生成立委統計資料...")
-        analyze_legislator_data()
+        analyze_legislator_data(args.legislators)
         
         safe_log_info("資料清理與統計完成")
         
