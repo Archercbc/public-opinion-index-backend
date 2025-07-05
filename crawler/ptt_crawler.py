@@ -59,6 +59,7 @@ def setup_driver(headless=True, retries=3, thread_id=None):
             
             chrome_options.add_argument("user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
             chrome_options.add_argument("--window-size=1920,1080")
+            chrome_options.add_argument("--start-maximized")  # 啟動時最大化
             chrome_options.add_argument("--log-level=3")
             
             # 移除可能導致多執行緒問題的選項
@@ -78,6 +79,11 @@ def setup_driver(headless=True, retries=3, thread_id=None):
             # 使用 keep_alive 參數以避免連接閒置問題
             service = Service(ChromeDriverManager().install(), service_args=['--verbose'])
             driver = webdriver.Chrome(service=service, options=chrome_options, keep_alive=True)
+            
+            # 強制設置視窗大小（在非headless模式下）
+            if not headless:
+                driver.maximize_window()
+                driver.set_window_size(1920, 1080)
             
             # 設置頁面加載超時
             driver.set_page_load_timeout(5)
@@ -187,8 +193,13 @@ def extract_links(driver, search_term):
         elements = driver.find_elements(By.XPATH, '//a[contains(@href, "/bbs/Gossiping/M.")]')
         href_list = [element.get_attribute('href') for element in elements]
         today = datetime.now().strftime("%Y%m%d")
-        json_filename = f"href/ptt/ptt_{search_term}_href.json"
-        os.makedirs(os.path.dirname(json_filename), exist_ok=True)
+        
+        # 使用當前crawler目錄下的href路徑
+        current_dir = os.path.dirname(os.path.abspath(__file__))
+        href_dir = os.path.join(current_dir, "href", "ptt")
+        json_filename = os.path.join(href_dir, f"ptt_{search_term}_href.json")
+        
+        os.makedirs(href_dir, exist_ok=True)
         existing_urls = []
         if os.path.exists(json_filename):
             try:
@@ -196,9 +207,16 @@ def extract_links(driver, search_term):
                     existing_urls = json.load(f)
             except Exception:
                 existing_urls = []
+        
+        new_urls = [url for url in href_list if url not in existing_urls]
         all_urls = list(set(existing_urls + href_list))
+        
         with open(json_filename, 'w', encoding='utf-8') as f:
             json.dump(all_urls, f, ensure_ascii=False, indent=4)
+        
+        if new_urls:
+            print(f"🔄 PTT: 當前頁面新增 {len(new_urls)} 個連結，總計 {len(all_urls)} 個")
+        
         return len(href_list), json_filename
     except Exception as e:
         print(f"提取連結時發生錯誤: {e}")
@@ -208,13 +226,33 @@ def fetch_ptt_links(driver, search_term):
     total_links = 0
     page_count = 0
     json_filename = None
+    
+    # 超時控制
+    start_time = time.time()
+    max_total_time = 300  # 5分鐘超時
+    max_pages = 50  # 最大翻頁數
+    
     while True:
+        # 檢查超時
+        if time.time() - start_time > max_total_time:
+            print(f"⏰ PTT搜尋超時（{max_total_time}秒），結束搜尋")
+            break
+        
+        # 檢查最大頁數
+        if page_count >= max_pages:
+            print(f"📄 PTT達到最大頁數限制（{max_pages}頁），結束搜尋")
+            break
+            
         links_found, current_filename = extract_links(driver, search_term)
         if current_filename:
             json_filename = current_filename
         total_links += links_found
         page_count += 1
+        
+        print(f"📄 PTT: 第{page_count}頁，本頁{links_found}個連結，總計{total_links}個")
+        
         if not btn_next(driver):
+            print("📄 PTT: 無更多頁面，搜尋完成")
             break
         time.sleep(random.uniform(1, 2))
     return total_links, json_filename
@@ -472,7 +510,7 @@ combined_data = []
 
 def worker_function(worker_id):
     """
-    工作執行緒函數，負責從佇列中獲取 URL 並處理
+    工作執行緒函數，負責從佈局中獲取 URL 並處理
     
     參數:
         worker_id: 工作執行緒 ID
@@ -503,11 +541,11 @@ def worker_function(worker_id):
     try:
         while True:
             try:
-                # 嘗試從佇列中獲取 URL，超時時間5秒
+                # 嘗試從佈局中獲取 URL，超時時間5秒
                 url = url_queue.get(timeout=5)  # 設置5秒超時，避免永久阻塞
             except queue.Empty:
-                # 佇列為空，執行緒退出
-                print(f"工作執行緒 {worker_id} 佇列為空，退出")
+                # 佈局為空，執行緒退出
+                print(f"工作執行緒 {worker_id} 佈局為空，退出")
                 break
                 
             if url is None:
@@ -617,7 +655,7 @@ def worker_function(worker_id):
                 except:
                     pass
 
-def scrape_and_save_ptt_data(urls, search_term, output_dir="./pttdata", num_threads=4, existing_data=None):
+def scrape_and_save_ptt_data(urls, search_term, output_dir=None, num_threads=4, existing_data=None):
     """
     多執行緒抓取 PTT 文章及留言，並儲存為 JSON 檔案
     
@@ -635,6 +673,12 @@ def scrape_and_save_ptt_data(urls, search_term, output_dir="./pttdata", num_thre
     url_queue = queue.Queue()
     processed_urls = set()
     combined_data = []
+    
+    # 設定預設輸出目錄
+    if output_dir is None:
+        current_dir = os.path.dirname(os.path.abspath(__file__))
+        output_dir = os.path.join(current_dir, "data", "ptt")
+    
     os.makedirs(output_dir, exist_ok=True)
     today = datetime.now().strftime("%Y%m%d")
     output_filename = f"ptt_{search_term}.json"
@@ -747,7 +791,7 @@ def crawl_ptt(name, num_threads=5, last_crawled_time=None, headless=True):
         (url_json_file, data_json_file): URL 檔案路徑和資料檔案路徑
     """
     href_dir = "href/ptt"
-    output_dir = "./pttdata"
+    output_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "ptt")
     today = datetime.now().strftime("%Y%m%d")
     url_json_file = f"{href_dir}/ptt_{name}_href.json"
     data_json_file = f"{output_dir}/ptt_{name}.json"
@@ -1010,6 +1054,210 @@ def crawl_ptt(name, num_threads=5, last_crawled_time=None, headless=True):
         return url_json_file, data_json_file
     finally:
         main_driver.quit()
+
+def crawl_ptt_with_pool(name, webdriver_pool, last_crawled_time=None, max_threads=3):
+    """
+    使用 WebDriver 池爬取 PTT 資料，支援多線程優化
+    
+    參數:
+        name: 要搜尋的關鍵字
+        webdriver_pool: WebDriver 池實例
+        last_crawled_time: 上次爬取的時間點
+        max_threads: 最大線程數
+    """
+    import threading
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    
+    print(f"🚀 使用 WebDriver 池爬取 PTT: {name}")
+    
+    # 設定輸出目錄
+    current_dir = os.path.dirname(os.path.abspath(__file__))
+    href_dir = os.path.join(current_dir, "href", "ptt")
+    output_dir = os.path.join(current_dir, "data", "ptt")
+    os.makedirs(href_dir, exist_ok=True)
+    os.makedirs(output_dir, exist_ok=True)
+    
+    url_json_file = f"{href_dir}/ptt_{name}_href.json"
+    data_json_file = f"{output_dir}/ptt_{name}.json"
+    
+    # 第一步：搜尋文章 URL
+    try:
+        with webdriver_pool.get_driver() as driver:
+            print(f"🔍 搜尋 {name} 的 PTT 文章...")
+            
+            # 搜尋文章
+            if not search_article(driver, name):
+                print("❌ 搜尋文章失敗")
+                return None, None
+                
+            # 獲取文章連結
+            _, json_filename = fetch_ptt_links(driver, name)
+            if json_filename:
+                url_json_file = json_filename
+            
+            # 讀取所有 URL
+            all_urls = read_urls_from_json(url_json_file)
+            if not all_urls:
+                print("⚠️  沒有找到任何文章URL")
+                return url_json_file, None
+            
+            print(f"✅ 找到 {len(all_urls)} 個文章URL")
+            
+    except Exception as e:
+        print(f"❌ 搜尋文章時出錯: {e}")
+        return None, None
+    
+    # 讀取已存在的資料
+    existing_data = []
+    processed_post_ids = set()
+    
+    if os.path.exists(data_json_file):
+        try:
+            with open(data_json_file, 'r', encoding='utf-8') as f:
+                existing_data = json.load(f)
+                for item in existing_data:
+                    if isinstance(item, dict) and "ptt_post_id" in item and item["ptt_post_id"]:
+                        processed_post_ids.add(item["ptt_post_id"])
+            print(f"📚 已讀取 {len(existing_data)} 條現有記錄")
+        except Exception as e:
+            print(f"⚠️  讀取現有資料時出錯: {e}")
+    
+    # 過濾需要處理的 URL
+    urls_to_process = []
+    for url in all_urls:
+        url_match = re.search(r'M\.(\d+)\.A\.([A-Za-z0-9]+)\.html', url)
+        if url_match:
+            post_id = f"{url_match.group(1)}.{url_match.group(2)}"
+            if post_id not in processed_post_ids:
+                urls_to_process.append(url)
+    
+    # 日期篩選
+    if last_crawled_time and urls_to_process:
+        print(f"🗓️  執行日期篩選...")
+        filtered_urls = []
+        
+        # 處理 last_crawled_time 參數
+        cutoff_timestamp = None
+        if isinstance(last_crawled_time, str):
+            try:
+                cutoff_date = datetime.strptime(last_crawled_time, '%Y-%m-%d')
+                cutoff_timestamp = cutoff_date.timestamp()
+            except:
+                cutoff_timestamp = None
+        elif hasattr(last_crawled_time, 'timestamp'):
+            cutoff_timestamp = last_crawled_time.timestamp()
+        
+        if cutoff_timestamp:
+            print(f"只處理 {datetime.fromtimestamp(cutoff_timestamp).strftime('%Y-%m-%d')} 之後的文章")
+            
+            # 使用池中的driver檢查文章日期
+            def check_article_date(url):
+                try:
+                    with webdriver_pool.get_driver() as check_driver:
+                        check_driver.get(url)
+                        time.sleep(1)
+                        
+                        # 處理年齡確認
+                        handle_age_verification(check_driver)
+                        
+                        # 獲取文章時間
+                        date_elements = check_driver.find_elements(By.CSS_SELECTOR, ".article-metaline")
+                        for element in date_elements:
+                            tag = element.find_element(By.CSS_SELECTOR, ".article-meta-tag")
+                            if tag.text == "時間":
+                                value = element.find_element(By.CSS_SELECTOR, ".article-meta-value")
+                                post_time_str = value.text
+                                try:
+                                    post_time = datetime.strptime(post_time_str, "%a %b %d %H:%M:%S %Y")
+                                    if post_time.timestamp() >= cutoff_timestamp:
+                                        return url
+                                    else:
+                                        return None
+                                except:
+                                    return url  # 解析失敗時預設包含
+                                break
+                        return url  # 找不到時間時預設包含
+                except:
+                    return url  # 檢查失敗時預設包含
+            
+            # 並行檢查文章日期（限制並行數避免資源衝突）
+            with ThreadPoolExecutor(max_workers=min(3, max_threads)) as date_executor:
+                future_to_url = {
+                    date_executor.submit(check_article_date, url): url 
+                    for url in urls_to_process[:50]  # 限制檢查數量
+                }
+                
+                for future in as_completed(future_to_url):
+                    result = future.result()
+                    if result:
+                        filtered_urls.append(result)
+            
+            urls_to_process = filtered_urls
+            print(f"📅 日期篩選後剩餘 {len(urls_to_process)} 個URL")
+    
+    if not urls_to_process:
+        print("⚠️  沒有需要處理的文章")
+        return url_json_file, data_json_file
+    
+    # 第二步：並行爬取文章內容
+    all_comments = []
+    successful_articles = 0
+    
+    def crawl_single_article(url):
+        """爬取單篇文章的留言"""
+        try:
+            with webdriver_pool.get_driver() as article_driver:
+                print(f"📰 爬取文章: {url}")
+                comments = scrape_ptt_comments_with_title(article_driver, url)
+                if comments:
+                    print(f"✅ 文章爬取完成，收集到 {len(comments)} 條留言")
+                    return comments
+                else:
+                    print(f"⚠️  文章無留言: {url}")
+                    return []
+        except Exception as e:
+            print(f"❌ 爬取文章時出錯: {e}")
+            return []
+    
+    # 使用線程池並行處理
+    print(f"🔄 使用 {max_threads} 個線程並行爬取 {len(urls_to_process)} 篇文章...")
+    
+    with ThreadPoolExecutor(max_workers=max_threads) as executor:
+        future_to_url = {
+            executor.submit(crawl_single_article, url): url
+            for url in urls_to_process[:100]  # 限制處理數量
+        }
+        
+        for future in as_completed(future_to_url):
+            url = future_to_url[future]
+            try:
+                comments = future.result()
+                if comments:
+                    all_comments.extend(comments)
+                    successful_articles += 1
+            except Exception as e:
+                print(f"❌ 線程執行失敗: {e}")
+    
+    # 第三步：合併並保存結果
+    if all_comments or existing_data:
+        # 合併新舊資料
+        final_data = existing_data.copy() if existing_data else []
+        final_data.extend(all_comments)
+        
+        # 保存結果
+        with open(data_json_file, 'w', encoding='utf-8') as f:
+            json.dump(final_data, f, ensure_ascii=False, indent=2)
+        
+        print(f"✅ PTT 爬取完成")
+        print(f"   處理文章數: {successful_articles}/{len(urls_to_process)}")
+        print(f"   新增留言數: {len(all_comments)}")
+        print(f"   總記錄數: {len(final_data)}")
+        print(f"   輸出檔案: {data_json_file}")
+        
+        return url_json_file, data_json_file
+    else:
+        print("⚠️  沒有收集到任何留言")
+        return url_json_file, None
 
 def parse_ptt_time(time_str):
     """

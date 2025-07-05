@@ -842,7 +842,7 @@ def get_last_comment_count(driver):
         logger.error(f"獲取留言數量時發生錯誤: {e}")
         return 10  # 默認值
 
-def crawl_facebook(name, output_dir='./fbdata', headless=True):
+def crawl_facebook(name, output_dir='./data/facebook', headless=True):
     """主要爬蟲函數"""
     options = webdriver.ChromeOptions()
     if headless:
@@ -961,8 +961,8 @@ def extract_post_urls(driver, name, max_posts=50):
     """
     logger.info(f"開始提取 {name} 的貼文 URL，最大數量: {max_posts}")
     
-    # 確保 href/fb 目錄存在
-    href_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'href', 'fb')
+    # 確保 href/facebook 目錄存在
+    href_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'href', 'facebook')
     os.makedirs(href_dir, exist_ok=True)
     
     # 準備用於保存的文件路徑
@@ -1113,7 +1113,7 @@ def process_post_urls(driver, name):
     logger.info(f"開始處理 {name} 的貼文 URL")
     
     # 準備讀取 URL 文件
-    href_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'href', 'fb')
+    href_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'href', 'facebook')
     current_date = datetime.now().strftime('%Y%m%d')
     json_file = os.path.join(href_dir, f"{name}_{current_date}_posts.json")
     

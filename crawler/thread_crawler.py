@@ -69,6 +69,7 @@ def initialize_driver(headless=True, retries=3, thread_id=None):
             
             options.add_argument("user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
             options.add_argument("--window-size=1920,1080")
+            options.add_argument("--start-maximized")  # 啟動時最大化
             options.add_argument("--log-level=3")
             
             # 禁用可能導致 WebDriver 會話問題的功能
@@ -163,15 +164,23 @@ def scrape_post_urls(driver, max_scroll_attempts=10):
     post_urls = []
     counter = 0
     last_height = driver.execute_script("return document.body.scrollHeight")
+    
     while counter <= max_scroll_attempts:
         driver.execute_script("window.scrollTo(0, document.body.scrollHeight);")
         time.sleep(3)
         try:
             post_elements = driver.find_elements(By.CSS_SELECTOR, "a.x1i10hfl.xjbqb8w.x1ejq31n.xd10rxx.x1sy0etr.x17r0tee.x972fbf.xcfux6l.x1qhh985.xm0m39n.x9f619.x1ypdohk.xt0psk2.xe8uvvx.xdj266r.x11i5rnm.xat24cr.x1mh8g0r.xexx8yu.x4uap5.x18d9i69.xkhd6sd.x16tdsg8.x1hl2dhg.xggy1nq.x1a2a7pz.x1lku1pv.x12rw4y6.xrkepyr.x1citr7e.x37wo2f")
+            new_urls_found = 0
             for post in post_elements:
                 url = post.get_attribute('href')
                 if url and url not in post_urls:
                     post_urls.append(url)
+                    new_urls_found += 1
+            
+            # 每找到5個新URL就顯示進度
+            if new_urls_found > 0:
+                print(f"🔄 Threads: 已收集 {len(post_urls)} 個貼文URL (+{new_urls_found})")
+            
         except Exception:
             continue
         counter += 1
@@ -180,8 +189,10 @@ def scrape_post_urls(driver, max_scroll_attempts=10):
         if new_height == last_height:
             break
         last_height = new_height
+    
     driver.execute_script("window.scrollTo(0, 0)")
     time.sleep(2)
+    print(f"✅ Threads: 搜尋完成，共收集 {len(post_urls)} 個貼文URL")
     return post_urls
 
 def fetch_users(driver):
@@ -1021,7 +1032,7 @@ def multi_thread_crawl_posts(post_urls, cookies, output_path, headless=True, num
 
 def crawl_threads_all_in_one(
     name,
-    output_dir='./threads',
+    output_dir=None,
     headless=True,
     num_threads=4,
     ext_driver=None,
@@ -1041,13 +1052,19 @@ def crawl_threads_all_in_one(
         last_crawled_time: 上次爬取的時間點 (datetime 物件)
     """
     start_time = time.time()
+    
+    # 設定預設輸出目錄
+    if output_dir is None:
+        current_dir = os.path.dirname(os.path.abspath(__file__))
+        output_dir = os.path.join(current_dir, 'data', 'threads')
+    
     print(f"開始爬取 Threads 關鍵字: {name}, headless={headless}, 執行緒數量={num_threads}")
     
     # 確保輸出目錄存在
     os.makedirs(output_dir, exist_ok=True)
     
     # 建立href目錄
-    href_dir = os.path.join(os.path.dirname(output_dir), 'href', 'threads')
+    href_dir = os.path.join(os.path.dirname(current_dir), 'href', 'threads')
     os.makedirs(href_dir, exist_ok=True)
     
     # 輸出和URL檔案路徑
@@ -1234,3 +1251,186 @@ def crawl_threads_all_in_one(
             gc.collect()
         except:
             pass
+
+def crawl_threads_with_pool(name, output_dir, webdriver_pool, last_crawled_time=None, max_threads=3):
+    """
+    使用 WebDriver 池爬取 Threads 資料，支援多線程優化
+    
+    參數:
+        name: 要搜尋的關鍵字
+        output_dir: 輸出目錄
+        webdriver_pool: WebDriver 池實例
+        last_crawled_time: 上次爬取的時間點
+        max_threads: 最大線程數
+    """
+    import threading
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    
+    print(f"🚀 使用 WebDriver 池爬取 Threads: {name}")
+    
+    # 確保輸出目錄存在
+    os.makedirs(output_dir, exist_ok=True)
+    
+    # 建立href目錄
+    href_dir = os.path.join(os.path.dirname(output_dir), 'href', 'threads')
+    os.makedirs(href_dir, exist_ok=True)
+    
+    # 輸出和URL檔案路徑
+    out_path = os.path.join(output_dir, f'threads_{name}.json')
+    post_urls_path = os.path.join(href_dir, f'threads_{name}_post_urls.json')
+    
+    # 第一步：搜尋並獲取貼文 URL
+    post_urls = []
+    try:
+        with webdriver_pool.get_driver() as driver:
+            print(f"🔍 搜尋 {name} 的 Threads 貼文...")
+            
+            # 登入 Threads
+            if not THREADS_EMAIL or not THREADS_PASSWORD:
+                print("❌ 缺少 Threads 帳號或密碼")
+                return None
+            
+            print(f"🔐 使用帳號 {THREADS_EMAIL} 登入 Threads...")
+            login_to_threads(driver, THREADS_EMAIL, THREADS_PASSWORD)
+            time.sleep(10)
+            
+            # 搜尋關鍵字
+            print(f"🔍 搜尋關鍵字: {name}")
+            search_in_threads(driver, name)
+            
+            # 抓取貼文 URL
+            print("📋 抓取貼文 URL...")
+            post_urls = scrape_post_urls(driver, max_scroll_attempts=10)
+            print(f"✅ 找到 {len(post_urls)} 個貼文 URL")
+            
+            # 保存貼文 URL
+            with open(post_urls_path, 'w', encoding='utf-8') as f:
+                json.dump(post_urls, f, ensure_ascii=False, indent=2)
+            print(f"📄 已儲存貼文 URL 到 {post_urls_path}")
+            
+            # 獲取 cookies 用於其他線程
+            cookies = get_logged_in_cookies(driver)
+    
+    except Exception as e:
+        print(f"❌ 搜尋貼文時出錯: {e}")
+        return None
+    
+    if not post_urls:
+        print("⚠️  沒有找到任何貼文")
+        return None
+    
+    # 載入已存在的資料
+    existing_data = []
+    processed_post_ids = set()
+    
+    if os.path.exists(out_path):
+        try:
+            with open(out_path, 'r', encoding='utf-8') as f:
+                existing_data = json.load(f)
+                for post in existing_data:
+                    if 'threads_post_id' in post:
+                        processed_post_ids.add(post['threads_post_id'])
+            print(f"📚 已讀取 {len(existing_data)} 條現有記錄")
+        except Exception as e:
+            print(f"⚠️  讀取現有資料時出錯: {e}")
+    
+    # 過濾需要處理的 URL
+    urls_to_process = []
+    for url in post_urls:
+        post_id = extract_post_id_from_url(url)
+        if post_id and post_id not in processed_post_ids:
+            urls_to_process.append(url)
+    
+    print(f"📊 過濾後需要處理 {len(urls_to_process)} 個新URL")
+    
+    if not urls_to_process:
+        print("⚠️  沒有需要處理的新貼文")
+        return out_path
+    
+    # 第二步：並行爬取貼文內容
+    all_posts = []
+    successful_posts = 0
+    
+    def crawl_single_post(url):
+        """爬取單個貼文"""
+        try:
+            with webdriver_pool.get_driver() as post_driver:
+                print(f"📰 爬取貼文: {url}")
+                
+                # 設置 cookies
+                set_cookies_to_driver(post_driver, cookies)
+                
+                # 爬取貼文內容
+                post_data, error = crawl_single_url(post_driver, url, cookies)
+                
+                if post_data:
+                    # 檢查貼文日期是否符合條件
+                    if last_crawled_time:
+                        main_post_time_str = post_data["主貼文"]["時間"]
+                        try:
+                            # 嘗試解析日期
+                            main_post_time = None
+                            for date_format in ['%Y-%m-%d', '%Y/%m/%d', '%m/%d/%Y']:
+                                try:
+                                    main_post_time = datetime.strptime(main_post_time_str, date_format)
+                                    break
+                                except ValueError:
+                                    continue
+                        
+                            if main_post_time and main_post_time <= last_crawled_time:
+                                print(f"⏭️  跳過舊貼文: {url}")
+                                return None
+                            elif main_post_time:
+                                print(f"✅ 處理新貼文: {url}")
+                        except:
+                            print(f"⚠️  日期解析失敗，預設處理: {url}")
+                    
+                    print(f"✅ 貼文爬取完成: {url}")
+                    return post_data
+                else:
+                    print(f"❌ 貼文爬取失敗: {url}, 錯誤: {error}")
+                    return None
+                    
+        except Exception as e:
+            print(f"❌ 爬取貼文時出錯: {e}")
+            return None
+    
+    # 使用線程池並行處理
+    print(f"🔄 使用 {max_threads} 個線程並行爬取貼文...")
+    
+    with ThreadPoolExecutor(max_workers=max_threads) as executor:
+        future_to_url = {
+            executor.submit(crawl_single_post, url): url
+            for url in urls_to_process[:50]  # 限制處理數量避免過載
+        }
+        
+        for future in as_completed(future_to_url):
+            url = future_to_url[future]
+            try:
+                post_data = future.result()
+                if post_data:
+                    all_posts.append(post_data)
+                    successful_posts += 1
+            except Exception as e:
+                print(f"❌ 線程執行失敗: {e}")
+    
+    # 第三步：合併並保存結果
+    if all_posts or existing_data:
+        # 合併新舊資料
+        final_data = existing_data.copy() if existing_data else []
+        final_data.extend(all_posts)
+        
+        # 保存結果
+        with open(out_path, 'w', encoding='utf-8') as f:
+            json.dump(final_data, f, ensure_ascii=False, indent=2)
+        
+        print(f"✅ Threads 爬取完成")
+        print(f"   處理貼文數: {successful_posts}/{len(urls_to_process)}")
+        print(f"   新增貼文數: {len(all_posts)}")
+        print(f"   總記錄數: {len(final_data)}")
+        print(f"   輸出檔案: {out_path}")
+        
+        return out_path
+    else:
+        print("⚠️  沒有收集到任何貼文")
+        return None

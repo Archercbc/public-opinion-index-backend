@@ -1,11 +1,24 @@
 import os
 import json
+import argparse
 from asseccerios import db
 from bson.objectid import ObjectId
 from pymongo import UpdateOne
 from datetime import datetime, timedelta
 from collections import Counter
 import re
+
+# 命令列參數支援
+def parse_arguments():
+    """解析命令列參數"""
+    parser = argparse.ArgumentParser(description='MongoDB 資料存儲工具')
+    parser.add_argument('--legislators', nargs='+', 
+                       help='指定處理特定立委 (預設: 處理所有立委)')
+    parser.add_argument('--force-reprocess', action='store_true',
+                       help='強制重新處理所有資料')
+    parser.add_argument('--quiet', action='store_true',
+                       help='減少輸出訊息')
+    return parser.parse_args()
 
 # --- Configuration: Max allowed future days for dates (to filter obviously wrong future dates) ---
 # Example: If set to 1, today and tomorrow are considered valid. Any date beyond tomorrow will be considered invalid.
@@ -32,7 +45,7 @@ def clean_document_dates(document):
             new_date = None
             now = datetime.now() # Base current time
             
-            # Define max allowed future date based on configuration
+            # Define max allowed date based on configuration
             max_allowed_date = now + timedelta(days=ALLOW_FUTURE_DAYS)
 
             # Prioritize relative time descriptions with "前" (more precise)
@@ -272,11 +285,24 @@ def prepare_comment_bulk_operation(comment_data):
 
 
 def main():
+    args = parse_arguments()  # 解析命令列參數
+
     if db is None:
         print("錯誤: 無法連接到 MongoDB。請檢查 asseccerios.py。")
         return
 
     json_files = sorted([f for f in os.listdir(CLS_DATA_DIR) if f.endswith('.json')])
+
+    # 根據命令列參數篩選立委檔案
+    if args.legislators:
+        filtered_files = []
+        for filename in json_files:
+            legislator_name = filename.replace('.json', '')
+            if legislator_name in args.legislators:
+                filtered_files.append(filename)
+        json_files = filtered_files
+        if not args.quiet:
+            print(f"已篩選立委: {', '.join(args.legislators)}")
 
     legislators_col = db['legislators']
 
@@ -284,7 +310,8 @@ def main():
     # skipped_count = 0 # 移除跳過計數器
     total_files = len(json_files)
 
-    print(f"--- 開始處理 {total_files} 個立委資料檔案 ---")
+    if not args.quiet:
+        print(f"--- 開始處理 {total_files} 個立委資料檔案 ---")
     # reprocess_threshold_days = 3 # 移除閾值設定
 
     for filename in json_files:
