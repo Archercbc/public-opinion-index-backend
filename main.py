@@ -94,6 +94,10 @@
     python main.py --days 7 --enable-backup --quiet     # 每週備份更新
     python main.py --validate-only                      # 定期檢查系統狀態
 
+流水線處理（推薦）：
+    python main.py --days 400 --pipeline-mode optimized --enable-backup    # 全立委400天資料流水線
+    python main.py --days 1 --pipeline-mode optimized --quiet              # 全立委每日資料流水線（適合定時任務）
+
 疑難排解：
     python main.py --validate-only                      # 檢查系統設定
     python main.py --days 1 --legislators 高虹安        # 測試單一立委
@@ -131,8 +135,8 @@ sys.path.append(crawler_dir)
 # 導入我們的精簡模組
 from crawler.multi_platform_crawler import MultiPlatformCrawler
 from crawler.user_data_processor import process_legislators_data
-from crawler.gemini_emo_user import analyze_legislators_emotions
-from crawler.data_to_mongo import DataToMongo
+from crawler.gemini_emo_user import analyze_legislators_emotions, analyze_legislators_emotions_incremental
+from crawler.data_to_mongo_v2 import DataToMongo
 
 # 立委列表
 ALL_LEGISLATORS = [
@@ -144,7 +148,12 @@ ALL_LEGISLATORS = [
     '賴惠員', '鄭正鈐', '魯明哲', '顏寬恒', '羅廷瑋', '羅明才', '羅智強', '謝衣鳳',
     '高虹安'
 ]
+# 常用命令（推薦直接複製使用）：
+# 1. 重新抓取所有立委400天資料（流水線方式，適合首次全量建檔）
+#    python main.py --days 400 --pipeline-mode optimized --enable-backup
 
+# 2. 每天抓取所有立委前一天資料（流水線方式，適合每日定時任務）
+#    python main.py --days 1 --pipeline-mode optimized --quiet
 # 預設平台列表（不包含 Facebook）
 DEFAULT_PLATFORMS = ['youtube', 'ptt', 'threads']
 
@@ -189,7 +198,7 @@ def parse_arguments():
     # 平台選項
     parser.add_argument('--platforms', nargs='+', 
                        choices=['youtube', 'ptt', 'facebook', 'threads'],
-                       default=DEFAULT_PLATFORMS,  # 使用預設值
+                       default=DEFAULT_PLATFORMS,
                        help='選擇要爬取的平台 (預設: youtube, ptt, threads)')
     
     # 立委選項
@@ -212,6 +221,13 @@ def parse_arguments():
     parser.add_argument('--quiet', action='store_true',
                        help='安靜模式，減少輸出')
     
+    # 流程優化選項
+    parser.add_argument('--pipeline-mode', choices=['optimized', 'sequential'], 
+                       default='optimized',
+                       help='處理模式：optimized=流水線並行處理, sequential=逐個處理 (預設: optimized)')
+    parser.add_argument('--incremental', action='store_true', default=True,
+                       help='使用增量處理模式（預設開啟）')
+    
     return parser.parse_args()
 
 def calculate_date_range(args):
@@ -225,9 +241,158 @@ def calculate_date_range(args):
     
     return start_date, end_date
 
+def run_optimized_pipeline(args, logger, start_date, end_date):
+    """
+    優化的流水線式處理流程
+    同時進行多個立委的不同階段處理，避免空檔
+    
+    流水線邏輯：
+    - Thread 1: 爬取立委A資料
+    - Thread 2: 處理立委B資料（合併→統計→分析→存儲）
+    
+    這樣可以充分利用CPU和網路資源，減少等待時間
+    """
+    import threading
+    import queue
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    
+    # 處理 headless 參數
+    headless_mode = args.headless and not args.debug_browser
+    if args.debug_browser:
+        logger.info("🔍 除錯模式：將顯示瀏覽器視窗")
+    else:
+        logger.info("🔇 無頭模式：瀏覽器將在背景執行")
+    
+    # 確定要處理的立委清單
+    target_legislators = args.legislators if args.legislators else ALL_LEGISLATORS
+    
+    logger.info(f"開始流水線式處理，共 {len(target_legislators)} 位立委")
+    logger.info("🚀 優化模式：爬取與資料處理並行執行")
+    
+    # 初始化管理器
+    crawler = MultiPlatformCrawler(max_webdrivers=3)
+    storage = DataToMongo()
+    
+    # 計算日期字串
+    cutoff_date_str = start_date.strftime('%Y-%m-%d')
+    
+    # 成功計數器和執行狀態
+    crawl_queue = queue.Queue()  # 待爬取的立委
+    process_queue = queue.Queue()  # 待處理的立委
+    success_count = 0
+    total_count = len(target_legislators)
+    
+    # 填入待爬取的立委
+    for legislator in target_legislators:
+        crawl_queue.put(legislator)
+    
+    def crawl_worker():
+        """爬取工作執行緒"""
+        nonlocal success_count
+        
+        while not crawl_queue.empty():
+            try:
+                legislator = crawl_queue.get_nowait()
+            except queue.Empty:
+                break
+                
+            logger.info(f"🔍 開始爬取: {legislator}")
+            
+            try:
+                if not args.skip_crawler:
+                    # 爬取資料
+                    crawler_result = crawler.crawl_politician_all_platforms(
+                        politician_name=legislator,
+                        cutoff_date_str=cutoff_date_str,
+                        platforms=args.platforms,
+                        headless=headless_mode
+                    )
+                    
+                    if crawler_result['summary']['successful_platforms'] > 0:
+                        logger.info(f"✅ {legislator} 爬取完成，加入處理佇列")
+                        process_queue.put(legislator)
+                    else:
+                        logger.warning(f"⚠️  {legislator} 爬取失敗，跳過")
+                else:
+                    # 跳過爬蟲，直接加入處理佇列
+                    process_queue.put(legislator)
+                    
+            except Exception as e:
+                logger.error(f"❌ {legislator} 爬取錯誤: {e}")
+            finally:
+                crawl_queue.task_done()
+    
+    def process_worker():
+        """資料處理工作執行緒"""
+        nonlocal success_count
+        
+        while True:
+            try:
+                legislator = process_queue.get(timeout=30)  # 30秒超時
+            except queue.Empty:
+                logger.info("📊 處理佇列空閒中...")
+                continue
+            
+            logger.info(f"📊 開始處理: {legislator}")
+            
+            try:
+                # 步驟1：用戶資料統計（針對特定立委）
+                logger.info(f"   📋 合併和統計 {legislator} 的用戶資料...")
+                user_result = process_legislators_data(specific_legislators=[legislator])
+                
+                # 步驟2：情感分析（增量模式）
+                if not args.skip_analysis:
+                    logger.info(f"   🎯 分析 {legislator} 的情感（增量模式）...")
+                    analysis_result = analyze_legislators_emotions_incremental(
+                        legislators=[legislator], 
+                        batch_size=args.batch_size,
+                        quiet=args.quiet,
+                        force_reprocess=False  # 使用增量模式
+                    )
+                
+                # 步驟3：存儲到 MongoDB
+                logger.info(f"   💾 存儲 {legislator} 的資料...")
+                storage_result = storage.store_crawler_data(
+                    politician_name=legislator,
+                    is_incremental=args.incremental and not args.force_reprocess
+                )
+                
+                if storage_result:
+                    success_count += 1
+                    logger.info(f"✅ {legislator} 處理完成 ({success_count}/{total_count})")
+                else:
+                    logger.warning(f"⚠️  {legislator} 存儲失敗")
+                    
+            except Exception as e:
+                logger.error(f"❌ {legislator} 處理錯誤: {e}")
+            finally:
+                process_queue.task_done()
+    
+    # 啟動工作執行緒
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        # 啟動爬取執行緒
+        crawl_future = executor.submit(crawl_worker)
+        
+        # 啟動處理執行緒 
+        process_future = executor.submit(process_worker)
+        
+        # 等待爬取完成
+        crawl_future.result()
+        logger.info("🔍 所有爬取任務完成")
+        
+        # 等待處理佇列清空
+        process_queue.join()
+        logger.info("📊 所有處理任務完成")
+    
+    logger.info(f"\n{'='*80}")
+    logger.info(f"流水線處理完成！成功: {success_count}/{total_count}")
+    logger.info(f"{'='*80}")
+    
+    return success_count, total_count
+
 def run_per_legislator_pipeline(args, logger, start_date, end_date):
     """
-    按立委逐個執行完整流程
+    傳統逐個處理模式（保留作為備選）
     每個立委依序進行：爬取 → 合併 → 用戶統計 → 情感分析 → 存儲
     """
     # 處理 headless 參數
@@ -287,19 +452,20 @@ def run_per_legislator_pipeline(args, logger, start_date, end_date):
             # 第二步：用戶資料統計
             logger.info(f"📊 第二步：處理 {legislator} 的用戶資料...")
             try:
-                user_result = process_legislators_data()
+                user_result = process_legislators_data(specific_legislators=[legislator])
                 logger.info(f"✅ 用戶資料處理完成")
             except Exception as e:
                 logger.warning(f"⚠️  用戶資料處理失敗: {e}")
             
             # 第三步：情感分析（如果不跳過）
             if not args.skip_analysis:
-                logger.info(f"🎯 第三步：進行 {legislator} 的情感分析...")
+                logger.info(f"🎯 第三步：進行 {legislator} 的情感分析（增量模式）...")
                 try:
-                    analysis_result = analyze_legislators_emotions(
+                    analysis_result = analyze_legislators_emotions_incremental(
                         legislators=[legislator], 
                         batch_size=args.batch_size,
-                        quiet=args.quiet
+                        quiet=args.quiet,
+                        force_reprocess=False  # 使用增量模式
                     )
                     logger.info(f"✅ 情感分析完成")
                 except Exception as e:
@@ -310,10 +476,9 @@ def run_per_legislator_pipeline(args, logger, start_date, end_date):
             # 第四步：存儲到 MongoDB
             logger.info(f"💾 第四步：存儲 {legislator} 的資料到 MongoDB...")
             try:
-                storage_result = storage.store_legislator_data(
+                storage_result = storage.store_crawler_data(
                     politician_name=legislator,
-                    platform_data={},  # 會從檔案系統讀取
-                    analysis_data={}   # 會從分析結果讀取
+                    is_incremental=args.incremental and not args.force_reprocess
                 )
                 if storage_result:
                     logger.info(f"✅ 資料存儲完成")
@@ -376,11 +541,14 @@ def main():
             logger.info(f"日期範圍: {start_date} 到 {end_date}")
             logger.info(f"處理平台: {', '.join(args.platforms)}")
             logger.info(f"處理立委: {args.legislators if args.legislators else '全部'}")
-            logger.info("處理模式: 按立委逐個完整處理")
+            logger.info(f"處理模式: {'流水線並行處理' if args.pipeline_mode == 'optimized' else '逐個依序處理'}")
             logger.info("=" * 60)
         
-        # 執行按立委逐個處理的流程
-        monitor = run_per_legislator_pipeline(args, logger, start_date, end_date)
+        # 根據選擇的模式執行流程
+        if args.pipeline_mode == 'optimized':
+            monitor = run_optimized_pipeline(args, logger, start_date, end_date)
+        else:
+            monitor = run_per_legislator_pipeline(args, logger, start_date, end_date)
         
         if not args.quiet:
             logger.info("=" * 60)

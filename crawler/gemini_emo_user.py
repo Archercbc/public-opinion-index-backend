@@ -56,7 +56,7 @@ def build_prompt(combined_content, user_name, person_name, positive_party, negat
     return f"""
 你是一位專業的語意理解與輿情分析員，任務是根據政治留言的語意、情緒與立場，判斷其對於「立法委員{person_name}罷免案的情緒與立場判斷」，並回傳格式正確的 JSON 結果。
 支持罷免{person_name}是負面(NEGATIVE)
-反對罷免{person_name}是正面(POSITIVE)
+反對罷免（即支持{person_name}或批評{negative_party}）是正面(POSITIVE)
 
 【分析任務】
 請根據下列使用者的所有留言內容，判斷：
@@ -519,6 +519,351 @@ def analyze_legislators_emotions(legislators=None, batch_size=500, quiet=False):
         print(f"情感分析時發生錯誤: {e}")
         return None
 
-# ...existing code...
+def analyze_legislators_emotions_incremental(legislators=None, batch_size=500, quiet=False, force_reprocess=False):
+    """
+    增量情感分析接口 - 只分析新的或更新的用戶資料
+    
+    Args:
+        legislators: 要分析的立委列表，None表示分析所有立委
+        batch_size: 批次大小
+        quiet: 是否使用安靜模式
+        force_reprocess: 是否強制重新分析所有資料
+    
+    Returns:
+        dict: 分析結果
+    """
+    if not GEMINI_AVAILABLE:
+        print("❌ Google Generative AI 套件未安裝或導入失敗")
+        return None
+    
+    api_keys = load_api_keys()
+    if len(api_keys) < 1:
+        print("錯誤：至少需要1個API鍵")
+        return None
+    
+    if not quiet:
+        print(f"開始增量情感分析：{legislators or '所有立委'}")
+    
+    try:
+        # 連接 MongoDB 檢查已分析的用戶
+        from backend.backups.data_to_mongo import DataToMongo
+        db_manager = DataToMongo()
+        
+        processed_legislators = []
+        total_new_users = 0
+        
+        # 預設所有立委任務
+        all_tasks = [
+            {
+                "input_path": "processed/user_data/丁學忠_user.json",
+                "person": "丁學忠",
+                "positive_party": "國民黨",
+                "negative_party": "民進黨"
+            },
+            {
+                "input_path": "processed/user_data/傅崐萁_user.json",
+                "person": "傅崐萁",
+                "positive_party": "國民黨",
+                "negative_party": "民進黨"
+            },
+            {
+                "input_path": "processed/user_data/廖偉翔_user.json",
+                "person": "廖偉翔",
+                "positive_party": "國民黨",
+                "negative_party": "民進黨"
+            },
+            {
+                "input_path": "processed/user_data/楊瓊瓔_user.json",
+                "person": "楊瓊瓔",
+                "positive_party": "國民黨",
+                "negative_party": "民進黨"
+            },
+            {
+                "input_path": "processed/user_data/江啟臣_user.json",
+                "person": "江啟臣",
+                "positive_party": "國民黨",
+                "negative_party": "民進黨"
+            },
+            {
+                "input_path": "processed/user_data/游顥_user.json",
+                "person": "游顥",
+                "positive_party": "國民黨",
+                "negative_party": "民進黨"
+            },
+            {
+                "input_path": "processed/user_data/呂玉玲_user.json",
+                "person": "呂玉玲",
+                "positive_party": "國民黨",
+                "negative_party": "民進黨"
+            },
+            {
+                "input_path": "processed/user_data/廖先翔_user.json",
+                "person": "廖先翔",
+                "positive_party": "國民黨",
+                "negative_party": "民進黨"
+            },
+            {
+                "input_path": "processed/user_data/張智倫_user.json",
+                "person": "張智倫",
+                "positive_party": "國民黨",
+                "negative_party": "民進黨"
+            },
+            {
+                "input_path": "processed/user_data/邱若華_user.json",
+                "person": "邱若華",
+                "positive_party": "國民黨",
+                "negative_party": "民進黨"
+            },
+            {
+                "input_path": "processed/user_data/魯明哲_user.json",
+                "person": "魯明哲",
+                "positive_party": "國民黨",
+                "negative_party": "民進黨"
+            },
+            {
+                "input_path": "processed/user_data/萬美玲_user.json",
+                "person": "萬美玲",
+                "positive_party": "國民黨",
+                "negative_party": "民進黨"
+            },
+            {
+                "input_path": "processed/user_data/羅明才_user.json",
+                "person": "羅明才",
+                "positive_party": "國民黨",
+                "negative_party": "民進黨"
+            },
+            {
+                "input_path": "processed/user_data/林思銘_user.json",
+                "person": "林思銘",
+                "positive_party": "國民黨",
+                "negative_party": "民進黨"
+            },
+            {
+                "input_path": "processed/user_data/林德福_user.json",
+                "person": "林德福",
+                "positive_party": "國民黨",
+                "negative_party": "民進黨"
+            },
+            {
+                "input_path": "processed/user_data/鄭正鈐_user.json",
+                "person": "鄭正鈐",
+                "positive_party": "國民黨",
+                "negative_party": "民進黨"
+            },
+            {
+                "input_path": "processed/user_data/賴士葆_user.json",
+                "person": "賴士葆",
+                "positive_party": "國民黨",
+                "negative_party": "民進黨"
+            },
+            {
+                "input_path": "processed/user_data/涂權吉_user.json",
+                "person": "涂權吉",
+                "positive_party": "國民黨",
+                "negative_party": "民進黨"
+            },
+            {
+                "input_path": "processed/user_data/徐欣瑩_user.json",
+                "person": "徐欣瑩",
+                "positive_party": "國民黨",
+                "negative_party": "民進黨"
+            },
+            {
+                "input_path": "processed/user_data/李彥秀_user.json",
+                "person": "李彥秀",
+                "positive_party": "國民黨",
+                "negative_party": "民進黨"
+            },
+            {
+                "input_path": "processed/user_data/林沛祥_user.json",
+                "person": "林沛祥",
+                "positive_party": "國民黨",
+                "negative_party": "民進黨"
+            },
+            {
+                "input_path": "processed/user_data/洪孟楷_user.json",
+                "person": "洪孟楷",
+                "positive_party": "國民黨",
+                "negative_party": "民進黨"
+            },
+            {
+                "input_path": "processed/user_data/牛煦庭_user.json",
+                "person": "牛煦庭",
+                "positive_party": "國民黨",
+                "negative_party": "民進黨"
+            },
+            {
+                "input_path": "processed/user_data/王鴻薇_user.json",
+                "person": "王鴻薇",
+                "positive_party": "國民黨",
+                "negative_party": "民進黨"
+            }
+        ]
+        
+        # 根據命令列參數篩選立委任務
+        if legislators:
+            filtered_tasks = []
+            for task in all_tasks:
+                if task["person"] in legislators:
+                    filtered_tasks.append(task)
+            tasks = filtered_tasks
+        else:
+            tasks = all_tasks
+        
+        for task in tasks:
+            legislator = task["person"]
+            input_path = task["input_path"]
+            
+            if not quiet:
+                print(f"\n📋 檢查 {legislator} 的增量分析需求...")
+            
+            # 檢查是否需要增量分析
+            if not force_reprocess:
+                # 獲取現有已分析的用戶
+                existing_analyzed = set()
+                analysis_result_path = f'processed/final_data/{legislator}_使用者分析.json'
+                
+                if os.path.exists(analysis_result_path):
+                    try:
+                        with open(analysis_result_path, 'r', encoding='utf-8') as f:
+                            existing_data = json.load(f)
+                        for user_data in existing_data:
+                            existing_analyzed.add(user_data.get('使用者', ''))
+                        
+                        if not quiet:
+                            print(f"   📊 {legislator} 已分析用戶: {len(existing_analyzed)} 位")
+                    except Exception as e:
+                        if not quiet:
+                            print(f"   ⚠️  讀取現有分析結果失敗: {e}")
+                
+                # 獲取新的用戶資料
+                try:
+                    user_data = process_user_data(input_path, legislator, task["positive_party"], task["negative_party"])
+                    new_users = set(user_data.keys()) - existing_analyzed
+                    
+                    if not new_users:
+                        if not quiet:
+                            print(f"   ✅ {legislator} 沒有新用戶需要分析")
+                        processed_legislators.append(legislator)
+                        continue
+                    
+                    if not quiet:
+                        print(f"   🆕 {legislator} 發現 {len(new_users)} 位新用戶需要分析")
+                    
+                    # 只處理新用戶
+                    new_user_data = {user: user_data[user] for user in new_users}
+                    total_new_users += len(new_user_data)
+                    
+                except Exception as e:
+                    if not quiet:
+                        print(f"   ❌ 處理 {legislator} 用戶資料失敗: {e}")
+                    continue
+            else:
+                # 強制重新處理所有用戶
+                try:
+                    user_data = process_user_data(input_path, legislator, task["positive_party"], task["negative_party"])
+                    new_user_data = user_data
+                    total_new_users += len(new_user_data)
+                    
+                    if not quiet:
+                        print(f"   🔄 {legislator} 強制重新分析 {len(new_user_data)} 位用戶")
+                        
+                except Exception as e:
+                    if not quiet:
+                        print(f"   ❌ 處理 {legislator} 用戶資料失敗: {e}")
+                    continue
+            
+            # 執行增量分析
+            if new_user_data:
+                batches = split_user_batches(new_user_data, batch_size)
+                if not quiet:
+                    print(f"   📦 {legislator}: {len(new_user_data)} 位新用戶 → {len(batches)} 個批次")
+                
+                all_batches = []
+                for i, batch in enumerate(batches):
+                    all_batches.append({
+                        'batch_index': f"{legislator}_{i}",
+                        'batch': batch,
+                        'person': legislator,
+                        'positive_party': task["positive_party"],
+                        'negative_party': task["negative_party"]
+                    })
+                
+                # 處理批次
+                process_api_key_group(all_batches, api_keys)
+                
+                # 合併結果（與現有資料合併）
+                merge_incremental_results(legislator, existing_analyzed if not force_reprocess else set())
+                
+                processed_legislators.append(legislator)
+        
+        result = {
+            'processed_legislators': processed_legislators,
+            'total_new_users_analyzed': total_new_users,
+            'batch_size': batch_size,
+            'status': 'completed',
+            'incremental': not force_reprocess
+        }
+        
+        if not quiet:
+            print(f"\n✅ 增量情感分析完成！")
+            print(f"   📋 處理立委數: {len(processed_legislators)}")
+            print(f"   👥 新分析用戶數: {total_new_users}")
+        
+        return result
+        
+    except Exception as e:
+        print(f"增量情感分析時發生錯誤: {e}")
+        return None
+
+def merge_incremental_results(person_name, existing_users):
+    """合併增量分析結果與現有結果"""
+    safe_name = person_name.replace(" ", "_")
+    temp_dir = f'temp/{safe_name}'
+    final_output_file = f'processed/final_data/{safe_name}_使用者分析.json'
+    
+    os.makedirs("processed/final_data", exist_ok=True)
+    
+    # 讀取現有結果
+    existing_results = []
+    if os.path.exists(final_output_file):
+        try:
+            with open(final_output_file, 'r', encoding='utf-8') as f:
+                existing_results = json.load(f)
+        except Exception as e:
+            print(f"⚠️  讀取現有分析結果失敗: {e}")
+    
+    # 讀取新的批次結果
+    new_results = []
+    if os.path.exists(temp_dir):
+        for fname in sorted(os.listdir(temp_dir)):
+            if fname.endswith(".json"):
+                path = os.path.join(temp_dir, fname)
+                try:
+                    with open(path, 'r', encoding='utf-8') as f:
+                        batch_data = json.load(f)
+                        new_results.extend(batch_data)
+                except Exception as e:
+                    print(f"⚠️  讀取批次結果失敗 {fname}: {e}")
+    
+    # 合併結果（去除重複用戶）
+    all_results = existing_results.copy()
+    existing_user_names = set(result.get('使用者', '') for result in existing_results)
+    
+    for new_result in new_results:
+        user_name = new_result.get('使用者', '')
+        if user_name not in existing_user_names:
+            all_results.append(new_result)
+            existing_user_names.add(user_name)
+    
+    # 儲存合併後的結果
+    with open(final_output_file, 'w', encoding='utf-8') as f:
+        json.dump(all_results, f, ensure_ascii=False, indent=2)
+    
+    print(f"✅ 增量合併完成：{final_output_file}")
+    print(f"   📊 原有用戶: {len(existing_results)}")
+    print(f"   🆕 新增用戶: {len(new_results)}")
+    print(f"   📈 總計用戶: {len(all_results)}")
+
 if __name__ == '__main__':
     main()
