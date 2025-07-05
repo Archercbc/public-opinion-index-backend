@@ -517,12 +517,78 @@ def process_all_legislators():
     logger.info("用戶留言資料處理完成")
     return True
 
-def process_legislators_data(legislators=None, force_reprocess=False, quiet=False):
+def extract_comment_details(user_comments):
+    """
+    從用戶留言中提取詳細資訊（時間、平台等）
+    
+    Args:
+        user_comments: 用戶的所有留言列表
+    
+    Returns:
+        dict: 包含最後留言時間、來源平台等資訊
+    """
+    latest_time = None
+    source_platforms = set()
+    total_comments = len(user_comments)
+    
+    for comment in user_comments:
+        # 提取日期
+        comment_time = parse_date(comment.get('日期', ''))
+        if comment_time and (not latest_time or comment_time > latest_time):
+            latest_time = comment_time
+        
+        # 提取平台
+        platform = comment.get('source', '')
+        if platform:
+            source_platforms.add(platform)
+    
+    return {
+        'latest_comment_time': latest_time.strftime('%Y-%m-%d') if latest_time else '',
+        'source_platforms': list(source_platforms),
+        'primary_platform': list(source_platforms)[0] if source_platforms else '未知',
+        'comment_count': total_comments
+    }
+
+def prepare_for_emotion_analysis(user_data_summary):
+    """
+    準備用戶資料給情感分析使用
+    生成符合 gemini_emo_user.py 預期格式的資料
+    
+    Args:
+        user_data_summary: 用戶統計資料列表
+    
+    Returns:
+        dict: 格式化後的用戶資料
+    """
+    formatted_data = {}
+    
+    for user_info in user_data_summary:
+        user_name = user_info['user_name']
+        comments = user_info['all_comments']
+        
+        # 格式化留言內容
+        formatted_comments = []
+        for comment in comments:
+            formatted_comment = {
+                '標題': comment.get('標題', ''),
+                '留言內容': comment.get('留言內容', ''),
+                '日期': comment.get('日期', ''),
+                '來源': comment.get('source', '')
+            }
+            formatted_comments.append(formatted_comment)
+        
+        formatted_data[user_name] = {
+            'comments': formatted_comments
+        }
+    
+    return formatted_data
+
+def process_legislators_data(specific_legislators=None, force_reprocess=False, quiet=False):
     """
     統一的立委資料處理接口
     
     Args:
-        legislators: 要處理的立委列表，None表示處理所有立委
+        specific_legislators: 要處理的特定立委列表，None表示處理所有立委
         force_reprocess: 是否強制重新處理
         quiet: 是否使用安靜模式
     
@@ -532,22 +598,185 @@ def process_legislators_data(legislators=None, force_reprocess=False, quiet=Fals
     if quiet:
         logger.setLevel(logging.WARNING)
     
-    logger.info(f"開始處理用戶資料：{legislators or '所有立委'}")
-    
-    try:
-        # 目前的實作是處理所有立委，未來可以擴展為處理特定立委
-        success = process_all_legislators()
+    if specific_legislators:
+        logger.info(f"開始處理特定立委的用戶資料：{specific_legislators}")
         
-        if success:
-            logger.info("用戶資料處理完成")
-        else:
-            logger.error("用戶資料處理失敗")
+        # 先執行合併步驟（針對特定立委）
+        success = merge_specific_legislators_data(specific_legislators)
+        if not success:
+            logger.error("合併資料失敗")
+            return False
+        
+        # 然後處理用戶統計（針對特定立委）
+        success = process_specific_legislators_users(specific_legislators)
+        if not success:
+            logger.error("用戶統計失敗")
+            return False
             
-        return success
+    else:
+        logger.info("開始處理所有立委的用戶資料")
         
-    except Exception as e:
-        logger.error(f"處理用戶資料時發生錯誤: {e}")
-        return False
+        # 先執行合併步驟
+        success = merge_platform_data()
+        if not success:
+            logger.error("合併資料失敗")
+            return False
+        
+        # 然後處理用戶統計
+        success = process_all_legislators()
+        if not success:
+            logger.error("用戶統計失敗")
+            return False
+    
+    logger.info("用戶資料處理完成")
+    return True
+
+def merge_specific_legislators_data(legislators):
+    """合併特定立委的平台資料"""
+    logger.info(f"🔄 開始合併特定立委資料: {legislators}")
+    
+    # 確保輸出目錄存在
+    os.makedirs(ALLDATA_DIR, exist_ok=True)
+    
+    # 平台資料目錄映射
+    platforms = {
+        'youtube': os.path.join(DATA_DIR, 'youtube'),
+        'ptt': os.path.join(DATA_DIR, 'ptt'),
+        'threads': os.path.join(DATA_DIR, 'threads'),
+        'facebook': os.path.join(DATA_DIR, 'facebook')
+    }
+    
+    success_count = 0
+    
+    for legislator in legislators:
+        logger.info(f"   📋 處理立委: {legislator}")
+        
+        # 儲存該立委的合併資料
+        legislator_data = []
+        
+        # 遍歷各平台
+        for platform_name, platform_dir in platforms.items():
+            if not os.path.exists(platform_dir):
+                continue
+                
+            # 查找該立委在該平台的檔案
+            pattern = os.path.join(platform_dir, f'*{legislator}*.json')
+            json_files = glob.glob(pattern)
+            
+            for json_file in json_files:
+                filename = os.path.basename(json_file)
+                logger.info(f"     📄 處理檔案: {filename}")
+                
+                try:
+                    with open(json_file, 'r', encoding='utf-8') as f:
+                        data = json.load(f)
+                    
+                    # 根據平台類型處理資料格式
+                    processed_data = process_platform_data(data, platform_name, filename)
+                    
+                    if processed_data:
+                        legislator_data.extend(processed_data)
+                        logger.info(f"     ✅ 新增 {len(processed_data)} 筆資料")
+                        
+                except json.JSONDecodeError as e:
+                    logger.error(f"     ❌ JSON 格式錯誤: {filename} - {e}")
+                except Exception as e:
+                    logger.error(f"     ❌ 處理檔案錯誤: {filename} - {e}")
+        
+        # 儲存該立委的合併資料
+        if legislator_data:
+            output_file = os.path.join(ALLDATA_DIR, f"{legislator}.json")
+            
+            try:
+                # 如果檔案已存在，合併資料
+                existing_data = []
+                if os.path.exists(output_file):
+                    with open(output_file, 'r', encoding='utf-8') as f:
+                        existing_data = json.load(f)
+                    logger.info(f"   📝 合併現有資料: {legislator} ({len(existing_data)} 筆)")
+                
+                # 合併並去重
+                all_comments = existing_data + legislator_data
+                unique_comments = remove_duplicates(all_comments)
+                
+                with open(output_file, 'w', encoding='utf-8') as f:
+                    json.dump(unique_comments, f, ensure_ascii=False, indent=2)
+                
+                success_count += 1
+                logger.info(f"   💾 儲存: {legislator}.json ({len(unique_comments)} 筆資料)")
+                
+            except Exception as e:
+                logger.error(f"   ❌ 儲存失敗: {legislator} - {e}")
+    
+    logger.info(f"✅ 特定立委資料合併完成！處理立委數: {success_count}")
+    return success_count > 0
+
+def process_specific_legislators_users(legislators):
+    """處理特定立委的用戶統計"""
+    logger.info(f"📊 開始處理特定立委的用戶統計: {legislators}")
+    
+    # 確保輸出目錄存在
+    os.makedirs(USER_DATA_OUTPUT, exist_ok=True)
+    
+    success_count = 0
+    
+    for legislator in legislators:
+        logger.info(f"   📋 處理立委: {legislator}")
+        
+        # 讀取該立委的合併資料
+        alldata_file = os.path.join(ALLDATA_DIR, f"{legislator}.json")
+        
+        if not os.path.exists(alldata_file):
+            logger.warning(f"   ⚠️  找不到 {legislator} 的合併資料")
+            continue
+            
+        try:
+            with open(alldata_file, 'r', encoding='utf-8') as f:
+                comments = json.load(f)
+            
+            # 統計用戶資料
+            user_stats = defaultdict(list)
+            
+            for comment in comments:
+                user_name = comment.get('用戶', '').strip()
+                if user_name:
+                    user_stats[user_name].append(comment)
+            
+            # 產生用戶統計結果
+            user_summary = []
+            for user_name, user_comments in user_stats.items():
+                # 提取詳細資訊
+                details = extract_comment_details(user_comments)
+                
+                user_info = {
+                    'user_name': user_name,
+                    'comment_count': details['comment_count'],
+                    'latest_comment_time': details['latest_comment_time'],
+                    'source_platforms': details['source_platforms'],
+                    'primary_platform': details['primary_platform'],
+                    'all_comments': user_comments
+                }
+                user_summary.append(user_info)
+            
+            # 儲存用戶統計結果
+            output_file = os.path.join(USER_DATA_OUTPUT, f"{legislator}_users.json")
+            with open(output_file, 'w', encoding='utf-8') as f:
+                json.dump(user_summary, f, ensure_ascii=False, indent=2)
+            
+            # 同時生成情感分析格式的檔案
+            emotion_analysis_data = prepare_for_emotion_analysis(user_summary)
+            emotion_file = os.path.join(OUTPUT_DIR, f"{legislator}_user.json")  # 符合 gemini_emo_user.py 預期的檔案名
+            with open(emotion_file, 'w', encoding='utf-8') as f:
+                json.dump(emotion_analysis_data, f, ensure_ascii=False, indent=2)
+            
+            success_count += 1
+            logger.info(f"   💾 用戶統計完成: {legislator} ({len(user_summary)} 位用戶)")
+            
+        except Exception as e:
+            logger.error(f"   ❌ 處理用戶統計失敗: {legislator} - {e}")
+    
+    logger.info(f"✅ 特定立委用戶統計完成！處理立委數: {success_count}")
+    return success_count > 0
 
 def main():
     """主程式"""
