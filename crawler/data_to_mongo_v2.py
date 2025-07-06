@@ -7,6 +7,7 @@
 1. 增量更新 crawler_data collection (用戶詳細資料)
 2. 重新計算 legislators collection (立委統計資料)
 3. 支援每日增量更新流程
+4. 動態時間統計功能
 
 MongoDB 結構：
 - crawler_data: 每筆 = 一個用戶對一個立委的資料
@@ -25,22 +26,46 @@ current_dir = os.path.dirname(os.path.abspath(__file__))
 parent_dir = os.path.dirname(current_dir)
 sys.path.append(parent_dir)
 
+# 導入統計模組
+from legislator_stats import LegislatorStatsUpdater
+
 class DataToMongo:
     """增量更新資料庫存儲管理器"""
     
     def __init__(self, mongodb_uri=None, database_name=None):
-        # 使用預設的本地 MongoDB 設定
+        # 使用預設值，配合用戶的實際資料庫名稱
         self.mongodb_uri = mongodb_uri or "mongodb://localhost:27017/"
-        self.database_name = database_name or "social_media_analysis"
+        self.database_name = database_name or "legislator_recall"
         
         try:
-            self.client = MongoClient(self.mongodb_uri)
+            # 直接使用基本URI，不要在URI中包含資料庫名
+            if self.mongodb_uri.endswith('/'):
+                base_uri = self.mongodb_uri.rstrip('/')
+            else:
+                base_uri = self.mongodb_uri
+            
+            # 建立連接
+            self.client = MongoClient(base_uri, serverSelectionTimeoutMS=5000)
+            
+            # 測試連接
+            self.client.admin.command('ping')
+            
+            # 獲取資料庫實例
             self.db = self.client[self.database_name]
             self.crawler_data = self.db.crawler_data
             self.legislators = self.db.legislators
-            # 測試連接
-            self.client.admin.command('ping')
-            print("✅ MongoDB 連接成功")
+            
+            # 初始化統計更新器 - 傳遞database而不是client
+            try:
+                self.stats_updater = LegislatorStatsUpdater(self.db)
+            except Exception as stats_e:
+                print(f"⚠️ 統計更新器初始化失敗: {stats_e}")
+                self.stats_updater = None
+            
+            print(f"✅ MongoDB 連接成功")
+            print(f"   URI: {base_uri}")
+            print(f"   資料庫: {self.database_name}")
+            print(f"   可用 Collections: {self.db.list_collection_names()}")
         except Exception as e:
             print(f"⚠️ MongoDB 連接失敗: {e}")
             print("使用模擬模式（不實際存儲資料）")
@@ -48,6 +73,7 @@ class DataToMongo:
             self.db = None
             self.crawler_data = None
             self.legislators = None
+            self.stats_updater = None
         
     def store_crawler_data(self, politician_name, is_incremental=True):
         """
@@ -63,7 +89,7 @@ class DataToMongo:
         """
         try:
             # 如果沒有 MongoDB 連接，使用模擬模式
-            if not self.client or not self.db:
+            if self.client is None or self.db is None:
                 print(f"🔄 模擬模式：{politician_name} 的資料已處理（未實際存儲到 MongoDB）")
                 return True
             
@@ -75,6 +101,19 @@ class DataToMongo:
                 politician_name, 
                 is_first_run=not is_incremental
             )
+            
+            # 如果資料處理成功，更新統計數據
+            if result.get('success', False) and self.stats_updater:
+                print(f"📊 更新 {politician_name} 的動態時間統計...")
+                stats_success = self.stats_updater.update_legislator_stats(
+                    politician_name, 
+                    force_recalculate=not is_incremental
+                )
+                
+                if stats_success:
+                    print(f"✅ {politician_name} 統計數據更新完成")
+                else:
+                    print(f"⚠️  {politician_name} 統計數據更新失敗")
             
             updater.close()
             return result.get('success', False)

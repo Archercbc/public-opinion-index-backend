@@ -602,16 +602,18 @@ def process_legislators_data(specific_legislators=None, force_reprocess=False, q
         logger.info(f"開始處理特定立委的用戶資料：{specific_legislators}")
         
         # 先執行合併步驟（針對特定立委）
-        success = merge_specific_legislators_data(specific_legislators)
-        if not success:
-            logger.error("合併資料失敗")
-            return False
+        merge_success = merge_specific_legislators_data(specific_legislators)
+        if not merge_success:
+            logger.warning("合併資料失敗，嘗試處理現有的合併資料...")
         
         # 然後處理用戶統計（針對特定立委）
-        success = process_specific_legislators_users(specific_legislators)
-        if not success:
+        process_success = process_specific_legislators_users(specific_legislators)
+        if not process_success:
             logger.error("用戶統計失敗")
             return False
+        
+        # 只要用戶統計成功就算成功
+        return True
             
     else:
         logger.info("開始處理所有立委的用戶資料")
@@ -659,9 +661,16 @@ def merge_specific_legislators_data(legislators):
             if not os.path.exists(platform_dir):
                 continue
                 
-            # 查找該立委在該平台的檔案
-            pattern = os.path.join(platform_dir, f'*{legislator}*.json')
-            json_files = glob.glob(pattern)
+            # 查找該立委在該平台的檔案（新的統一命名格式）
+            # 優先查找新格式: 立委名.json
+            json_file = os.path.join(platform_dir, f'{legislator}.json')
+            json_files = []
+            if os.path.exists(json_file):
+                json_files = [json_file]
+            else:
+                # 兼容舊格式
+                pattern = os.path.join(platform_dir, f'*{legislator}*.json')
+                json_files = glob.glob(pattern)
             
             for json_file in json_files:
                 filename = os.path.basename(json_file)
@@ -707,6 +716,8 @@ def merge_specific_legislators_data(legislators):
                 
             except Exception as e:
                 logger.error(f"   ❌ 儲存失敗: {legislator} - {e}")
+        else:
+            logger.warning(f"   ⚠️  {legislator} 沒有找到任何資料檔案（可能需要先執行爬蟲）")
     
     logger.info(f"✅ 特定立委資料合併完成！處理立委數: {success_count}")
     return success_count > 0
@@ -727,7 +738,8 @@ def process_specific_legislators_users(legislators):
         alldata_file = os.path.join(ALLDATA_DIR, f"{legislator}.json")
         
         if not os.path.exists(alldata_file):
-            logger.warning(f"   ⚠️  找不到 {legislator} 的合併資料")
+            logger.warning(f"   ⚠️  找不到 {legislator} 的合併資料檔案: {alldata_file}")
+            logger.info(f"   💡 建議先執行爬蟲或檢查資料是否存在")
             continue
             
         try:
@@ -776,7 +788,13 @@ def process_specific_legislators_users(legislators):
             logger.error(f"   ❌ 處理用戶統計失敗: {legislator} - {e}")
     
     logger.info(f"✅ 特定立委用戶統計完成！處理立委數: {success_count}")
-    return success_count > 0
+    
+    # 即使沒有處理任何立委，只要流程正常運行就返回 True
+    # 這樣可以避免在沒有資料時阻塞後續流程
+    if success_count == 0:
+        logger.info("💡 沒有處理任何立委資料，可能需要先執行爬蟲收集資料")
+    
+    return True  # 流程執行正常就返回 True
 
 def main():
     """主程式"""
@@ -829,9 +847,9 @@ def main():
         if not args.quiet:
             print("\n❌ 處理過程中發生錯誤，請查看日誌檔案")
 
-def process_legislators_data():
+def process_legislators_data_legacy():
     """
-    提供給 main.py 調用的函數
+    提供給舊版 main.py 調用的函數（已棄用）
     合併各平台資料並處理用戶留言資料
     """
     logger.info("🔄 開始處理立委資料...")

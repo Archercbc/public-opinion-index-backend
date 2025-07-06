@@ -14,6 +14,7 @@ from selenium.webdriver.support import expected_conditions as EC
 from selenium.common.exceptions import NoSuchElementException
 from webdriver_manager.chrome import ChromeDriverManager
 from selenium.webdriver.common.action_chains import ActionChains
+from json_utils import append_json_data, read_json_file, append_href_data, append_crawler_data
 
 def initialize_driver(headless=True, retries=3):
     """
@@ -130,8 +131,7 @@ def search_youtube_videos(name, output_dir=None, headless=True):
     counter = 0
     
     # 準備即時寫入href檔案
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    filename = f"{output_dir}/video_urls_{name}_{timestamp}.json"
+    filename = f"{output_dir}/{name}.json"  # 統一命名為立委.json
     
     print(f"📁 href檔案路徑: {filename}")
     
@@ -191,11 +191,12 @@ def search_youtube_videos(name, output_dir=None, headless=True):
                         new_url_found = True
                         last_new_url_time = time.time()
                         
-                        # 即時寫入href檔案（每收集5個URL就寫入一次）
+                        # 即時寫入href檔案（每收集5個URL就append一次）
                         if len(video_data) % 5 == 0:
-                            with open(filename, 'w', encoding='utf-8') as f:
-                                json.dump(video_data, f, ensure_ascii=False, indent=4)
-                            print(f"� YouTube: 已收集 {len(video_data)} 個影片URL，即時更新href檔案")
+                            # 使用append模式寫入新收集的URL
+                            current_batch = video_data[-5:] if len(video_data) >= 5 else video_data
+                            append_href_data("youtube", name, [entry['url'] for entry in current_batch])
+                            print(f"📝 YouTube: 已收集 {len(video_data)} 個影片URL，append到href檔案")
                         elif len(video_data) % 3 == 0:
                             print(f"🔄 YouTube: 已收集 {len(video_data)} 個影片URL（持續搜尋中...）")
                 except Exception:
@@ -222,10 +223,11 @@ def search_youtube_videos(name, output_dir=None, headless=True):
     
     driver.quit()
     
-    # 最終寫入所有數據
-    with open(filename, 'w', encoding='utf-8') as f:
-        json.dump(video_data, f, ensure_ascii=False, indent=4)
-    print(f"✅ YouTube: 搜尋完成，共收集 {len(video_data)} 個影片URL")
+    # 最終append所有剩餘數據
+    if video_data:
+        all_urls = [entry['url'] for entry in video_data]
+        append_href_data("youtube", name, all_urls)
+        print(f"✅ YouTube: 搜尋完成，總共收集 {len(video_data)} 個影片URL")
     
     return filename, video_data
 def scroll_to_bottom( driver):
@@ -466,7 +468,7 @@ def crawl_youtube_comments(name, headless=True, num_threads=4, last_crawled_time
     # 第三步：如果已存在輸出文件，讀取以避免重複處理
     output_dir = './youtube_data'
     os.makedirs(output_dir, exist_ok=True)
-    output_file = f'{output_dir}/youtube_{name}.json'
+    output_file = f'{output_dir}/{name}.json'  # 統一命名為立委.json
     processed_video_urls = set()
     existing_videos_data = []
     
@@ -901,24 +903,20 @@ def crawl_youtube_comments_with_pool(name, webdriver_pool, last_crawled_time=Non
     
     # 第三步：保存結果
     if all_comments:
-        output_dir = os.path.join(os.path.dirname(__file__), 'data', 'youtube')
-        os.makedirs(output_dir, exist_ok=True)
+        # 使用append模式保存評論資料
+        append_success = append_crawler_data("youtube", name, all_comments)
         
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        output_file = os.path.join(output_dir, f'youtube_comments_{name}_{timestamp}.json')
-        
-        with open(output_file, 'w', encoding='utf-8') as f:
-            json.dump(all_comments, f, ensure_ascii=False, indent=2)
-        
-        print(f"✅ YouTube 爬取完成")
-        print(f"   處理影片數: {successful_videos}/{len(video_urls)}")
-        print(f"   收集評論數: {len(all_comments)}")
-        print(f"   輸出檔案: {output_file}")
-        
-        return output_file
+        if append_success:
+            print(f"✅ YouTube 爬取完成")
+            print(f"   處理影片數: {successful_videos}/{len(video_urls)}")
+            print(f"   新增評論數: {len(all_comments)}")
+            return True
+        else:
+            print(f"⚠️ 部分評論保存失敗")
+            return False
     else:
         print("⚠️  沒有收集到任何評論")
-        return None
+        return False
 
 if __name__ == '__main__':
     crawl_youtube_comments('葉元之',False ,4, '2025-06-29')
