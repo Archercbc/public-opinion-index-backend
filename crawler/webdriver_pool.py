@@ -22,7 +22,7 @@ from contextlib import contextmanager
 class WebDriverPool:
     """WebDriver 池管理器"""
     
-    def __init__(self, max_instances=5, headless=True):
+    def __init__(self, max_instances=6, headless=True):
         """
         初始化 WebDriver 池
         
@@ -241,7 +241,7 @@ if __name__ == "__main__":
     print("🧪 測試 WebDriver 池...")
     
     # 創建池
-    pool = WebDriverPool(max_instances=3, headless=True)
+    pool = WebDriverPool(max_instances=6, headless=True)
     
     # 測試獲取和歸還
     def test_worker(worker_id):

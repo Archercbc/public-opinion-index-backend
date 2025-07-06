@@ -147,46 +147,114 @@ def login_to_threads(driver, username, password):
         print(f"登入過程中出現問題: {e}")
 
 def search_in_threads(driver, input_name):
+    """在 Threads 中搜尋關鍵字"""
     time.sleep(5)
     driver.get("https://www.threads.net/search")
-    time.sleep(2)
-    try:
-        search_box = WebDriverWait(driver, 10).until(
-            EC.presence_of_element_located((By.CSS_SELECTOR, 'input[type="search"]'))
-        )
-        search_box.clear()
-        search_box.send_keys(input_name)
-        search_box.send_keys(Keys.RETURN)
-    except Exception:
-        print(f"未找到輸入框或元素不可互動")
+    time.sleep(3)
+    
+    print(f"🔍 在 Threads 搜尋: {input_name}")
+    
+    # 嘗試多種搜尋框選擇器
+    search_selectors = [
+        'input[type="search"]',
+        'input[placeholder*="Search"]',
+        'input[placeholder*="搜尋"]',
+        'input[aria-label*="Search"]',
+        'input[aria-label*="搜尋"]',
+        '//input[@type="search"]',
+        '//input[contains(@placeholder, "Search")]'
+    ]
+    
+    search_box = None
+    for selector in search_selectors:
+        try:
+            if selector.startswith('//'):
+                search_box = WebDriverWait(driver, 5).until(
+                    EC.presence_of_element_located((By.XPATH, selector))
+                )
+            else:
+                search_box = WebDriverWait(driver, 5).until(
+                    EC.presence_of_element_located((By.CSS_SELECTOR, selector))
+                )
+            print(f"   ✅ 找到搜尋框: {selector}")
+            break
+        except:
+            print(f"   ❌ 搜尋框選擇器失效: {selector}")
+            continue
+    
+    if search_box:
+        try:
+            search_box.clear()
+            search_box.send_keys(input_name)
+            search_box.send_keys(Keys.RETURN)
+            print(f"   ✅ 成功搜尋: {input_name}")
+            time.sleep(3)
+        except Exception as e:
+            print(f"   ❌ 輸入搜尋關鍵字失敗: {e}")
+    else:
+        print(f"   ❌ 無法找到搜尋框，嘗試直接導航...")
+        # 嘗試直接導航到搜尋結果頁面
+        search_url = f"https://www.threads.net/search?q={input_name}"
+        driver.get(search_url)
+        time.sleep(3)
 
 def scrape_post_urls(driver, max_scroll_attempts=10):
     post_urls = []
     counter = 0
     last_height = driver.execute_script("return document.body.scrollHeight")
     
+    print(f"🔍 開始收集 Threads 貼文URL，最大滾動次數: {max_scroll_attempts}")
+    
     while counter <= max_scroll_attempts:
         driver.execute_script("window.scrollTo(0, document.body.scrollHeight);")
         time.sleep(3)
+        
         try:
-            post_elements = driver.find_elements(By.CSS_SELECTOR, "a.x1i10hfl.xjbqb8w.x1ejq31n.xd10rxx.x1sy0etr.x17r0tee.x972fbf.xcfux6l.x1qhh985.xm0m39n.x9f619.x1ypdohk.xt0psk2.xe8uvvx.xdj266r.x11i5rnm.xat24cr.x1mh8g0r.xexx8yu.x4uap5.x18d9i69.xkhd6sd.x16tdsg8.x1hl2dhg.xggy1nq.x1a2a7pz.x1lku1pv.x12rw4y6.xrkepyr.x1citr7e.x37wo2f")
-            new_urls_found = 0
-            for post in post_elements:
-                url = post.get_attribute('href')
-                if url and url not in post_urls:
-                    post_urls.append(url)
-                    new_urls_found += 1
+            # 使用多種選擇器策略來找到貼文連結
+            selectors = [
+                "a[href*='/post/']",  # 直接匹配包含 /post/ 的連結
+                "a[href*='/@'][href*='/post/']",  # 匹配 Threads 貼文格式
+                "//a[contains(@href, '/post/')]",  # XPath 版本
+            ]
             
-            # 每找到5個新URL就顯示進度
+            new_urls_found = 0
+            for selector in selectors:
+                try:
+                    if selector.startswith('//'):
+                        post_elements = driver.find_elements(By.XPATH, selector)
+                    else:
+                        post_elements = driver.find_elements(By.CSS_SELECTOR, selector)
+                    
+                    for post in post_elements:
+                        url = post.get_attribute('href')
+                        if url and url not in post_urls and '/post/' in url:
+                            post_urls.append(url)
+                            new_urls_found += 1
+                    
+                    # 如果找到貼文就跳出選擇器循環
+                    if post_elements:
+                        break
+                        
+                except Exception as e:
+                    print(f"   ⚠️  選擇器 {selector} 失敗: {e}")
+                    continue
+            
+            # 每找到新URL就顯示進度
             if new_urls_found > 0:
                 print(f"🔄 Threads: 已收集 {len(post_urls)} 個貼文URL (+{new_urls_found})")
+            elif counter % 3 == 0:  # 每3次滾動顯示一次進度
+                print(f"🔄 Threads: 已收集 {len(post_urls)} 個貼文URL (滾動 {counter}/{max_scroll_attempts})")
             
-        except Exception:
-            continue
+        except Exception as e:
+            print(f"   ❌ 滾動 {counter} 時出錯: {e}")
+        
         counter += 1
         time.sleep(2)
+        
+        # 檢查是否到達頁面底部
         new_height = driver.execute_script("return document.body.scrollHeight")
         if new_height == last_height:
+            print(f"   📄 已到達頁面底部")
             break
         last_height = new_height
     
@@ -1063,8 +1131,8 @@ def crawl_threads_all_in_one(
     # 確保輸出目錄存在
     os.makedirs(output_dir, exist_ok=True)
     
-    # 建立href目錄
-    href_dir = os.path.join(os.path.dirname(current_dir), 'href', 'threads')
+    # 建立href目錄 - 修正路徑
+    href_dir = os.path.join(current_dir, 'href', 'threads')
     os.makedirs(href_dir, exist_ok=True)
     
     # 輸出和URL檔案路徑
@@ -1271,8 +1339,9 @@ def crawl_threads_with_pool(name, output_dir, webdriver_pool, last_crawled_time=
     # 確保輸出目錄存在
     os.makedirs(output_dir, exist_ok=True)
     
-    # 建立href目錄
-    href_dir = os.path.join(os.path.dirname(output_dir), 'href', 'threads')
+    # 建立href目錄 - 修正路徑
+    current_dir = os.path.dirname(os.path.abspath(__file__))
+    href_dir = os.path.join(current_dir, 'href', 'threads')
     os.makedirs(href_dir, exist_ok=True)
     
     # 輸出和URL檔案路徑

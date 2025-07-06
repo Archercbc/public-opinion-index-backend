@@ -27,7 +27,11 @@ parent_dir = os.path.dirname(current_dir)
 sys.path.append(parent_dir)
 
 # 導入統計模組
-from legislator_stats import LegislatorStatsUpdater
+try:
+    from .legislator_stats import LegislatorStatsUpdater
+except ImportError:
+    # 如果相對導入失敗，嘗試直接導入
+    from legislator_stats import LegislatorStatsUpdater
 
 class DataToMongo:
     """增量更新資料庫存儲管理器"""
