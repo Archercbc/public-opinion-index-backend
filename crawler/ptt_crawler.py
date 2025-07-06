@@ -17,87 +17,58 @@ from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.common.exceptions import TimeoutException, NoSuchElementException
 from webdriver_manager.chrome import ChromeDriverManager
+from json_utils import append_json_data, read_json_file, append_href_data, append_crawler_data
 
 def setup_driver(headless=True, retries=3, thread_id=None):
-    """
-    建立Chrome瀏覽器驅動，支援headless模式與自動重試
+    """初始化PTT專用的Chrome瀏覽器驅動"""
+    options = webdriver.ChromeOptions()
     
-    參數:
-        headless: 是否使用無頭模式 (預設為False)
-        retries: 重試次數 (預設為3次)
-        thread_id: 執行緒ID，用於記錄日誌
+    # 基本設定
+    if headless:
+        options.add_argument("--headless=new")
+    
+    # 修正PTT爬蟲的穩定性設定
+    options.add_argument("--no-sandbox")
+    options.add_argument("--disable-dev-shm-usage")
+    options.add_argument("--disable-gpu")
+    options.add_argument("--disable-extensions")
+    options.add_argument("--disable-images")  # 加速載入
+    options.add_argument("--disable-javascript")  # PTT不需要JS
+    options.add_argument("--disable-plugins")
+    options.add_argument("--disable-background-timer-throttling")
+    options.add_argument("--disable-backgrounding-occluded-windows")
+    options.add_argument("--disable-renderer-backgrounding")
+    
+    # 記憶體和效能優化
+    options.add_argument("--memory-pressure-off")
+    options.add_argument("--max_old_space_size=4096")
+    
+    # 避免崩潰的關鍵設定
+    options.add_argument("--disable-features=VizDisplayCompositor")
+    options.add_argument("--disable-features=TranslateUI")
+    options.add_argument("--disable-ipc-flooding-protection")
+    
+    # 視窗設定
+    if not headless:
+        options.add_argument("--start-maximized")
+        options.add_argument("--window-size=1920,1080")
+    
+    # 使用穩定的User-Agent
+    options.add_argument("--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+    
+    try:
+        service = Service(ChromeDriverManager().install())
+        driver = webdriver.Chrome(service=service, options=options)
+        driver.set_page_load_timeout(30)
         
-    返回:
-        webdriver: Chrome瀏覽器驅動實例
-    """
-    log_prefix = f"[執行緒 {thread_id}] " if thread_id is not None else ""
-    
-    for attempt in range(retries):
-        try:
-            chrome_options = Options()
+        if not headless:
+            driver.maximize_window()
+            driver.set_window_size(1920, 1080)
             
-            # 設定 headless 模式
-            if headless:
-                chrome_options.add_argument("--headless=new")  # 使用新版 headless 模式
-                print(f"{log_prefix}使用headless模式")
-            else:
-                print(f"{log_prefix}使用非headless模式 (可見瀏覽器)")
-            
-            # 基本設定
-            chrome_options.add_argument('--ignore-certificate-errors')
-            chrome_options.add_argument('--ignore-ssl-errors')
-            chrome_options.add_argument("--no-sandbox")
-            chrome_options.add_argument("--disable-dev-shm-usage")
-            chrome_options.add_argument("--disable-gpu")  # 避免 GPU 相關問題
-            chrome_options.add_argument("--disable-extensions")
-            chrome_options.add_argument("--disable-infobars")
-            
-            # 為每個瀏覽器實例分配不同的調試端口，避免衝突
-            import random
-            debug_port = random.randint(9000, 19000)
-            chrome_options.add_argument(f"--remote-debugging-port={debug_port}")
-            
-            chrome_options.add_argument("user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
-            chrome_options.add_argument("--window-size=1920,1080")
-            chrome_options.add_argument("--start-maximized")  # 啟動時最大化
-            chrome_options.add_argument("--log-level=3")
-            
-            # 移除可能導致多執行緒問題的選項
-            # chrome_options.add_argument("--single-process")  # 移除此選項，因為可能導致多執行緒共享問題
-            
-            # 添加性能優化選項
-            chrome_options.add_argument("--disable-default-apps")
-            chrome_options.add_argument("--disable-popup-blocking")
-            chrome_options.add_argument("--disable-sync")
-            chrome_options.add_argument("--disable-translate")
-            
-            # 添加 webdriver 管理相關選項
-            chrome_options.add_argument("--disable-blink-features=AutomationControlled")
-            chrome_options.add_experimental_option("excludeSwitches", ["enable-automation"])
-            chrome_options.add_experimental_option("useAutomationExtension", False)
-            
-            # 使用 keep_alive 參數以避免連接閒置問題
-            service = Service(ChromeDriverManager().install(), service_args=['--verbose'])
-            driver = webdriver.Chrome(service=service, options=chrome_options, keep_alive=True)
-            
-            # 強制設置視窗大小（在非headless模式下）
-            if not headless:
-                driver.maximize_window()
-                driver.set_window_size(1920, 1080)
-            
-            # 設置頁面加載超時
-            driver.set_page_load_timeout(5)
-            
-            print(f"{log_prefix}成功建立Chrome瀏覽器驅動{' (headless模式)' if headless else ''}")
-            return driver
-        except Exception as e:
-            if attempt < retries - 1:
-                print(f"{log_prefix}建立Chrome瀏覽器驅動失敗 (嘗試 {attempt+1}/{retries}): {e}")
-                # 在重試前等待一些時間，避免短時間內創建過多瀏覽器實例
-                time.sleep(2 + attempt)  # 隨著重試次數增加等待時間
-            else:
-                print(f"{log_prefix}在 {retries} 次嘗試後無法建立Chrome瀏覽器驅動: {e}")
-                raise
+        return driver
+    except Exception as e:
+        print(f"❌ PTT瀏覽器初始化失敗: {e}")
+        raise
 
 def handle_age_verification(driver):
     try:
@@ -194,29 +165,32 @@ def extract_links(driver, search_term):
         href_list = [element.get_attribute('href') for element in elements]
         today = datetime.now().strftime("%Y%m%d")
         
-        # 使用當前crawler目錄下的href路徑
+        # 使用當前crawler目錄下的href路徑，統一命名為立委.json
         current_dir = os.path.dirname(os.path.abspath(__file__))
         href_dir = os.path.join(current_dir, "href", "ptt")
-        json_filename = os.path.join(href_dir, f"ptt_{search_term}_href.json")
+        json_filename = os.path.join(href_dir, f"{search_term}.json")
         
         os.makedirs(href_dir, exist_ok=True)
-        existing_urls = []
-        if os.path.exists(json_filename):
-            try:
-                with open(json_filename, 'r', encoding='utf-8') as f:
-                    existing_urls = json.load(f)
-            except Exception:
-                existing_urls = []
         
-        new_urls = [url for url in href_list if url not in existing_urls]
-        all_urls = list(set(existing_urls + href_list))
+        # 使用新的JSON工具函數讀取和寫入
+        existing_urls = read_json_file(json_filename, [])
         
-        with open(json_filename, 'w', encoding='utf-8') as f:
-            json.dump(all_urls, f, ensure_ascii=False, indent=4)
+        # 如果existing_urls是字典格式，轉換為URL字符串列表
+        if existing_urls and isinstance(existing_urls[0], dict):
+            existing_url_strings = [item.get("url", item) for item in existing_urls if isinstance(item, dict)]
+        else:
+            existing_url_strings = existing_urls
         
+        new_urls = [url for url in href_list if url not in existing_url_strings]
+        
+        # 使用append方式寫入新URL
         if new_urls:
-            print(f"🔄 PTT: 當前頁面新增 {len(new_urls)} 個連結，總計 {len(all_urls)} 個")
+            append_href_data("ptt", search_term, new_urls)
+            print(f"🔄 PTT: 當前頁面新增 {len(new_urls)} 個連結")
         
+        # 重新讀取總數統計
+        all_data = read_json_file(json_filename, [])
+        total_count = len(all_data)
         return len(href_list), json_filename
     except Exception as e:
         print(f"提取連結時發生錯誤: {e}")
@@ -259,7 +233,7 @@ def fetch_ptt_links(driver, search_term):
 
 def read_urls_from_json(json_filename):
     """
-    讀取 JSON 檔案中的 URL 列表，同時支援舊格式（含日期）和新格式（不含日期）的檔案
+    讀取 JSON 檔案中的 URL 列表，支援新舊格式轉換
     
     參數:
         json_filename: JSON 檔案路徑
@@ -267,49 +241,65 @@ def read_urls_from_json(json_filename):
     返回:
         去重後的 URL 列表
     """
+    # 1. 使用新的JSON工具函數讀取主檔案
     urls = []
+    data = read_json_file(json_filename, [])
     
-    # 1. 檢查並讀取指定的 JSON 檔案
-    if os.path.exists(json_filename):
-        try:
-            with open(json_filename, 'r', encoding='utf-8') as f:
-                urls = json.load(f)
-            print(f"已從 {json_filename} 讀取 {len(urls)} 個 URL")
-        except Exception as e:
-            print(f"讀取 {json_filename} 時發生錯誤: {e}")
+    # 處理不同的資料格式
+    for item in data:
+        if isinstance(item, dict):
+            if "url" in item:
+                urls.append(item["url"])
+            else:
+                # 可能是舊格式的字典，嘗試提取URL
+                for key, value in item.items():
+                    if isinstance(value, str) and "ptt.cc" in value:
+                        urls.append(value)
+        elif isinstance(item, str):
+            urls.append(item)
+    
+    print(f"📚 從主檔案讀取 {len(urls)} 個 URL")
     
     # 2. 檢查是否有舊格式的檔案（含日期）
-    # 從檔案路徑提取基本資訊
     dirname = os.path.dirname(json_filename)
     basename = os.path.basename(json_filename)
     
-    # 假設新格式的檔名是 ptt_name_href.json
-    # 檢查是否有格式為 ptt_name_YYYYMMDD_href.json 的舊檔案
-    if basename.count('_') == 2:  # 新格式: ptt_name_href.json
+    # 新格式檔名是立委.json，舊格式是 ptt_name_href.json 或 ptt_name_YYYYMMDD_href.json
+    if basename.endswith('.json'):
         import glob
-        import re
         
-        # 提取出立委名稱
-        name_match = re.search(r'ptt_(.+?)_href\.json', basename)
-        if name_match:
-            name = name_match.group(1)
-            # 搜尋所有包含日期的舊檔案
-            old_files = glob.glob(f"{dirname}/ptt_{name}_*_href.json")
-            
-            # 讀取所有舊檔案的內容
+        # 提取出立委名稱（新格式）
+        name = basename.replace('.json', '')
+        
+        # 搜尋所有包含此立委的舊檔案格式
+        old_patterns = [
+            f"{dirname}/ptt_{name}_href.json",
+            f"{dirname}/ptt_{name}_*_href.json"
+        ]
+        
+        # 讀取所有舊檔案的內容
+        for pattern in old_patterns:
+            old_files = glob.glob(pattern)
             for old_file in old_files:
                 if old_file != json_filename:  # 避免重複讀取
                     try:
-                        with open(old_file, 'r', encoding='utf-8') as f:
-                            old_urls = json.load(f)
-                            print(f"已從舊檔案 {old_file} 讀取 {len(old_urls)} 個 URL")
+                        old_data = read_json_file(old_file, [])
+                        old_urls = []
+                        for item in old_data:
+                            if isinstance(item, str):
+                                old_urls.append(item)
+                            elif isinstance(item, dict) and "url" in item:
+                                old_urls.append(item["url"])
+                        
+                        if old_urls:
+                            print(f"🔄 已從舊檔案 {os.path.basename(old_file)} 讀取 {len(old_urls)} 個 URL")
                             urls.extend(old_urls)
                     except Exception as e:
-                        print(f"讀取舊檔案 {old_file} 時發生錯誤: {e}")
+                        print(f"⚠️ 讀取舊檔案 {old_file} 時發生錯誤: {e}")
     
     # 去重並返回
     unique_urls = list(set(urls))
-    print(f"總共讀取到 {len(unique_urls)} 個唯一 URL")
+    print(f"📊 PTT: 總共讀取到 {len(unique_urls)} 個唯一 URL")
     return unique_urls
 
 def scrape_ptt_comments_with_title(driver, url):
@@ -680,8 +670,7 @@ def scrape_and_save_ptt_data(urls, search_term, output_dir=None, num_threads=4, 
         output_dir = os.path.join(current_dir, "data", "ptt")
     
     os.makedirs(output_dir, exist_ok=True)
-    today = datetime.now().strftime("%Y%m%d")
-    output_filename = f"ptt_{search_term}.json"
+    output_filename = f"{search_term}.json"  # 統一命名為立委.json
     output_path = os.path.join(output_dir, output_filename)
     
     # 如果要處理的URL超過1000個，減少並行執行緒數量以避免資源耗盡
@@ -766,14 +755,16 @@ def scrape_and_save_ptt_data(urls, search_term, output_dir=None, num_threads=4, 
     except KeyboardInterrupt:
         print("\n收到中斷信號，正在安全退出...")
     finally:
-        # 合併最終結果並保存
-        if existing_data and isinstance(existing_data, list):
-            combined_data.extend(existing_data)
-        
-        with open(output_path, "w", encoding="utf-8") as f:
-            json.dump(combined_data, f, ensure_ascii=False, indent=4)
-            
-        print(f"爬蟲完成，已處理 {len(combined_data)} 條記錄，結果保存至 {output_path}")
+        # 使用新的JSON工具函數保存最終結果
+        if combined_data:
+            # 使用append模式保存新抓取的留言
+            append_success = append_crawler_data("ptt", search_term, combined_data)
+            if append_success:
+                print(f"✅ PTT爬蟲完成，新增 {len(combined_data)} 條記錄")
+            else:
+                print(f"⚠️ 部分資料保存失敗")
+        else:
+            print(f"⚠️ 沒有新的留言資料")
         
     return output_path
 
@@ -792,9 +783,8 @@ def crawl_ptt(name, num_threads=5, last_crawled_time=None, headless=True):
     """
     href_dir = "href/ptt"
     output_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "ptt")
-    today = datetime.now().strftime("%Y%m%d")
-    url_json_file = f"{href_dir}/ptt_{name}_href.json"
-    data_json_file = f"{output_dir}/ptt_{name}.json"
+    url_json_file = f"{href_dir}/{name}.json"  # 統一命名為立委.json
+    data_json_file = f"{output_dir}/{name}.json"  # 統一命名為立委.json
     
     # 讀取已存在的資料，用於檢查重複和增量更新
     existing_data = []
@@ -1077,8 +1067,8 @@ def crawl_ptt_with_pool(name, webdriver_pool, last_crawled_time=None, max_thread
     os.makedirs(href_dir, exist_ok=True)
     os.makedirs(output_dir, exist_ok=True)
     
-    url_json_file = f"{href_dir}/ptt_{name}_href.json"
-    data_json_file = f"{output_dir}/ptt_{name}.json"
+    url_json_file = f"{href_dir}/{name}.json"  # 統一命名為立委.json
+    data_json_file = f"{output_dir}/{name}.json"  # 統一命名為立委.json
     
     # 第一步：搜尋文章 URL
     try:

@@ -40,7 +40,7 @@ class IncrementalUpdater:
     def __init__(self, mongodb_uri=None, database_name=None):
         # MongoDB 連接
         self.mongodb_uri = mongodb_uri or "mongodb://localhost:27017/"
-        self.database_name = database_name or "social_media_analysis"
+        self.database_name = database_name or "legislator_recall"
         
         try:
             self.client = MongoClient(self.mongodb_uri)

@@ -118,6 +118,11 @@
     3. 大量資料處理建議啟用 --enable-backup
     4. 每日例行更新建議使用 --quiet 模式
     5. 測試新功能建議先用單一立委和短時間範圍
+    
+    '黃仁', '黃國書', '黃建豪', '楊瓊瓔', '萬美玲',
+    '葉元之', '廖先翔', '廖偉翔', '劉建國', '歐陽立委', '蔡培慧', '蔡適應', '賴士葆',
+    '賴惠員', '鄭正鈐', '魯明哲', '顏寬恒', '羅廷瑋', '羅明才', '羅智強', '謝衣鳳',
+    '高虹安'
 """
 
 import os
@@ -143,10 +148,7 @@ ALL_LEGISLATORS = [
     '丁學忠', '牛煦庭', '王鴻薇', '江啟臣', '呂玉玲', '李彥秀', '林沛祥', '林思銘',
     '林德福', '邱若華', '邱鎮軍', '洪孟楷', '徐巧芯', '徐欣瑩', '馬文君', '張其祿',
     '張嘉郡', '梁文傑', '莊瑞雄', '陳玉珍', '陳建仁', '陳昭姿', '陳椒華', '陳雪生',
-    '陳學聖', '曾銘宗', '游毓蘭', '黃仁', '黃國書', '黃建豪', '楊瓊瓔', '萬美玲',
-    '葉元之', '廖先翔', '廖偉翔', '劉建國', '歐陽立委', '蔡培慧', '蔡適應', '賴士葆',
-    '賴惠員', '鄭正鈐', '魯明哲', '顏寬恒', '羅廷瑋', '羅明才', '羅智強', '謝衣鳳',
-    '高虹安'
+    '陳學聖', '曾銘宗', '游毓蘭', 
 ]
 # 常用命令（推薦直接複製使用）：
 # 1. 重新抓取所有立委400天資料（流水線方式，適合首次全量建檔）
@@ -154,6 +156,12 @@ ALL_LEGISLATORS = [
 
 # 2. 每天抓取所有立委前一天資料（流水線方式，適合每日定時任務）
 #    python main.py --days 1 --pipeline-mode optimized --quiet
+
+# 3. 只更新統計數據（不重新爬蟲，適合統計調整後刷新）
+#    python main.py --update-stats-only
+
+# 4. 強制重新計算所有統計數據
+#    python main.py --update-stats-only --force-stats-recalc
 # 預設平台列表（不包含 Facebook）
 DEFAULT_PLATFORMS = ['youtube', 'ptt', 'threads']
 
@@ -227,6 +235,12 @@ def parse_arguments():
                        help='處理模式：optimized=流水線並行處理, sequential=逐個處理 (預設: optimized)')
     parser.add_argument('--incremental', action='store_true', default=True,
                        help='使用增量處理模式（預設開啟）')
+    
+    # 統計更新選項
+    parser.add_argument('--update-stats-only', action='store_true',
+                       help='只更新統計數據，不執行爬蟲和分析')
+    parser.add_argument('--force-stats-recalc', action='store_true',
+                       help='強制重新計算所有統計數據')
     
     return parser.parse_args()
 
@@ -338,7 +352,11 @@ def run_optimized_pipeline(args, logger, start_date, end_date):
             try:
                 # 步驟1：用戶資料統計（針對特定立委）
                 logger.info(f"   📋 合併和統計 {legislator} 的用戶資料...")
-                user_result = process_legislators_data(specific_legislators=[legislator])
+                user_result = process_legislators_data(
+                    specific_legislators=[legislator],
+                    force_reprocess=args.force_reprocess,
+                    quiet=args.quiet
+                )
                 
                 # 步驟2：情感分析（增量模式）
                 if not args.skip_analysis:
@@ -452,7 +470,11 @@ def run_per_legislator_pipeline(args, logger, start_date, end_date):
             # 第二步：用戶資料統計
             logger.info(f"📊 第二步：處理 {legislator} 的用戶資料...")
             try:
-                user_result = process_legislators_data(specific_legislators=[legislator])
+                user_result = process_legislators_data(
+                    specific_legislators=[legislator],
+                    force_reprocess=args.force_reprocess,
+                    quiet=args.quiet
+                )
                 logger.info(f"✅ 用戶資料處理完成")
             except Exception as e:
                 logger.warning(f"⚠️  用戶資料處理失敗: {e}")
@@ -500,6 +522,77 @@ def run_per_legislator_pipeline(args, logger, start_date, end_date):
     
     return success_count, total_count
 
+def run_stats_update_only(args, logger):
+    """
+    只更新統計數據的函數
+    """
+    logger.info("📊 開始更新立委統計數據...")
+    
+    try:
+        # 導入統計更新器
+        from crawler.legislator_stats import LegislatorStatsUpdater
+        from pymongo import MongoClient
+        
+        # 連接MongoDB
+        mongodb_uri = "mongodb://localhost:27017/"
+        database_name = "legislator_recall"
+        
+        client = MongoClient(mongodb_uri)
+        db = client[database_name]
+        stats_updater = LegislatorStatsUpdater(db)
+        
+        # 確定要更新的立委列表
+        if args.legislators:
+            target_legislators = args.legislators
+            logger.info(f"更新指定立委: {', '.join(target_legislators)}")
+        else:
+            # 獲取所有有資料的立委
+            crawler_data_collection = db.crawler_data
+            target_legislators = crawler_data_collection.distinct('legislator_name')
+            target_legislators = [name for name in target_legislators if name]  # 過濾空值
+            logger.info(f"更新所有立委: {len(target_legislators)} 位")
+        
+        # 更新統計
+        success_count = 0
+        failed_legislators = []
+        
+        for i, legislator_name in enumerate(target_legislators, 1):
+            try:
+                logger.info(f"[{i}/{len(target_legislators)}] 更新 {legislator_name}...")
+                
+                success = stats_updater.update_legislator_stats(
+                    legislator_name,
+                    force_recalculate=args.force_stats_recalc
+                )
+                
+                if success:
+                    success_count += 1
+                    logger.info(f"✅ {legislator_name} 統計更新成功")
+                else:
+                    failed_legislators.append(legislator_name)
+                    logger.warning(f"⚠️  {legislator_name} 統計更新失敗")
+                    
+            except Exception as e:
+                failed_legislators.append(legislator_name)
+                logger.error(f"❌ {legislator_name} 統計更新出錯: {e}")
+        
+        # 關閉連接
+        client.close()
+        
+        # 報告結果
+        logger.info("=" * 60)
+        logger.info("📊 統計更新完成")
+        logger.info(f"✅ 成功: {success_count}/{len(target_legislators)}")
+        if failed_legislators:
+            logger.warning(f"❌ 失敗: {', '.join(failed_legislators)}")
+        logger.info("=" * 60)
+        
+        return 0 if success_count == len(target_legislators) else 1
+        
+    except Exception as e:
+        logger.error(f"❌ 統計更新過程出錯: {e}")
+        return 1
+
 def main():
     """主流程函數"""
     # 設置日誌
@@ -534,6 +627,11 @@ def main():
         
         # 計算日期範圍
         start_date, end_date = calculate_date_range(args)
+        
+        # 如果只更新統計數據
+        if args.update_stats_only:
+            logger.info("📊 只更新統計數據模式")
+            return run_stats_update_only(args, logger)
         
         if not args.quiet:
             logger.info("=" * 60)
