@@ -35,7 +35,20 @@ def parse_arguments():
     return parser.parse_args()
 
 # ===== 工具與設定 =====
-def load_api_keys(path='api.json'):
+def load_api_keys(path=None):
+    if path is None:
+        # 自動尋找 api.json 檔案
+        current_dir = os.path.dirname(os.path.abspath(__file__))
+        path = os.path.join(current_dir, 'api.json')
+        
+        # 如果當前目錄沒有，嘗試上層目錄
+        if not os.path.exists(path):
+            parent_dir = os.path.dirname(current_dir)
+            path = os.path.join(parent_dir, 'gemini_emo_ana', 'api.json')
+    
+    if not os.path.exists(path):
+        raise FileNotFoundError(f"找不到 API 金鑰檔案: {path}")
+        
     with open(path, 'r', encoding='utf-8') as f:
         data = json.load(f)
     return data.get('api_keys', [])
@@ -546,7 +559,11 @@ def analyze_legislators_emotions_incremental(legislators=None, batch_size=500, q
     
     try:
         # 連接 MongoDB 檢查已分析的用戶
-        from backend.backups.data_to_mongo import DataToMongo
+        try:
+            from .data_to_mongo_v2 import DataToMongo
+        except ImportError:
+            from data_to_mongo_v2 import DataToMongo
+        
         db_manager = DataToMongo()
         
         processed_legislators = []

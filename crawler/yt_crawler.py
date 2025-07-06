@@ -95,7 +95,16 @@ def initialize_driver(headless=True, retries=3):
                 print(f"❌ 在 {retries} 次嘗試後無法建立YouTube爬蟲Chrome瀏覽器驅動: {e}")
                 raise
 
-def search_youtube_videos(name, output_dir=None, headless=True):
+def search_youtube_videos(name, output_dir=None, headless=True, cutoff_date=None):
+    """
+    搜尋 YouTube 影片並收集 URL，支援日期篩選
+    
+    參數:
+        name: 搜尋關鍵字
+        output_dir: 輸出目錄
+        headless: 是否使用無頭模式
+        cutoff_date: 截止日期，只收集此日期之後的影片
+    """
     # 如果沒有指定輸出目錄，使用標準路徑
     if output_dir is None:
         current_dir = os.path.dirname(os.path.abspath(__file__))
@@ -120,14 +129,22 @@ def search_youtube_videos(name, output_dir=None, headless=True):
     search_box.send_keys(Keys.RETURN)
     time.sleep(5)
     
-    # 不進行任何篩選，保持搜尋結果的原始排序，讓爬蟲收集所有結果
-    print("📝 保持原始搜尋排序，不進行日期篩選")
+    # 處理日期篩選
+    if cutoff_date:
+        if isinstance(cutoff_date, str):
+            try:
+                cutoff_date = datetime.strptime(cutoff_date, '%Y-%m-%d')
+            except:
+                cutoff_date = None
+        print(f"📅 將篩選 {cutoff_date.strftime('%Y-%m-%d') if cutoff_date else '無'} 之後的影片")
+    else:
+        print("📝 不進行日期篩選，收集所有影片")
     
     video_data = []
     processed_urls = set()
     last_new_url_time = time.time()
     max_scrolls = 100
-    max_wait_time = 30  # 增加等待時間
+    max_wait_time = 30
     counter = 0
     
     # 準備即時寫入href檔案
@@ -167,25 +184,76 @@ def search_youtube_videos(name, output_dir=None, headless=True):
                 try:
                     thumbnail = container.find_element(By.CSS_SELECTOR, "a#thumbnail")
                     url = thumbnail.get_attribute('href')
+                    
+                    # 獲取影片發布時間（重要：這裡要正確獲取）
                     try:
-                        time_element = container.find_element(By.XPATH, ".//span[contains(@class, 'style-scope ytd-video-meta-block')][2]")
-                        upload_time = time_element.text
-                        # 不做日期篩選，只轉換格式
-                        actual_date = convert_relative_time(upload_time)
-                    except:
+                        # 根據實際 HTML 結構使用更精確的選擇器
+                        time_elements = [
+                            ".//span[contains(@class, 'inline-metadata-item') and contains(@class, 'ytd-video-meta-block')]",
+                            ".//span[contains(@class, 'style-scope ytd-video-meta-block')][2]",
+                            ".//span[contains(@class, 'ytd-video-meta-block')][position()=last()]",
+                            ".//div[@id='metadata-line']//span[contains(text(), '前')]",
+                            ".//span[contains(text(), '前')]"
+                        ]
+                        
+                        upload_time = None
+                        for selector in time_elements:
+                            try:
+                                time_element = container.find_element(By.XPATH, selector)
+                                potential_time = time_element.text.strip()
+                                
+                                print(f"🔍 檢查時間元素: '{potential_time}'")
+                                
+                                # 驗證是否為時間格式（YouTube 格式包含空格）
+                                if any(keyword in potential_time for keyword in ['前', '天', '日', '小時', '分鐘', '秒', '個月', '年', '週', '星期']):
+                                    # 進一步驗證格式：數字 + 空格 + 時間單位 + "前"
+                                    time_pattern = r'\d+\s+(?:天前|日前|小時前|分鐘前|秒前|個月前|年前|週前|星期前)'
+                                    if re.search(time_pattern, potential_time):
+                                        upload_time = potential_time
+                                        print(f"✅ 找到有效時間: '{upload_time}'")
+                                        break
+                                    else:
+                                        print(f"⚠️  時間格式不符合預期: '{potential_time}'")
+                            except Exception as e:
+                                print(f"⚠️  時間元素選擇器失敗: {selector} -> {e}")
+                                continue
+                        
+                        if not upload_time:
+                            upload_time = "Unknown"
+                            actual_date = datetime.now().strftime('%Y-%m-%d')
+                            print(f"⚠️  未找到時間信息，使用當前日期: {actual_date}")
+                        else:
+                            actual_date = convert_relative_time(upload_time)
+                            print(f"🗓️  時間轉換: '{upload_time}' -> '{actual_date}'")
+                            
+                    except Exception as e:
                         upload_time = "Unknown"
                         actual_date = datetime.now().strftime('%Y-%m-%d')
+                        print(f"❌ 獲取時間失敗: {e}，使用當前日期: {actual_date}")
                     
                     if url and url not in processed_urls:
-                        # 過濾掉 YouTube Shorts（靜默過濾）
+                        # 過濾掉 YouTube Shorts
                         if '/shorts/' in url:
                             continue
+                        
+                        # 日期篩選（在URL收集階段）
+                        if cutoff_date and upload_time != "Unknown":
+                            try:
+                                video_date = datetime.strptime(actual_date, '%Y-%m-%d')
+                                if video_date < cutoff_date:
+                                    print(f"⏳ 跳過舊影片: {upload_time} ({actual_date})")
+                                    continue
+                                else:
+                                    print(f"✅ 收集新影片: {upload_time} ({actual_date})")
+                            except:
+                                pass  # 日期解析失敗，仍然收集
                             
                         processed_urls.add(url)
                         data_entry = {
                             'url': url, 
                             'time': upload_time, 
-                            'date': actual_date
+                            'date': actual_date,
+                            'added_time': datetime.now().strftime('%Y-%m-%d')
                         }
                         video_data.append(data_entry)
                         new_url_found = True
@@ -193,14 +261,36 @@ def search_youtube_videos(name, output_dir=None, headless=True):
                         
                         # 即時寫入href檔案（每收集5個URL就append一次）
                         if len(video_data) % 5 == 0:
-                            # 使用append模式寫入新收集的URL
+                            # 使用append模式寫入新收集的完整資料
                             current_batch = video_data[-5:] if len(video_data) >= 5 else video_data
-                            append_href_data("youtube", name, [entry['url'] for entry in current_batch])
-                            print(f"📝 YouTube: 已收集 {len(video_data)} 個影片URL，append到href檔案")
+                            
+                            # 直接寫入完整的資料結構，而不是只有URL
+                            href_file = f"{output_dir}/{name}.json"
+                            try:
+                                # 讀取現有資料
+                                existing_data = []
+                                if os.path.exists(href_file):
+                                    with open(href_file, 'r', encoding='utf-8') as f:
+                                        existing_data = json.load(f)
+                                
+                                # 添加新資料
+                                existing_data.extend(current_batch)
+                                
+                                # 寫回檔案
+                                with open(href_file, 'w', encoding='utf-8') as f:
+                                    json.dump(existing_data, f, ensure_ascii=False, indent=2)
+                                
+                                print(f"📝 YouTube: 已收集 {len(video_data)} 個影片URL，append到href檔案（包含時間資訊）")
+                            except Exception as e:
+                                print(f"⚠️  寫入href檔案失敗: {e}")
+                                
                         elif len(video_data) % 3 == 0:
                             print(f"🔄 YouTube: 已收集 {len(video_data)} 個影片URL（持續搜尋中...）")
-                except Exception:
+                            
+                except Exception as e:
+                    print(f"⚠️  處理影片容器時出錯: {e}")
                     continue
+                    
             # 檢查是否需要繼續滾動
             if not new_url_found and (time.time() - last_new_url_time) > max_wait_time:
                 print(f"⏰ YouTube: {max_wait_time}秒內沒有新影片，結束搜尋")
@@ -223,11 +313,49 @@ def search_youtube_videos(name, output_dir=None, headless=True):
     
     driver.quit()
     
-    # 最終append所有剩餘數據
+    # 最終寫入所有剩餘數據
     if video_data:
-        all_urls = [entry['url'] for entry in video_data]
-        append_href_data("youtube", name, all_urls)
-        print(f"✅ YouTube: 搜尋完成，總共收集 {len(video_data)} 個影片URL")
+        # 寫入完整的資料結構到href檔案
+        href_file = f"{output_dir}/{name}.json"
+        try:
+            # 讀取現有資料
+            existing_data = []
+            if os.path.exists(href_file):
+                with open(href_file, 'r', encoding='utf-8') as f:
+                    existing_data = json.load(f)
+            
+            # 去重：移除已存在的URL
+            existing_urls = set()
+            for item in existing_data:
+                if isinstance(item, dict) and 'url' in item:
+                    existing_urls.add(item['url'])
+                elif isinstance(item, str):
+                    existing_urls.add(item)
+            
+            # 只添加新的資料
+            new_data = [entry for entry in video_data if entry['url'] not in existing_urls]
+            if new_data:
+                existing_data.extend(new_data)
+                
+                # 寫回檔案
+                with open(href_file, 'w', encoding='utf-8') as f:
+                    json.dump(existing_data, f, ensure_ascii=False, indent=2)
+                    
+                print(f"✅ YouTube: 搜尋完成，總共收集 {len(video_data)} 個影片URL，新增 {len(new_data)} 個到檔案")
+            else:
+                print(f"✅ YouTube: 搜尋完成，總共收集 {len(video_data)} 個影片URL，無新資料需要添加")
+                
+        except Exception as e:
+            print(f"⚠️  最終寫入href檔案失敗: {e}")
+            # 備用方案：使用原來的方法
+            all_urls = [entry['url'] for entry in video_data]
+            append_href_data("youtube", name, all_urls)
+        
+        # 輸出時間統計
+        if video_data:
+            dates = [entry['date'] for entry in video_data if entry['date'] != datetime.now().strftime('%Y-%m-%d')]
+            if dates:
+                print(f"📊 收集的影片日期範圍: {min(dates)} 到 {max(dates)}")
     
     return filename, video_data
 def scroll_to_bottom( driver):
@@ -381,7 +509,7 @@ def click_buttons(driver):
 
 def convert_relative_time(relative_time):
     """
-    將相對時間（如 '3 天前'）轉換為日期字符串（如 '2023-05-01'）
+    將相對時間（如 '3 天前'、'直播時間：1 天前'）轉換為日期字符串（如 '2023-05-01'）
     支持多種格式，包括常見的中文相對時間表達
     
     Args:
@@ -391,29 +519,92 @@ def convert_relative_time(relative_time):
         日期字符串，格式為 YYYY-MM-DD
     """
     now = datetime.now()
-    if "天前" in relative_time:
-        days = int(re.search(r'(\d+) 天前', relative_time).group(1))
-        actual_time = now - timedelta(days=days)
-    elif "小時前" in relative_time:
-        hours = int(re.search(r'(\d+) 小時前', relative_time).group(1))
-        actual_time = now - timedelta(hours=hours)
-    elif "分鐘前" in relative_time:
-        minutes = int(re.search(r'(\d+) 分鐘前', relative_time).group(1))
-        actual_time = now - timedelta(minutes=minutes)
-    elif "秒前" in relative_time:
-        seconds = int(re.search(r'(\d+) 秒前', relative_time).group(1))
-        actual_time = now - timedelta(seconds=seconds)
-    elif "個月前" in relative_time:
-        months = int(re.search(r'(\d+) 個月前', relative_time).group(1))
-        actual_time = now - timedelta(days=months*30)  # 粗略估計一個月為30天
-    elif "年前" in relative_time:
-        years = int(re.search(r'(\d+) 年前', relative_time).group(1))
-        actual_time = now - timedelta(days=years*365)  # 粗略估計一年為365天
-    elif "週前" in relative_time:
-        weeks = int(re.search(r'(\d+) 週前', relative_time).group(1))
-        actual_time = now - timedelta(weeks=weeks)
-    else:
-        actual_time = now  # 如果無法解析，則返回當前時間
+    
+    # 清理字符串，移除前綴如「直播時間：」、「首播：」等
+    cleaned_time = relative_time.strip()
+    if '：' in cleaned_time:
+        cleaned_time = cleaned_time.split('：')[-1].strip()
+    if ':' in cleaned_time:
+        cleaned_time = cleaned_time.split(':')[-1].strip()
+    
+    print(f"🕐 原始時間: '{relative_time}' -> 清理後: '{cleaned_time}'")
+    
+    try:
+        # 處理各種時間格式，YouTube 的格式都包含空格，如 "1 天前"、"10 個月前"、"7 日前"
+        if "天前" in cleaned_time or "日前" in cleaned_time:
+            # 處理 "1 天前" 或 "7 日前"
+            match = re.search(r'(\d+)\s+(?:天前|日前)', cleaned_time)
+            if match:
+                days = int(match.group(1))
+                actual_time = now - timedelta(days=days)
+                print(f"📅 解析天數: {days} 天/日前 -> {actual_time.strftime('%Y-%m-%d')}")
+            else:
+                actual_time = now
+        elif "小時前" in cleaned_time:
+            match = re.search(r'(\d+)\s+小時前', cleaned_time)
+            if match:
+                hours = int(match.group(1))
+                actual_time = now - timedelta(hours=hours)
+                print(f"📅 解析小時: {hours} 小時前 -> {actual_time.strftime('%Y-%m-%d')}")
+            else:
+                actual_time = now
+        elif "分鐘前" in cleaned_time:
+            match = re.search(r'(\d+)\s+分鐘前', cleaned_time)
+            if match:
+                minutes = int(match.group(1))
+                actual_time = now - timedelta(minutes=minutes)
+                print(f"📅 解析分鐘: {minutes} 分鐘前 -> {actual_time.strftime('%Y-%m-%d')}")
+            else:
+                actual_time = now
+        elif "秒前" in cleaned_time:
+            match = re.search(r'(\d+)\s+秒前', cleaned_time)
+            if match:
+                seconds = int(match.group(1))
+                actual_time = now - timedelta(seconds=seconds)
+                print(f"📅 解析秒數: {seconds} 秒前 -> {actual_time.strftime('%Y-%m-%d')}")
+            else:
+                actual_time = now
+        elif "個月前" in cleaned_time:
+            match = re.search(r'(\d+)\s+個月前', cleaned_time)
+            if match:
+                months = int(match.group(1))
+                actual_time = now - timedelta(days=months*30)  # 粗略估計一個月為30天
+                print(f"📅 解析月份: {months} 個月前 -> {actual_time.strftime('%Y-%m-%d')}")
+            else:
+                actual_time = now
+        elif "年前" in cleaned_time:
+            match = re.search(r'(\d+)\s+年前', cleaned_time)
+            if match:
+                years = int(match.group(1))
+                actual_time = now - timedelta(days=years*365)  # 粗略估計一年為365天
+                print(f"📅 解析年份: {years} 年前 -> {actual_time.strftime('%Y-%m-%d')}")
+            else:
+                actual_time = now
+        elif "週前" in cleaned_time:
+            match = re.search(r'(\d+)\s+週前', cleaned_time)
+            if match:
+                weeks = int(match.group(1))
+                actual_time = now - timedelta(weeks=weeks)
+                print(f"📅 解析週數: {weeks} 週前 -> {actual_time.strftime('%Y-%m-%d')}")
+            else:
+                actual_time = now
+        elif "星期前" in cleaned_time:
+            match = re.search(r'(\d+)\s+星期前', cleaned_time)
+            if match:
+                weeks = int(match.group(1))
+                actual_time = now - timedelta(weeks=weeks)
+                print(f"📅 解析星期: {weeks} 星期前 -> {actual_time.strftime('%Y-%m-%d')}")
+            else:
+                actual_time = now
+        else:
+            # 如果無法解析，返回當前時間
+            print(f"⚠️ 無法解析時間格式: '{cleaned_time}'，使用當前時間")
+            actual_time = now
+            
+    except Exception as e:
+        print(f"❌ 解析時間時出錯: {relative_time} -> {e}，使用當前時間")
+        actual_time = now
+    
     return actual_time.strftime('%Y-%m-%d')
 
 def crawl_youtube_comments(name, headless=True, num_threads=4, last_crawled_time=None):
@@ -466,7 +657,7 @@ def crawl_youtube_comments(name, headless=True, num_threads=4, last_crawled_time
     print(f"找到 {len(all_urls)} 個影片 URL（排除 shorts）")
     
     # 第三步：如果已存在輸出文件，讀取以避免重複處理
-    output_dir = './youtube_data'
+    output_dir = './data/youtube'  # 統一資料夾結構
     os.makedirs(output_dir, exist_ok=True)
     output_file = f'{output_dir}/{name}.json'  # 統一命名為立委.json
     processed_video_urls = set()
@@ -737,6 +928,7 @@ def crawl_youtube_comments(name, headless=True, num_threads=4, last_crawled_time
 def crawl_youtube_comments_with_pool(name, webdriver_pool, last_crawled_time=None, max_threads=3):
     """
     使用 WebDriver 池爬取 YouTube 評論，支援多線程優化
+    讀取已搜尋的URL並進行留言爬取
     
     參數:
         name: 要搜尋的關鍵字
@@ -749,93 +941,80 @@ def crawl_youtube_comments_with_pool(name, webdriver_pool, last_crawled_time=Non
     
     print(f"🚀 使用 WebDriver 池爬取 YouTube: {name}")
     
-    # 第一步：搜尋影片 URL
+    # 第一步：讀取已搜尋的影片 URL（從 href 檔案讀取）
     video_urls = []
     try:
-        with webdriver_pool.get_driver() as driver:
-            print(f"🔍 搜尋 {name} 的 YouTube 影片...")
+        # 讀取 href 檔案中的 URL
+        current_dir = os.path.dirname(os.path.abspath(__file__))
+        href_file = os.path.join(current_dir, 'href', 'youtube', f'{name}.json')
+        
+        if os.path.exists(href_file):
+            href_data = read_json_file(href_file, [])
+            print(f"📂 從href檔案讀取到 {len(href_data)} 個記錄")
             
-            # 處理 last_crawled_time 參數
-            cutoff_date = None
-            if last_crawled_time:
-                if isinstance(last_crawled_time, str):
-                    try:
-                        cutoff_date = datetime.strptime(last_crawled_time, '%Y-%m-%d')
-                    except:
-                        cutoff_date = None
-                elif hasattr(last_crawled_time, 'strftime'):
-                    cutoff_date = last_crawled_time
-                    print(f"使用提供的 datetime 物件作為日期篩選: {cutoff_date.strftime('%Y-%m-%d')}")
-            
-            if cutoff_date:
-                cutoff_timestamp = cutoff_date.timestamp()
-                print(f"將篩選 {cutoff_date.strftime('%Y-%m-%d')} 之後的影片")
-                print(f"將篩選時間戳記 {cutoff_timestamp} ({cutoff_date.strftime('%Y-%m-%d')}) 之後的文章")
-            
-            # 搜尋影片
-            search_url = f"https://www.youtube.com/results?search_query={name}"
-            driver.get(search_url)
-            time.sleep(3)
-            
-            # 滾動並收集影片 URL
-            processed_urls = set()
-            scroll_attempts = 20
-            
-            for attempt in range(scroll_attempts):
-                try:
-                    # 找到影片容器
-                    video_containers = driver.find_elements(By.XPATH, "//ytd-video-renderer")
+            # 轉換為標準格式
+            for item in href_data:
+                if isinstance(item, dict):
+                    # 新格式：包含完整時間資訊
+                    if 'url' in item:
+                        video_urls.append({
+                            'url': item['url'],
+                            'time': item.get('time', 'Unknown'),
+                            'date': item.get('date', datetime.now().strftime('%Y-%m-%d')),
+                            'added_time': item.get('added_time', datetime.now().strftime('%Y-%m-%d'))
+                        })
+                elif isinstance(item, str):
+                    # 舊格式：只有URL
+                    video_urls.append({
+                        'url': item,
+                        'time': 'Unknown', 
+                        'date': datetime.now().strftime('%Y-%m-%d'),
+                        'added_time': datetime.now().strftime('%Y-%m-%d')
+                    })
                     
-                    for container in video_containers:
-                        try:
-                            # 獲取影片連結
-                            thumbnail = container.find_element(By.XPATH, ".//a[@id='thumbnail']")
-                            url = thumbnail.get_attribute('href')
-                            
-                            # 獲取上傳時間
-                            try:
-                                time_element = container.find_element(By.XPATH, ".//span[contains(@class, 'style-scope ytd-video-meta-block')][2]")
-                                upload_time = time_element.text
-                                actual_date = convert_relative_time(upload_time)
-                                
-                                # 日期篩選
-                                if cutoff_date:
-                                    video_date = datetime.strptime(actual_date, '%Y-%m-%d')
-                                    if video_date < cutoff_date:
-                                        continue
-                                        
-                            except:
-                                upload_time = "Unknown"
-                                actual_date = datetime.now().strftime('%Y-%m-%d')
-                            
-                            if url and url not in processed_urls:
-                                processed_urls.add(url)
-                                video_urls.append({
-                                    'url': url,
-                                    'time': upload_time,
-                                    'date': actual_date
-                                })
-                                
-                        except Exception:
-                            continue
-                    
-                    # 滾动页面
-                    driver.execute_script("window.scrollBy(0, 1000);")
-                    time.sleep(1)
-                    
-                except Exception as e:
-                    print(f"搜尋過程中出錯: {e}")
-                    continue
-            
-            print(f"✅ 找到 {len(video_urls)} 個影片")
+            print(f"📋 解析完成，準備處理 {len(video_urls)} 個影片URL")
+        else:
+            print(f"⚠️  href檔案不存在: {href_file}")
+            return None
             
     except Exception as e:
-        print(f"❌ 搜尋影片時出錯: {e}")
+        print(f"❌ 讀取href檔案時出錯: {e}")
         return None
     
     if not video_urls:
-        print("⚠️  沒有找到任何影片")
+        print("⚠️  沒有找到任何影片URL")
         return None
+    
+    # 處理 last_crawled_time 參數進行額外篩選
+    if last_crawled_time:
+        cutoff_date = None
+        if isinstance(last_crawled_time, str):
+            try:
+                cutoff_date = datetime.strptime(last_crawled_time, '%Y-%m-%d')
+            except:
+                cutoff_date = None
+        elif hasattr(last_crawled_time, 'strftime'):
+            cutoff_date = last_crawled_time
+        
+        if cutoff_date:
+            filtered_urls = []
+            for video in video_urls:
+                try:
+                    video_date = datetime.strptime(video['date'], '%Y-%m-%d')
+                    if video_date >= cutoff_date:
+                        filtered_urls.append(video)
+                except:
+                    # 日期解析失敗，保留此影片
+                    filtered_urls.append(video)
+            
+            print(f"📅 日期篩選: {len(video_urls)} -> {len(filtered_urls)} 個影片")
+            video_urls = filtered_urls
+    
+    if not video_urls:
+        print("⚠️  日期篩選後沒有符合條件的影片")
+        return None
+    
+    print(f"✅ 準備爬取 {len(video_urls)} 個影片的留言")
     
     # 第二步：並行爬取影片評論
     all_comments = []
@@ -849,30 +1028,127 @@ def crawl_youtube_comments_with_pool(name, webdriver_pool, last_crawled_time=Non
                 print(f"🎬 爬取影片評論: {url}")
                 
                 video_driver.get(url)
-                time.sleep(3)
+                time.sleep(5)  # 增加等待時間
                 
-                # 滾动到評論區
-                video_driver.execute_script("window.scrollTo(0, 800);")
-                time.sleep(2)
+                # 嘗試暫停影片播放
+                try:
+                    video_element = video_driver.find_element(By.CSS_SELECTOR, 'video')
+                    video_driver.execute_script("arguments[0].pause();", video_element)
+                    print(f"已暫停影片播放")
+                except Exception:
+                    pass
+                
+                # 獲取影片標題
+                try:
+                    title_element = WebDriverWait(video_driver, 10).until(
+                        EC.presence_of_element_located((By.CSS_SELECTOR, '#title.style-scope.ytd-watch-metadata'))
+                    )
+                    video_title = title_element.text
+                    print(f"影片標題: {video_title[:50]}...")
+                except Exception:
+                    video_title = "未知標題"
+                
+                # 獲取影片基本資訊
+                try:
+                    view_count_element = video_driver.find_element(By.XPATH, '//*[@id="info"]/span[1]')
+                    view_count = view_count_element.text
+                except Exception:
+                    view_count = "未知"
+                
+                try:
+                    video_like_element = video_driver.find_element(By.XPATH, '//*[@id="top-level-buttons-computed"]/segmented-like-dislike-button-view-model/yt-smartination/div/div/like-button-view-model/toggle-button-view-model/button-view-model/button/div[2]')
+                    video_like = video_like_element.text
+                except Exception:
+                    video_like = "未知"
+                
+                try:
+                    post_time_element = video_driver.find_element(By.XPATH, '//*[@id="info"]/span[3]')
+                    video_publish_time = post_time_element.text
+                except Exception:
+                    video_publish_time = "未知"
+                
+                # 滾動到評論區
+                video_driver.execute_script("window.scrollBy(0, 450);")
+                time.sleep(3)
+                video_driver.execute_script("window.scrollBy(0, 450);")
+                time.sleep(3)
                 
                 # 點擊按鈕展開評論
                 click_buttons(video_driver)
                 
-                # 收集評論
-                comments = video_driver.find_elements(By.XPATH, '//*[@id="content-text"]')
-                video_comments = []
+                # 展開描述
+                try:
+                    expand_button = video_driver.find_element(By.XPATH, '//*[@id="expand"]')
+                    expand_button.click()
+                    time.sleep(2)
+                except Exception:
+                    pass
                 
-                for comment in comments:
+                # 設定評論排序為由新到舊
+                try:
+                    comment_order = video_driver.find_element(By.CSS_SELECTOR, '#label.dropdown-trigger.style-scope.yt-dropdown-menu')
+                    comment_order.click()
+                    time.sleep(1)
+                    comment_order_true = video_driver.find_element(By.XPATH, '//tp-yt-paper-item[@role="option" and contains(.,"由新到舊")]')
+                    comment_order_true.click()
+                    time.sleep(2)
+                except Exception:
+                    pass
+                
+                # 滾動載入更多評論
+                scroll_to_bottom(video_driver)
+                
+                # 收集詳細的評論資料
+                video_comments = []
+                comment_threads = video_driver.find_elements(By.XPATH, '//*[@id="contents"]/ytd-comment-thread-renderer')
+                
+                for i, thread in enumerate(comment_threads):
                     try:
-                        comment_text = comment.text.strip()
-                        if comment_text and len(comment_text) > 5:  # 過濾太短的評論
-                            video_comments.append({
-                                'text': comment_text,
-                                'video_url': url,
-                                'video_date': video_info.get('date', ''),
-                                'crawl_time': datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-                            })
-                    except:
+                        # 主留言資訊
+                        main_user = thread.find_element(By.XPATH, './/*[@id="header-author"]/h3').text.strip()
+                        main_time = thread.find_element(By.XPATH, './/*[@id="published-time-text"]').text.strip()
+                        main_comment = thread.find_element(By.XPATH, './/*[@id="content-text"]/span').text.strip()
+                        main_likes = thread.find_element(By.XPATH, './/*[@id="vote-count-middle"]').text.strip()
+                        
+                        # 建立主留言資料
+                        comment_data = {
+                            'comment_id': f"{url}_{i}_{main_user}_{main_time}",
+                            '影片標題': video_title,
+                            '影片URL': url,
+                            '影片觀看次數': view_count,
+                            '影片按讚數': video_like,
+                            '影片發布時間': video_publish_time,
+                            '主留言': {
+                                '用戶名': main_user,
+                                '留言時間': main_time,
+                                '留言內容': main_comment,
+                                '按讚數': main_likes
+                            },
+                            '回覆': [],
+                            'crawl_time': datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+                        }
+                        
+                        # 收集回覆留言
+                        reply_elements = thread.find_elements(By.CSS_SELECTOR, '#replies .style-scope.ytd-comment-replies-renderer')
+                        for reply in reply_elements:
+                            try:
+                                reply_user = reply.find_element(By.XPATH, './/*[@id="header-author"]/h3').text.strip()
+                                reply_comment = reply.find_element(By.XPATH, './/*[@id="content-text"]').text.strip()
+                                reply_time = reply.find_element(By.XPATH, './/*[@id="published-time-text"]').text.strip()
+                                reply_likes = reply.find_element(By.XPATH, './/*[@id="vote-count-middle"]').text.strip() or "0"
+                                
+                                comment_data['回覆'].append({
+                                    "回覆留言者": reply_user,
+                                    "回覆留言時間": reply_time,
+                                    "回覆留言內容": reply_comment,
+                                    "回覆留言按讚數": reply_likes
+                                })
+                            except Exception:
+                                continue
+                        
+                        video_comments.append(comment_data)
+                        
+                    except Exception:
                         continue
                 
                 print(f"✅ 影片爬取完成，收集到 {len(video_comments)} 條評論")
@@ -880,6 +1156,8 @@ def crawl_youtube_comments_with_pool(name, webdriver_pool, last_crawled_time=Non
                 
         except Exception as e:
             print(f"❌ 爬取影片評論時出錯: {e}")
+            import traceback
+            traceback.print_exc()
             return []
     
     # 使用線程池並行處理

@@ -664,8 +664,8 @@ def organize_comments(comments_list, times_list, likes_list, User_list, post_inf
         })
 
     if save_to_file:
-        output_dir = './fbdata'
-        filename = f"facebook_{person_name}.json"
+        output_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'facebook')
+        filename = f"{person_name}.json"
         filepath = os.path.join(output_dir, filename)
         os.makedirs(output_dir, exist_ok=True)
 
@@ -879,7 +879,7 @@ def crawl_facebook(name, output_dir='./data/facebook', headless=True):
             else:
                 logger.warning(f"無法找到 {name} 的貼文分頁，嘗試使用當前頁面")
             
-            # 初始滾动
+            # 初始滾動
             driver.execute_script("window.scrollBy(0,1500);")
             time.sleep(3)
             
@@ -967,7 +967,7 @@ def extract_post_urls(driver, name, max_posts=50):
     
     # 準備用於保存的文件路徑
     current_date = datetime.now().strftime('%Y%m%d')
-    json_file = os.path.join(href_dir, f"{name}_posts.json")
+    json_file = os.path.join(href_dir, f"{name}.json")
     
     # 檢查是否已有提取的 URL
     if os.path.exists(json_file):
@@ -1115,7 +1115,7 @@ def process_post_urls(driver, name):
     # 準備讀取 URL 文件
     href_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'href', 'facebook')
     current_date = datetime.now().strftime('%Y%m%d')
-    json_file = os.path.join(href_dir, f"{name}_{current_date}_posts.json")
+    json_file = os.path.join(href_dir, f"{name}.json")
     
     # 檢查文件是否存在
     if not os.path.exists(json_file):
@@ -1177,11 +1177,11 @@ def process_post_urls(driver, name):
                 click_display_block_right_0px_Chang(driver)                        
                 time.sleep(random.uniform(2.0, 3.0))
                 
-                # 獲取留言數並滾動
+                # 獲取留言數並滾动
                 comment_count = get_last_comment_count(driver)
                 if comment_count is not None:
                     logger.info(f"貼文有 {comment_count} 則留言")
-                    # 滾動到底部以加載更多留言
+                    # 滾动到底部以加載更多留言
                     scroll_to_bottom_kk(driver, min(comment_count + 5, 50))
                 
                 # 提取留言
@@ -1220,7 +1220,7 @@ def process_post_urls(driver, name):
     
     return processed_count
 
-def crawl_facebook_with_urls(name, output_dir='./fbdata', headless=True, max_posts=50, driver=None, quit_driver=True, url_map=None):
+def crawl_facebook_with_urls(name, output_dir=None, headless=True, max_posts=50, driver=None, quit_driver=True, url_map=None):
     """
     使用兩步驟策略爬取 Facebook :
     1. 先提取所有貼文 URL
@@ -1239,6 +1239,11 @@ def crawl_facebook_with_urls(name, output_dir='./fbdata', headless=True, max_pos
         dict: 爬取結果，包含是否成功以及處理的貼文數量，以及 WebDriver 實例（如果 quit_driver=False）
     """
     logger.info(f"開始使用優化流程爬取 {name} 的 Facebook 資料")
+    
+    # 設定預設輸出目錄
+    if output_dir is None:
+        output_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'facebook')
+    os.makedirs(output_dir, exist_ok=True)
     
     # 如果沒有提供 driver，則創建新的
     new_driver_created = False
@@ -1489,3 +1494,57 @@ def save_legislator_urls(url_map, url_file):
     except Exception as e:
         logger.error(f"保存立委 URL 對照表失敗: {e}")
         return False
+
+def crawl_facebook_with_pool(name, webdriver_pool, last_crawled_time=None, max_threads=1):
+    """
+    使用 WebDriver 池爬取 Facebook 資料
+    
+    參數:
+        name: 要搜尋的立委名稱
+        webdriver_pool: WebDriver 池實例
+        last_crawled_time: 上次爬取的時間點
+        max_threads: 最大線程數（Facebook 建議使用 1 避免限制）
+    
+    Returns:
+        str: 輸出檔案路徑，失敗時返回 None
+    """
+    print(f"🚀 使用 WebDriver 池爬取 Facebook: {name}")
+    
+    try:
+        # 設定輸出目錄
+        current_dir = os.path.dirname(os.path.abspath(__file__))
+        output_dir = os.path.join(current_dir, 'data', 'facebook')
+        os.makedirs(output_dir, exist_ok=True)
+        
+        # 設定輸出檔案路徑
+        out_path = os.path.join(output_dir, f'{name}.json')
+        
+        # 檢查環境變數
+        if not FB_EMAIL or not FB_PASSWORD:
+            print("❌ 缺少 Facebook 帳號或密碼環境變數")
+            return None
+        
+        # 使用 WebDriver 池中的 driver
+        with webdriver_pool.get_driver() as driver:
+            print(f"🔐 使用帳號 {FB_EMAIL} 登入 Facebook...")
+            
+            # 執行登入
+            if not fb_login(driver, FB_EMAIL, FB_PASSWORD):
+                print("❌ Facebook 登入失敗")
+                return None
+            
+            print(f"🔍 搜尋立委: {name}")
+            
+            # 使用現有的 crawl_facebook 函數
+            result = crawl_facebook(name, output_dir, headless=True)
+            
+            if result:
+                print(f"✅ Facebook 爬取成功")
+                return out_path
+            else:
+                print(f"⚠️  Facebook 爬取無結果")
+                return None
+                
+    except Exception as e:
+        print(f"❌ Facebook 爬取失敗: {e}")
+        return None

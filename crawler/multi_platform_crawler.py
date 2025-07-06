@@ -186,30 +186,52 @@ class MultiPlatformCrawler:
             return None
     
     def _crawl_youtube(self, politician_name, cutoff_datetime, headless):
-        """爬取 YouTube 資料 - 使用 WebDriver 池版本"""
+        """爬取 YouTube 資料 - 兩階段：URL收集 + 內容爬取"""
         try:
-            # 導入 YouTube 爬蟲的搜尋功能
-            from yt_crawler import search_youtube_videos
+            # 導入 YouTube 爬蟲功能
+            from yt_crawler import search_youtube_videos, crawl_youtube_comments_with_pool
             
             print(f"🎬 開始爬取 YouTube: {politician_name}")
             
-            # 設定輸出目錄
-            output_dir = os.path.join(os.path.dirname(__file__), 'href', 'youtube')
+            # 處理日期格式
+            cutoff_date_str = None
+            if cutoff_datetime:
+                if hasattr(cutoff_datetime, 'strftime'):
+                    cutoff_date_str = cutoff_datetime.strftime('%Y-%m-%d')
+                elif isinstance(cutoff_datetime, str):
+                    cutoff_date_str = cutoff_datetime
             
-            # 搜尋並收集影片URL（不做日期篩選）
+            # 階段1：搜尋並收集影片URL（帶日期篩選）
+            output_dir = os.path.join(os.path.dirname(__file__), 'href', 'youtube')
             url_file, video_data = search_youtube_videos(
                 name=politician_name,
                 output_dir=output_dir,
-                headless=headless
+                headless=headless,
+                cutoff_date=cutoff_date_str  # 傳遞日期篩選參數
             )
             
-            if url_file and video_data:
-                print(f"✅ YouTube URL收集成功: 找到 {len(video_data)} 個影片")
-                print(f"📄 URL檔案: {url_file}")
-                return url_file
-            else:
+            if not url_file or not video_data:
                 print(f"⚠️  YouTube URL收集無結果")
                 return None
+                
+            print(f"✅ YouTube URL收集成功: 找到 {len(video_data)} 個影片")
+            print(f"📄 URL檔案: {url_file}")
+            
+            # 階段2：爬取影片留言內容（使用已篩選的URL）
+            print(f"🔍 開始爬取 YouTube 留言內容...")
+            content_result = crawl_youtube_comments_with_pool(
+                name=politician_name,
+                webdriver_pool=self.webdriver_pool,
+                last_crawled_time=cutoff_datetime,
+                max_threads=3  # 使用適中的線程數
+            )
+            
+            if content_result:
+                print(f"✅ YouTube 內容爬取完成")
+                return content_result
+            else:
+                print(f"⚠️  YouTube 內容爬取無結果，但URL收集成功")
+                return url_file  # 至少返回URL檔案
                 
         except Exception as e:
             print(f"❌ YouTube 爬取失敗: {e}")

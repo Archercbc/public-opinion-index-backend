@@ -51,7 +51,7 @@ def read_json_file(file_path: str, default: List = None) -> List[Dict]:
         print(f"❌ 讀取 {file_path} 失敗: {e}")
         return default.copy()
 
-def write_json_file(file_path: str, data: List[Dict], backup: bool = True) -> bool:
+def write_json_file(file_path: str, data: List[Dict], backup: bool = False) -> bool:
     """
     安全寫入JSON檔案
     
@@ -145,7 +145,7 @@ def append_json_data(file_path: str, new_data: List[Dict], unique_key: str = Non
                 combined_data = existing_data + new_data
                 
                 # 寫入檔案
-                if write_json_file(file_path, combined_data, backup=True):
+                if write_json_file(file_path, combined_data, backup=False):
                     if new_data:
                         print(f"✅ 成功append {len(new_data)} 筆新資料到 {os.path.basename(file_path)}")
                     return True
@@ -218,7 +218,7 @@ def update_json_data(file_path: str, new_data: List[Dict], update_key: str,
                     appended_count += 1
             
             # 寫入檔案
-            if write_json_file(file_path, existing_data, backup=True):
+            if write_json_file(file_path, existing_data, backup=False):
                 if updated_count > 0:
                     print(f"✅ 更新 {updated_count} 筆資料")
                 if appended_count > 0:
@@ -346,7 +346,7 @@ def append_href_data(platform: str, legislator: str, urls: List[str]) -> bool:
         if isinstance(url, str):
             url_data.append({
                 "url": url,
-                "added_time": datetime.now().isoformat()
+                "added_time": datetime.now().strftime("%Y-%m-%d")
             })
         else:
             url_data.append(url)
