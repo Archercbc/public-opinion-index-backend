@@ -373,10 +373,10 @@ def append_crawler_data(platform: str, legislator: str, comments: List[Dict]) ->
     
     # 根據平台決定unique_key
     unique_key_map = {
-        "youtube": "comment_id",
+        "youtube": "video_id",  # YouTube 改用 video_id
         "ptt": "ptt_comment_id", 
-        "threads": "comment_id",
-        "facebook": "comment_id"
+        "threads": "threads_post_id",  # Threads 使用 threads_post_id
+        "facebook": "facebook_post_id"  # Facebook 使用 facebook_post_id
     }
     
     unique_key = unique_key_map.get(platform)

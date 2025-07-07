@@ -1170,17 +1170,25 @@ def crawl_ptt_with_pool(name, webdriver_pool, last_crawled_time=None, max_thread
                 except:
                     return url  # 檢查失敗時預設包含
             
-            # 並行檢查文章日期（限制並行數避免資源衝突）
+            # 並行檢查文章日期（批次處理以避免資源衝突）
+            batch_size = min(20, max_threads * 2)  # 動態批次大小
+            total_urls = len(urls_to_process)
+            print(f"將檢查 {total_urls} 個URL的發布時間，批次大小: {batch_size}")
+            
             with ThreadPoolExecutor(max_workers=min(3, max_threads)) as date_executor:
-                future_to_url = {
-                    date_executor.submit(check_article_date, url): url 
-                    for url in urls_to_process[:50]  # 限制檢查數量
-                }
-                
-                for future in as_completed(future_to_url):
-                    result = future.result()
-                    if result:
-                        filtered_urls.append(result)
+                for i in range(0, total_urls, batch_size):
+                    batch_urls = urls_to_process[i:i+batch_size]
+                    print(f"檢查批次 {i//batch_size + 1}/{(total_urls + batch_size - 1)//batch_size}: {len(batch_urls)} 個URL")
+                    
+                    future_to_url = {
+                        date_executor.submit(check_article_date, url): url 
+                        for url in batch_urls
+                    }
+                    
+                    for future in as_completed(future_to_url):
+                        result = future.result()
+                        if result:
+                            filtered_urls.append(result)
             
             urls_to_process = filtered_urls
             print(f"📅 日期篩選後剩餘 {len(urls_to_process)} 個URL")
