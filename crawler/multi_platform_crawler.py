@@ -222,7 +222,7 @@ class MultiPlatformCrawler:
             content_result = crawl_youtube_comments_with_pool(
                 name=politician_name,
                 webdriver_pool=self.webdriver_pool,
-                last_crawled_time=cutoff_datetime,
+                last_crawled_time=cutoff_date_str,  # 使用字串格式的日期
                 max_threads=3  # 使用適中的線程數
             )
             
@@ -244,10 +244,19 @@ class MultiPlatformCrawler:
             from ptt_crawler import crawl_ptt_with_pool
             
             print(f"📝 開始爬取 PTT: {politician_name}")
+            
+            # 處理日期格式
+            cutoff_date_str = None
+            if cutoff_datetime:
+                if hasattr(cutoff_datetime, 'strftime'):
+                    cutoff_date_str = cutoff_datetime.strftime('%Y-%m-%d')
+                elif isinstance(cutoff_datetime, str):
+                    cutoff_date_str = cutoff_datetime
+            
             result = crawl_ptt_with_pool(
                 name=politician_name,
                 webdriver_pool=self.webdriver_pool,
-                last_crawled_time=cutoff_datetime,
+                last_crawled_time=cutoff_date_str,  # 使用字串格式的日期
                 max_threads=2  # PTT 使用適中線程數
             )
             
@@ -274,11 +283,19 @@ class MultiPlatformCrawler:
             current_dir = os.path.dirname(os.path.abspath(__file__))
             output_dir = os.path.join(current_dir, 'data', 'threads')
             
+            # 處理日期格式
+            cutoff_date_str = None
+            if cutoff_datetime:
+                if hasattr(cutoff_datetime, 'strftime'):
+                    cutoff_date_str = cutoff_datetime.strftime('%Y-%m-%d')
+                elif isinstance(cutoff_datetime, str):
+                    cutoff_date_str = cutoff_datetime
+            
             result = crawl_threads_with_pool(
                 name=politician_name,
                 output_dir=output_dir,  # 添加缺少的 output_dir 參數
                 webdriver_pool=self.webdriver_pool,
-                last_crawled_time=cutoff_datetime,
+                last_crawled_time=cutoff_date_str,  # 使用字串格式的日期
                 max_threads=2  # Threads 使用適中線程數
             )
             

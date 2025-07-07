@@ -70,16 +70,28 @@ class IncrementalUpdater:
         
         # 1. 讀取最新的用戶統計資料
         user_data_path = os.path.join(
-            current_dir, 'processed', 'user_data', 'all_user_data_parsed2', f'{legislator_name}_users.json'
+            current_dir, 'processed', 'user_data', f'{legislator_name}_user.json'
         )
         
         if not os.path.exists(user_data_path):
             logger.warning(f"找不到 {legislator_name} 的用戶資料: {user_data_path}")
             return {'success': False, 'reason': '用戶資料不存在'}
         
-        # 讀取用戶資料
+        # 讀取用戶資料 - 支援新的簡化格式
         with open(user_data_path, 'r', encoding='utf-8') as f:
-            current_users = json.load(f)
+            user_data_dict = json.load(f)
+        
+        # 轉換為舊格式以便相容
+        current_users = []
+        for user_name, user_info in user_data_dict.items():
+            if isinstance(user_info, dict) and 'comments' in user_info:
+                # 計算留言數量
+                comment_count = len(user_info.get('comments', []))
+                current_users.append({
+                    'user_name': user_name,
+                    'comment_count': comment_count,
+                    'comments': user_info['comments']
+                })
         
         # 2. 獲取 MongoDB 中現有的用戶
         existing_users = {}

@@ -198,55 +198,150 @@ def search_in_threads(driver, input_name):
         driver.get(search_url)
         time.sleep(3)
 
-def scrape_post_urls(driver, max_scroll_attempts=10):
-    post_urls = []
+def scrape_post_urls_with_time(driver, max_scroll_attempts=10, cutoff_date=None):
+    """
+    收集 Threads 貼文URL並同時抓取發布時間，支援日期篩選
+    
+    參數:
+        driver: WebDriver 實例
+        max_scroll_attempts: 最大滾動次數
+        cutoff_date: 截止日期，只收集此日期之後的貼文
+        
+    返回:
+        list: 包含 URL 和時間資訊的字典列表
+    """
+    post_data = []
+    processed_urls = set()
     counter = 0
     last_height = driver.execute_script("return document.body.scrollHeight")
     
-    print(f"🔍 開始收集 Threads 貼文URL，最大滾動次數: {max_scroll_attempts}")
+    print(f"🔍 開始收集 Threads 貼文URL和時間，最大滾動次數: {max_scroll_attempts}")
+    if cutoff_date:
+        if isinstance(cutoff_date, str):
+            try:
+                cutoff_date = datetime.strptime(cutoff_date, '%Y-%m-%d')
+            except:
+                cutoff_date = None
+        print(f"📅 將篩選 {cutoff_date.strftime('%Y-%m-%d') if cutoff_date else '無'} 之後的貼文")
     
     while counter <= max_scroll_attempts:
         driver.execute_script("window.scrollTo(0, document.body.scrollHeight);")
         time.sleep(3)
         
         try:
-            # 使用多種選擇器策略來找到貼文連結
-            selectors = [
-                "a[href*='/post/']",  # 直接匹配包含 /post/ 的連結
-                "a[href*='/@'][href*='/post/']",  # 匹配 Threads 貼文格式
-                "//a[contains(@href, '/post/')]",  # XPath 版本
-            ]
+            # 找到所有貼文容器
+            post_containers = driver.find_elements(By.CSS_SELECTOR, "article, div[role='article']")
             
-            new_urls_found = 0
-            for selector in selectors:
+            new_posts_found = 0
+            for container in post_containers:
                 try:
-                    if selector.startswith('//'):
-                        post_elements = driver.find_elements(By.XPATH, selector)
-                    else:
-                        post_elements = driver.find_elements(By.CSS_SELECTOR, selector)
+                    # 找到貼文連結
+                    post_link = None
+                    link_elements = container.find_elements(By.CSS_SELECTOR, "a[href*='/post/']")
                     
-                    for post in post_elements:
-                        url = post.get_attribute('href')
-                        if url and url not in post_urls and '/post/' in url:
-                            post_urls.append(url)
-                            new_urls_found += 1
+                    for link in link_elements:
+                        url = link.get_attribute('href')
+                        if url and '/post/' in url:
+                            post_link = url
+                            break
                     
-                    # 如果找到貼文就跳出選擇器循環
-                    if post_elements:
-                        break
-                        
+                    if not post_link or post_link in processed_urls:
+                        continue
+                    
+                    # 找到時間元素
+                    time_info = None
+                    relative_time = None
+                    
+                    # 方法1: 尋找 time 元素（優先）
+                    try:
+                        time_elements = container.find_elements(By.CSS_SELECTOR, "time")
+                        for time_elem in time_elements:
+                            datetime_attr = time_elem.get_attribute('datetime')
+                            if datetime_attr:
+                                try:
+                                    # 解析 ISO 格式時間
+                                    parsed_time = datetime.fromisoformat(datetime_attr.replace('Z', '+00:00'))
+                                    time_info = parsed_time.strftime('%Y-%m-%d')
+                                    
+                                    # 獲取相對時間文字
+                                    try:
+                                        span_elem = time_elem.find_element(By.CSS_SELECTOR, "span")
+                                        relative_time = span_elem.text.strip()
+                                        if not relative_time:
+                                            # 嘗試更深層的 span
+                                            inner_spans = time_elem.find_elements(By.CSS_SELECTOR, "span span")
+                                            if inner_spans:
+                                                relative_time = inner_spans[0].text.strip()
+                                    except:
+                                        relative_time = "Unknown"
+                                    
+                                    print(f"🕐 找到時間: datetime='{datetime_attr}' -> date='{time_info}', text='{relative_time}'")
+                                    break
+                                except Exception as e:
+                                    print(f"⚠️  解析 datetime 失敗: {datetime_attr} -> {e}")
+                                    continue
+                    except Exception as e:
+                        print(f"⚠️  查找 time 元素失敗: {e}")
+                    
+                    # 方法2: 如果沒找到 time 元素，嘗試找包含時間文字的元素
+                    if not time_info:
+                        try:
+                            time_text_elements = container.find_elements(By.XPATH, ".//span[contains(text(), '小時') or contains(text(), '分鐘') or contains(text(), '天') or contains(text(), '週') or contains(text(), '月')]")
+                            for elem in time_text_elements:
+                                text = elem.text.strip()
+                                if any(keyword in text for keyword in ['小時', '分鐘', '天', '週', '月']):
+                                    relative_time = text
+                                    # 使用現有的時間轉換函數
+                                    current_time = datetime.now()
+                                    converted_time = convert_relative_time_to_datetime(text, current_time)
+                                    if isinstance(converted_time, datetime):
+                                        time_info = converted_time.strftime('%Y-%m-%d')
+                                        print(f"🕐 相對時間轉換: '{text}' -> '{time_info}'")
+                                    break
+                        except Exception as e:
+                            print(f"⚠️  查找時間文字失敗: {e}")
+                    
+                    # 如果還是沒找到時間，使用當前時間
+                    if not time_info:
+                        time_info = datetime.now().strftime('%Y-%m-%d')
+                        relative_time = "Unknown"
+                        print(f"⚠️  未找到時間信息，使用當前日期: {time_info}")
+                    
+                    # 日期篩選
+                    if cutoff_date and time_info != datetime.now().strftime('%Y-%m-%d'):
+                        try:
+                            post_date = datetime.strptime(time_info, '%Y-%m-%d')
+                            if post_date < cutoff_date:
+                                print(f"⏳ 跳過舊貼文: {relative_time} ({time_info})")
+                                continue
+                            else:
+                                print(f"✅ 收集新貼文: {relative_time} ({time_info})")
+                        except:
+                            pass  # 日期解析失敗，仍然收集
+                    
+                    # 添加到結果
+                    processed_urls.add(post_link)
+                    post_entry = {
+                        'url': post_link,
+                        'time': relative_time,
+                        'date': time_info,
+                        'added_time': datetime.now().strftime('%Y-%m-%d')
+                    }
+                    post_data.append(post_entry)
+                    new_posts_found += 1
+                    
                 except Exception as e:
-                    print(f"   ⚠️  選擇器 {selector} 失敗: {e}")
+                    print(f"⚠️  處理貼文容器時出錯: {e}")
                     continue
             
-            # 每找到新URL就顯示進度
-            if new_urls_found > 0:
-                print(f"🔄 Threads: 已收集 {len(post_urls)} 個貼文URL (+{new_urls_found})")
-            elif counter % 3 == 0:  # 每3次滾動顯示一次進度
-                print(f"🔄 Threads: 已收集 {len(post_urls)} 個貼文URL (滾動 {counter}/{max_scroll_attempts})")
+            # 顯示進度
+            if new_posts_found > 0:
+                print(f"🔄 Threads: 已收集 {len(post_data)} 個貼文 (+{new_posts_found})")
+            elif counter % 3 == 0:
+                print(f"🔄 Threads: 已收集 {len(post_data)} 個貼文 (滾動 {counter}/{max_scroll_attempts})")
             
         except Exception as e:
-            print(f"   ❌ 滾動 {counter} 時出錯: {e}")
+            print(f"❌ 滾動 {counter} 時出錯: {e}")
         
         counter += 1
         time.sleep(2)
@@ -254,14 +349,27 @@ def scrape_post_urls(driver, max_scroll_attempts=10):
         # 檢查是否到達頁面底部
         new_height = driver.execute_script("return document.body.scrollHeight")
         if new_height == last_height:
-            print(f"   📄 已到達頁面底部")
+            print(f"📄 已到達頁面底部")
             break
         last_height = new_height
     
     driver.execute_script("window.scrollTo(0, 0)")
     time.sleep(2)
-    print(f"✅ Threads: 搜尋完成，共收集 {len(post_urls)} 個貼文URL")
-    return post_urls
+    
+    # 輸出時間統計
+    if post_data:
+        dates = [entry['date'] for entry in post_data if entry['date'] != datetime.now().strftime('%Y-%m-%d')]
+        if dates:
+            print(f"📊 收集的貼文日期範圍: {min(dates)} 到 {max(dates)}")
+    
+    print(f"✅ Threads: 搜尋完成，共收集 {len(post_data)} 個貼文（包含時間資訊）")
+    return post_data
+
+# 保留原有函數作為向後兼容
+def scrape_post_urls(driver, max_scroll_attempts=10):
+    """向後兼容的函數，只返回URL列表"""
+    post_data = scrape_post_urls_with_time(driver, max_scroll_attempts)
+    return [entry['url'] for entry in post_data]
 
 def fetch_users(driver):
     unique_users = []
@@ -1175,21 +1283,37 @@ def crawl_threads_all_in_one(
             print(f"設置 cookies 或登入時出錯: {e}")
             return None
             
-        # 搜尋並抓取貼文 URL
-        post_urls = []
+        # 搜尋並抓取貼文 URL 和時間
+        post_data = []
         try:
             print(f"搜尋關鍵字: {name}")
             search_in_threads(driver, name)
-            print("抓取貼文 URL...")
-            post_urls = scrape_post_urls(driver, max_scroll_attempts=10)
-            print(f"找到 {len(post_urls)} 個貼文 URL")
+            print("抓取貼文 URL 和時間...")
             
-            # 檢查是否找到任何URL
-            if not post_urls:
-                print(f"警告: 未找到任何貼文URL，關鍵字 '{name}' 可能沒有匹配的結果")
+            # 處理 last_crawled_time 參數進行日期篩選
+            cutoff_date = None
+            if last_crawled_time:
+                if isinstance(last_crawled_time, str):
+                    try:
+                        cutoff_date = datetime.strptime(last_crawled_time, '%Y-%m-%d')
+                    except:
+                        cutoff_date = None
+                elif hasattr(last_crawled_time, 'strftime'):
+                    cutoff_date = last_crawled_time
+                    
+                if cutoff_date:
+                    print(f"增量式更新模式，篩選 {cutoff_date.strftime('%Y-%m-%d')} 之後的貼文")
+            
+            # 使用新的函數收集URL和時間
+            post_data = scrape_post_urls_with_time(driver, max_scroll_attempts=10, cutoff_date=cutoff_date)
+            print(f"找到 {len(post_data)} 個貼文（包含時間資訊）")
+            
+            # 檢查是否找到任何資料
+            if not post_data:
+                print(f"警告: 未找到任何貼文，關鍵字 '{name}' 可能沒有匹配的結果")
                 return []
         except Exception as e:
-            print(f"搜尋或抓取貼文 URL 時出錯: {e}")
+            print(f"搜尋或抓取貼文時出錯: {e}")
             import traceback
             traceback.print_exc()
             return None
@@ -1210,13 +1334,13 @@ def crawl_threads_all_in_one(
             except Exception as e:
                 print(f"載入先前資料時出錯: {e}")
         
-        # 儲存 post_urls 到 href/threads
+        # 儲存 post_data 到 href/threads（包含時間資訊）
         try:
             with open(post_urls_path, 'w', encoding='utf-8') as f:
-                json.dump(post_urls, f, ensure_ascii=False, indent=2)
-            print(f"已儲存貼文 URL 到 {post_urls_path}")
+                json.dump(post_data, f, ensure_ascii=False, indent=2)
+            print(f"已儲存貼文資料（包含時間）到 {post_urls_path}")
         except Exception as e:
-            print(f"儲存貼文 URL 時出錯: {e}")
+            print(f"儲存貼文資料時出錯: {e}")
         
         # 獲取 cookies
         cookies = ext_cookies if ext_cookies is not None else get_logged_in_cookies(driver)
@@ -1269,6 +1393,10 @@ def crawl_threads_all_in_one(
         
         # 執行多執行緒爬取
         print(f"開始多執行緒爬取，使用 {num_threads} 個執行緒")
+        
+        # 從 post_data 提取 URL 列表傳給多執行緒函數
+        post_urls = [entry['url'] for entry in post_data]
+        
         results = multi_thread_crawl_posts(
             post_urls, cookies, out_path, 
             headless=headless, 

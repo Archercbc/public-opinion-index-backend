@@ -50,13 +50,14 @@ logger = logging.getLogger('user_data_processor')
 # 設定路徑
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(CURRENT_DIR, 'data')  # 各平台原始資料
-ALLDATA_DIR = os.path.join(CURRENT_DIR, 'processed', 'alldata')
-OUTPUT_DIR = os.path.join(CURRENT_DIR, 'processed', 'user_data')
-USER_DATA_OUTPUT = os.path.join(OUTPUT_DIR, 'all_user_data_parsed2')
+PROCESSED_DIR = os.path.join(CURRENT_DIR, 'processed')  # 處理後資料總目錄
+ALLDATA_DIR = os.path.join(PROCESSED_DIR, 'alldata')  # 合併後的原始資料
+FINAL_DATA_DIR = os.path.join(PROCESSED_DIR, 'final_data')  # 最終處理資料
+USER_DATA_DIR = os.path.join(PROCESSED_DIR, 'user_data')  # 用戶統整資料
 
 def merge_platform_data():
     """
-    合併各大平台的資料到 alldata 目錄
+    合併各大平台的資料到 all_data 目錄
     
     資料來源：
     - data/youtube/: YouTube 留言資料
@@ -65,7 +66,7 @@ def merge_platform_data():
     - data/facebook/: Facebook 留言資料
     
     輸出：
-    - processed/alldata/{立委名稱}.json: 合併後的資料
+    - data/all_data/{立委名稱}.json: 合併後的資料
     """
     logger.info("🔄 開始合併各平台資料...")
     
@@ -150,6 +151,8 @@ def merge_platform_data():
     logger.info(f"   📊 處理立委數: {total_legislators}")
     logger.info(f"   💬 總留言數: {total_comments}")
     logger.info(f"   📁 輸出目錄: {ALLDATA_DIR}")
+    
+    return total_legislators > 0  # 返回是否成功處理了任何立委
 
 def process_platform_data(data, platform, filename):
     """
@@ -187,20 +190,57 @@ def process_youtube_data(data, filename):
     comments = []
     
     if isinstance(data, list):
-        # 新格式：直接是評論列表
         for item in data:
             if isinstance(item, dict):
-                comment = {
-                    "用戶": item.get('用戶', item.get('user', '')),
-                    "標題": item.get('影片標題', item.get('video_title', '')),
-                    "留言內容": item.get('留言內容', item.get('text', item.get('content', ''))),
-                    "日期": item.get('日期', item.get('date', item.get('crawl_time', ''))),
-                    "source": "youtube",
-                    "url": item.get('video_url', ''),
-                    "按讚數": item.get('按讚數', item.get('likes', '0'))
-                }
-                if comment["留言內容"]:  # 只保留有內容的留言
-                    comments.append(comment)
+                # 新格式：影片資料結構
+                if '留言資料' in item:
+                    video_title = item.get('影片標題', '')
+                    video_url = item.get('video_url', '')
+                    
+                    for comment_thread in item['留言資料']:
+                        # 主留言
+                        if '主留言' in comment_thread:
+                            main_comment = comment_thread['主留言']
+                            comment = {
+                                "用戶": main_comment.get('用戶名', ''),
+                                "標題": video_title,
+                                "留言內容": main_comment.get('留言內容', ''),
+                                "日期": main_comment.get('留言時間', ''),
+                                "source": "youtube",
+                                "url": video_url,
+                                "按讚數": main_comment.get('按讚數', '0')
+                            }
+                            if comment["留言內容"]:
+                                comments.append(comment)
+                        
+                        # 回覆留言
+                        if '回覆' in comment_thread:
+                            for reply in comment_thread['回覆']:
+                                comment = {
+                                    "用戶": reply.get('回覆留言者', ''),
+                                    "標題": video_title,
+                                    "留言內容": reply.get('回覆留言內容', ''),
+                                    "日期": reply.get('回覆留言時間', ''),
+                                    "source": "youtube",
+                                    "url": video_url,
+                                    "按讚數": reply.get('回覆留言按讚數', '0')
+                                }
+                                if comment["留言內容"]:
+                                    comments.append(comment)
+                
+                # 舊格式：直接是評論
+                else:
+                    comment = {
+                        "用戶": item.get('用戶', item.get('user', '')),
+                        "標題": item.get('影片標題', item.get('video_title', '')),
+                        "留言內容": item.get('留言內容', item.get('text', item.get('content', ''))),
+                        "日期": item.get('日期', item.get('date', item.get('crawl_time', ''))),
+                        "source": "youtube",
+                        "url": item.get('video_url', ''),
+                        "按讚數": item.get('按讚數', item.get('likes', '0'))
+                    }
+                    if comment["留言內容"]:  # 只保留有內容的留言
+                        comments.append(comment)
     
     elif isinstance(data, dict):
         # 舊格式：可能是影片資料結構
@@ -244,17 +284,35 @@ def process_ptt_data(data, filename):
     if isinstance(data, list):
         for item in data:
             if isinstance(item, dict):
+                # 主留言
                 comment = {
-                    "用戶": item.get('用戶', item.get('user', item.get('author', ''))),
-                    "標題": item.get('標題', item.get('title', '')),
-                    "留言內容": item.get('留言內容', item.get('content', item.get('text', ''))),
-                    "日期": item.get('日期', item.get('date', item.get('time', ''))),
+                    "用戶": item.get('用戶', ''),
+                    "標題": item.get('標題', ''),
+                    "留言內容": item.get('留言', ''),  # PTT 使用 '留言' 欄位
+                    "日期": item.get('日期', ''),
                     "source": "ptt",
                     "url": item.get('url', ''),
-                    "推噓": item.get('推噓', item.get('score', ''))
+                    "推噓": item.get('標籤', ''),  # PTT 使用 '標籤' 表示推噓
+                    "IP地址": item.get('IP地址', '')
                 }
                 if comment["留言內容"]:
                     comments.append(comment)
+                
+                # 處理回覆留言
+                if '回覆' in item and isinstance(item['回覆'], list):
+                    for reply in item['回覆']:
+                        reply_comment = {
+                            "用戶": reply.get('用戶', ''),
+                            "標題": item.get('標題', ''),  # 使用主留言的標題
+                            "留言內容": reply.get('留言', ''),
+                            "日期": reply.get('日期', ''),
+                            "source": "ptt",
+                            "url": item.get('url', ''),
+                            "推噓": "回覆",
+                            "IP地址": reply.get('IP地址', '')
+                        }
+                        if reply_comment["留言內容"]:
+                            comments.append(reply_comment)
     
     return comments
 
@@ -265,17 +323,41 @@ def process_threads_data(data, filename):
     if isinstance(data, list):
         for item in data:
             if isinstance(item, dict):
-                comment = {
-                    "用戶": item.get('用戶', item.get('user', item.get('author', ''))),
-                    "標題": item.get('標題', item.get('title', '')),
-                    "留言內容": item.get('留言內容', item.get('content', item.get('text', ''))),
-                    "日期": item.get('日期', item.get('date', item.get('time', ''))),
-                    "source": "threads",
-                    "url": item.get('url', ''),
-                    "按讚數": item.get('按讚數', item.get('likes', '0'))
-                }
-                if comment["留言內容"]:
+                # 處理主貼文
+                main_post = item.get('主貼文', {})
+                if main_post and main_post.get('內容'):
+                    comment = {
+                        "用戶": main_post.get('用戶', ''),
+                        "標題": "",  # Threads沒有標題概念
+                        "留言內容": main_post.get('內容', ''),
+                        "日期": main_post.get('時間', ''),
+                        "source": "threads",
+                        "threads_post_id": item.get('threads_post_id', ''),
+                        "threads_post_url": item.get('threads_post_url', ''),
+                        "推噓": "推",  # 主貼文標記為推
+                        "按讚數": 0,
+                        "IP地址": "",
+                        "是否為主留言": True
+                    }
                     comments.append(comment)
+                
+                # 處理回覆
+                replies = item.get('回覆', [])
+                for reply in replies:
+                    if reply.get('留言'):
+                        comment = {
+                            "用戶": reply.get('用戶', ''),
+                            "標題": "",
+                            "留言內容": reply.get('留言', ''),
+                            "日期": reply.get('時間', ''),
+                            "source": "threads",
+                            "threads_comment_id": reply.get('threads_comment_id', ''),
+                            "threads_post_url": item.get('threads_post_url', ''),
+                            "推讚數": reply.get('按讚數', 0),
+                            "IP地址": "",
+                            "是否為主留言": False
+                        }
+                        comments.append(comment)
     
     return comments
 
@@ -286,17 +368,40 @@ def process_facebook_data(data, filename):
     if isinstance(data, list):
         for item in data:
             if isinstance(item, dict):
-                comment = {
-                    "用戶": item.get('用戶', item.get('user', item.get('author', ''))),
-                    "標題": item.get('標題', item.get('title', '')),
-                    "留言內容": item.get('留言內容', item.get('content', item.get('text', ''))),
-                    "日期": item.get('日期', item.get('date', item.get('time', ''))),
-                    "source": "facebook",
-                    "url": item.get('url', ''),
-                    "按讚數": item.get('按讚數', item.get('likes', '0'))
-                }
-                if comment["留言內容"]:
+                # 處理主貼文
+                post_content = item.get('貼文內容', '')
+                if post_content:
+                    comment = {
+                        "用戶": "",  # Facebook主貼文通常不儲存用戶名
+                        "標題": "",
+                        "留言內容": post_content,
+                        "日期": "",
+                        "source": "facebook",
+                        "facebook_post_id": "",  # 需要從爬蟲補充
+                        "推噓": "推",  # 主貼文標記為推
+                        "按讚數": 0,
+                        "IP地址": "",
+                        "是否為主留言": True
+                    }
                     comments.append(comment)
+                
+                # 處理留言
+                fb_comments = item.get('留言', [])
+                for fb_comment in fb_comments:
+                    if fb_comment.get('留言內容'):
+                        comment = {
+                            "用戶": fb_comment.get('用戶名', ''),
+                            "標題": "",
+                            "留言內容": fb_comment.get('留言內容', ''),
+                            "日期": fb_comment.get('留言時間', ''),
+                            "source": "facebook",
+                            "facebook_comment_id": "",  # 需要從爬蟲補充
+                            "推噓": "推",  # 預設為推
+                            "按讚數": fb_comment.get('按讚數', 0),
+                            "IP地址": "",
+                            "是否為主留言": False
+                        }
+                        comments.append(comment)
     
     return comments
 
@@ -356,8 +461,7 @@ def remove_duplicates(comments):
     
     return unique_comments
 
-# 確保輸出目錄存在
-os.makedirs(USER_DATA_OUTPUT, exist_ok=True)
+# 確保輸出目錄存在    os.makedirs(USER_DATA_DIR, exist_ok=True)
 
 # 日期解析相關的正則表達式
 DATE_PATTERNS = [
@@ -477,7 +581,7 @@ def save_consolidated_comments_by_user_parsed(consolidated_data):
     # 遍歷所有立委的資料
     for legislator_name, user_data in consolidated_data.items():
         # 輸出檔案路徑
-        output_path = os.path.join(USER_DATA_OUTPUT, f"{legislator_name}_user.json")
+        output_path = os.path.join(USER_DATA_DIR, f"{legislator_name}_users.json")
         
         # 寫入檔案
         with open(output_path, 'w', encoding='utf-8') as f:
@@ -490,7 +594,7 @@ def save_consolidated_comments_by_user_parsed(consolidated_data):
         logger.info(f"已保存 {legislator_name} 的用戶資料，共 {user_count} 個用戶")
     
     # 保存用戶總覽資訊
-    summary_path = os.path.join(USER_DATA_OUTPUT, "all_users_summary.json")
+    summary_path = os.path.join(USER_DATA_DIR, "all_users_summary.json")
     with open(summary_path, 'w', encoding='utf-8') as f:
         summary = {
             "total_users": all_users_count,
@@ -727,7 +831,7 @@ def process_specific_legislators_users(legislators):
     logger.info(f"📊 開始處理特定立委的用戶統計: {legislators}")
     
     # 確保輸出目錄存在
-    os.makedirs(USER_DATA_OUTPUT, exist_ok=True)
+    os.makedirs(USER_DATA_DIR, exist_ok=True)
     
     success_count = 0
     
@@ -771,13 +875,13 @@ def process_specific_legislators_users(legislators):
                 user_summary.append(user_info)
             
             # 儲存用戶統計結果
-            output_file = os.path.join(USER_DATA_OUTPUT, f"{legislator}_users.json")
+            output_file = os.path.join(USER_DATA_DIR, f"{legislator}_users.json")
             with open(output_file, 'w', encoding='utf-8') as f:
                 json.dump(user_summary, f, ensure_ascii=False, indent=2)
             
             # 同時生成情感分析格式的檔案
             emotion_analysis_data = prepare_for_emotion_analysis(user_summary)
-            emotion_file = os.path.join(OUTPUT_DIR, f"{legislator}_user.json")  # 符合 gemini_emo_user.py 預期的檔案名
+            emotion_file = os.path.join(USER_DATA_DIR, f"{legislator}_user.json")  # 符合 gemini_emo_user.py 預期的檔案名
             with open(emotion_file, 'w', encoding='utf-8') as f:
                 json.dump(emotion_analysis_data, f, ensure_ascii=False, indent=2)
             
@@ -872,5 +976,214 @@ def process_legislators_data_legacy():
         logger.error(f"❌ 處理立委資料時發生錯誤: {e}")
         return False
 
-if __name__ == "__main__":
-    main()
+def generate_simplified_user_data(legislator_name):
+    """
+    生成簡化的用戶資料格式
+    
+    輸出格式：
+    {
+      "@用戶名": {
+        "comments": [
+          {
+            "標題": "影片/文章標題",
+            "留言內容": "留言內容",
+            "日期": "發布日期",
+            "來源": "平台名稱"
+          }
+        ]
+      }
+    }
+    
+    Args:
+        legislator_name: 立委名稱
+        
+    Returns:
+        dict: 簡化格式的用戶資料
+    """
+    logger.info(f"🔄 生成 {legislator_name} 的簡化用戶資料...")
+    
+    # 讀取合併後的原始資料
+    alldata_file = os.path.join(ALLDATA_DIR, f'{legislator_name}.json')
+    if not os.path.exists(alldata_file):
+        logger.error(f"找不到合併資料檔案: {alldata_file}")
+        return {}
+    
+    try:
+        with open(alldata_file, 'r', encoding='utf-8') as f:
+            all_data = json.load(f)
+    except Exception as e:
+        logger.error(f"讀取合併資料檔案失敗: {e}")
+        return {}
+    
+    simplified_users = {}
+    
+    # 處理每筆資料
+    for item in all_data:
+        source = item.get('source', 'unknown')
+        
+        if source == 'youtube':
+            # 處理 YouTube 資料
+            video_title = item.get('影片標題', '未知影片')
+            for video_data in item.get('留言資料', []):
+                # 主留言
+                main_comment = video_data.get('主留言', {})
+                if main_comment:
+                    user_name = main_comment.get('用戶名', '匿名用戶')
+                    comment_content = main_comment.get('留言內容', '')
+                    comment_time = main_comment.get('留言時間', '')
+                    
+                    if user_name not in simplified_users:
+                        simplified_users[user_name] = {"comments": []}
+                    
+                    simplified_users[user_name]["comments"].append({
+                        "標題": video_title,
+                        "留言內容": comment_content,
+                        "日期": comment_time,
+                        "來源": "youtube"
+                    })
+                
+                # 回覆留言
+                for reply in video_data.get('回覆', []):
+                    user_name = reply.get('回覆留言者', '匿名用戶')
+                    comment_content = reply.get('回覆留言內容', '')
+                    comment_time = reply.get('回覆留言時間', '')
+                    
+                    if user_name not in simplified_users:
+                        simplified_users[user_name] = {"comments": []}
+                    
+                    simplified_users[user_name]["comments"].append({
+                        "標題": video_title,
+                        "留言內容": comment_content,
+                        "日期": comment_time,
+                        "來源": "youtube"
+                    })
+        
+        elif source == 'ptt':
+            # 處理 PTT 資料
+            post_title = item.get('標題', '未知文章')
+            for comment in item.get('留言', []):
+                user_name = comment.get('用戶', '匿名用戶')
+                comment_content = comment.get('留言內容', '')
+                comment_time = comment.get('日期', '')
+                
+                if user_name not in simplified_users:
+                    simplified_users[user_name] = {"comments": []}
+                
+                simplified_users[user_name]["comments"].append({
+                    "標題": post_title,
+                    "留言內容": comment_content,
+                    "日期": comment_time,
+                    "來源": "ptt"
+                })
+        
+        elif source == 'threads':
+            # 處理 Threads 資料
+            main_post = item.get('主貼文', {})
+            main_content = main_post.get('內容', '未知貼文')
+            
+            # 主貼文作者
+            main_user = main_post.get('用戶', '匿名用戶')
+            main_time = main_post.get('時間', '')
+            
+            if main_user not in simplified_users:
+                simplified_users[main_user] = {"comments": []}
+            
+            simplified_users[main_user]["comments"].append({
+                "標題": f"Threads貼文: {main_content[:30]}...",
+                "留言內容": main_content,
+                "日期": main_time,
+                "來源": "threads"
+            })
+            
+            # 回覆留言
+            for reply in item.get('回覆', []):
+                user_name = reply.get('用戶', '匿名用戶')
+                comment_content = reply.get('留言', '')
+                comment_time = reply.get('時間', '')
+                
+                if user_name not in simplified_users:
+                    simplified_users[user_name] = {"comments": []}
+                
+                simplified_users[user_name]["comments"].append({
+                    "標題": f"Threads回覆: {main_content[:30]}...",
+                    "留言內容": comment_content,
+                    "日期": comment_time,
+                    "來源": "threads"
+                })
+        
+        elif source == 'facebook':
+            # 處理 Facebook 資料
+            post_content = item.get('貼文內容', '未知貼文')
+            
+            # 處理留言
+            for comment in item.get('留言', []):
+                user_name = comment.get('用戶名', '匿名用戶')
+                comment_content = comment.get('留言內容', '')
+                comment_time = comment.get('留言時間', '')
+                
+                if user_name not in simplified_users:
+                    simplified_users[user_name] = {"comments": []}
+                
+                simplified_users[user_name]["comments"].append({
+                    "標題": f"Facebook貼文: {post_content[:30]}...",
+                    "留言內容": comment_content,
+                    "日期": comment_time,
+                    "來源": "facebook"
+                })
+    
+    logger.info(f"✅ {legislator_name} 簡化用戶資料生成完成，共 {len(simplified_users)} 位用戶")
+    return simplified_users
+
+def process_legislators_with_simplified_format(specific_legislators=None):
+    """
+    使用簡化格式處理立委用戶資料
+    
+    Args:
+        specific_legislators: 指定處理的立委列表，None 表示處理所有
+    """
+    logger.info("🔄 開始使用簡化格式處理立委用戶資料...")
+    
+    # 確保目錄存在
+    os.makedirs(USER_DATA_DIR, exist_ok=True)
+    
+    # 獲取要處理的立委列表
+    if specific_legislators:
+        legislators_to_process = specific_legislators
+    else:
+        # 從 alldata 目錄獲取所有立委
+        legislators_to_process = []
+        if os.path.exists(ALLDATA_DIR):
+            for filename in os.listdir(ALLDATA_DIR):
+                if filename.endswith('.json'):
+                    legislator_name = filename[:-5]  # 移除 .json 副檔名
+                    legislators_to_process.append(legislator_name)
+    
+    if not legislators_to_process:
+        logger.warning("沒有找到要處理的立委資料")
+        return False
+    
+    success_count = 0
+    
+    for legislator_name in legislators_to_process:
+        logger.info(f"📋 處理立委: {legislator_name}")
+        
+        try:
+            # 生成簡化用戶資料
+            simplified_data = generate_simplified_user_data(legislator_name)
+            
+            if simplified_data:
+                # 保存簡化格式的用戶資料
+                output_file = os.path.join(USER_DATA_DIR, f"{legislator_name}_user.json")
+                with open(output_file, 'w', encoding='utf-8') as f:
+                    json.dump(simplified_data, f, ensure_ascii=False, indent=2)
+                
+                logger.info(f"✅ {legislator_name}: 已保存 {len(simplified_data)} 位用戶的簡化資料")
+                success_count += 1
+            else:
+                logger.warning(f"⚠️  {legislator_name}: 沒有找到用戶資料")
+                
+        except Exception as e:
+            logger.error(f"❌ 處理 {legislator_name} 時出錯: {e}")
+    
+    logger.info(f"✅ 簡化格式處理完成！成功處理 {success_count}/{len(legislators_to_process)} 個立委")
+    return success_count > 0

@@ -114,24 +114,11 @@ JSON Response:
 
 def analyze_user_comments(client, user_name, combined_content, person_name, positive_party, negative_party, jsonfile, txtfile, max_retries=6):
     prompt = build_prompt(combined_content, user_name, person_name, positive_party, negative_party)
-    safety = [
-        types.SafetySetting(category=c, threshold="BLOCK_NONE")
-        for c in [
-            "HARM_CATEGORY_HATE_SPEECH",
-            "HARM_CATEGORY_SEXUALLY_EXPLICIT",
-            "HARM_CATEGORY_DANGEROUS_CONTENT",
-            "HARM_CATEGORY_HARASSMENT",
-            "HARM_CATEGORY_CIVIC_INTEGRITY",
-        ]
-    ]
+    
     for attempt in range(max_retries):
         try:
-            res = client.models.generate_content(
-                model="gemini-2.0-flash",
-                contents=prompt,
-                config=types.GenerateContentConfig(safety_settings=safety)
-            )
-            text = res.text.strip()
+            response = client.generate_content(prompt)
+            text = response.text.strip()
             if not text:
                 raise ValueError("Empty response")
             
@@ -168,18 +155,31 @@ def analyze_user_comments(client, user_name, combined_content, person_name, posi
     return None
 
 def process_user_data(input_file, person_name, positive_party, negative_party):
-    """處理使用者分組的JSON資料"""
+    """處理使用者分組的JSON資料 - 新的簡化格式"""
+    # 確保使用絕對路徑
+    if not os.path.isabs(input_file):
+        current_dir = os.path.dirname(os.path.abspath(__file__))
+        input_file = os.path.join(current_dir, input_file)
+    
     # 讀取JSON檔案
-    with open(input_file, "r", encoding="utf-8") as f:
-        data = json.load(f)
+    try:
+        with open(input_file, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        print(f"❌ 找不到用戶資料檔案: {input_file}")
+        return {}
+    except Exception as e:
+        print(f"❌ 讀取用戶資料檔案失敗: {e}")
+        return {}
 
     # 用來儲存每位使用者的整合留言字串
     user_combined_messages = {}
 
-    # 遍歷所有留言者
+    # 遍歷所有留言者 - 支援新的簡化格式
     for user, user_data_object in data.items():
         combined_text = ""
-        # 新的結構是 user_data_object 是一個包含 'comments' 鍵的字典
+        
+        # 新的簡化結構是 user_data_object 是一個包含 'comments' 鍵的字典
         if isinstance(user_data_object, dict) and 'comments' in user_data_object:
             messages = user_data_object.get('comments', [])
             if isinstance(messages, list):
@@ -195,13 +195,16 @@ def process_user_data(input_file, person_name, positive_party, negative_party):
 
 def run_batch(batch_index, batch_data, api_key, person_name, positive_party, negative_party):
     safe_name = person_name.replace(" ", "_")
-    temp_dir = f'temp/{safe_name}'
+    current_dir = os.path.dirname(os.path.abspath(__file__))
+    temp_dir = os.path.join(current_dir, f'temp/{safe_name}')
     os.makedirs(temp_dir, exist_ok=True)
 
-    output_path = f'{temp_dir}/batch_{batch_index}.json'
-    log_path = f'{temp_dir}/log_{batch_index}.txt'
+    output_path = os.path.join(temp_dir, f'batch_{batch_index}.json')
+    log_path = os.path.join(temp_dir, f'log_{batch_index}.txt')
 
-    client = genai.Client(api_key=api_key)
+    # 配置 Gemini
+    genai.configure(api_key=api_key)
+    client = genai.GenerativeModel('gemini-pro')
     print(f"[{person_name}][Batch {batch_index}] 開始處理，共 {len(batch_data)} 位使用者")
 
     for i, (user_name, combined_content) in enumerate(batch_data.items()):
@@ -219,23 +222,26 @@ def split_user_batches(user_data, size):
 
 def merge_temp_results(person_name):
     safe_name = person_name.replace(" ", "_")
-    temp_dir = f'temp/{safe_name}'
-    output_file = f'processed/final_data/{safe_name}_使用者分析.json'
-    log_output = f'processed/final_data/{safe_name}_使用者分析_log.txt'
-    os.makedirs("processed/final_data", exist_ok=True)
+    current_dir = os.path.dirname(os.path.abspath(__file__))
+    temp_dir = os.path.join(current_dir, f'temp/{safe_name}')
+    output_file = os.path.join(current_dir, f'processed/final_data/{safe_name}_使用者分析.json')
+    log_output = os.path.join(current_dir, f'processed/final_data/{safe_name}_使用者分析_log.txt')
+    
+    os.makedirs(os.path.join(current_dir, "processed/final_data"), exist_ok=True)
 
     all_results = []
     with open(log_output, 'w', encoding='utf-8') as log_out:
-        for fname in sorted(os.listdir(temp_dir)):
-            path = os.path.join(temp_dir, fname)
-            if fname.endswith(".json"):
-                with open(path, 'r', encoding='utf-8') as f:
-                    batch_data = json.load(f)
-                    all_results.extend(batch_data)
-            elif fname.endswith(".txt"):
-                with open(path, 'r', encoding='utf-8') as log_in:
-                    log_out.write(f"\n=== {fname} ===\n")
-                    log_out.write(log_in.read())
+        if os.path.exists(temp_dir):
+            for fname in sorted(os.listdir(temp_dir)):
+                path = os.path.join(temp_dir, fname)
+                if fname.endswith(".json"):
+                    with open(path, 'r', encoding='utf-8') as f:
+                        batch_data = json.load(f)
+                        all_results.extend(batch_data)
+                elif fname.endswith(".txt"):
+                    with open(path, 'r', encoding='utf-8') as log_in:
+                        log_out.write(f"\n=== {fname} ===\n")
+                        log_out.write(log_in.read())
 
     with open(output_file, 'w', encoding='utf-8') as f:
         json.dump(all_results, f, ensure_ascii=False, indent=2)
@@ -290,8 +296,7 @@ def main():
     if not args.quiet:
         print(f"載入了 {len(api_keys)} 個API鍵，分為 {len(api_key_groups)} 組")
 
-    # 預設所有立委任務
-    all_tasks = [
+    tasks = [
         {
             "input_path": "processed/user_data/丁學忠_user.json",
             "person": "丁學忠",
@@ -448,7 +453,6 @@ def main():
         if not args.quiet:
             print(f"已篩選立委: {', '.join(args.legislators)}")
     else:
-        tasks = all_tasks
         if not args.quiet:
             print("處理所有立委")
 
@@ -569,152 +573,16 @@ def analyze_legislators_emotions_incremental(legislators=None, batch_size=500, q
         processed_legislators = []
         total_new_users = 0
         
-        # 預設所有立委任務
+        # 預設所有立委任務 - 使用新的目錄結構
+        current_dir = os.path.dirname(os.path.abspath(__file__))
         all_tasks = [
             {
-                "input_path": "processed/user_data/丁學忠_user.json",
-                "person": "丁學忠",
-                "positive_party": "國民黨",
-                "negative_party": "民進黨"
-            },
-            {
-                "input_path": "processed/user_data/傅崐萁_user.json",
-                "person": "傅崐萁",
-                "positive_party": "國民黨",
-                "negative_party": "民進黨"
-            },
-            {
-                "input_path": "processed/user_data/廖偉翔_user.json",
-                "person": "廖偉翔",
-                "positive_party": "國民黨",
-                "negative_party": "民進黨"
-            },
-            {
-                "input_path": "processed/user_data/楊瓊瓔_user.json",
-                "person": "楊瓊瓔",
-                "positive_party": "國民黨",
-                "negative_party": "民進黨"
-            },
-            {
-                "input_path": "processed/user_data/江啟臣_user.json",
-                "person": "江啟臣",
-                "positive_party": "國民黨",
-                "negative_party": "民進黨"
-            },
-            {
-                "input_path": "processed/user_data/游顥_user.json",
-                "person": "游顥",
-                "positive_party": "國民黨",
-                "negative_party": "民進黨"
-            },
-            {
-                "input_path": "processed/user_data/呂玉玲_user.json",
-                "person": "呂玉玲",
-                "positive_party": "國民黨",
-                "negative_party": "民進黨"
-            },
-            {
-                "input_path": "processed/user_data/廖先翔_user.json",
-                "person": "廖先翔",
-                "positive_party": "國民黨",
-                "negative_party": "民進黨"
-            },
-            {
-                "input_path": "processed/user_data/張智倫_user.json",
-                "person": "張智倫",
-                "positive_party": "國民黨",
-                "negative_party": "民進黨"
-            },
-            {
-                "input_path": "processed/user_data/邱若華_user.json",
-                "person": "邱若華",
-                "positive_party": "國民黨",
-                "negative_party": "民進黨"
-            },
-            {
-                "input_path": "processed/user_data/魯明哲_user.json",
-                "person": "魯明哲",
-                "positive_party": "國民黨",
-                "negative_party": "民進黨"
-            },
-            {
-                "input_path": "processed/user_data/萬美玲_user.json",
-                "person": "萬美玲",
-                "positive_party": "國民黨",
-                "negative_party": "民進黨"
-            },
-            {
-                "input_path": "processed/user_data/羅明才_user.json",
-                "person": "羅明才",
-                "positive_party": "國民黨",
-                "negative_party": "民進黨"
-            },
-            {
-                "input_path": "processed/user_data/林思銘_user.json",
-                "person": "林思銘",
-                "positive_party": "國民黨",
-                "negative_party": "民進黨"
-            },
-            {
-                "input_path": "processed/user_data/林德福_user.json",
-                "person": "林德福",
-                "positive_party": "國民黨",
-                "negative_party": "民進黨"
-            },
-            {
-                "input_path": "processed/user_data/鄭正鈐_user.json",
-                "person": "鄭正鈐",
-                "positive_party": "國民黨",
-                "negative_party": "民進黨"
-            },
-            {
-                "input_path": "processed/user_data/賴士葆_user.json",
-                "person": "賴士葆",
-                "positive_party": "國民黨",
-                "negative_party": "民進黨"
-            },
-            {
-                "input_path": "processed/user_data/涂權吉_user.json",
-                "person": "涂權吉",
-                "positive_party": "國民黨",
-                "negative_party": "民進黨"
-            },
-            {
-                "input_path": "processed/user_data/徐欣瑩_user.json",
-                "person": "徐欣瑩",
-                "positive_party": "國民黨",
-                "negative_party": "民進黨"
-            },
-            {
-                "input_path": "processed/user_data/李彥秀_user.json",
-                "person": "李彥秀",
-                "positive_party": "國民黨",
-                "negative_party": "民進黨"
-            },
-            {
-                "input_path": "processed/user_data/林沛祥_user.json",
-                "person": "林沛祥",
-                "positive_party": "國民黨",
-                "negative_party": "民進黨"
-            },
-            {
-                "input_path": "processed/user_data/洪孟楷_user.json",
-                "person": "洪孟楷",
-                "positive_party": "國民黨",
-                "negative_party": "民進黨"
-            },
-            {
-                "input_path": "processed/user_data/牛煦庭_user.json",
-                "person": "牛煦庭",
-                "positive_party": "國民黨",
-                "negative_party": "民進黨"
-            },
-            {
-                "input_path": "processed/user_data/王鴻薇_user.json",
-                "person": "王鴻薇",
-                "positive_party": "國民黨",
+                "input_path": os.path.join(current_dir, "processed/user_data/高虹安_user.json"),
+                "person": "高虹安",
+                "positive_party": "民眾黨",
                 "negative_party": "民進黨"
             }
+            # 可以添加更多立委，但目前只有高虹安的測試資料
         ]
         
         # 根據命令列參數篩選立委任務
@@ -738,7 +606,8 @@ def analyze_legislators_emotions_incremental(legislators=None, batch_size=500, q
             if not force_reprocess:
                 # 獲取現有已分析的用戶
                 existing_analyzed = set()
-                analysis_result_path = f'processed/final_data/{legislator}_使用者分析.json'
+                current_dir = os.path.dirname(os.path.abspath(__file__))
+                analysis_result_path = os.path.join(current_dir, f'processed/final_data/{legislator}_使用者分析.json')
                 
                 if os.path.exists(analysis_result_path):
                     try:
@@ -836,10 +705,11 @@ def analyze_legislators_emotions_incremental(legislators=None, batch_size=500, q
 def merge_incremental_results(person_name, existing_users):
     """合併增量分析結果與現有結果"""
     safe_name = person_name.replace(" ", "_")
-    temp_dir = f'temp/{safe_name}'
-    final_output_file = f'processed/final_data/{safe_name}_使用者分析.json'
+    current_dir = os.path.dirname(os.path.abspath(__file__))
+    temp_dir = os.path.join(current_dir, f'temp/{safe_name}')
+    final_output_file = os.path.join(current_dir, f'processed/final_data/{safe_name}_使用者分析.json')
     
-    os.makedirs("processed/final_data", exist_ok=True)
+    os.makedirs(os.path.join(current_dir, "processed/final_data"), exist_ok=True)
     
     # 讀取現有結果
     existing_results = []
