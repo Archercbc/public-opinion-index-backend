@@ -129,13 +129,15 @@ def search_youtube_videos(name, output_dir=None, headless=True, cutoff_date=None
     search_box.send_keys(Keys.RETURN)
     time.sleep(5)
     
-    # 處理日期篩選
+    # 處理日期篩選 - 嚴格按照指定日期
     if cutoff_date:
         if isinstance(cutoff_date, str):
             try:
                 cutoff_date = datetime.strptime(cutoff_date, '%Y-%m-%d')
+                print(f"📅 嚴格篩選日期: {cutoff_date.strftime('%Y-%m-%d')} 之後的影片")
             except:
                 cutoff_date = None
+                print("⚠️ 日期格式錯誤，不進行日期篩選")
         print(f"📅 將篩選 {cutoff_date.strftime('%Y-%m-%d') if cutoff_date else '無'} 之後的影片")
     else:
         print("📝 不進行日期篩選，收集所有影片")
@@ -144,7 +146,8 @@ def search_youtube_videos(name, output_dir=None, headless=True, cutoff_date=None
     processed_urls = set()
     last_new_url_time = time.time()
     max_scrolls = 100
-    max_wait_time = 30
+    max_wait_time = 60  # 增加到60秒，避免過早退出
+    print(f"⚙️ YouTube搜尋設置: 最大等待時間={max_wait_time}秒, 最大滾動次數={max_scrolls}")
     counter = 0
     
     # 準備即時寫入href檔案
@@ -201,7 +204,6 @@ def search_youtube_videos(name, output_dir=None, headless=True, cutoff_date=None
                                 time_element = container.find_element(By.XPATH, selector)
                                 potential_time = time_element.text.strip()
                                 
-                                print(f"🔍 檢查時間元素: '{potential_time}'")
                                 
                                 # 驗證是否為時間格式
                                 if any(keyword in potential_time for keyword in ['前', '天', '小時', '分鐘', '秒', '個月', '年', '週', '星期']):
@@ -233,12 +235,16 @@ def search_youtube_videos(name, output_dir=None, headless=True, cutoff_date=None
                             try:
                                 video_date = datetime.strptime(actual_date, '%Y-%m-%d')
                                 if video_date < cutoff_date:
-                                    print(f"⏳ 跳過舊影片: {upload_time} ({actual_date})")
+                                    # 跳過舊影片，但每 10 個影片輸出一次日誌
+                                    if len(processed_urls) % 10 == 0:
+                                        print(f"⏳ 跳過舊影片: {upload_time} ({actual_date})")
                                     continue
                                 else:
                                     print(f"✅ 收集新影片: {upload_time} ({actual_date})")
-                            except:
-                                pass  # 日期解析失敗，仍然收集
+                            except Exception as date_err:
+                                # 日期解析失敗，保留此影片
+                                print(f"⚠️ 日期解析失敗: {actual_date} -> {date_err}，將保留此影片")
+                                pass
                             
                         processed_urls.add(url)
                         data_entry = {
@@ -266,7 +272,7 @@ def search_youtube_videos(name, output_dir=None, headless=True, cutoff_date=None
                     
             # 檢查是否需要繼續滾動
             if not new_url_found and (time.time() - last_new_url_time) > max_wait_time:
-                print(f"⏰ YouTube: {max_wait_time}秒內沒有新影片，結束搜尋")
+                print(f"⏰ YouTube: 60秒內沒有新影片，結束搜尋")  # 直接使用固定數字，避免變數問題
                 break
             
             # 檢查影片數量是否足夠
@@ -297,8 +303,15 @@ def search_youtube_videos(name, output_dir=None, headless=True, cutoff_date=None
             dates = [entry['date'] for entry in video_data if entry['date'] != datetime.now().strftime('%Y-%m-%d')]
             if dates:
                 print(f"📊 收集的影片日期範圍: {min(dates)} 到 {max(dates)}")
-    
-    return filename, video_data
+        
+        return filename, video_data
+    else:
+        print(f"⚠️  未找到符合條件的影片URL，請檢查搜尋關鍵字或日期篩選條件")
+        # 建立空檔案，避免後續處理錯誤
+        empty_data = []
+        with open(filename, 'w', encoding='utf-8') as f:
+            json.dump(empty_data, f, ensure_ascii=False, indent=2)
+        return filename, empty_data
 def scroll_to_bottom( driver):
         """滾動到底部，直到沒有新留言載入，並記錄最終的頁面高度"""
         last_comment_count = 0
@@ -1121,18 +1134,37 @@ def crawl_youtube_comments_with_pool(name, webdriver_pool, last_crawled_time=Non
     if all_comments:
         # 使用append模式保存評論資料
         append_success = append_crawler_data("youtube", name, all_comments)
-        
+
         if append_success:
             print(f"✅ YouTube 爬取完成")
             print(f"   處理影片數: {successful_videos}/{len(video_urls)}")
             print(f"   新增評論數: {len(all_comments)}")
-            return True
+
+            # 返回統一格式
+            current_dir = os.path.dirname(os.path.abspath(__file__))
+            data_file = os.path.join(current_dir, 'data', 'youtube', f'{name}.json')
+
+            return {
+                'success': True,
+                'data_file': data_file,
+                'count': len(all_comments),
+                'videos_processed': successful_videos,
+                'total_videos': len(video_urls)
+            }
         else:
             print(f"⚠️ 部分評論保存失敗")
-            return False
+            return {
+                'success': False,
+                'error': '部分評論保存失敗',
+                'count': len(all_comments)
+            }
     else:
         print("⚠️  沒有收集到任何評論")
-        return False
+        return {
+            'success': False,
+            'error': '沒有收集到任何評論',
+            'count': 0
+        }
 
 if __name__ == '__main__':
     crawl_youtube_comments('葉元之',False ,4, '2025-06-29')

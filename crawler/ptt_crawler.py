@@ -1252,10 +1252,22 @@ def crawl_ptt_with_pool(name, webdriver_pool, last_crawled_time=None, max_thread
         print(f"   總記錄數: {len(final_data)}")
         print(f"   輸出檔案: {data_json_file}")
         
-        return url_json_file, data_json_file
+        return {
+            'success': True,
+            'url_file': url_json_file,
+            'data_file': data_json_file,
+            'count': len(all_comments),
+            'articles_processed': successful_articles,
+            'total_articles': len(urls_to_process)
+        }
     else:
         print("⚠️  沒有收集到任何留言")
-        return url_json_file, None
+        return {
+            'success': False,
+            'error': '沒有收集到任何留言',
+            'url_file': url_json_file,
+            'data_file': None
+        }
 
 def parse_ptt_time(time_str):
     """

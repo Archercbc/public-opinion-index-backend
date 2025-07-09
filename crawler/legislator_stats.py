@@ -99,14 +99,18 @@ class LegislatorStatsUpdater:
         # 獲取所有有資料的立委
         legislators = self.crawler_data_collection.distinct('legislator_name')
         results = {}
-        
+
         for legislator in legislators:
             if legislator:  # 過濾空值
                 results[legislator] = self.update_legislator_stats(
                     legislator, force_recalculate
                 )
-                
+
         return results
+
+    def update_all_legislators(self, force_recalculate: bool = False) -> Dict[str, bool]:
+        """更新所有立委統計 - 別名方法"""
+        return self.update_all_legislators_stats(force_recalculate)
     
     def get_legislator_stats(self, legislator_name: str) -> Optional[Dict]:
         """獲取立委統計"""
@@ -139,85 +143,256 @@ class LegislatorStatsUpdater:
         results.sort(key=lambda x: x['total_comments'], reverse=True)
         return results
 
-# MongoDB 連接函數
-def get_mongo_database():
-    """獲取 MongoDB 資料庫連接"""
-    try:
-        from pymongo import MongoClient
+class LegislatorStatsAPI:
+    """立委統計數據 API"""
+    
+    def __init__(self, mongodb_uri=None, database_name=None):
+        self.mongodb_uri = mongodb_uri or "mongodb://localhost:27017/"
+        self.database_name = database_name or "legislator_recall"
         
+        try:
+            self.client = MongoClient(self.mongodb_uri)
+            self.db = self.client[self.database_name]
+            self.legislators_collection = self.db.legislators
+            self.stats_updater = LegislatorStatsUpdater(self.client)
+            self.logger = logging.getLogger(__name__)
+            self.logger.info("✅ 統計API連接成功")
+        except Exception as e:
+            self.logger = logging.getLogger(__name__)
+            self.logger.error(f"❌ 統計API連接失敗: {e}")
+            self.client = None
+            self.db = None
+            self.legislators_collection = None
+            self.stats_updater = None
+    
+    def get_legislator_chart_data(self, legislator_name: str, period: str = '1m') -> Optional[Dict]:
+        """
+        獲取立委的圖表數據（前端直接使用）
+        
+        Args:
+            legislator_name: 立委姓名
+            period: 時間週期 ('1y', '6m', '3m', '1m', '2w', '1w')
+            
+        Returns:
+            前端圖表所需的數據格式
+        """
+        if not self.legislators_collection:
+            return None
+        
+        try:
+            stats = self.legislators_collection.find_one({
+                'legislator_name': legislator_name
+            })
+            
+            if not stats or 'time_periods' not in stats:
+                return None
+            
+            period_data = stats['time_periods'].get(period)
+            if not period_data:
+                return None
+            
+            # 轉換為前端圖表格式
+            chart_data = {
+                'legislator_name': legislator_name,
+                'period': period,
+                'period_name': period_data.get('period_name', period),
+                'last_updated': stats.get('last_updated'),
+                'summary': period_data.get('summary', {}),
+                'chart_points': []
+            }
+            
+            # 轉換數據點格式
+            for point in period_data.get('data_points', []):
+                chart_point = {
+                    'date': point['date'],
+                    'timestamp': point['timestamp'],
+                    'comments': point['cumulative_comments'],
+                    'users': point['cumulative_users'],
+                    'platforms': point.get('platform_breakdown', {}),
+                    'sentiments': point.get('sentiment_breakdown', {}),
+                    'progress': point.get('period_progress', 0)
+                }
+                chart_data['chart_points'].append(chart_point)
+            
+            return chart_data
+            
+        except Exception as e:
+            self.logger.error(f"❌ 獲取 {legislator_name} 圖表數據時出錯: {e}")
+            return None
+    
+    def get_all_legislators_overview(self) -> List[Dict]:
+        """
+        獲取所有立委的概覽數據
+        
+        Returns:
+            所有立委的摘要列表
+        """
+        if not self.legislators_collection:
+            return []
+        
+        try:
+            legislators = []
+            cursor = self.legislators_collection.find({}, {
+                'legislator_name': 1,
+                'summary': 1,
+                'last_updated': 1,
+                'time_periods.1m.summary': 1
+            })
+            
+            for doc in cursor:
+                overview = {
+                    'legislator_name': doc.get('legislator_name'),
+                    'last_updated': doc.get('last_updated'),
+                    'total_comments': doc.get('summary', {}).get('total_comments', 0),
+                    'total_users': doc.get('summary', {}).get('total_users', 0),
+                    'platforms': list(doc.get('summary', {}).get('platform_distribution', {}).keys()),
+                    'recent_activity': doc.get('time_periods', {}).get('1m', {}).get('summary', {})
+                }
+                legislators.append(overview)
+            
+            # 按總留言數排序
+            legislators.sort(key=lambda x: x['total_comments'], reverse=True)
+            return legislators
+            
+        except Exception as e:
+            self.logger.error(f"❌ 獲取立委概覽時出錯: {e}")
+            return []
+    
+    def get_platform_breakdown(self, legislator_name: str) -> Optional[Dict]:
+        """
+        獲取立委的平台分佈詳細數據
+        
+        Args:
+            legislator_name: 立委姓名
+            
+        Returns:
+            平台分佈數據
+        """
+        if not self.legislators_collection:
+            return None
+        
+        try:
+            stats = self.legislators_collection.find_one({
+                'legislator_name': legislator_name
+            }, {
+                'summary.platform_distribution': 1,
+                'time_periods': 1
+            })
+            
+            if not stats:
+                return None
+            
+            platform_data = {
+                'legislator_name': legislator_name,
+                'overall_distribution': stats.get('summary', {}).get('platform_distribution', {}),
+                'platforms': []
+            }
+            
+            # 獲取各週期的平台數據
+            time_periods = stats.get('time_periods', {})
+            for platform in platform_data['overall_distribution'].keys():
+                platform_stats = {
+                    'platform': platform,
+                    'total_comments': platform_data['overall_distribution'][platform],
+                    'periods': {}
+                }
+                
+                for period, period_data in time_periods.items():
+                    period_platforms = period_data.get('summary', {}).get('platform_distribution', {})
+                    platform_stats['periods'][period] = period_platforms.get(platform, 0)
+                
+                platform_data['platforms'].append(platform_stats)
+            
+            return platform_data
+            
+        except Exception as e:
+            self.logger.error(f"❌ 獲取 {legislator_name} 平台分佈時出錯: {e}")
+            return None
+    
+    def get_period_comparison(self, legislator_name: str) -> Optional[Dict]:
+        """
+        獲取立委的時間週期比較數據
+        
+        Args:
+            legislator_name: 立委姓名
+            
+        Returns:
+            週期比較數據
+        """
+        if not self.legislators_collection:
+            return None
+        
+        try:
+            stats = self.legislators_collection.find_one({
+                'legislator_name': legislator_name
+            }, {
+                'time_periods': 1
+            })
+            
+            if not stats or 'time_periods' not in stats:
+                return None
+            
+            comparison = {
+                'legislator_name': legislator_name,
+                'periods': {}
+            }
+            
+            for period, period_data in stats['time_periods'].items():
+                summary = period_data.get('summary', {})
+                comparison['periods'][period] = {
+                    'period_name': period_data.get('period_name', period),
+                    'total_comments': summary.get('total_comments', 0),
+                    'total_users': summary.get('total_users', 0),
+                    'avg_comments_per_user': summary.get('avg_comments_per_user', 0),
+                    'platform_count': len(summary.get('platform_distribution', {})),
+                    'date_range': period_data.get('date_range')
+                }
+            
+            return comparison
+            
+        except Exception as e:
+            self.logger.error(f"❌ 獲取 {legislator_name} 週期比較時出錯: {e}")
+            return None
+
+def test_api():
+    """測試 API 功能"""
+    api = LegislatorStatsAPI()
+    logger = logging.getLogger(__name__)
+    
+    # 測試獲取立委列表
+    legislators = api.get_all_legislators_overview()
+    logger.info(f"找到 {len(legislators)} 位立委")
+    
+    if legislators:
+        # 測試第一位立委的數據
+        first_legislator = legislators[0]['legislator_name']
+        logger.info(f"測試立委: {first_legislator}")
+        
+        # 測試各種查詢
+        chart_data = api.get_legislator_chart_data(first_legislator, '1m')
+        if chart_data:
+            logger.info(f"圖表數據點數: {len(chart_data['chart_points'])}")
+        
+        platform_data = api.get_platform_breakdown(first_legislator)
+        if platform_data:
+            logger.info(f"平台數量: {len(platform_data['platforms'])}")
+        
+        comparison = api.get_period_comparison(first_legislator)
+        if comparison:
+            logger.info(f"週期比較: {list(comparison['periods'].keys())}")
+
+# 主程式保持向後兼容
+def update_legislator_stats(force_recalc=False):
+    """更新立委統計資料（向後兼容函數）"""
+    logger = logging.getLogger(__name__)
+    try:
         client = MongoClient("mongodb://localhost:27017/")
-        database = client["legislator_recall"]
-        return database
+        updater = LegislatorStatsUpdater(client)
+        updater.update_all_legislators()
+        logger.info("✅ 統計資料更新完成")
     except Exception as e:
-        logging.getLogger(__name__).error(f"MongoDB 連接失敗: {e}")
-        return None
-
-def update_legislator_stats(force_recalc: bool = False) -> bool:
-    """
-    更新所有立委統計資料的便捷函數
-    
-    Args:
-        force_recalc: 是否強制重新計算
-        
-    Returns:
-        bool: 是否成功
-    """
-    try:
-        database = get_mongo_database()
-        if database is None:
-            return False
-            
-        stats_manager = LegislatorStatsUpdater(database)
-        results = stats_manager.update_all_legislators_stats(force_recalculate=force_recalc)
-        
-        # 統計結果
-        successful = sum(1 for success in results.values() if success)
-        total = len(results)
-        
-        logger = logging.getLogger(__name__)
-        logger.info(f"統計更新完成: {successful}/{total} 位立委")
-        
-        if successful == total:
-            logger.info("✅ 所有立委統計更新成功")
-            return True
-        else:
-            logger.warning(f"⚠️  部分立委統計更新失敗: {total - successful} 位")
-            return False
-            
-    except Exception as e:
-        logging.getLogger(__name__).error(f"統計更新失敗: {e}")
-        return False
-
-def update_single_legislator_stats(legislator_name: str, force_recalc: bool = False) -> bool:
-    """
-    更新單一立委統計資料的便捷函數
-    
-    Args:
-        legislator_name: 立委姓名
-        force_recalc: 是否強制重新計算
-        
-    Returns:
-        bool: 是否成功
-    """
-    try:
-        database = get_mongo_database()
-        if database is None:
-            return False
-            
-        stats_manager = LegislatorStatsUpdater(database)
-        result = stats_manager.update_legislator_stats(legislator_name, force_recalculate=force_recalc)
-        
-        logger = logging.getLogger(__name__)
-        if result:
-            logger.info(f"✅ {legislator_name} 統計更新成功")
-        else:
-            logger.error(f"❌ {legislator_name} 統計更新失敗")
-            
-        return result
-        
-    except Exception as e:
-        logging.getLogger(__name__).error(f"{legislator_name} 統計更新失敗: {e}")
-        return False
+        logger.error(f"❌ 統計資料更新失敗: {e}")
+        raise
 
 if __name__ == "__main__":
     # 測試功能

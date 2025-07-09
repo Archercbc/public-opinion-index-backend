@@ -85,7 +85,7 @@
 
 流水線處理（推薦）：
     python main.py --days 400 --pipeline-mode optimized --enable-backup    # 全立委400天資料流水線
-    python main.py --days 1 --pipeline-mode optimized --quiet              # 全立委每日資料流水線（適合定時任務）
+    python main.py --days 1 --pipeline-mode optimized --quiet   --legislators 高虹安     # 全立委每日資料流水線（適合定時任務）
 
 疑難排解：
     python main.py --validate-only                      # 檢查系統設定
@@ -129,11 +129,12 @@ crawler_dir = os.path.join(current_dir, 'crawler')
 sys.path.append(current_dir)
 sys.path.append(crawler_dir)
 
-# 導入我們的精簡模組
+# 導入我們的核心模組
 from crawler.multi_platform_crawler import MultiPlatformCrawler
 from crawler.user_data_processor import process_legislators_data
 from crawler.gemini_emo_user import analyze_legislators_emotions, analyze_legislators_emotions_incremental
 from crawler.data_to_mongo_v2 import DataToMongo
+from crawler.integrated_crawler_manager import IntegratedCrawlerManager
 
 # 立委列表
 ALL_LEGISLATORS = [
@@ -254,7 +255,11 @@ def parse_arguments():
                         help='只更新統計數據，不執行其他流程')
     parser.add_argument('--force-stats-recalc', action='store_true',
                         help='強制重新計算所有統計數據')
-    
+    parser.add_argument('--use-integrated-manager', action='store_true',
+                        help='使用整合爬蟲管理器（推薦）')
+    parser.add_argument('--use-optimized-crawler', action='store_true',
+                        help='使用優化爬蟲（快速URL收集+逐平台多線程爬取）')
+
     return parser.parse_args()
 
 def get_date_range(args):
@@ -321,91 +326,198 @@ def main():
         # 執行主流程
         success_count = 0
         total_count = len(legislators)
-        
-        # 初始化爬蟲管理器
-        if not args.skip_crawler:
-            logger.info("🚀 初始化多平台爬蟲...")
-            crawler_manager = MultiPlatformCrawler()
-        
-        # 處理每位立委
-        for i, legislator in enumerate(legislators, 1):
-            logger.info(f"📊 處理立委 {i}/{total_count}: {legislator}")
-            
-            try:
-                # 1. 爬蟲階段
-                if not args.skip_crawler:
-                    logger.info(f"🔍 爬取 {legislator} 的資料...")
-                    
-                    # 設定流水線模式
-                    pipeline_config = {
-                        'mode': args.pipeline_mode,
-                        'batch_processing': True,
-                        'enable_threading': True
-                    }
-                    
-                    # 計算截止日期字串格式
+
+        # 檢查使用哪種爬蟲模式
+        if args.use_optimized_crawler:
+            logger.info("🚀 使用優化爬蟲管理器...")
+            from crawler.optimized_crawler_manager import OptimizedCrawlerManager
+            optimized_manager = OptimizedCrawlerManager()
+
+            # 逐一處理立委，使用優化流程
+            for i, legislator in enumerate(legislators, 1):
+                logger.info(f"📊 處理立委 {i}/{total_count}: {legislator}")
+                try:
+                    # 使用優化爬蟲
                     cutoff_date_str = end_date.strftime('%Y-%m-%d')
-                    
-                    crawler_manager.crawl_politician_all_platforms(
+                    crawl_result = optimized_manager.crawl_politician_optimized(
                         politician_name=legislator,
                         cutoff_date_str=cutoff_date_str,
                         platforms=platforms,
-                        max_workers=3,
-                        headless=True
+                        max_workers_per_platform=4
                     )
-                
-                # 2. 資料處理階段
-                logger.info(f"📊 處理 {legislator} 的統計資料...")
-                process_legislators_data(
-                    specific_legislators=[legislator],
-                    force_reprocess=args.force_reprocess,
-                    quiet=args.quiet
-                )
-                
-                # 3. 情感分析階段
-                if not args.skip_analysis:
-                    logger.info(f"🧠 分析 {legislator} 的情感資料...")
-                    
-                    # 選擇增量或完整分析
-                    if args.force_reprocess:
-                        analyze_legislators_emotions(
-                            legislators=[legislator],
-                            batch_size=args.batch_size,
-                            quiet=args.quiet
-                        )
+
+                    # 檢查爬取結果
+                    if crawl_result['summary']['successful_platforms'] > 0:
+                        logger.info(f"✅ {legislator} 爬取成功: {crawl_result['summary']['successful_platforms']}/{crawl_result['summary']['total_platforms']} 平台")
+
+                        # 繼續後續處理流程
+                        if not args.skip_processing:
+                            # 資料處理
+                            logger.info(f"📊 處理 {legislator} 的統計資料...")
+                            process_legislators_data(
+                                specific_legislators=[legislator],
+                                force_reprocess=args.force_reprocess,
+                                quiet=args.quiet
+                            )
+
+                            # 情感分析
+                            if not args.skip_analysis:
+                                logger.info(f"🧠 分析 {legislator} 的情感資料...")
+                                if args.force_reprocess:
+                                    analyze_legislators_emotions(
+                                        legislators=[legislator],
+                                        batch_size=args.batch_size,
+                                        quiet=args.quiet
+                                    )
+                                else:
+                                    analyze_legislators_emotions_incremental(
+                                        legislators=[legislator],
+                                        batch_size=args.batch_size,
+                                        quiet=args.quiet
+                                    )
+
+                            # MongoDB增量存儲
+                            logger.info(f"💾 增量存儲 {legislator} 的資料到 MongoDB...")
+                            mongo_handler = DataToMongo()
+                            mongo_handler.store_crawler_data(
+                                politician_name=legislator,
+                                is_incremental=True  # 總是使用增量更新
+                            )
+
+                        success_count += 1
+                        logger.info(f"✅ {legislator} 處理完成 ({success_count}/{total_count})")
                     else:
-                        analyze_legislators_emotions_incremental(
-                            legislators=[legislator],
-                            batch_size=args.batch_size,
-                            quiet=args.quiet
-                        )
-                
-                # 4. MongoDB 存儲階段
-                logger.info(f"💾 存儲 {legislator} 的資料到 MongoDB...")
-                mongo_handler = DataToMongo()
-                mongo_handler.store_crawler_data(
-                    politician_name=legislator,
-                    is_incremental=not args.force_reprocess
+                        logger.warning(f"⚠️ {legislator} 爬取失敗: 所有平台都失敗")
+
+                except Exception as e:
+                    logger.error(f"❌ {legislator} 處理失敗: {e}")
+                    if not args.quiet:
+                        import traceback
+                        logger.error(traceback.format_exc())
+                    continue
+
+        elif args.use_integrated_manager:
+            logger.info("🚀 使用整合爬蟲管理器...")
+            integrated_manager = IntegratedCrawlerManager()
+
+            # 根據天數決定使用全量還是增量模式
+            if args.days <= 2:
+                # 增量模式
+                logger.info("📊 使用增量爬取模式")
+                result = integrated_manager.crawl_all_legislators_incremental(
+                    legislators=legislators,
+                    platforms=platforms
                 )
-                
-                success_count += 1
-                logger.info(f"✅ {legislator} 處理完成 ({success_count}/{total_count})")
-                
-            except Exception as e:
-                logger.error(f"❌ {legislator} 處理失敗: {e}")
-                if not args.quiet:
-                    import traceback
-                    logger.error(traceback.format_exc())
-                continue
+            else:
+                # 全量模式
+                logger.info("📊 使用全量爬取模式")
+                result = integrated_manager.crawl_all_legislators_full(
+                    legislators=legislators,
+                    days=args.days,
+                    platforms=platforms
+                )
+
+            # 處理結果
+            success_count = result.get('legislators_processed', 0)
+            failed_count = result.get('legislators_failed', 0)
+
+            logger.info(f"✅ 整合管理器處理完成: 成功 {success_count}, 失敗 {failed_count}")
+
+        else:
+            # 使用原有的逐一處理方式
+            # 現在使用兩階段爬取：URL收集用3個執行緒，內容爬取每平台用6個執行緒
+            max_workers = 6  # 每個平台用6個執行緒爬取內容
+            if not args.skip_crawler:
+                logger.info(f"🚀 初始化多平台爬蟲... (兩階段爬取，每平台 {max_workers} 個執行緒)")
+                crawler_manager = MultiPlatformCrawler()
         
-        # 5. 更新統計資料
-        logger.info("📈 更新立委統計資料...")
+            # 處理每位立委
+            for i, legislator in enumerate(legislators, 1):
+                logger.info(f"📊 處理立委 {i}/{total_count}: {legislator}")
+                try:
+                    # 1. 爬蟲階段
+                    if not args.skip_crawler:
+                        logger.info(f"🔍 爬取 {legislator} 的資料... (兩階段爬取，每平台 {max_workers} 個執行緒)")
+                        cutoff_date_str = end_date.strftime('%Y-%m-%d')
+                        # 自動重試1次
+                        for attempt in range(2):
+                            try:
+                                crawl_result = crawler_manager.crawl_politician_all_platforms(
+                                    politician_name=legislator,
+                                    cutoff_date_str=cutoff_date_str,
+                                    platforms=platforms,
+                                    max_workers=max_workers,
+                                    headless=True
+                                )
+                                logger.info(f"爬蟲結果: {json.dumps(crawl_result['summary'], ensure_ascii=False)}")
+                                break
+                            except Exception as e:
+                                logger.error(f"爬蟲失敗 (第{attempt+1}次): {e}")
+                                if attempt == 1:
+                                    raise
+                                logger.info("自動重試中...")
+
+                    # 2. 資料處理階段
+                    logger.info(f"📊 處理 {legislator} 的統計資料...")
+                    process_legislators_data(
+                        specific_legislators=[legislator],
+                        force_reprocess=args.force_reprocess,
+                        quiet=args.quiet
+                    )
+
+                    # 3. 情感分析階段
+                    if not args.skip_analysis:
+                        logger.info(f"🧠 分析 {legislator} 的情感資料...")
+
+                        # 選擇增量或完整分析
+                        if args.force_reprocess:
+                            analyze_legislators_emotions(
+                                legislators=[legislator],
+                                batch_size=args.batch_size,
+                                quiet=args.quiet
+                            )
+                        else:
+                            analyze_legislators_emotions_incremental(
+                                legislators=[legislator],
+                                batch_size=args.batch_size,
+                                quiet=args.quiet
+                            )
+
+                    # 4. MongoDB 增量存儲階段
+                    logger.info(f"💾 增量存儲 {legislator} 的資料到 MongoDB...")
+                    mongo_handler = DataToMongo()
+                    mongo_handler.store_crawler_data(
+                        politician_name=legislator,
+                        is_incremental=True  # 總是使用增量更新
+                    )
+
+                    success_count += 1
+                    logger.info(f"✅ {legislator} 處理完成 ({success_count}/{total_count})")
+
+                except Exception as e:
+                    logger.error(f"❌ {legislator} 處理失敗: {e}")
+                    if not args.quiet:
+                        import traceback
+                        logger.error(traceback.format_exc())
+                    continue
+        
+        # 5. 增量更新統計資料
+        logger.info("📈 增量更新立委統計資料...")
         try:
-            from crawler.legislator_stats import update_legislator_stats
-            update_legislator_stats()
-            logger.info("✅ 統計資料更新完成")
+            from crawler.legislator_stats import LegislatorStatsUpdater
+            from pymongo import MongoClient
+
+            # 連接MongoDB
+            client = MongoClient('mongodb://localhost:27017/')
+            db = client['legislator_recall']
+
+            # 創建統計更新器並進行增量更新
+            stats_updater = LegislatorStatsUpdater(db)
+            result = stats_updater.update_all_legislators(force_recalculate=False)
+
+            logger.info(f"✅ 增量統計更新完成: {len(result)} 位立委")
         except Exception as e:
-            logger.error(f"統計資料更新失敗: {e}")
+            logger.error(f"增量統計更新失敗: {e}")
         
         # 6. 生成報告
         if args.save_report:
