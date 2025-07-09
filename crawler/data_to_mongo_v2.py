@@ -26,6 +26,11 @@ current_dir = os.path.dirname(os.path.abspath(__file__))
 parent_dir = os.path.dirname(current_dir)
 sys.path.append(parent_dir)
 
+# 設定路徑 - 使用 processed 資料夾結構
+PROCESSED_DIR = os.path.join(current_dir, 'processed')
+USER_DATA_DIR = os.path.join(PROCESSED_DIR, 'user_data')
+FINAL_DATA_DIR = os.path.join(PROCESSED_DIR, 'final_data')
+
 # 導入統計模組
 try:
     from .legislator_stats import LegislatorStatsUpdater
@@ -333,9 +338,9 @@ class DataToMongo:
         try:
             print(f"🔄 {'增量' if is_incremental else '完整'}處理 {politician_name} 的資料...")
             
-            # 讀取用戶分析結果
-            analysis_file = f"data/{politician_name}_使用者分析.json"
-            user_data_file = f"USER/{politician_name}_user.json"
+            # 讀取用戶分析結果 - 使用新的路徑結構
+            analysis_file = os.path.join(FINAL_DATA_DIR, f"{politician_name}_使用者分析.json")
+            user_data_file = os.path.join(USER_DATA_DIR, f"{politician_name}_gemini_format.json")
             
             if not os.path.exists(analysis_file):
                 print(f"❌ 找不到分析檔案: {analysis_file}")
@@ -352,84 +357,59 @@ class DataToMongo:
             with open(user_data_file, 'r', encoding='utf-8') as f:
                 user_data = json.load(f)
             
-            # 處理每個用戶的資料
+            # 處理每個用戶的資料 - 新格式：以用戶ID為鍵的字典
             processed_count = 0
             collection = self.db.crawler_data
-            
-            for analysis_item in analysis_data:
-                user_name = analysis_item.get('使用者')
-                if not user_name:
+
+            # analysis_data 現在是 {user_id: {comments: [...], latest_date: "...", stance: "..."}} 格式
+            for user_name, analysis_item in analysis_data.items():
+                if not user_name or not isinstance(analysis_item, dict):
                     continue
-                
+
                 # 獲取用戶的完整資料
-                user_comments = user_data.get(user_name, {}).get('comments', [])
-                
-                # 構建資料文檔
-                document = {
-                    'legislator_name': politician_name,
-                    'user_name': user_name,
-                    'sentiment_label': analysis_item.get('情感標籤'),
-                    'emotion': analysis_item.get('情緒'),
-                    'combined_content': analysis_item.get('整合留言內容'),
-                    'total_comments': len(user_comments),
-                    'crawler_data': user_comments,
-                    'last_updated': datetime.now(),
-                    'data_source': 'gemini_analysis'
-                }
-                
-                # 計算平台統計
-                platform_stats = {}
-                latest_time = None
-                
+                user_comments = analysis_item.get('comments', [])
+
+                # 處理每個評論，創建單獨的文檔
                 for comment in user_comments:
-                    platform = comment.get('platform', 'unknown')
-                    platform_stats[platform] = platform_stats.get(platform, 0) + 1
-                    
-                    # 找最新時間
-                    comment_time = comment.get('時間') or comment.get('date')
-                    if comment_time:
-                        try:
-                            time_obj = datetime.fromisoformat(comment_time.replace('Z', '+00:00'))
-                            if latest_time is None or time_obj > latest_time:
-                                latest_time = time_obj
-                        except:
-                            pass
-                
-                document['platforms'] = platform_stats
-                document['latest_comment_time'] = latest_time
-                
-                # 情感和情緒摘要
-                document['sentiment_summary'] = {
-                    'label': analysis_item.get('情感標籤'),
-                    'confidence': 1.0  # Gemini 分析預設為高信心度
-                }
-                
-                document['emotion_summary'] = {
-                    'emotion': analysis_item.get('情緒'),
-                    'confidence': 1.0
-                }
-                
-                # 插入或更新文檔
-                if is_incremental:
-                    # 增量更新：僅在不存在時插入
-                    existing = collection.find_one({
-                        'legislator_name': politician_name,
-                        'user_name': user_name
+                    # 構建資料文檔
+                    document = {
+                        'name': politician_name,  # 立委姓名
+                        'user_name': user_name,   # 用戶名
+                        '情感標籤': comment.get('情感標籤', ''),
+                        '情緒': comment.get('情緒', ''),
+                        '標題': comment.get('標題', ''),
+                        '留言內容': comment.get('留言內容', ''),
+                        '日期': comment.get('日期', ''),
+                        'source': comment.get('source', ''),
+                        'stance': analysis_item.get('stance', ''),  # 用戶立場
+                        'last_updated': datetime.now(),
+                        'data_source': 'gemini_analysis'
+                    }
+
+                    # 檢查是否已存在相同的記錄
+                    existing_doc = collection.find_one({
+                        'name': politician_name,
+                        'user_name': user_name,
+                        '留言內容': comment.get('留言內容', ''),
+                        'source': comment.get('source', '')
                     })
-                    
-                    if existing is None:
+
+                    if existing_doc and not is_incremental:
+                        # 如果不是增量更新且記錄已存在，跳過
+                        continue
+                    elif existing_doc and is_incremental:
+                        # 增量更新：更新現有記錄
+                        collection.update_one(
+                            {'_id': existing_doc['_id']},
+                            {'$set': document}
+                        )
+                        processed_count += 1
+                    else:
+                        # 插入新記錄
                         collection.insert_one(document)
                         processed_count += 1
-                else:
-                    # 完整更新：替換現有記錄
-                    collection.replace_one(
-                        {'legislator_name': politician_name, 'user_name': user_name},
-                        document,
-                        upsert=True
-                    )
-                    processed_count += 1
             
-            print(f"✅ {politician_name}: 處理了 {processed_count} 個用戶記錄")
+            print(f"✅ {politician_name}: 處理了 {processed_count} 個評論記錄")
             return {'success': True, 'processed_count': processed_count}
             
         except Exception as e:

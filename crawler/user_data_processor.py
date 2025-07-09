@@ -47,12 +47,19 @@ logging.basicConfig(
 )
 logger = logging.getLogger('user_data_processor')
 
-# 設定路徑
+# 設定路徑 - 修改為使用 processed 資料夾
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(CURRENT_DIR, 'data')  # 各平台原始資料
-ALLDATA_DIR = os.path.join(DATA_DIR, 'all_data')  # 修正為正確路徑
-OUTPUT_DIR = os.path.join(DATA_DIR, 'USER')  # 修正為正確路徑
-USER_DATA_OUTPUT = os.path.join(OUTPUT_DIR, 'all_user_data_parsed2')
+PROCESSED_DIR = os.path.join(CURRENT_DIR, 'processed')  # 處理後資料根目錄
+ALLDATA_DIR = os.path.join(PROCESSED_DIR, 'alldata')  # 整合後原始資料
+USER_DATA_DIR = os.path.join(PROCESSED_DIR, 'user_data')  # 按用戶整理的資料
+FINAL_DATA_DIR = os.path.join(PROCESSED_DIR, 'final_data')  # Gemini分析後的最終資料
+
+# 確保目錄存在
+os.makedirs(PROCESSED_DIR, exist_ok=True)
+os.makedirs(ALLDATA_DIR, exist_ok=True)
+os.makedirs(USER_DATA_DIR, exist_ok=True)
+os.makedirs(FINAL_DATA_DIR, exist_ok=True)
 
 def merge_platform_data():
     """
@@ -421,8 +428,7 @@ def remove_duplicates(comments):
     
     return unique_comments
 
-# 確保輸出目錄存在
-os.makedirs(USER_DATA_OUTPUT, exist_ok=True)
+# 確保輸出目錄存在 - 已在上方創建，此行移除
 
 # 日期解析相關的正則表達式
 DATE_PATTERNS = [
@@ -542,7 +548,7 @@ def save_consolidated_comments_by_user_parsed(consolidated_data):
     # 遍歷所有立委的資料
     for legislator_name, user_data in consolidated_data.items():
         # 輸出檔案路徑
-        output_path = os.path.join(USER_DATA_OUTPUT, f"{legislator_name}_user.json")
+        output_path = os.path.join(USER_DATA_DIR, f"{legislator_name}_user.json")
         
         # 寫入檔案
         with open(output_path, 'w', encoding='utf-8') as f:
@@ -555,7 +561,7 @@ def save_consolidated_comments_by_user_parsed(consolidated_data):
         logger.info(f"已保存 {legislator_name} 的用戶資料，共 {user_count} 個用戶")
     
     # 保存用戶總覽資訊
-    summary_path = os.path.join(USER_DATA_OUTPUT, "all_users_summary.json")
+    summary_path = os.path.join(USER_DATA_DIR, "all_users_summary.json")
     with open(summary_path, 'w', encoding='utf-8') as f:
         summary = {
             "total_users": all_users_count,
@@ -790,7 +796,7 @@ def merge_specific_legislators_data(legislators):
 def process_specific_legislators_users(legislators):
     """處理特定立委的用戶統計"""
     logger.info(f"📊 開始處理特定立委的用戶統計: {legislators}")
-    os.makedirs(USER_DATA_OUTPUT, exist_ok=True)
+    # 目錄已在上方創建
     success_count = 0
     for legislator in legislators:
         logger.info(f"   📋 處理立委: {legislator}")
@@ -819,11 +825,11 @@ def process_specific_legislators_users(legislators):
                     'all_comments': user_comments
                 }
                 user_summary.append(user_info)
-            output_file = os.path.join(USER_DATA_OUTPUT, f"{legislator}_users.json")
+            output_file = os.path.join(USER_DATA_DIR, f"{legislator}_users.json")
             with open(output_file, 'w', encoding='utf-8') as f:
                 json.dump(user_summary, f, ensure_ascii=False, indent=2)
             emotion_analysis_data = prepare_for_emotion_analysis(user_summary)
-            emotion_file = os.path.join(OUTPUT_DIR, f"{legislator}_user.json")
+            emotion_file = os.path.join(USER_DATA_DIR, f"{legislator}_emotion_ready.json")
             with open(emotion_file, 'w', encoding='utf-8') as f:
                 json.dump(emotion_analysis_data, f, ensure_ascii=False, indent=2)
             success_count += 1
@@ -909,6 +915,121 @@ def process_legislators_data_legacy():
             
     except Exception as e:
         logger.error(f"❌ 處理立委資料時發生錯誤: {e}")
+        return False
+
+def create_user_format_for_gemini(legislators=None):
+    """
+    創建符合Gemini分析要求的用戶格式數據
+    格式: "user_id": {"comments": [...], "latest_date": "..."}
+
+    Args:
+        legislators: 要處理的立委列表，None表示處理所有立委
+
+    Returns:
+        bool: 處理是否成功
+    """
+    logger.info("🔄 開始創建Gemini分析格式的用戶數據...")
+
+    try:
+        if legislators is None:
+            # 處理所有立委
+            alldata_files = glob.glob(os.path.join(ALLDATA_DIR, '*.json'))
+            legislators = [os.path.splitext(os.path.basename(f))[0] for f in alldata_files]
+
+        success_count = 0
+        for legislator in legislators:
+            logger.info(f"📋 處理立委: {legislator}")
+
+            # 讀取整合後的原始數據
+            alldata_file = os.path.join(ALLDATA_DIR, f"{legislator}.json")
+            if not os.path.exists(alldata_file):
+                logger.warning(f"⚠️ 找不到 {legislator} 的整合數據文件")
+                continue
+
+            try:
+                with open(alldata_file, 'r', encoding='utf-8') as f:
+                    raw_data = json.load(f)
+
+                # 按用戶ID整理數據
+                user_data = defaultdict(list)
+
+                for item in raw_data:
+                    # 提取用戶ID和留言信息
+                    user_id = None
+                    comment_data = None
+
+                    # 根據不同平台提取數據
+                    if item.get('source') == 'youtube':
+                        # YouTube評論 - 使用'用戶'字段作為user_id
+                        if '用戶' in item:
+                            user_id = item['用戶']
+                            comment_data = {
+                                "標題": item.get('標題', ''),
+                                "留言內容": item.get('留言內容', ''),
+                                "情感標籤": "",  # 待Gemini分析
+                                "情緒": "",     # 待Gemini分析
+                                "日期": item.get('日期', ''),
+                                "source": "youtube"
+                            }
+                    elif item.get('source') == 'ptt':
+                        # PTT留言 - 使用'用戶'字段作為user_id
+                        if '用戶' in item:
+                            user_id = item['用戶']
+                            comment_data = {
+                                "標題": item.get('標題', ''),
+                                "留言內容": item.get('留言內容', ''),
+                                "情感標籤": "",  # 待Gemini分析
+                                "情緒": "",     # 待Gemini分析
+                                "日期": item.get('日期', ''),
+                                "source": "ptt"
+                            }
+                    elif item.get('source') == 'threads':
+                        # Threads貼文 - 使用'用戶'字段作為user_id
+                        if '用戶' in item:
+                            user_id = item['用戶']
+                            comment_data = {
+                                "標題": item.get('標題', ''),
+                                "留言內容": item.get('內容', ''),
+                                "情感標籤": "",  # 待Gemini分析
+                                "情緒": "",     # 待Gemini分析
+                                "日期": item.get('日期', ''),
+                                "source": "threads"
+                            }
+
+                    # 添加到用戶數據中
+                    if user_id and comment_data:
+                        user_data[user_id].append(comment_data)
+
+                # 轉換為最終格式
+                final_user_data = {}
+                for user_id, comments in user_data.items():
+                    # 按日期排序，取最新日期
+                    sorted_comments = sorted(comments, key=lambda x: x.get('日期', ''), reverse=True)
+                    latest_date = sorted_comments[0].get('日期', '') if sorted_comments else ''
+
+                    final_user_data[user_id] = {
+                        "comments": sorted_comments,
+                        "latest_date": latest_date,
+                        "comment_count": len(comments)
+                    }
+
+                # 保存到user_data目錄
+                output_file = os.path.join(USER_DATA_DIR, f"{legislator}_gemini_format.json")
+                with open(output_file, 'w', encoding='utf-8') as f:
+                    json.dump(final_user_data, f, ensure_ascii=False, indent=2)
+
+                logger.info(f"✅ {legislator} 用戶格式數據已保存: {len(final_user_data)} 個用戶")
+                success_count += 1
+
+            except Exception as e:
+                logger.error(f"❌ 處理 {legislator} 時發生錯誤: {e}")
+                continue
+
+        logger.info(f"🎉 Gemini格式用戶數據創建完成！成功處理 {success_count} 位立委")
+        return success_count > 0
+
+    except Exception as e:
+        logger.error(f"❌ 創建Gemini格式數據時發生錯誤: {e}")
         return False
 
 if __name__ == "__main__":
