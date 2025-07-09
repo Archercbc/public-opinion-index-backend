@@ -50,109 +50,68 @@ logger = logging.getLogger('user_data_processor')
 # 設定路徑
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(CURRENT_DIR, 'data')  # 各平台原始資料
-PROCESSED_DIR = os.path.join(CURRENT_DIR, 'processed')  # 處理後資料總目錄
-ALLDATA_DIR = os.path.join(PROCESSED_DIR, 'alldata')  # 合併後的原始資料
-FINAL_DATA_DIR = os.path.join(PROCESSED_DIR, 'final_data')  # 最終處理資料
-USER_DATA_DIR = os.path.join(PROCESSED_DIR, 'user_data')  # 用戶統整資料
+ALLDATA_DIR = os.path.join(DATA_DIR, 'all_data')  # 修正為正確路徑
+OUTPUT_DIR = os.path.join(DATA_DIR, 'USER')  # 修正為正確路徑
+USER_DATA_OUTPUT = os.path.join(OUTPUT_DIR, 'all_user_data_parsed2')
 
 def merge_platform_data():
     """
     合併各大平台的資料到 all_data 目錄
-    
-    資料來源：
-    - data/youtube/: YouTube 留言資料
-    - data/ptt/: PTT 推文資料  
-    - data/threads/: Threads 回覆資料
-    - data/facebook/: Facebook 留言資料
-    
-    輸出：
-    - data/all_data/{立委名稱}.json: 合併後的資料
     """
     logger.info("🔄 開始合併各平台資料...")
-    
-    # 確保輸出目錄存在
     os.makedirs(ALLDATA_DIR, exist_ok=True)
-    
-    # 平台資料目錄映射
     platforms = {
         'youtube': os.path.join(DATA_DIR, 'youtube'),
         'ptt': os.path.join(DATA_DIR, 'ptt'),
         'threads': os.path.join(DATA_DIR, 'threads'),
         'facebook': os.path.join(DATA_DIR, 'facebook')
     }
-    
-    # 儲存每個立委的合併資料
     legislators_data = defaultdict(list)
-    
-    # 遍歷各平台
     for platform_name, platform_dir in platforms.items():
         if not os.path.exists(platform_dir):
             logger.warning(f"⚠️  平台目錄不存在: {platform_dir}")
             continue
-            
         logger.info(f"📋 處理 {platform_name.upper()} 平台資料...")
-        
-        # 查找該平台的所有JSON檔案
         json_files = glob.glob(os.path.join(platform_dir, '*.json'))
-        
         for json_file in json_files:
             filename = os.path.basename(json_file)
             logger.info(f"   📄 處理檔案: {filename}")
-            
             try:
                 with open(json_file, 'r', encoding='utf-8') as f:
                     data = json.load(f)
-                
-                # 根據平台類型處理資料格式
                 processed_data = process_platform_data(data, platform_name, filename)
-                
-                # 提取立委名稱（通常檔案名就包含立委名稱）
                 legislator_name = extract_legislator_name(filename, platform_name)
-                
                 if legislator_name and processed_data:
                     legislators_data[legislator_name].extend(processed_data)
                     logger.info(f"   ✅ {legislator_name}: 新增 {len(processed_data)} 筆資料")
-                    
             except json.JSONDecodeError as e:
                 logger.error(f"   ❌ JSON 格式錯誤: {filename} - {e}")
             except Exception as e:
                 logger.error(f"   ❌ 處理檔案錯誤: {filename} - {e}")
-    
-    # 儲存合併後的資料
     total_legislators = 0
     total_comments = 0
-    
     for legislator_name, comments in legislators_data.items():
         output_file = os.path.join(ALLDATA_DIR, f"{legislator_name}.json")
-        
         try:
-            # 如果檔案已存在，合併資料
             existing_data = []
             if os.path.exists(output_file):
                 with open(output_file, 'r', encoding='utf-8') as f:
                     existing_data = json.load(f)
                 logger.info(f"   📝 合併現有資料: {legislator_name} ({len(existing_data)} 筆)")
-            
-            # 合併並去重
             all_comments = existing_data + comments
             unique_comments = remove_duplicates(all_comments)
-            
             with open(output_file, 'w', encoding='utf-8') as f:
                 json.dump(unique_comments, f, ensure_ascii=False, indent=2)
-            
             total_legislators += 1
             total_comments += len(unique_comments)
             logger.info(f"   💾 儲存: {legislator_name}.json ({len(unique_comments)} 筆資料)")
-            
         except Exception as e:
             logger.error(f"   ❌ 儲存失敗: {legislator_name} - {e}")
-    
     logger.info(f"✅ 資料合併完成！")
     logger.info(f"   📊 處理立委數: {total_legislators}")
     logger.info(f"   💬 總留言數: {total_comments}")
     logger.info(f"   📁 輸出目錄: {ALLDATA_DIR}")
-    
-    return total_legislators > 0  # 返回是否成功處理了任何立委
+    return total_legislators > 0
 
 def process_platform_data(data, platform, filename):
     """
@@ -353,7 +312,8 @@ def process_threads_data(data, filename):
                             "source": "threads",
                             "threads_comment_id": reply.get('threads_comment_id', ''),
                             "threads_post_url": item.get('threads_post_url', ''),
-                            "推讚數": reply.get('按讚數', 0),
+                            "推噓": "推",  # 預設為推
+                            "按讚數": reply.get('按讚數', 0),
                             "IP地址": "",
                             "是否為主留言": False
                         }
@@ -461,7 +421,8 @@ def remove_duplicates(comments):
     
     return unique_comments
 
-# 確保輸出目錄存在    os.makedirs(USER_DATA_DIR, exist_ok=True)
+# 確保輸出目錄存在
+os.makedirs(USER_DATA_OUTPUT, exist_ok=True)
 
 # 日期解析相關的正則表達式
 DATE_PATTERNS = [
@@ -581,7 +542,7 @@ def save_consolidated_comments_by_user_parsed(consolidated_data):
     # 遍歷所有立委的資料
     for legislator_name, user_data in consolidated_data.items():
         # 輸出檔案路徑
-        output_path = os.path.join(USER_DATA_DIR, f"{legislator_name}_users.json")
+        output_path = os.path.join(USER_DATA_OUTPUT, f"{legislator_name}_user.json")
         
         # 寫入檔案
         with open(output_path, 'w', encoding='utf-8') as f:
@@ -594,7 +555,7 @@ def save_consolidated_comments_by_user_parsed(consolidated_data):
         logger.info(f"已保存 {legislator_name} 的用戶資料，共 {user_count} 個用戶")
     
     # 保存用戶總覽資訊
-    summary_path = os.path.join(USER_DATA_DIR, "all_users_summary.json")
+    summary_path = os.path.join(USER_DATA_OUTPUT, "all_users_summary.json")
     with open(summary_path, 'w', encoding='utf-8') as f:
         summary = {
             "total_users": all_users_count,
@@ -829,41 +790,26 @@ def merge_specific_legislators_data(legislators):
 def process_specific_legislators_users(legislators):
     """處理特定立委的用戶統計"""
     logger.info(f"📊 開始處理特定立委的用戶統計: {legislators}")
-    
-    # 確保輸出目錄存在
-    os.makedirs(USER_DATA_DIR, exist_ok=True)
-    
+    os.makedirs(USER_DATA_OUTPUT, exist_ok=True)
     success_count = 0
-    
     for legislator in legislators:
         logger.info(f"   📋 處理立委: {legislator}")
-        
-        # 讀取該立委的合併資料
         alldata_file = os.path.join(ALLDATA_DIR, f"{legislator}.json")
-        
         if not os.path.exists(alldata_file):
             logger.warning(f"   ⚠️  找不到 {legislator} 的合併資料檔案: {alldata_file}")
             logger.info(f"   💡 建議先執行爬蟲或檢查資料是否存在")
             continue
-            
         try:
             with open(alldata_file, 'r', encoding='utf-8') as f:
                 comments = json.load(f)
-            
-            # 統計用戶資料
             user_stats = defaultdict(list)
-            
             for comment in comments:
-                user_name = comment.get('用戶', '').strip()
+                user_name = (comment.get('用戶', '') or comment.get('user', '')).strip()
                 if user_name:
                     user_stats[user_name].append(comment)
-            
-            # 產生用戶統計結果
             user_summary = []
             for user_name, user_comments in user_stats.items():
-                # 提取詳細資訊
                 details = extract_comment_details(user_comments)
-                
                 user_info = {
                     'user_name': user_name,
                     'comment_count': details['comment_count'],
@@ -873,32 +819,21 @@ def process_specific_legislators_users(legislators):
                     'all_comments': user_comments
                 }
                 user_summary.append(user_info)
-            
-            # 儲存用戶統計結果
-            output_file = os.path.join(USER_DATA_DIR, f"{legislator}_users.json")
+            output_file = os.path.join(USER_DATA_OUTPUT, f"{legislator}_users.json")
             with open(output_file, 'w', encoding='utf-8') as f:
                 json.dump(user_summary, f, ensure_ascii=False, indent=2)
-            
-            # 同時生成情感分析格式的檔案
             emotion_analysis_data = prepare_for_emotion_analysis(user_summary)
-            emotion_file = os.path.join(USER_DATA_DIR, f"{legislator}_user.json")  # 符合 gemini_emo_user.py 預期的檔案名
+            emotion_file = os.path.join(OUTPUT_DIR, f"{legislator}_user.json")
             with open(emotion_file, 'w', encoding='utf-8') as f:
                 json.dump(emotion_analysis_data, f, ensure_ascii=False, indent=2)
-            
             success_count += 1
             logger.info(f"   💾 用戶統計完成: {legislator} ({len(user_summary)} 位用戶)")
-            
         except Exception as e:
             logger.error(f"   ❌ 處理用戶統計失敗: {legislator} - {e}")
-    
     logger.info(f"✅ 特定立委用戶統計完成！處理立委數: {success_count}")
-    
-    # 即使沒有處理任何立委，只要流程正常運行就返回 True
-    # 這樣可以避免在沒有資料時阻塞後續流程
     if success_count == 0:
         logger.info("💡 沒有處理任何立委資料，可能需要先執行爬蟲收集資料")
-    
-    return True  # 流程執行正常就返回 True
+    return True
 
 def main():
     """主程式"""
@@ -976,214 +911,5 @@ def process_legislators_data_legacy():
         logger.error(f"❌ 處理立委資料時發生錯誤: {e}")
         return False
 
-def generate_simplified_user_data(legislator_name):
-    """
-    生成簡化的用戶資料格式
-    
-    輸出格式：
-    {
-      "@用戶名": {
-        "comments": [
-          {
-            "標題": "影片/文章標題",
-            "留言內容": "留言內容",
-            "日期": "發布日期",
-            "來源": "平台名稱"
-          }
-        ]
-      }
-    }
-    
-    Args:
-        legislator_name: 立委名稱
-        
-    Returns:
-        dict: 簡化格式的用戶資料
-    """
-    logger.info(f"🔄 生成 {legislator_name} 的簡化用戶資料...")
-    
-    # 讀取合併後的原始資料
-    alldata_file = os.path.join(ALLDATA_DIR, f'{legislator_name}.json')
-    if not os.path.exists(alldata_file):
-        logger.error(f"找不到合併資料檔案: {alldata_file}")
-        return {}
-    
-    try:
-        with open(alldata_file, 'r', encoding='utf-8') as f:
-            all_data = json.load(f)
-    except Exception as e:
-        logger.error(f"讀取合併資料檔案失敗: {e}")
-        return {}
-    
-    simplified_users = {}
-    
-    # 處理每筆資料
-    for item in all_data:
-        source = item.get('source', 'unknown')
-        
-        if source == 'youtube':
-            # 處理 YouTube 資料
-            video_title = item.get('影片標題', '未知影片')
-            for video_data in item.get('留言資料', []):
-                # 主留言
-                main_comment = video_data.get('主留言', {})
-                if main_comment:
-                    user_name = main_comment.get('用戶名', '匿名用戶')
-                    comment_content = main_comment.get('留言內容', '')
-                    comment_time = main_comment.get('留言時間', '')
-                    
-                    if user_name not in simplified_users:
-                        simplified_users[user_name] = {"comments": []}
-                    
-                    simplified_users[user_name]["comments"].append({
-                        "標題": video_title,
-                        "留言內容": comment_content,
-                        "日期": comment_time,
-                        "來源": "youtube"
-                    })
-                
-                # 回覆留言
-                for reply in video_data.get('回覆', []):
-                    user_name = reply.get('回覆留言者', '匿名用戶')
-                    comment_content = reply.get('回覆留言內容', '')
-                    comment_time = reply.get('回覆留言時間', '')
-                    
-                    if user_name not in simplified_users:
-                        simplified_users[user_name] = {"comments": []}
-                    
-                    simplified_users[user_name]["comments"].append({
-                        "標題": video_title,
-                        "留言內容": comment_content,
-                        "日期": comment_time,
-                        "來源": "youtube"
-                    })
-        
-        elif source == 'ptt':
-            # 處理 PTT 資料
-            post_title = item.get('標題', '未知文章')
-            for comment in item.get('留言', []):
-                user_name = comment.get('用戶', '匿名用戶')
-                comment_content = comment.get('留言內容', '')
-                comment_time = comment.get('日期', '')
-                
-                if user_name not in simplified_users:
-                    simplified_users[user_name] = {"comments": []}
-                
-                simplified_users[user_name]["comments"].append({
-                    "標題": post_title,
-                    "留言內容": comment_content,
-                    "日期": comment_time,
-                    "來源": "ptt"
-                })
-        
-        elif source == 'threads':
-            # 處理 Threads 資料
-            main_post = item.get('主貼文', {})
-            main_content = main_post.get('內容', '未知貼文')
-            
-            # 主貼文作者
-            main_user = main_post.get('用戶', '匿名用戶')
-            main_time = main_post.get('時間', '')
-            
-            if main_user not in simplified_users:
-                simplified_users[main_user] = {"comments": []}
-            
-            simplified_users[main_user]["comments"].append({
-                "標題": f"Threads貼文: {main_content[:30]}...",
-                "留言內容": main_content,
-                "日期": main_time,
-                "來源": "threads"
-            })
-            
-            # 回覆留言
-            for reply in item.get('回覆', []):
-                user_name = reply.get('用戶', '匿名用戶')
-                comment_content = reply.get('留言', '')
-                comment_time = reply.get('時間', '')
-                
-                if user_name not in simplified_users:
-                    simplified_users[user_name] = {"comments": []}
-                
-                simplified_users[user_name]["comments"].append({
-                    "標題": f"Threads回覆: {main_content[:30]}...",
-                    "留言內容": comment_content,
-                    "日期": comment_time,
-                    "來源": "threads"
-                })
-        
-        elif source == 'facebook':
-            # 處理 Facebook 資料
-            post_content = item.get('貼文內容', '未知貼文')
-            
-            # 處理留言
-            for comment in item.get('留言', []):
-                user_name = comment.get('用戶名', '匿名用戶')
-                comment_content = comment.get('留言內容', '')
-                comment_time = comment.get('留言時間', '')
-                
-                if user_name not in simplified_users:
-                    simplified_users[user_name] = {"comments": []}
-                
-                simplified_users[user_name]["comments"].append({
-                    "標題": f"Facebook貼文: {post_content[:30]}...",
-                    "留言內容": comment_content,
-                    "日期": comment_time,
-                    "來源": "facebook"
-                })
-    
-    logger.info(f"✅ {legislator_name} 簡化用戶資料生成完成，共 {len(simplified_users)} 位用戶")
-    return simplified_users
-
-def process_legislators_with_simplified_format(specific_legislators=None):
-    """
-    使用簡化格式處理立委用戶資料
-    
-    Args:
-        specific_legislators: 指定處理的立委列表，None 表示處理所有
-    """
-    logger.info("🔄 開始使用簡化格式處理立委用戶資料...")
-    
-    # 確保目錄存在
-    os.makedirs(USER_DATA_DIR, exist_ok=True)
-    
-    # 獲取要處理的立委列表
-    if specific_legislators:
-        legislators_to_process = specific_legislators
-    else:
-        # 從 alldata 目錄獲取所有立委
-        legislators_to_process = []
-        if os.path.exists(ALLDATA_DIR):
-            for filename in os.listdir(ALLDATA_DIR):
-                if filename.endswith('.json'):
-                    legislator_name = filename[:-5]  # 移除 .json 副檔名
-                    legislators_to_process.append(legislator_name)
-    
-    if not legislators_to_process:
-        logger.warning("沒有找到要處理的立委資料")
-        return False
-    
-    success_count = 0
-    
-    for legislator_name in legislators_to_process:
-        logger.info(f"📋 處理立委: {legislator_name}")
-        
-        try:
-            # 生成簡化用戶資料
-            simplified_data = generate_simplified_user_data(legislator_name)
-            
-            if simplified_data:
-                # 保存簡化格式的用戶資料
-                output_file = os.path.join(USER_DATA_DIR, f"{legislator_name}_user.json")
-                with open(output_file, 'w', encoding='utf-8') as f:
-                    json.dump(simplified_data, f, ensure_ascii=False, indent=2)
-                
-                logger.info(f"✅ {legislator_name}: 已保存 {len(simplified_data)} 位用戶的簡化資料")
-                success_count += 1
-            else:
-                logger.warning(f"⚠️  {legislator_name}: 沒有找到用戶資料")
-                
-        except Exception as e:
-            logger.error(f"❌ 處理 {legislator_name} 時出錯: {e}")
-    
-    logger.info(f"✅ 簡化格式處理完成！成功處理 {success_count}/{len(legislators_to_process)} 個立委")
-    return success_count > 0
+if __name__ == "__main__":
+    main()

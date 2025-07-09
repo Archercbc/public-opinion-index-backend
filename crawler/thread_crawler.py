@@ -7,6 +7,9 @@ import time
 import random
 import threading
 import queue
+import tempfile
+import shutil
+import traceback
 from datetime import datetime, timedelta
 from selenium import webdriver
 from selenium.webdriver.common.by import By
@@ -36,8 +39,6 @@ def initialize_driver(headless=True, retries=3, thread_id=None):
         webdriver: Chrome瀏覽器驅動實例
     """
     # 設定獨立的臨時目錄以避免多執行緒衝突
-    import tempfile
-    
     for attempt in range(retries):
         temp_dir = None
         try:
@@ -104,7 +105,6 @@ def initialize_driver(headless=True, retries=3, thread_id=None):
                 # 清理臨時目錄
                 if temp_dir and os.path.exists(temp_dir):
                     try:
-                        import shutil
                         shutil.rmtree(temp_dir, ignore_errors=True)
                     except:
                         pass
@@ -119,7 +119,6 @@ def initialize_driver(headless=True, retries=3, thread_id=None):
                 # 清理臨時目錄
                 if temp_dir and os.path.exists(temp_dir):
                     try:
-                        import shutil
                         shutil.rmtree(temp_dir, ignore_errors=True)
                     except:
                         pass
@@ -191,6 +190,15 @@ def search_in_threads(driver, input_name):
             time.sleep(3)
         except Exception as e:
             print(f"   ❌ 輸入搜尋關鍵字失敗: {e}")
+    elif search_box is None:
+        search_box = WebDriverWait(driver, 5).until(
+            EC.presence_of_element_located((By.XPATH, '//*[@id="barcelona-page-layout"]/div/div[2]/div[2]/div[1]/div[1]/div/div[1]/div/div/div/input'))
+        )
+        search_box.clear()
+        search_box.send_keys(input_name)
+        search_box.send_keys(Keys.RETURN)
+        print(f"   ✅ 成功搜尋: {input_name}")
+        time.sleep(3)
     else:
         print(f"   ❌ 無法找到搜尋框，嘗試直接導航...")
         # 嘗試直接導航到搜尋結果頁面
@@ -252,33 +260,46 @@ def scrape_post_urls_with_time(driver, max_scroll_attempts=10, cutoff_date=None)
                     time_info = None
                     relative_time = None
                     
-                    # 方法1: 尋找 time 元素（優先）
+                    # 方法1: 尋找 time 元素並優先使用 datetime 屬性（最精確）
                     try:
                         time_elements = container.find_elements(By.CSS_SELECTOR, "time")
                         for time_elem in time_elements:
                             datetime_attr = time_elem.get_attribute('datetime')
                             if datetime_attr:
                                 try:
-                                    # 解析 ISO 格式時間
+                                    # 解析 ISO 格式時間 (例如 2025-07-08T00:55:17.000Z)
                                     parsed_time = datetime.fromisoformat(datetime_attr.replace('Z', '+00:00'))
                                     time_info = parsed_time.strftime('%Y-%m-%d')
                                     
-                                    # 獲取相對時間文字
+                                    # 同時獲取相對時間文字用於顯示
                                     try:
-                                        span_elem = time_elem.find_element(By.CSS_SELECTOR, "span")
-                                        relative_time = span_elem.text.strip()
-                                        if not relative_time:
-                                            # 嘗試更深層的 span
-                                            inner_spans = time_elem.find_elements(By.CSS_SELECTOR, "span span")
-                                            if inner_spans:
-                                                relative_time = inner_spans[0].text.strip()
-                                    except:
+                                        # 先嘗試獲取 abbr 元素內的文字
+                                        abbr_elems = time_elem.find_elements(By.CSS_SELECTOR, "abbr")
+                                        if abbr_elems:
+                                            relative_time = abbr_elems[0].text.strip()
+                                            # 如果仍是空的，嘗試獲取 span 元素
+                                            if not relative_time:
+                                                span_elems = time_elem.find_elements(By.CSS_SELECTOR, "span span")
+                                                if span_elems:
+                                                    relative_time = span_elems[0].text.strip()
+                                        else:
+                                            # 嘗試直接獲取 span 元素
+                                            span_elems = time_elem.find_elements(By.CSS_SELECTOR, "span")
+                                            if span_elems:
+                                                relative_time = span_elems[0].text.strip()
+                                                # 嘗試更深層的 span
+                                                if not relative_time:
+                                                    inner_spans = time_elem.find_elements(By.CSS_SELECTOR, "span span")
+                                                    if inner_spans:
+                                                        relative_time = inner_spans[0].text.strip()
+                                    except Exception as e:
+                                        print(f"⚠️  無法從時間元素獲取相對時間文字: {e}")
                                         relative_time = "Unknown"
                                     
-                                    print(f"🕐 找到時間: datetime='{datetime_attr}' -> date='{time_info}', text='{relative_time}'")
+                                    print(f"🕐 找到精確時間: datetime='{datetime_attr}' -> date='{time_info}', text='{relative_time}'")
                                     break
                                 except Exception as e:
-                                    print(f"⚠️  解析 datetime 失敗: {datetime_attr} -> {e}")
+                                    print(f"⚠️  解析 datetime 屬性失敗: {datetime_attr} -> {e}")
                                     continue
                     except Exception as e:
                         print(f"⚠️  查找 time 元素失敗: {e}")
@@ -411,46 +432,100 @@ def convert_relative_time_to_datetime(relative_time_str, current_scrape_time):
     """
     將相對時間字串（例如「3小時」、「17分鐘」、「1天」）
     轉換為基於抓取時間的實際 datetime 物件。
+    
+    參數:
+        relative_time_str: 相對時間字串 (例如 "2小時", "5分鐘", "3天")
+        current_scrape_time: 當前爬蟲時間，作為基準時間
+    
+    返回:
+        datetime 物件或原始字串（如果無法解析）
     """
     relative_time_str = relative_time_str.strip()
-
-    if "秒" in relative_time_str:
-        value = int(re.search(r'(\d+)', relative_time_str).group(1))
-        return current_scrape_time - timedelta(seconds=value)
-    elif "分鐘" in relative_time_str:
-        value = int(re.search(r'(\d+)', relative_time_str).group(1))
-        return current_scrape_time - timedelta(minutes=value)
-    elif "小時" in relative_time_str:
-        value = int(re.search(r'(\d+)', relative_time_str).group(1))
-        return current_scrape_time - timedelta(hours=value)
-    elif "天" in relative_time_str:
-        value = int(re.search(r'(\d+)', relative_time_str).group(1))
-        return current_scrape_time - timedelta(days=value)
-    elif "週" in relative_time_str:
-        value = int(re.search(r'(\d+)', relative_time_str).group(1))
-        return current_scrape_time - timedelta(weeks=value)
-    elif "月" in relative_time_str: # 處理「X個月」或「X月」
-        value = int(re.search(r'(\d+)', relative_time_str).group(1))
-        return current_scrape_time - timedelta(days=value * 30) # 簡化為30天
-    elif "年" in relative_time_str:
-        value = int(re.search(r'(\d+)', relative_time_str).group(1))
-        return current_scrape_time - timedelta(days=value * 365) # 簡化為365天
-    else:
-        # 如果是明確的日期格式，例如 "5月26日" 或 "2025年5月26日"
-        # 這裡可以根據需要擴展，但通常Threads的舊貼文會顯示完整日期
+    
+    # 統一處理數字部分，處理可能的字符編碼問題
+    digits_map = {'０': '0', '１': '1', '２': '2', '３': '3', '４': '4', 
+                 '５': '5', '６': '6', '７': '7', '８': '8', '９': '9'}
+    
+    for char, digit in digits_map.items():
+        relative_time_str = relative_time_str.replace(char, digit)
+    
+    # 特殊處理：Threads常見的「剛剛」表示
+    if "剛剛" in relative_time_str or relative_time_str == "現在" or relative_time_str == "now":
+        return current_scrape_time
+    
+    # 特殊處理：處理「昨天」和「前天」等表示
+    if "昨天" in relative_time_str:
+        return current_scrape_time - timedelta(days=1)
+    if "前天" in relative_time_str:
+        return current_scrape_time - timedelta(days=2)
+    if "今天" in relative_time_str:
+        return current_scrape_time
+    
+    # 正則表達式匹配數字和單位
+    match = re.search(r'(\d+)\s*(秒|分鐘|小時|天|週|月|年)', relative_time_str)
+    if match:
+        value = int(match.group(1))
+        unit = match.group(2)
+        
+        if "秒" in unit:
+            return current_scrape_time - timedelta(seconds=value)
+        elif "分鐘" in unit:
+            return current_scrape_time - timedelta(minutes=value)
+        elif "小時" in unit:
+            return current_scrape_time - timedelta(hours=value)
+        elif "天" in unit:
+            return current_scrape_time - timedelta(days=value)
+        elif "週" in unit:
+            return current_scrape_time - timedelta(weeks=value)
+        elif "月" in unit: # 處理「X個月」或「X月」
+            return current_scrape_time - timedelta(days=value * 30) # 簡化為30天
+        elif "年" in unit:
+            return current_scrape_time - timedelta(days=value * 365) # 簡化為365天
+    
+    # 處理英文表示
+    eng_match = re.search(r'(\d+)\s*(s|sec|second|seconds|m|min|minute|minutes|h|hr|hour|hours|d|day|days|w|week|weeks|mo|month|months|y|yr|year|years)', relative_time_str, re.IGNORECASE)
+    if eng_match:
+        value = int(eng_match.group(1))
+        unit = eng_match.group(2).lower()
+        
+        if unit in ['s', 'sec', 'second', 'seconds']:
+            return current_scrape_time - timedelta(seconds=value)
+        elif unit in ['m', 'min', 'minute', 'minutes']:
+            return current_scrape_time - timedelta(minutes=value)
+        elif unit in ['h', 'hr', 'hour', 'hours']:
+            return current_scrape_time - timedelta(hours=value)
+        elif unit in ['d', 'day', 'days']:
+            return current_scrape_time - timedelta(days=value)
+        elif unit in ['w', 'week', 'weeks']:
+            return current_scrape_time - timedelta(weeks=value)
+        elif unit in ['mo', 'month', 'months']:
+            return current_scrape_time - timedelta(days=value * 30)
+        elif unit in ['y', 'yr', 'year', 'years']:
+            return current_scrape_time - timedelta(days=value * 365)
+    
+    # 嘗試解析可能是 "MM月DD日" 的格式
+    if "月" in relative_time_str and "日" in relative_time_str and "年" not in relative_time_str:
         try:
-            # 嘗試解析可能是 "MM月DD日" 的格式
-            if "月" in relative_time_str and "日" in relative_time_str and "年" not in relative_time_str:
-                month, day = map(int, re.findall(r'(\d+)[月日]', relative_time_str))
+            month_day_match = re.findall(r'(\d+)[月日]', relative_time_str)
+            if len(month_day_match) >= 2:
+                month, day = map(int, month_day_match[:2])
                 # 假設是今年
                 return datetime(current_scrape_time.year, month, day, 0, 0, 0)
-            # 嘗試解析可能是 "YYYY年MM月DD日" 的格式
-            elif "年" in relative_time_str and "月" in relative_time_str and "日" in relative_time_str:
-                year, month, day = map(int, re.findall(r'(\d+)[年月]', relative_time_str))
+        except ValueError:
+            pass # 解析失敗則繼續下一個嘗試
+    
+    # 嘗試解析可能是 "YYYY年MM月DD日" 的格式
+    if "年" in relative_time_str and "月" in relative_time_str and "日" in relative_time_str:
+        try:
+            year_month_day_match = re.findall(r'(\d+)[年月日]', relative_time_str)
+            if len(year_month_day_match) >= 3:
+                year, month, day = map(int, year_month_day_match[:3])
                 return datetime(year, month, day, 0, 0, 0)
         except ValueError:
-            pass # 解析失敗則返回原始字串
-        return relative_time_str # 無法轉換則返回原始字串
+            pass # 解析失敗則繼續下一個嘗試
+    
+    # 無法轉換則返回原始字串
+    return relative_time_str # 無法轉換則返回原始字串
 # --- 時間轉換函式結束 ---
 
 def save_to_json(user_list, time_list, content_list, reply_users, reply_comments, reply_likes, reply_times, file_name):
@@ -507,14 +582,35 @@ def extract_post_id_from_url(url):
     
     參數:
         url: Threads 貼文的完整 URL
-    
+        
     返回:
         貼文 ID 字串或 None
     """
-    # Threads URL 格式通常是 https://www.threads.net/@username/post/ID
-    match = re.search(r'/post/([^/?]+)', url)
-    if match:
-        return match.group(1)
+    if not url:
+        return None
+        
+    # 嘗試多種 Threads URL 格式
+    # 格式1: https://www.threads.net/@username/post/XYZ
+    match1 = re.search(r'/post/([^/?&#]+)', url)
+    if match1:
+        return match1.group(1)
+    
+    # 格式2: https://www.threads.net/t/XYZ 或 https://threads.net/t/XYZ
+    match2 = re.search(r'/t/([^/?&#]+)', url)
+    if match2:
+        return match2.group(1)
+    
+    # 格式3: 可能的短 URL 格式
+    match3 = re.search(r'threads\.net/([^/?&#]+)$', url)
+    if match3:
+        return match3.group(1)
+    
+    # 如果沒有找到匹配的模式，嘗試提取最後一個路徑部分
+    parts = url.rstrip('/').split('/')
+    if parts and parts[-1] and not parts[-1].startswith(('?', '#')):
+        if len(parts[-1]) > 5:  # 假設 ID 至少有 5 個字符
+            return parts[-1]
+    
     return None
 
 def crawl_single_url(driver, url, cookies):
@@ -599,7 +695,62 @@ def crawl_single_url(driver, url, cookies):
                 unique_users = fetch_users(driver)
                 unique_article = fetch_comments(driver)
                 likes = fetch_likes(driver)
-                unique_times = fetch_times(driver)
+                
+                # 直接從 DOM 中獲取時間元素，優先使用 datetime 屬性
+                main_post_time = None
+                main_post_relative_time = "Unknown"
+                main_post_formatted_time = None
+                
+                try:
+                    # 尋找時間元素 - 優先使用 time 元素的 datetime 屬性
+                    time_elements = driver.find_elements(By.CSS_SELECTOR, "time[datetime]")
+                    if time_elements:
+                        for time_elem in time_elements:
+                            datetime_attr = time_elem.get_attribute('datetime')
+                            if datetime_attr:
+                                try:
+                                    # 解析 ISO 格式時間
+                                    main_post_time = datetime.fromisoformat(datetime_attr.replace('Z', '+00:00'))
+                                    main_post_formatted_time = main_post_time.strftime("%Y-%m-%d")
+                                    
+                                    # 獲取相對時間文字
+                                    try:
+                                        abbr_elem = time_elem.find_element(By.CSS_SELECTOR, "abbr")
+                                        if abbr_elem:
+                                            main_post_relative_time = abbr_elem.text.strip()
+                                            if not main_post_relative_time:
+                                                span_elem = abbr_elem[0].find_element(By.CSS_SELECTOR, "span")
+                                                if span_elem:
+                                                    main_post_relative_time = span_elem.text.strip()
+                                    except:
+                                        try:
+                                            # 嘗試直接獲取相對時間
+                                            span_elem = time_elem.find_element(By.CSS_SELECTOR, "span")
+                                            if span_elem:
+                                                main_post_relative_time = span_elem.text.strip()
+                                        except:
+                                            main_post_relative_time = "Unknown"
+                                    
+                                    print(f"🕐 主貼文時間: {main_post_formatted_time} ({main_post_relative_time})")
+                                    break
+                                except Exception as e:
+                                    print(f"⚠️  解析貼文時間出錯: {e}")
+                except Exception as e:
+                    print(f"⚠️  獲取貼文時間元素失敗: {e}")
+                
+                # 如果無法從 datetime 屬性獲取時間，嘗試使用傳統方法
+                if not main_post_time:
+                    unique_times = fetch_times(driver)
+                    if unique_times and len(unique_times) > 0:
+                        main_post_relative_time = unique_times[0]
+                        main_post_time = convert_relative_time_to_datetime(main_post_relative_time, current_scrape_time)
+                        main_post_formatted_time = main_post_time.strftime("%Y-%m-%d") if isinstance(main_post_time, datetime) else main_post_relative_time
+                        print(f"🕐 通過相對時間獲取主貼文時間: {main_post_formatted_time} (相對時間: {main_post_relative_time})")
+                
+                # 如果仍然無法獲取時間，使用當前時間
+                if not main_post_formatted_time:
+                    main_post_formatted_time = current_scrape_time.strftime("%Y-%m-%d")
+                    print(f"⚠️  無法獲取主貼文時間，使用當前時間: {main_post_formatted_time}")
                 
                 # 檢查是否成功抓取到主要數據
                 if not unique_users or not unique_article:
@@ -614,7 +765,6 @@ def crawl_single_url(driver, url, cookies):
                     unique_users = fetch_users(driver)
                     unique_article = fetch_comments(driver)
                     likes = fetch_likes(driver)
-                    unique_times = fetch_times(driver)
                 
                 # 處理獲取到的數據
                 final_likes = [likes[i] if i < len(likes) else 0 for i in range(len(unique_article))]
@@ -625,16 +775,10 @@ def crawl_single_url(driver, url, cookies):
                     if i >= len(unique_users):
                         unique_users.append('')
 
-                # 處理時間數據
-                converted_main_post_time = None
-                main_post_formatted_time = ''
-                
-                if unique_times and len(unique_times) > 0:
-                    converted_main_post_time = convert_relative_time_to_datetime(unique_times[0], current_scrape_time)
-                    main_post_formatted_time = converted_main_post_time.strftime("%Y-%m-%d") if isinstance(converted_main_post_time, datetime) else converted_main_post_time
-
+                # 處理回覆時間
+                unique_times = fetch_times(driver) if 'unique_times' not in locals() else unique_times
                 converted_reply_times = []
-                for i in range(1, len(unique_times)): # 從第二個時間（回覆時間）開始
+                for i in range(1, len(unique_times) if unique_times else 0): # 從第二個時間（回覆時間）開始
                     converted_time = convert_relative_time_to_datetime(unique_times[i], current_scrape_time)
                     formatted_time = converted_time.strftime("%Y-%m-%d") if isinstance(converted_time, datetime) else converted_time
                     converted_reply_times.append(formatted_time)
@@ -663,6 +807,7 @@ def crawl_single_url(driver, url, cookies):
                     "主貼文": {
                         "用戶": unique_users[0] if unique_users else '',
                         "時間": main_post_formatted_time,
+                        "相對時間": main_post_relative_time,
                         "內容": user_comments[0] if user_comments else ''
                     },
                     "回覆": replies_with_ids,
@@ -826,7 +971,6 @@ def crawl_worker(url_queue, cookies, headless, result_list, lock, failed_log_pat
                         # 清理臨時目錄
                         if hasattr(driver, '_temp_dir') and driver._temp_dir and os.path.exists(driver._temp_dir):
                             try:
-                                import shutil
                                 shutil.rmtree(driver._temp_dir, ignore_errors=True)
                             except Exception as e:
                                 print(f"清理臨時目錄時出錯: {e}")
@@ -883,14 +1027,7 @@ def crawl_worker(url_queue, cookies, headless, result_list, lock, failed_log_pat
                                 except ValueError:
                                     continue
                             
-                            # 如果上述格式都不匹配，嘗試使用更寬鬆的解析
-                            if main_post_time is None:
-                                # 從字符串中提取日期部分
-                                date_match = re.search(r'(\d{4})[/-](\d{1,2})[/-](\d{1,2})', main_post_time_str)
-                                if date_match:
-                                    year, month, day = map(int, date_match.groups())
-                                    main_post_time = datetime(year, month, day)
-                        
+
                             if main_post_time and main_post_time <= last_crawled_time:
                                 print(f"跳過舊貼文: {url}, 日期為 {main_post_time.strftime('%Y-%m-%d')} (早於 {last_crawled_time.strftime('%Y-%m-%d')})")
                                 should_add = False
@@ -951,7 +1088,6 @@ def crawl_worker(url_queue, cookies, headless, result_list, lock, failed_log_pat
                 # 清理臨時目錄
                 if hasattr(driver, '_temp_dir') and driver._temp_dir and os.path.exists(driver._temp_dir):
                     try:
-                        import shutil
                         shutil.rmtree(driver._temp_dir, ignore_errors=True)
                     except Exception as e:
                         print(f"清理臨時目錄時出錯: {e}")
@@ -1240,12 +1376,13 @@ def crawl_threads_all_in_one(
     os.makedirs(output_dir, exist_ok=True)
     
     # 建立href目錄 - 修正路徑
+    current_dir = os.path.dirname(os.path.abspath(__file__))
     href_dir = os.path.join(current_dir, 'href', 'threads')
     os.makedirs(href_dir, exist_ok=True)
     
-    # 輸出和URL檔案路徑
-    out_path = os.path.join(output_dir, f'threads_{name}.json')
-    post_urls_path = os.path.join(href_dir, f'threads_{name}_post_urls.json')
+    # 輸出和URL檔案路徑 - 統一命名格式
+    out_path = os.path.join(output_dir, f'{name}.json')
+    post_urls_path = os.path.join(href_dir, f'{name}.json')
     
     driver = None
     close_driver = False
@@ -1352,7 +1489,6 @@ def crawl_threads_all_in_one(
                 # 清理臨時目錄
                 if hasattr(driver, '_temp_dir') and driver._temp_dir and os.path.exists(driver._temp_dir):
                     try:
-                        import shutil
                         shutil.rmtree(driver._temp_dir, ignore_errors=True)
                     except Exception as e:
                         print(f"清理臨時目錄時出錯: {e}")
@@ -1361,26 +1497,19 @@ def crawl_threads_all_in_one(
             except Exception as e:
                 print(f"關閉 WebDriver 時出錯: {e}")
         
-        # 檢查是否有足夠的記憶體和 CPU 資源進行多執行緒爬取
+        # 定期保存中間結果，避免長時間爬蟲中斷導致的資料丟失
+        total_urls = len(post_data)
+        save_interval = max(1, min(50, total_urls // 10))  # 每完成約10%的工作就保存一次，但最多50條
+        
+        # 檢查執行緒數量是否合適
         try:
-            # 嘗試導入 psutil 模組，但這不是必要的
-            try:
-                import psutil
-                
-                # 獲取系統資源狀態
-                memory = psutil.virtual_memory()
-                cpu_percent = psutil.cpu_percent(interval=1)
-                
-                # 如果記憶體使用率超過 85% 或 CPU 使用率超過 90%，減少執行緒數量
-                if memory.percent > 85 or cpu_percent > 90:
-                    old_num_threads = num_threads
-                    num_threads = max(1, num_threads // 2)
-                    print(f"系統資源不足 (記憶體: {memory.percent}%, CPU: {cpu_percent}%)，"
-                        f"減少執行緒數量: {old_num_threads} -> {num_threads}")
-            except ImportError:
-                print("未安裝 psutil 模組，無法檢查系統資源狀態。若要增強資源管理，可以安裝: pip install psutil")
+            # 依據 URL 數量調整執行緒數
+            if total_urls < num_threads * 2:
+                old_num_threads = num_threads
+                num_threads = max(1, min(num_threads, total_urls))
+                print(f"URL 數量較少 ({total_urls})，調整執行緒數量: {old_num_threads} -> {num_threads}")
         except Exception as e:
-            print(f"檢查系統資源時出錯: {e}")
+            print(f"調整執行緒數量時出錯: {e}")
             
         # 進行網路連線測試
         try:
@@ -1433,7 +1562,6 @@ def crawl_threads_all_in_one(
                 # 清理臨時目錄
                 if hasattr(driver, '_temp_dir') and driver._temp_dir and os.path.exists(driver._temp_dir):
                     try:
-                        import shutil
                         shutil.rmtree(driver._temp_dir, ignore_errors=True)
                     except Exception as e:
                         print(f"清理臨時目錄時出錯: {e}")
@@ -1450,184 +1578,100 @@ def crawl_threads_all_in_one(
 
 def crawl_threads_with_pool(name, output_dir, webdriver_pool, last_crawled_time=None, max_threads=3):
     """
-    使用 WebDriver 池爬取 Threads 資料，支援多線程優化
-    
+    使用 WebDriver 池進行 Threads 爬取
+
     參數:
-        name: 要搜尋的關鍵字
+        name: 搜尋關鍵字
         output_dir: 輸出目錄
         webdriver_pool: WebDriver 池實例
-        last_crawled_time: 上次爬取的時間點
-        max_threads: 最大線程數
+        last_crawled_time: 上次爬取時間
+        max_threads: 最大執行緒數
+
+    返回:
+        dict: 爬取結果
     """
-    import threading
-    from concurrent.futures import ThreadPoolExecutor, as_completed
-    
-    print(f"🚀 使用 WebDriver 池爬取 Threads: {name}")
-    
-    # 確保輸出目錄存在
-    os.makedirs(output_dir, exist_ok=True)
-    
-    # 建立href目錄 - 修正路徑
-    current_dir = os.path.dirname(os.path.abspath(__file__))
-    href_dir = os.path.join(current_dir, 'href', 'threads')
-    os.makedirs(href_dir, exist_ok=True)
-    
-    # 輸出和URL檔案路徑
-    out_path = os.path.join(output_dir, f'threads_{name}.json')
-    post_urls_path = os.path.join(href_dir, f'threads_{name}_post_urls.json')
-    
-    # 第一步：搜尋並獲取貼文 URL
-    post_urls = []
+    print(f"🚀 使用 WebDriver 池爬取 Threads，關鍵字: {name}")
+
     try:
-        with webdriver_pool.get_driver() as driver:
-            print(f"🔍 搜尋 {name} 的 Threads 貼文...")
-            
-            # 登入 Threads
-            if not THREADS_EMAIL or not THREADS_PASSWORD:
-                print("❌ 缺少 Threads 帳號或密碼")
-                return None
-            
-            print(f"🔐 使用帳號 {THREADS_EMAIL} 登入 Threads...")
-            login_to_threads(driver, THREADS_EMAIL, THREADS_PASSWORD)
-            time.sleep(10)
-            
-            # 搜尋關鍵字
-            print(f"🔍 搜尋關鍵字: {name}")
-            search_in_threads(driver, name)
-            
-            # 抓取貼文 URL
-            print("📋 抓取貼文 URL...")
-            post_urls = scrape_post_urls(driver, max_scroll_attempts=10)
-            print(f"✅ 找到 {len(post_urls)} 個貼文 URL")
-            
-            # 保存貼文 URL
-            with open(post_urls_path, 'w', encoding='utf-8') as f:
-                json.dump(post_urls, f, ensure_ascii=False, indent=2)
-            print(f"📄 已儲存貼文 URL 到 {post_urls_path}")
-            
-            # 獲取 cookies 用於其他線程
-            cookies = get_logged_in_cookies(driver)
-    
-    except Exception as e:
-        print(f"❌ 搜尋貼文時出錯: {e}")
-        return None
-    
-    if not post_urls:
-        print("⚠️  沒有找到任何貼文")
-        return None
-    
-    # 載入已存在的資料
-    existing_data = []
-    processed_post_ids = set()
-    
-    if os.path.exists(out_path):
+        # 確保輸出目錄存在
+        os.makedirs(output_dir, exist_ok=True)
+
+        # 設定輸出檔案路徑 - 修正為與其他爬蟲一致的命名
+        output_file = os.path.join(output_dir, f"{name}.json")
+
+        # 嘗試使用現有的爬蟲函數
         try:
-            with open(out_path, 'r', encoding='utf-8') as f:
-                existing_data = json.load(f)
-                for post in existing_data:
-                    if 'threads_post_id' in post:
-                        processed_post_ids.add(post['threads_post_id'])
-            print(f"📚 已讀取 {len(existing_data)} 條現有記錄")
-        except Exception as e:
-            print(f"⚠️  讀取現有資料時出錯: {e}")
-    
-    # 過濾需要處理的 URL
-    urls_to_process = []
-    for url in post_urls:
-        post_id = extract_post_id_from_url(url)
-        if post_id and post_id not in processed_post_ids:
-            urls_to_process.append(url)
-    
-    print(f"📊 過濾後需要處理 {len(urls_to_process)} 個新URL")
-    
-    if not urls_to_process:
-        print("⚠️  沒有需要處理的新貼文")
-        return out_path
-    
-    # 第二步：並行爬取貼文內容
-    all_posts = []
-    successful_posts = 0
-    
-    def crawl_single_post(url):
-        """爬取單個貼文"""
-        try:
-            with webdriver_pool.get_driver() as post_driver:
-                print(f"📰 爬取貼文: {url}")
-                
-                # 設置 cookies
-                set_cookies_to_driver(post_driver, cookies)
-                
-                # 爬取貼文內容
-                post_data, error = crawl_single_url(post_driver, url, cookies)
-                
-                if post_data:
-                    # 檢查貼文日期是否符合條件
-                    if last_crawled_time:
-                        main_post_time_str = post_data["主貼文"]["時間"]
-                        try:
-                            # 嘗試解析日期
-                            main_post_time = None
-                            for date_format in ['%Y-%m-%d', '%Y/%m/%d', '%m/%d/%Y']:
-                                try:
-                                    main_post_time = datetime.strptime(main_post_time_str, date_format)
-                                    break
-                                except ValueError:
-                                    continue
-                        
-                            if main_post_time and main_post_time <= last_crawled_time:
-                                print(f"⏭️  跳過舊貼文: {url}")
-                                return None
-                            elif main_post_time:
-                                print(f"✅ 處理新貼文: {url}")
-                        except:
-                            print(f"⚠️  日期解析失敗，預設處理: {url}")
-                    
-                    print(f"✅ 貼文爬取完成: {url}")
-                    return post_data
+            # 使用池中的driver進行爬取
+            with webdriver_pool.get_driver() as driver:
+                print(f"🔍 開始爬取 Threads: {name}")
+
+                # 調用現有的爬蟲函數
+                result = crawl_threads_all_in_one(name, output_dir, headless=True, last_crawled_time=last_crawled_time, ext_driver=driver)
+
+                # 檢查實際的輸出檔案（使用正確的路徑）
+                actual_output_file = os.path.join(output_dir, f'{name}.json')
+
+                if os.path.exists(actual_output_file):
+                    # 讀取結果檔案獲取統計信息
+                    try:
+                        with open(actual_output_file, 'r', encoding='utf-8') as f:
+                            data = json.load(f)
+
+                        return {
+                            'success': True,
+                            'data_file': actual_output_file,
+                            'count': len(data) if isinstance(data, list) else 0,
+                            'message': f'成功爬取 {len(data) if isinstance(data, list) else 0} 條Threads資料'
+                        }
+                    except Exception as read_e:
+                        print(f"⚠️ 讀取結果檔案失敗: {read_e}")
+                        return {
+                            'success': True,
+                            'data_file': actual_output_file,
+                            'count': 0,
+                            'message': 'Threads爬取完成，但無法統計數量'
+                        }
                 else:
-                    print(f"❌ 貼文爬取失敗: {url}, 錯誤: {error}")
-                    return None
-                    
-        except Exception as e:
-            print(f"❌ 爬取貼文時出錯: {e}")
-            return None
-    
-    # 使用線程池並行處理
-    print(f"🔄 使用 {max_threads} 個線程並行爬取貼文...")
-    
-    with ThreadPoolExecutor(max_workers=max_threads) as executor:
-        future_to_url = {
-            executor.submit(crawl_single_post, url): url
-            for url in urls_to_process[:50]  # 限制處理數量避免過載
+                    print(f"⚠️ Threads爬取未產生結果檔案: {actual_output_file}")
+                    # 檢查是否有其他可能的檔案名稱
+                    alt_files = [
+                        os.path.join(output_dir, f'threads_{name}.json'),
+                        os.path.join(output_dir, f'{name}_threads.json')
+                    ]
+
+                    for alt_file in alt_files:
+                        if os.path.exists(alt_file):
+                            print(f"✅ 找到替代檔案: {alt_file}")
+                            try:
+                                with open(alt_file, 'r', encoding='utf-8') as f:
+                                    data = json.load(f)
+                                return {
+                                    'success': True,
+                                    'data_file': alt_file,
+                                    'count': len(data) if isinstance(data, list) else 0,
+                                    'message': f'成功爬取 {len(data) if isinstance(data, list) else 0} 條Threads資料'
+                                }
+                            except:
+                                continue
+
+                    return {
+                        'success': False,
+                        'error': 'Threads爬取未產生結果檔案',
+                        'count': 0
+                    }
+
+        except Exception as crawl_e:
+            print(f"❌ Threads爬取過程出錯: {crawl_e}")
+            return {
+                'success': False,
+                'error': f'Threads爬取失敗: {str(crawl_e)}',
+                'count': 0
+            }
+
+    except Exception as e:
+        print(f"❌ Threads爬蟲初始化失敗: {e}")
+        return {
+            'success': False,
+            'error': f'Threads爬蟲初始化失敗: {str(e)}',
+            'count': 0
         }
-        
-        for future in as_completed(future_to_url):
-            url = future_to_url[future]
-            try:
-                post_data = future.result()
-                if post_data:
-                    all_posts.append(post_data)
-                    successful_posts += 1
-            except Exception as e:
-                print(f"❌ 線程執行失敗: {e}")
-    
-    # 第三步：合併並保存結果
-    if all_posts or existing_data:
-        # 合併新舊資料
-        final_data = existing_data.copy() if existing_data else []
-        final_data.extend(all_posts)
-        
-        # 保存結果
-        with open(out_path, 'w', encoding='utf-8') as f:
-            json.dump(final_data, f, ensure_ascii=False, indent=2)
-        
-        print(f"✅ Threads 爬取完成")
-        print(f"   處理貼文數: {successful_posts}/{len(urls_to_process)}")
-        print(f"   新增貼文數: {len(all_posts)}")
-        print(f"   總記錄數: {len(final_data)}")
-        print(f"   輸出檔案: {out_path}")
-        
-        return out_path
-    else:
-        print("⚠️  沒有收集到任何貼文")
-        return None

@@ -198,11 +198,43 @@ class WebDriverPool:
                     driver.quit()
                 except:
                     pass
+            
             self.active_drivers.clear()
+            self.created_count = 0
+    
+    def release_all_drivers(self):
+        """釋放所有活躍的 WebDriver 資源，但保留池本身"""
+        print("🧹 釋放所有活躍的 WebDriver 資源...")
+        
+        # 關閉活躍的實例
+        active_count = 0
+        with self.lock:
+            active_count = len(self.active_drivers)
+            for driver in list(self.active_drivers):
+                try:
+                    driver.quit()
+                except:
+                    pass
+            
+            self.active_drivers.clear()
+        
+        print(f"🧹 已釋放 {active_count} 個活躍的 WebDriver 實例")
+        
+        # 清空池並創建新的空池
+        while not self.pool.empty():
+            try:
+                driver = self.pool.get_nowait()
+                driver.quit()
+            except:
+                pass
+        
+        # 注意：活躍驅動已在上面清理，無需再次清理
         
         # 最終清理
         self.cleanup_zombie_processes()
         print("✅ 所有 WebDriver 實例已關閉")
+        
+        return {"released_drivers": active_count, "pool_status": self.get_status()}
     
     def get_status(self):
         """獲取池狀態"""

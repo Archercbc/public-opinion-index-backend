@@ -33,6 +33,83 @@ except ImportError:
     # 如果相對導入失敗，嘗試直接導入
     from legislator_stats import LegislatorStatsUpdater
 
+# MongoDB 資料結構定義
+MONGODB_SCHEMAS = {
+    "crawler_data": {
+        "description": "爬蟲收集的用戶資料",
+        "structure": {
+            "_id": "ObjectId (自動生成)",
+            "legislator_name": "str - 立委姓名",
+            "user_name": "str - 用戶名稱",
+            "latest_comment_time": "datetime - 最新留言時間",
+            "total_comments": "int - 總留言數",
+            "platforms": "dict - 各平台留言統計",
+            "sentiment_summary": "dict - 情感分析摘要",
+            "emotion_summary": "dict - 情緒分析摘要",
+            "crawler_data": "list - 完整爬蟲資料",
+            "last_updated": "datetime - 最後更新時間",
+            "data_source": "str - 資料來源標識"
+        },
+        "indexes": [
+            {"legislator_name": 1},
+            {"user_name": 1},
+            {"legislator_name": 1, "user_name": 1},
+            {"last_updated": -1}
+        ]
+    },
+    
+    "legislators": {
+        "description": "立委統計資料（預計算的時間序列數據）",
+        "structure": {
+            "_id": "ObjectId (自動生成)",
+            "legislator_name": "str - 立委姓名",
+            "last_updated": "datetime - 最後更新時間",
+            "total_comments": "int - 總留言數",
+            "total_users": "int - 總用戶數",
+            "date_range": {
+                "start": "datetime - 資料開始時間",
+                "end": "datetime - 資料結束時間"
+            },
+            "platform_distribution": "dict - 平台分佈統計",
+            "sentiment_distribution": "dict - 情感分佈統計",
+            "emotion_distribution": "dict - 情緒分佈統計",
+            "time_periods": {
+                "1w": "dict - 最近一週統計",
+                "2w": "dict - 最近兩週統計", 
+                "1m": "dict - 最近一個月統計",
+                "3m": "dict - 最近三個月統計",
+                "6m": "dict - 最近六個月統計",
+                "1y": "dict - 最近一年統計"
+            }
+        },
+        "indexes": [
+            {"legislator_name": 1},
+            {"last_updated": -1}
+        ]
+    },
+    
+    "daily_snapshots": {
+        "description": "每日增量更新的快照數據，用於趨勢分析",
+        "structure": {
+            "_id": "ObjectId (自動生成)",
+            "legislator_name": "str - 立委姓名",
+            "snapshot_date": "datetime - 快照日期",
+            "total_comments": "int - 總留言數",
+            "total_users": "int - 總用戶數",
+            "new_comments": "int - 新增留言數",
+            "new_users": "int - 新增用戶數",
+            "platform_distribution": "dict - 平台分佈統計",
+            "sentiment_distribution": "dict - 情感分佈統計",
+            "emotion_distribution": "dict - 情緒分佈統計"
+        },
+        "indexes": [
+            {"legislator_name": 1, "snapshot_date": -1},
+            {"snapshot_date": -1}
+        ]
+    }
+}
+
+
 class DataToMongo:
     """增量更新資料庫存儲管理器"""
     
@@ -58,6 +135,7 @@ class DataToMongo:
             self.db = self.client[self.database_name]
             self.crawler_data = self.db.crawler_data
             self.legislators = self.db.legislators
+            self.daily_snapshots = self.db.daily_snapshots
             
             # 初始化統計更新器 - 傳遞database而不是client
             try:
@@ -97,14 +175,8 @@ class DataToMongo:
                 print(f"🔄 模擬模式：{politician_name} 的資料已處理（未實際存儲到 MongoDB）")
                 return True
             
-            # 使用增量更新器處理
-            from incremental_updater import IncrementalUpdater
-            updater = IncrementalUpdater(self.mongodb_uri, self.database_name)
-            
-            result = updater.process_legislator_incremental(
-                politician_name, 
-                is_first_run=not is_incremental
-            )
+            # 直接處理增量更新
+            result = self._process_legislator_data(politician_name, is_incremental)
             
             # 如果資料處理成功，更新統計數據
             if result.get('success', False) and self.stats_updater:
@@ -116,10 +188,14 @@ class DataToMongo:
                 
                 if stats_success:
                     print(f"✅ {politician_name} 統計數據更新完成")
+                    
+                    # 如果是每日運行或完整重建，創建每日快照
+                    if datetime.now().hour < 4 or not is_incremental:  # 假設每日自動化是在凌晨執行
+                        print(f"📸 為 {politician_name} 創建每日統計快照...")
+                        self.create_daily_snapshot(politician_name)
                 else:
                     print(f"⚠️  {politician_name} 統計數據更新失敗")
             
-            updater.close()
             return result.get('success', False)
             
         except Exception as e:
@@ -243,6 +319,266 @@ class DataToMongo:
         if self.client:
             self.client.close()
 
+    def _process_legislator_data(self, politician_name, is_incremental=True):
+        """
+        處理立委的資料並存儲到 MongoDB
+        
+        Args:
+            politician_name: 立委姓名
+            is_incremental: 是否為增量更新
+            
+        Returns:
+            dict: 處理結果
+        """
+        try:
+            print(f"🔄 {'增量' if is_incremental else '完整'}處理 {politician_name} 的資料...")
+            
+            # 讀取用戶分析結果
+            analysis_file = f"data/{politician_name}_使用者分析.json"
+            user_data_file = f"USER/{politician_name}_user.json"
+            
+            if not os.path.exists(analysis_file):
+                print(f"❌ 找不到分析檔案: {analysis_file}")
+                return {'success': False, 'reason': '分析檔案不存在'}
+            
+            if not os.path.exists(user_data_file):
+                print(f"❌ 找不到用戶資料檔案: {user_data_file}")
+                return {'success': False, 'reason': '用戶資料檔案不存在'}
+            
+            # 讀取資料
+            with open(analysis_file, 'r', encoding='utf-8') as f:
+                analysis_data = json.load(f)
+            
+            with open(user_data_file, 'r', encoding='utf-8') as f:
+                user_data = json.load(f)
+            
+            # 處理每個用戶的資料
+            processed_count = 0
+            collection = self.db.crawler_data
+            
+            for analysis_item in analysis_data:
+                user_name = analysis_item.get('使用者')
+                if not user_name:
+                    continue
+                
+                # 獲取用戶的完整資料
+                user_comments = user_data.get(user_name, {}).get('comments', [])
+                
+                # 構建資料文檔
+                document = {
+                    'legislator_name': politician_name,
+                    'user_name': user_name,
+                    'sentiment_label': analysis_item.get('情感標籤'),
+                    'emotion': analysis_item.get('情緒'),
+                    'combined_content': analysis_item.get('整合留言內容'),
+                    'total_comments': len(user_comments),
+                    'crawler_data': user_comments,
+                    'last_updated': datetime.now(),
+                    'data_source': 'gemini_analysis'
+                }
+                
+                # 計算平台統計
+                platform_stats = {}
+                latest_time = None
+                
+                for comment in user_comments:
+                    platform = comment.get('platform', 'unknown')
+                    platform_stats[platform] = platform_stats.get(platform, 0) + 1
+                    
+                    # 找最新時間
+                    comment_time = comment.get('時間') or comment.get('date')
+                    if comment_time:
+                        try:
+                            time_obj = datetime.fromisoformat(comment_time.replace('Z', '+00:00'))
+                            if latest_time is None or time_obj > latest_time:
+                                latest_time = time_obj
+                        except:
+                            pass
+                
+                document['platforms'] = platform_stats
+                document['latest_comment_time'] = latest_time
+                
+                # 情感和情緒摘要
+                document['sentiment_summary'] = {
+                    'label': analysis_item.get('情感標籤'),
+                    'confidence': 1.0  # Gemini 分析預設為高信心度
+                }
+                
+                document['emotion_summary'] = {
+                    'emotion': analysis_item.get('情緒'),
+                    'confidence': 1.0
+                }
+                
+                # 插入或更新文檔
+                if is_incremental:
+                    # 增量更新：僅在不存在時插入
+                    existing = collection.find_one({
+                        'legislator_name': politician_name,
+                        'user_name': user_name
+                    })
+                    
+                    if existing is None:
+                        collection.insert_one(document)
+                        processed_count += 1
+                else:
+                    # 完整更新：替換現有記錄
+                    collection.replace_one(
+                        {'legislator_name': politician_name, 'user_name': user_name},
+                        document,
+                        upsert=True
+                    )
+                    processed_count += 1
+            
+            print(f"✅ {politician_name}: 處理了 {processed_count} 個用戶記錄")
+            return {'success': True, 'processed_count': processed_count}
+            
+        except Exception as e:
+            print(f"❌ 處理 {politician_name} 資料時出錯: {e}")
+            print(traceback.format_exc())
+            return {'success': False, 'error': str(e)}
+
+class MongoDBManager:
+    """統一的MongoDB管理器"""
+    
+    def __init__(self, uri: str = None, database: str = None):
+        # 使用預設值或從環境變數獲取
+        self.uri = uri or os.getenv('MONGODB_URI', 'mongodb://localhost:27017')
+        self.database_name = database or os.getenv('MONGODB_DBNAME', 'legislator_recall')
+        
+        self.client = None
+        self.db = None
+        self._connect()
+    
+    def _connect(self):
+        """建立 MongoDB 連接"""
+        try:
+            self.client = MongoClient(self.uri)
+            self.db = self.client[self.database_name]
+            
+            # 測試連接
+            self.client.admin.command('ping')
+            print(f"✅ MongoDB 連接成功")
+            print(f"   URI: {self.uri}")
+            print(f"   資料庫: {self.database_name}")
+            print(f"   Collections: {self.db.list_collection_names()}")
+            
+        except Exception as e:
+            print(f"❌ MongoDB 連接失敗: {e}")
+            print("使用模擬模式運行")
+            self.client = None
+            self.db = None
+    
+    def get_database(self):
+        """獲取資料庫實例"""
+        return self.db
+    
+    def get_collection(self, collection_name: str):
+        """獲取集合實例"""
+        if self.db:
+            return self.db[collection_name]
+        return None
+    
+    def ensure_indexes(self):
+        """確保索引存在"""
+        if not self.db:
+            return
+        
+        try:
+            for collection_name, schema in MONGODB_SCHEMAS.items():
+                collection = self.db[collection_name]
+                
+                # 建立索引
+                for index_def in schema.get("indexes", []):
+                    try:
+                        collection.create_index([(k, v) for k, v in index_def.items()])
+                    except Exception as e:
+                        print(f"警告: 無法建立索引 {index_def} 在 {collection_name}: {e}")
+            
+            print("✅ 索引檢查完成")
+        except Exception as e:
+            print(f"❌ 索引建立失敗: {e}")
+    
+    def create_daily_snapshot(self, politician_name):
+        """
+        為立委創建每日統計數據快照，用於趨勢分析
+        
+        Args:
+            politician_name: 立委姓名
+            
+        Returns:
+            bool: 是否成功創建快照
+        """
+        if not self.db or not self.daily_snapshots:
+            print(f"⚠️ 無法創建每日快照，資料庫連接不存在")
+            return False
+            
+        try:
+            # 獲取當前日期
+            today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+            
+            # 查詢是否已存在今日快照
+            existing = self.daily_snapshots.find_one({
+                "legislator_name": politician_name,
+                "snapshot_date": today
+            })
+            
+            if existing:
+                print(f"📊 {politician_name} 今日({today.strftime('%Y-%m-%d')})快照已存在，略過")
+                return True
+                
+            # 獲取上次快照
+            last_snapshot = self.daily_snapshots.find_one(
+                {"legislator_name": politician_name},
+                sort=[("snapshot_date", -1)]
+            )
+            
+            # 獲取立委當前統計數據
+            current_stats = self.legislators.find_one({"legislator_name": politician_name})
+            if not current_stats:
+                print(f"⚠️ 無法創建每日快照，找不到 {politician_name} 的統計數據")
+                return False
+                
+            # 計算增量
+            prev_comments = 0
+            prev_users = 0
+            if last_snapshot:
+                prev_comments = last_snapshot.get("total_comments", 0)
+                prev_users = last_snapshot.get("total_users", 0)
+                
+            # 創建快照
+            snapshot = {
+                "legislator_name": politician_name,
+                "snapshot_date": today,
+                "total_comments": current_stats.get("total_comments", 0),
+                "total_users": current_stats.get("total_users", 0),
+                "new_comments": current_stats.get("total_comments", 0) - prev_comments,
+                "new_users": current_stats.get("total_users", 0) - prev_users,
+                "platform_distribution": current_stats.get("platform_distribution", {}),
+                "sentiment_distribution": current_stats.get("sentiment_distribution", {}),
+                "emotion_distribution": current_stats.get("emotion_distribution", {})
+            }
+            
+            # 儲存快照
+            result = self.daily_snapshots.insert_one(snapshot)
+            
+            if result.inserted_id:
+                print(f"✅ {politician_name} 每日快照創建成功 (日期: {today.strftime('%Y-%m-%d')})")
+                print(f"   新增留言: {snapshot['new_comments']}, 新增用戶: {snapshot['new_users']}")
+                return True
+            else:
+                print(f"❌ {politician_name} 每日快照創建失敗")
+                return False
+                
+        except Exception as e:
+            print(f"❌ 創建每日快照時發生錯誤: {e}")
+            print(traceback.format_exc())
+            return False
+            
+    def close(self):
+        """關閉連接"""
+        if self.client:
+            self.client.close()
+
 if __name__ == '__main__':
     # 測試用
     db_manager = DataToMongo()
@@ -254,6 +590,10 @@ if __name__ == '__main__':
     # 測試資料查詢
     data = db_manager.get_crawler_data('葉元之')
     print(f"查詢測試: 找到 {len(data)} 筆資料")
+    
+    # 測試每日快照創建
+    snapshot_success = db_manager.create_daily_snapshot('葉元之')
+    print(f"每日快照創建測試: {'成功' if snapshot_success else '失敗'}")
     
     # 關閉連接
     db_manager.close()
