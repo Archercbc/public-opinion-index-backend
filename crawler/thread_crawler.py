@@ -328,15 +328,16 @@ def scrape_post_urls_with_time(driver, max_scroll_attempts=10, cutoff_date=None)
                         relative_time = "Unknown"
                         print(f"⚠️  未找到時間信息，使用當前日期: {time_info}")
                     
-                    # 日期篩選
+                    # 日期篩選 - 修復邏輯
                     if cutoff_date and time_info != datetime.now().strftime('%Y-%m-%d'):
                         try:
                             post_date = datetime.strptime(time_info, '%Y-%m-%d')
-                            if post_date < cutoff_date:
+                            # 修復：應該收集 >= cutoff_date 的貼文（即cutoff_date當天及之後的貼文）
+                            if post_date >= cutoff_date:
+                                print(f"✅ 收集新貼文: {relative_time} ({time_info})")
+                            else:
                                 print(f"⏳ 跳過舊貼文: {relative_time} ({time_info})")
                                 continue
-                            else:
-                                print(f"✅ 收集新貼文: {relative_time} ({time_info})")
                         except:
                             pass  # 日期解析失敗，仍然收集
                     
@@ -346,6 +347,7 @@ def scrape_post_urls_with_time(driver, max_scroll_attempts=10, cutoff_date=None)
                         'url': post_link,
                         'time': relative_time,
                         'date': time_info,
+                        'post_time': time_info,  # 新增：用於快速篩選的標準化時間
                         'added_time': datetime.now().strftime('%Y-%m-%d')
                     }
                     post_data.append(post_entry)

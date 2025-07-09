@@ -14,7 +14,7 @@ from selenium.webdriver.support import expected_conditions as EC
 from selenium.common.exceptions import NoSuchElementException
 from webdriver_manager.chrome import ChromeDriverManager
 from selenium.webdriver.common.action_chains import ActionChains
-from json_utils import append_json_data, read_json_file, append_href_data, append_crawler_data
+from json_utils import append_json_data, read_json_file, append_href_data, append_crawler_data, append_href_data_with_metadata
 
 def initialize_driver(headless=True, retries=3):
     """
@@ -203,11 +203,14 @@ def search_youtube_videos(name, output_dir=None, headless=True, cutoff_date=None
                             try:
                                 time_element = container.find_element(By.XPATH, selector)
                                 potential_time = time_element.text.strip()
-                                
-                                
+
+                                # 清理時間文字中的多餘空格（修復"16 小時前"問題）
+                                potential_time = ' '.join(potential_time.split())
+
                                 # 驗證是否為時間格式
                                 if any(keyword in potential_time for keyword in ['前', '天', '小時', '分鐘', '秒', '個月', '年', '週', '星期']):
                                     upload_time = potential_time
+                                    print(f"🕒 找到時間: '{upload_time}'")
                                     break
                             except Exception as e:
                                 print(f"⚠️  時間元素選擇器失敗: {selector} -> {e}")
@@ -230,17 +233,21 @@ def search_youtube_videos(name, output_dir=None, headless=True, cutoff_date=None
                         if '/shorts/' in url:
                             continue
                         
-                        # 日期篩選（在URL收集階段）
+                        # 日期篩選（在URL收集階段）- 修復邏輯，使用精確時間比較
                         if cutoff_date and upload_time != "Unknown":
                             try:
-                                video_date = datetime.strptime(actual_date, '%Y-%m-%d')
-                                if video_date < cutoff_date:
+                                # 獲取影片的精確時間（包含小時）
+                                video_datetime = convert_relative_time_to_datetime(upload_time)
+                                cutoff_date_only = cutoff_date.replace(hour=0, minute=0, second=0, microsecond=0)
+
+                                # 修復：使用精確時間比較，收集 >= cutoff_date 的影片
+                                if video_datetime >= cutoff_date_only:
+                                    print(f"✅ 收集新影片: {upload_time} ({actual_date}) - 精確時間: {video_datetime.strftime('%Y-%m-%d %H:%M')}")
+                                else:
                                     # 跳過舊影片，但每 10 個影片輸出一次日誌
                                     if len(processed_urls) % 10 == 0:
-                                        print(f"⏳ 跳過舊影片: {upload_time} ({actual_date})")
+                                        print(f"⏳ 跳過舊影片: {upload_time} ({actual_date}) - 精確時間: {video_datetime.strftime('%Y-%m-%d %H:%M')}")
                                     continue
-                                else:
-                                    print(f"✅ 收集新影片: {upload_time} ({actual_date})")
                             except Exception as date_err:
                                 # 日期解析失敗，保留此影片
                                 print(f"⚠️ 日期解析失敗: {actual_date} -> {date_err}，將保留此影片")
@@ -248,9 +255,10 @@ def search_youtube_videos(name, output_dir=None, headless=True, cutoff_date=None
                             
                         processed_urls.add(url)
                         data_entry = {
-                            'url': url, 
-                            'time': upload_time, 
+                            'url': url,
+                            'time': upload_time,
                             'date': actual_date,
+                            'post_time': actual_date,  # 新增：用於快速篩選的標準化時間
                             'added_time': datetime.now().strftime('%Y-%m-%d')
                         }
                         video_data.append(data_entry)
@@ -259,9 +267,9 @@ def search_youtube_videos(name, output_dir=None, headless=True, cutoff_date=None
                         
                         # 即時寫入href檔案（每收集5個URL就append一次）
                         if len(video_data) % 5 == 0:
-                            # 使用append模式寫入新收集的URL
+                            # 使用append模式寫入新收集的完整數據結構
                             current_batch = video_data[-5:] if len(video_data) >= 5 else video_data
-                            append_href_data("youtube", name, [entry['url'] for entry in current_batch])
+                            append_href_data_with_metadata("youtube", name, current_batch)
                             print(f"📝 YouTube: 已收集 {len(video_data)} 個影片URL，append到href檔案")
                         elif len(video_data) % 3 == 0:
                             print(f"🔄 YouTube: 已收集 {len(video_data)} 個影片URL（持續搜尋中...）")
@@ -292,10 +300,9 @@ def search_youtube_videos(name, output_dir=None, headless=True, cutoff_date=None
     
     driver.quit()
     
-    # 最終append所有剩餘數據
+    # 最終append所有剩餘數據（包含完整metadata）
     if video_data:
-        all_urls = [entry['url'] for entry in video_data]
-        append_href_data("youtube", name, all_urls)
+        append_href_data_with_metadata("youtube", name, video_data)
         print(f"✅ YouTube: 搜尋完成，總共收集 {len(video_data)} 個影片URL")
         
         # 輸出時間統計
@@ -549,6 +556,86 @@ def convert_relative_time(relative_time):
         actual_time = now
     
     return actual_time.strftime('%Y-%m-%d')
+
+def convert_relative_time_to_datetime(relative_time):
+    """
+    將相對時間轉換為精確的datetime對象（包含小時信息）
+
+    Args:
+        relative_time: 相對時間字符串
+
+    Returns:
+        datetime對象
+    """
+    now = datetime.now()
+
+    # 清理字符串，移除前綴如「直播時間：」、「首播：」等
+    cleaned_time = relative_time.strip()
+    if '：' in cleaned_time:
+        cleaned_time = cleaned_time.split('：')[-1].strip()
+    if ':' in cleaned_time:
+        cleaned_time = cleaned_time.split(':')[-1].strip()
+
+    try:
+        # 處理各種時間格式，注意空格
+        if " 天前" in cleaned_time:
+            match = re.search(r'(\d+)\s*天前', cleaned_time)
+            if match:
+                days = int(match.group(1))
+                actual_time = now - timedelta(days=days)
+            else:
+                actual_time = now
+        elif " 小時前" in cleaned_time:
+            match = re.search(r'(\d+)\s*小時前', cleaned_time)
+            if match:
+                hours = int(match.group(1))
+                actual_time = now - timedelta(hours=hours)
+            else:
+                actual_time = now
+        elif " 分鐘前" in cleaned_time:
+            match = re.search(r'(\d+)\s*分鐘前', cleaned_time)
+            if match:
+                minutes = int(match.group(1))
+                actual_time = now - timedelta(minutes=minutes)
+            else:
+                actual_time = now
+        elif " 秒前" in cleaned_time:
+            match = re.search(r'(\d+)\s*秒前', cleaned_time)
+            if match:
+                seconds = int(match.group(1))
+                actual_time = now - timedelta(seconds=seconds)
+            else:
+                actual_time = now
+        elif " 個月前" in cleaned_time:
+            match = re.search(r'(\d+)\s*個月前', cleaned_time)
+            if match:
+                months = int(match.group(1))
+                actual_time = now - timedelta(days=months * 30)  # 近似計算
+            else:
+                actual_time = now
+        elif " 年前" in cleaned_time:
+            match = re.search(r'(\d+)\s*年前', cleaned_time)
+            if match:
+                years = int(match.group(1))
+                actual_time = now - timedelta(days=years * 365)  # 近似計算
+            else:
+                actual_time = now
+        elif " 週前" in cleaned_time:
+            match = re.search(r'(\d+)\s*週前', cleaned_time)
+            if match:
+                weeks = int(match.group(1))
+                actual_time = now - timedelta(weeks=weeks)
+            else:
+                actual_time = now
+        else:
+            # 無法識別的格式，使用當前時間
+            actual_time = now
+
+    except Exception as e:
+        print(f"❌ 解析時間時出錯: {relative_time} -> {e}，使用當前時間")
+        actual_time = now
+
+    return actual_time
 
 def crawl_youtube_comments(name, headless=True, num_threads=4, last_crawled_time=None):
     """
@@ -919,30 +1006,9 @@ def crawl_youtube_comments_with_pool(name, webdriver_pool, last_crawled_time=Non
         print("⚠️  沒有找到任何影片URL")
         return None
     
-    # 處理 last_crawled_time 參數進行額外篩選
-    if last_crawled_time:
-        cutoff_date = None
-        if isinstance(last_crawled_time, str):
-            try:
-                cutoff_date = datetime.strptime(last_crawled_time, '%Y-%m-%d')
-            except:
-                cutoff_date = None
-        elif hasattr(last_crawled_time, 'strftime'):
-            cutoff_date = last_crawled_time
-        
-        if cutoff_date:
-            filtered_urls = []
-            for video in video_urls:
-                try:
-                    video_date = datetime.strptime(video['date'], '%Y-%m-%d')
-                    if video_date >= cutoff_date:
-                        filtered_urls.append(video)
-                except:
-                    # 日期解析失敗，保留此影片
-                    filtered_urls.append(video)
-            
-            print(f"📅 日期篩選: {len(video_urls)} -> {len(filtered_urls)} 個影片")
-            video_urls = filtered_urls
+    # 注意：不在內容爬取階段進行日期篩選，因為URL收集階段已經篩選過了
+    # 這裡直接爬取所有從href文件讀取到的影片
+    print(f"📅 準備爬取所有收集到的影片: {len(video_urls)} 個")
     
     if not video_urls:
         print("⚠️  日期篩選後沒有符合條件的影片")

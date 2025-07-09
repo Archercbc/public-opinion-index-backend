@@ -232,6 +232,8 @@ def parse_arguments():
                         help='跳過爬蟲階段')
     parser.add_argument('--skip-analysis', action='store_true',
                         help='跳過 Gemini 分析階段')
+    parser.add_argument('--skip-processing', action='store_true',
+                        help='跳過資料處理階段')
     parser.add_argument('--force-reprocess', action='store_true',
                         help='強制重新處理所有資料')
     
@@ -337,8 +339,8 @@ def main():
             for i, legislator in enumerate(legislators, 1):
                 logger.info(f"📊 處理立委 {i}/{total_count}: {legislator}")
                 try:
-                    # 使用優化爬蟲
-                    cutoff_date_str = end_date.strftime('%Y-%m-%d')
+                    # 使用優化爬蟲 - 修復：使用start_date作為截止日期
+                    cutoff_date_str = start_date.strftime('%Y-%m-%d')
                     crawl_result = optimized_manager.crawl_politician_optimized(
                         politician_name=legislator,
                         cutoff_date_str=cutoff_date_str,
@@ -351,38 +353,49 @@ def main():
                         logger.info(f"✅ {legislator} 爬取成功: {crawl_result['summary']['successful_platforms']}/{crawl_result['summary']['total_platforms']} 平台")
 
                         # 繼續後續處理流程
-                        if not args.skip_processing:
+                        # 安全檢查：確保skip_processing屬性存在
+                        skip_processing = getattr(args, 'skip_processing', False)
+                        if not skip_processing:
                             # 資料處理
                             logger.info(f"📊 處理 {legislator} 的統計資料...")
-                            process_legislators_data(
-                                specific_legislators=[legislator],
-                                force_reprocess=args.force_reprocess,
-                                quiet=args.quiet
-                            )
+                            # 使用新的完整數據處理流程
+                            logger.info(f"📊 執行完整數據處理流程: {legislator}")
+                            from crawler.complete_data_processor import main as process_main
+                            import sys
 
-                            # 情感分析
-                            if not args.skip_analysis:
-                                logger.info(f"🧠 分析 {legislator} 的情感資料...")
-                                if args.force_reprocess:
-                                    analyze_legislators_emotions(
-                                        legislators=[legislator],
-                                        batch_size=args.batch_size,
-                                        quiet=args.quiet
-                                    )
+                            # 保存原始參數
+                            original_argv = sys.argv
+
+                            # 設置處理參數
+                            sys.argv = [
+                                'complete_data_processor.py',
+                                '--legislators', legislator,
+                                '--days', str(args.days)
+                            ]
+
+                            # 添加可選參數
+                            force_reprocess = getattr(args, 'force_reprocess', False)
+                            quiet = getattr(args, 'quiet', False)
+
+                            if force_reprocess:
+                                sys.argv.append('--force-reprocess')
+                            if quiet:
+                                sys.argv.append('--quiet')
+
+                            try:
+                                # 執行完整處理流程
+                                process_result = process_main()
+                                if process_result == 0:
+                                    logger.info(f"✅ {legislator} 完整數據處理成功")
                                 else:
-                                    analyze_legislators_emotions_incremental(
-                                        legislators=[legislator],
-                                        batch_size=args.batch_size,
-                                        quiet=args.quiet
-                                    )
+                                    logger.warning(f"⚠️ {legislator} 完整數據處理部分失敗")
+                            except Exception as e:
+                                logger.error(f"❌ {legislator} 完整數據處理異常: {e}")
+                            finally:
+                                # 恢復原始參數
+                                sys.argv = original_argv
 
-                            # MongoDB增量存儲
-                            logger.info(f"💾 增量存儲 {legislator} 的資料到 MongoDB...")
-                            mongo_handler = DataToMongo()
-                            mongo_handler.store_crawler_data(
-                                politician_name=legislator,
-                                is_incremental=True  # 總是使用增量更新
-                            )
+                            # 情感分析和MongoDB存儲已包含在完整數據處理流程中
 
                         success_count += 1
                         logger.info(f"✅ {legislator} 處理完成 ({success_count}/{total_count})")
@@ -438,7 +451,8 @@ def main():
                     # 1. 爬蟲階段
                     if not args.skip_crawler:
                         logger.info(f"🔍 爬取 {legislator} 的資料... (兩階段爬取，每平台 {max_workers} 個執行緒)")
-                        cutoff_date_str = end_date.strftime('%Y-%m-%d')
+                        # 修復：使用start_date作為截止日期
+                        cutoff_date_str = start_date.strftime('%Y-%m-%d')
                         # 自動重試1次
                         for attempt in range(2):
                             try:

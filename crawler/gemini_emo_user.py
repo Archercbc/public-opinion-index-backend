@@ -11,6 +11,15 @@ import google.generativeai as genai
 from google.generativeai import types
 from itertools import cycle
 
+# 設定路徑 - 使用 processed 資料夾結構
+CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
+PROCESSED_DIR = os.path.join(CURRENT_DIR, 'processed')
+USER_DATA_DIR = os.path.join(PROCESSED_DIR, 'user_data')
+FINAL_DATA_DIR = os.path.join(PROCESSED_DIR, 'final_data')
+
+# 確保目錄存在
+os.makedirs(FINAL_DATA_DIR, exist_ok=True)
+
 # ===== 工具與設定 =====
 def load_api_keys(path='api.json'):
     with open(path, 'r', encoding='utf-8') as f:
@@ -197,9 +206,9 @@ def split_user_batches(user_data, size):
 def merge_temp_results(person_name):
     safe_name = person_name.replace(" ", "_")
     temp_dir = f'temp/{safe_name}'
-    output_file = f'data/{safe_name}_使用者分析.json'
-    log_output = f'data/{safe_name}_使用者分析_log.txt'
-    os.makedirs("data", exist_ok=True)
+    output_file = os.path.join(FINAL_DATA_DIR, f'{safe_name}_使用者分析.json')
+    log_output = os.path.join(FINAL_DATA_DIR, f'{safe_name}_使用者分析_log.txt')
+    os.makedirs(FINAL_DATA_DIR, exist_ok=True)
 
     all_results = []
     with open(log_output, 'w', encoding='utf-8') as log_out:
@@ -452,13 +461,12 @@ def analyze_legislators_emotions(legislators=None, batch_size=500, quiet=False):
         quiet: 是否安靜模式
     """
     if not legislators:
-        # 如果沒有指定立委，從 USER 目錄讀取所有立委
-        user_dir = "USER"
-        if os.path.exists(user_dir):
-            user_files = [f for f in os.listdir(user_dir) if f.endswith('_user.json')]
-            legislators = [f.replace('_user.json', '') for f in user_files]
+        # 如果沒有指定立委，從 user_data 目錄讀取所有立委
+        if os.path.exists(USER_DATA_DIR):
+            user_files = [f for f in os.listdir(USER_DATA_DIR) if f.endswith('_gemini_format.json')]
+            legislators = [f.replace('_gemini_format.json', '') for f in user_files]
         else:
-            print("ERROR: USER 目錄不存在")
+            print(f"ERROR: {USER_DATA_DIR} 目錄不存在")
             return
     
     if not quiet:
@@ -467,7 +475,7 @@ def analyze_legislators_emotions(legislators=None, batch_size=500, quiet=False):
     # 建立任務列表
     tasks = []
     for legislator in legislators:
-        input_path = f"USER/{legislator}_user.json"
+        input_path = os.path.join(USER_DATA_DIR, f"{legislator}_gemini_format.json")
         if os.path.exists(input_path):
             tasks.append({
                 "input_path": input_path,
@@ -548,7 +556,7 @@ def analyze_legislators_emotions_incremental(legislators=None, batch_size=500, q
     processed_legislators = []
     if legislators:
         for legislator in legislators:
-            result_file = f"data/{legislator}_使用者分析.json"
+            result_file = os.path.join(FINAL_DATA_DIR, f"{legislator}_使用者分析.json")
             if not os.path.exists(result_file):
                 processed_legislators.append(legislator)
             elif not quiet:

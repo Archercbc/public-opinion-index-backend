@@ -102,12 +102,15 @@ class OptimizedCrawlerManager:
         
         with ThreadPoolExecutor(max_workers=3) as executor:
             future_to_platform = {}
-            
+
+            # 提交所有URL收集任務
             for platform in platforms:
                 self.logger.info(f"📤 提交 {platform.upper()} URL收集任務...")
                 future = executor.submit(self._collect_platform_urls_fast, platform, politician_name, cutoff_date_str, url_pool)
                 future_to_platform[future] = platform
-            
+
+            # 等待所有URL收集任務完成
+            self.logger.info("⏳ 等待所有平台URL收集完成...")
             for future in as_completed(future_to_platform):
                 platform = future_to_platform[future]
                 try:
@@ -118,6 +121,9 @@ class OptimizedCrawlerManager:
                 except Exception as e:
                     self.logger.error(f"❌ {platform.upper()} URL收集失敗: {e}")
                     url_results[platform] = {'success': False, 'error': str(e)}
+
+        # 確保所有URL收集任務都已完成
+        self.logger.info("🎯 所有平台URL收集階段完成，準備進入內容爬取階段...")
         
         return url_results
     
@@ -188,8 +194,10 @@ class OptimizedCrawlerManager:
                         search_in_threads(driver, politician_name)
                         time.sleep(3)
 
-                        # 快速收集URL（只收集前幾個）
-                        post_data = scrape_post_urls_with_time(driver, max_scroll_attempts=2)
+                        # 快速收集URL（只收集前幾個，並傳遞日期篩選）
+                        # 將字符串轉換為datetime對象
+                        cutoff_date = datetime.strptime(cutoff_date_str, '%Y-%m-%d') if cutoff_date_str else None
+                        post_data = scrape_post_urls_with_time(driver, max_scroll_attempts=2, cutoff_date=cutoff_date)
 
                         if post_data:
                             # 保存URL

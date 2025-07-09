@@ -183,10 +183,51 @@ def extract_links(driver, search_term):
         
         new_urls = [url for url in href_list if url not in existing_url_strings]
         
-        # 使用append方式寫入新URL
+        # 使用append方式寫入新URL，並添加post_time字段
         if new_urls:
-            append_href_data("ptt", search_term, new_urls)
-            print(f"🔄 PTT: 當前頁面新增 {len(new_urls)} 個連結")
+            # 將URL轉換為包含post_time的格式
+            new_url_entries = []
+            for url in new_urls:
+                # 從URL中提取時間戳並轉換為日期
+                url_match = re.search(r'M\.(\d+)\.A\.([A-Za-z0-9]+)\.html', url)
+                if url_match:
+                    timestamp = int(url_match.group(1))
+                    post_date = datetime.fromtimestamp(timestamp).strftime('%Y-%m-%d')
+                else:
+                    post_date = datetime.now().strftime('%Y-%m-%d')
+
+                new_url_entries.append({
+                    'url': url,
+                    'post_time': post_date,  # 新增：用於快速篩選的標準化時間
+                    'added_time': datetime.now().strftime('%Y-%m-%d')
+                })
+
+            # 直接寫入新格式的數據
+            try:
+                with open(json_filename, 'r', encoding='utf-8') as f:
+                    existing_data = json.load(f)
+            except:
+                existing_data = []
+
+            # 確保現有數據也有post_time字段
+            for item in existing_data:
+                if isinstance(item, dict) and 'post_time' not in item:
+                    url = item.get('url', '')
+                    url_match = re.search(r'M\.(\d+)\.A\.([A-Za-z0-9]+)\.html', url)
+                    if url_match:
+                        timestamp = int(url_match.group(1))
+                        item['post_time'] = datetime.fromtimestamp(timestamp).strftime('%Y-%m-%d')
+                    else:
+                        item['post_time'] = datetime.now().strftime('%Y-%m-%d')
+
+            # 添加新數據
+            existing_data.extend(new_url_entries)
+
+            # 寫回文件
+            with open(json_filename, 'w', encoding='utf-8') as f:
+                json.dump(existing_data, f, ensure_ascii=False, indent=2)
+
+            print(f"🔄 PTT: 當前頁面新增 {len(new_urls)} 個連結（已添加post_time字段）")
         
         # 重新讀取總數統計
         all_data = read_json_file(json_filename, [])

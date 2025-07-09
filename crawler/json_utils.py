@@ -382,6 +382,26 @@ def append_crawler_data(platform: str, legislator: str, comments: List[Dict]) ->
     unique_key = unique_key_map.get(platform)
     return append_json_data(file_path, comments, unique_key=unique_key)
 
+def append_href_data_with_metadata(platform: str, legislator: str, data_entries: List[dict]) -> bool:
+    """
+    Append href資料（包含完整metadata的字典列表）
+
+    Args:
+        platform: 平台名稱 (youtube, ptt, threads, facebook)
+        legislator: 立委名稱
+        data_entries: 包含完整metadata的字典列表
+
+    Returns:
+        bool: 是否成功
+    """
+    if not data_entries:
+        return True
+
+    current_dir = os.path.dirname(os.path.abspath(__file__))
+    file_path = os.path.join(current_dir, "href", platform, f"{legislator}.json")
+
+    return append_json_data(file_path, data_entries, unique_key="url")
+
 if __name__ == "__main__":
     # 測試函數
     print("🧪 測試JSON工具函數...")
