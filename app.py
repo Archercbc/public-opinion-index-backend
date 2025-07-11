@@ -8,7 +8,7 @@ from flask_cors import CORS
 from src.legislator import legislator_app, ensure_database_indexes
 from dotenv import load_dotenv
 from config import get_config
-from cls_data_to_mongo import main as cls_data_to_mongo
+#from cls_data_to_mongo import main as cls_data_to_mongo
 import logging
 from datetime import datetime
 from src.visitor_counter import visitor_counter_bp  # 導入訪問計數器藍圖

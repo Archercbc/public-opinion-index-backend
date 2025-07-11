@@ -14,6 +14,9 @@ from selenium.webdriver.support import expected_conditions as EC
 from selenium.common.exceptions import NoSuchElementException
 from webdriver_manager.chrome import ChromeDriverManager
 from selenium.webdriver.common.action_chains import ActionChains
+import sys
+import os
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 from json_utils import append_json_data, read_json_file, append_href_data, append_crawler_data, append_href_data_with_metadata
 
 def initialize_driver(headless=True, retries=3):
@@ -46,6 +49,9 @@ def initialize_driver(headless=True, retries=3):
             chrome_options.add_argument("--disable-gpu")  # 避免 GPU 相關問題
             chrome_options.add_argument("--disable-extensions")
             chrome_options.add_argument("--disable-infobars")
+            chrome_options.add_argument("--disable-notifications")
+            chrome_options.add_argument("--disable-background-timer-throttling")
+            chrome_options.add_argument("--mute-audio")
             
             # 為每個瀏覽器實例分配不同的調試端口，避免衝突
             import random
@@ -157,7 +163,7 @@ def search_youtube_videos(name, output_dir=None, headless=True, cutoff_date=None
     
     # 超時控制
     timeout_start = time.time()
-    max_total_time = 300  # 5分鐘超時
+    max_total_time = 600  # 10分鐘超時
     
     print(f"🔍 開始收集 {name} 的YouTube影片URL...")
     
@@ -210,7 +216,6 @@ def search_youtube_videos(name, output_dir=None, headless=True, cutoff_date=None
                                 # 驗證是否為時間格式
                                 if any(keyword in potential_time for keyword in ['前', '天', '小時', '分鐘', '秒', '個月', '年', '週', '星期']):
                                     upload_time = potential_time
-                                    print(f"🕒 找到時間: '{upload_time}'")
                                     break
                             except Exception as e:
                                 print(f"⚠️  時間元素選擇器失敗: {selector} -> {e}")
@@ -244,10 +249,8 @@ def search_youtube_videos(name, output_dir=None, headless=True, cutoff_date=None
                                 if video_datetime >= cutoff_date_only:
                                     print(f"✅ 收集新影片: {upload_time} ({actual_date}) - 精確時間: {video_datetime.strftime('%Y-%m-%d %H:%M')}")
                                 else:
-                                    # 跳過舊影片，但每 10 個影片輸出一次日誌
-                                    if len(processed_urls) % 10 == 0:
-                                        print(f"⏳ 跳過舊影片: {upload_time} ({actual_date}) - 精確時間: {video_datetime.strftime('%Y-%m-%d %H:%M')}")
                                     continue
+
                             except Exception as date_err:
                                 # 日期解析失敗，保留此影片
                                 print(f"⚠️ 日期解析失敗: {actual_date} -> {date_err}，將保留此影片")
@@ -1066,7 +1069,60 @@ def crawl_youtube_comments_with_pool(name, webdriver_pool, last_crawled_time=Non
                     video_publish_time = post_time_element.text
                 except Exception:
                     video_publish_time = "未知"
-                
+                video_driver.execute_script("window.scrollBy(0, 350);")
+                time.sleep(3)
+                time.sleep(3)
+                # 設定評論排序為由新到舊
+                print("🔄 設定評論排序為由新到舊...")
+                try:
+                    # 等待頁面載入完成
+                    time.sleep(7)
+
+                    # 嘗試多種選擇器找到排序按鈕
+                    sort_selectors = [
+                        'tp-yt-paper-button[aria-label*="排列留言順序"]',
+                        'tp-yt-paper-button[aria-label*="排序"]',
+                        '#label.dropdown-trigger.style-scope.yt-dropdown-menu',
+                        'yt-dropdown-menu #label',
+                        '[aria-label*="Sort"]'
+                    ]
+
+                    sort_button = None
+                    for selector in sort_selectors:
+                        try:
+                            sort_button = video_driver.find_element(By.CSS_SELECTOR, selector)
+                            break
+                        except:
+                            continue
+
+                    if sort_button:
+                        sort_button.click()
+                        time.sleep(4)
+
+                        # 嘗試點擊"由新到舊"選項
+                        newest_selectors = [
+                            '//tp-yt-paper-item[contains(.,"由新到舊")]',
+                            '//tp-yt-paper-item[@role="option" and contains(.,"由新到舊")]',
+                            '//div[contains(@class,"item") and contains(.,"由新到舊")]',
+                            '//tp-yt-paper-item[contains(.,"Newest")]',
+                            '//tp-yt-paper-item[contains(.,"newest")]'
+                        ]
+
+                        for selector in newest_selectors:
+                            try:
+                                newest_option = video_driver.find_element(By.XPATH, selector)
+                                newest_option.click()
+                                print("✅ 成功設定評論排序為由新到舊")
+                                time.sleep(2)
+                                break
+                            except:
+                                continue
+                    else:
+                        print("⚠️ 未找到排序按鈕，使用預設排序")
+
+                except Exception as e:
+                    print(f"⚠️ 設定排序失敗: {e}")
+                    pass
                 # 滾動到評論區
                 video_driver.execute_script("window.scrollBy(0, 450);")
                 time.sleep(3)
@@ -1084,16 +1140,7 @@ def crawl_youtube_comments_with_pool(name, webdriver_pool, last_crawled_time=Non
                 except Exception:
                     pass
                 
-                # 設定評論排序為由新到舊
-                try:
-                    comment_order = video_driver.find_element(By.CSS_SELECTOR, '#label.dropdown-trigger.style-scope.yt-dropdown-menu')
-                    comment_order.click()
-                    time.sleep(1)
-                    comment_order_true = video_driver.find_element(By.XPATH, '//tp-yt-paper-item[@role="option" and contains(.,"由新到舊")]')
-                    comment_order_true.click()
-                    time.sleep(2)
-                except Exception:
-                    pass
+              
                 
                 # 滾動載入更多評論
                 scroll_to_bottom(video_driver)
@@ -1183,52 +1230,50 @@ def crawl_youtube_comments_with_pool(name, webdriver_pool, last_crawled_time=Non
     with ThreadPoolExecutor(max_workers=max_threads) as executor:
         future_to_video = {
             executor.submit(crawl_single_video, video_info): video_info
-            for video_info in video_urls[:20]  # 限制處理前20個影片
+            for video_info in video_urls  # 處理所有影片，不限制數量
         }
         
         for future in as_completed(future_to_video):
             video_info = future_to_video[future]
             try:
-                comments = future.result()
-                if comments:
-                    all_comments.extend(comments)
-                    successful_videos += 1
+                video_data_list = future.result()
+                if video_data_list:
+                    # 🔥 立即保存每個影片的數據，而不是等所有影片爬完
+                    append_success = append_crawler_data("youtube", name, video_data_list)
+
+                    if append_success:
+                        all_comments.extend(video_data_list)
+                        successful_videos += 1
+                        # 計算實際評論數量
+                        total_comments = sum(len(video.get('留言資料', [])) for video in video_data_list)
+                        print(f"💾 已保存影片數據: {len(video_data_list)} 個影片，{total_comments} 條評論，累計: {len(all_comments)} 個影片")
+                    else:
+                        print(f"❌ 保存影片數據失敗")
             except Exception as e:
                 print(f"❌ 線程執行失敗: {e}")
-    
-    # 第三步：保存結果
-    if all_comments:
-        # 使用append模式保存評論資料
-        append_success = append_crawler_data("youtube", name, all_comments)
 
-        if append_success:
-            print(f"✅ YouTube 爬取完成")
-            print(f"   處理影片數: {successful_videos}/{len(video_urls)}")
-            print(f"   新增評論數: {len(all_comments)}")
+    # 第三步：返回最終結果
+    print(f"✅ YouTube 爬取完成")
+    print(f"   處理影片數: {successful_videos}/{len(video_urls)}")
+    print(f"   總評論數: {len(all_comments)}")
 
-            # 返回統一格式
-            current_dir = os.path.dirname(os.path.abspath(__file__))
-            data_file = os.path.join(current_dir, 'data', 'youtube', f'{name}.json')
+    # 返回統一格式
+    current_dir = os.path.dirname(os.path.abspath(__file__))
+    data_file = os.path.join(current_dir, 'data', 'youtube', f'{name}.json')
 
-            return {
-                'success': True,
-                'data_file': data_file,
-                'count': len(all_comments),
-                'videos_processed': successful_videos,
-                'total_videos': len(video_urls)
-            }
-        else:
-            print(f"⚠️ 部分評論保存失敗")
-            return {
-                'success': False,
-                'error': '部分評論保存失敗',
-                'count': len(all_comments)
-            }
+    if successful_videos > 0:
+        return {
+            'success': True,
+            'data_file': data_file,
+            'count': len(all_comments),
+            'videos_processed': successful_videos,
+            'total_videos': len(video_urls)
+        }
     else:
-        print("⚠️  沒有收集到任何評論")
+        print("⚠️  沒有成功爬取任何影片")
         return {
             'success': False,
-            'error': '沒有收集到任何評論',
+            'error': '沒有成功爬取任何影片',
             'count': 0
         }
 

@@ -73,7 +73,7 @@ def setup_driver(headless=True, retries=3, thread_id=None):
 def handle_age_verification(driver):
     try:
         print("等待 45 秒後點選年齡確認按鈕...")
-        time.sleep(5)  # 先等待 45 秒
+        time.sleep(15)  # 先等待 45 秒
         
         # 先嘗試檢查頁面是否有年齡確認按鈕
         try:
@@ -130,7 +130,7 @@ def search_article(driver, input_name):
     try:
         driver.get("https://www.ptt.cc/bbs/Gossiping/index.html")
         print("開啟 PTT 頁面，等待 10 秒...")
-        time.sleep(1.5)  # 增加等待時間為 60 秒
+        time.sleep(10)  # 增加等待時間為 60 秒
         handle_age_verification(driver)
         time.sleep(1)
         search_input = WebDriverWait(driver, 20).until(  # 增加等待時間至 20 秒
@@ -140,7 +140,7 @@ def search_article(driver, input_name):
         search_input.send_keys(input_name)
         search_input.send_keys(Keys.RETURN)
         print("搜尋後等待 60 秒...")
-        time.sleep(1.5)  # 增加等待時間為 60 秒
+        time.sleep(10)  # 增加等待時間為 60 秒
         return True
     except Exception as e:
         print(f"搜尋文章失敗: {e}")
@@ -223,9 +223,9 @@ def extract_links(driver, search_term):
             # 添加新數據
             existing_data.extend(new_url_entries)
 
-            # 寫回文件
-            with open(json_filename, 'w', encoding='utf-8') as f:
-                json.dump(existing_data, f, ensure_ascii=False, indent=2)
+            # 使用執行緒安全的方式寫回文件
+            from json_utils import write_json_file
+            write_json_file(json_filename, existing_data)
 
             print(f"🔄 PTT: 當前頁面新增 {len(new_urls)} 個連結（已添加post_time字段）")
         
@@ -238,15 +238,44 @@ def extract_links(driver, search_term):
         return 0, None
 
 def fetch_ptt_links(driver, search_term):
+    """收集PTT搜尋結果的URL連結"""
     total_links = 0
     page_count = 0
     json_filename = None
-    
+
+    # 首先執行搜尋
+    print(f"🔍 開始搜尋PTT關鍵字: {search_term}")
+    try:
+        # 導航到PTT並執行搜尋
+        driver.get("https://www.ptt.cc/bbs/Gossiping/index.html")
+        print("📄 開啟PTT頁面，等待載入...")
+        time.sleep(10)
+
+        # 處理年齡確認
+        if not handle_age_verification(driver):
+            print("❌ 年齡確認失敗，無法繼續搜尋")
+            return 0
+
+        # 等待搜尋框出現並執行搜尋
+        search_input = WebDriverWait(driver, 20).until(
+            EC.presence_of_element_located((By.CSS_SELECTOR, "input.query"))
+        )
+        search_input.clear()
+        search_input.send_keys(search_term)
+        search_input.send_keys(Keys.RETURN)
+
+        print(f"✅ 搜尋完成，開始收集連結...")
+        time.sleep(3)
+
+    except Exception as e:
+        print(f"❌ PTT搜尋初始化失敗: {e}")
+        return 0
+
     # 超時控制
     start_time = time.time()
     max_total_time = 300  # 5分鐘超時
     max_pages = 50  # 最大翻頁數
-    
+
     while True:
         # 檢查超時
         if time.time() - start_time > max_total_time:
@@ -764,22 +793,15 @@ def scrape_and_save_ptt_data(urls, search_term, output_dir=None, num_threads=4, 
             # 每隔10分鐘或處理足夠多的URL後保存一次中間結果
             current_time = time.time()
             if (processed > 0 and processed % save_interval == 0) or (current_time - last_save_time > 600):
-                temp_output_path = f"{output_path}.temp"
                 try:
-                    # 先保存到臨時文件，成功後再替換，避免寫入失敗導致數據丟失
-                    with open(temp_output_path, "w", encoding="utf-8") as f:
-                        json.dump(combined_data, f, ensure_ascii=False, indent=4)
-                    
-                    # 如果有現有數據，合併
-                    if existing_data and isinstance(existing_data, list):
-                        merged_data = existing_data.copy()
-                        merged_data.extend(combined_data)
-                        with open(output_path, "w", encoding="utf-8") as f:
-                            json.dump(merged_data, f, ensure_ascii=False, indent=4)
+                    # 使用執行緒安全的方式保存中間結果
+                    if append_json_data(output_path, combined_data, unique_key='ptt_comment_id'):
+                        print(f"✅ 成功保存中間結果，目前處理了 {len(combined_data)} 條記錄")
                     else:
-                        # 直接移動臨時文件
-                        import shutil
-                        shutil.move(temp_output_path, output_path)
+                        print(f"❌ 保存中間結果失敗")
+
+                    # 清空combined_data，避免重複保存
+                    combined_data.clear()
                     
                     print(f"已保存中間結果，目前處理了 {len(combined_data)} 條記錄")
                     last_save_time = current_time
@@ -1241,9 +1263,9 @@ def crawl_ptt_with_pool(name, webdriver_pool, last_crawled_time=None, max_thread
     # 第二步：並行爬取文章內容
     all_comments = []
     successful_articles = 0
-    
-    def crawl_single_article(url):
-        """爬取單篇文章的留言"""
+
+    def crawl_single_article(url, target_name=name):
+        """爬取單篇文章的留言，並過濾與目標立委相關的內容"""
         try:
             with webdriver_pool.get_driver() as article_driver:
                 print(f"📰 爬取文章: {url}")
@@ -1279,14 +1301,24 @@ def crawl_ptt_with_pool(name, webdriver_pool, last_crawled_time=None, max_thread
     
     # 第三步：合併並保存結果
     if all_comments or existing_data:
-        # 合併新舊資料
-        final_data = existing_data.copy() if existing_data else []
-        final_data.extend(all_comments)
+        # 使用執行緒安全的方式保存結果
+        print(f"💾 正在保存 {name} 的資料到 {data_json_file}")
+
+        # 使用執行緒安全的append_json_data函數
+        if append_json_data(data_json_file, all_comments, unique_key='ptt_comment_id'):
+            print(f"✅ 成功保存 {len(all_comments)} 條新留言到 {os.path.basename(data_json_file)}")
+        else:
+            print(f"❌ 保存資料失敗: {data_json_file}")
+            return {
+                'success': False,
+                'error': '保存資料失敗',
+                'url_file': url_json_file,
+                'data_file': None
+            }
         
-        # 保存結果
-        with open(data_json_file, 'w', encoding='utf-8') as f:
-            json.dump(final_data, f, ensure_ascii=False, indent=2)
-        
+        # 讀取最終的資料數量
+        final_data = read_json_file(data_json_file, [])
+
         print(f"✅ PTT 爬取完成")
         print(f"   處理文章數: {successful_articles}/{len(urls_to_process)}")
         print(f"   新增留言數: {len(all_comments)}")
