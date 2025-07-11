@@ -793,6 +793,11 @@ def merge_specific_legislators_data(legislators):
     logger.info(f"✅ 特定立委資料合併完成！處理立委數: {success_count}")
     return success_count > 0
 
+# 為simple_crawler_manager提供的別名
+def merge_legislators_data(legislators):
+    """合併立委數據的別名函數"""
+    return merge_specific_legislators_data(legislators)
+
 def process_specific_legislators_users(legislators):
     """處理特定立委的用戶統計"""
     logger.info(f"📊 開始處理特定立委的用戶統計: {legislators}")
@@ -829,7 +834,8 @@ def process_specific_legislators_users(legislators):
             with open(output_file, 'w', encoding='utf-8') as f:
                 json.dump(user_summary, f, ensure_ascii=False, indent=2)
             emotion_analysis_data = prepare_for_emotion_analysis(user_summary)
-            emotion_file = os.path.join(USER_DATA_DIR, f"{legislator}_emotion_ready.json")
+            # 修復文件名：使用_gemini_format.json而不是_emotion_ready.json
+            emotion_file = os.path.join(USER_DATA_DIR, f"{legislator}_gemini_format.json")
             with open(emotion_file, 'w', encoding='utf-8') as f:
                 json.dump(emotion_analysis_data, f, ensure_ascii=False, indent=2)
             success_count += 1

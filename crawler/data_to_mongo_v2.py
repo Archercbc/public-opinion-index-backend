@@ -319,6 +319,44 @@ class DataToMongo:
             print(f"❌ 備份資料庫時出錯: {e}")
             return False
     
+    def process_legislators(self, legislators: list) -> dict:
+        """
+        批量處理多位立委的數據存儲
+
+        Args:
+            legislators: 立委名稱列表
+
+        Returns:
+            處理結果統計
+        """
+        result = {
+            'success': True,
+            'processed_count': 0,
+            'failed_count': 0,
+            'errors': []
+        }
+
+        for legislator in legislators:
+            try:
+                success = self.store_crawler_data(legislator, is_incremental=True)
+                if success:
+                    result['processed_count'] += 1
+                    print(f"✅ {legislator}: 數據存儲成功")
+                else:
+                    result['failed_count'] += 1
+                    result['errors'].append(f"{legislator}: 存儲失敗")
+                    print(f"❌ {legislator}: 數據存儲失敗")
+            except Exception as e:
+                result['failed_count'] += 1
+                result['errors'].append(f"{legislator}: {str(e)}")
+                print(f"❌ {legislator}: 存儲出錯 - {e}")
+
+        if result['failed_count'] > 0:
+            result['success'] = False
+
+        print(f"📊 批量存儲完成: 成功 {result['processed_count']} 位，失敗 {result['failed_count']} 位")
+        return result
+
     def close(self):
         """關閉資料庫連接"""
         if self.client:

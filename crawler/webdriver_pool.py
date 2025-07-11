@@ -73,6 +73,9 @@ class WebDriverPool:
             # 基本設定
             if self.headless:
                 chrome_options.add_argument('--headless')
+                print("使用headless模式")
+            else:
+                print("使用非headless模式 (可見瀏覽器)")
             
             # 性能優化選項
             chrome_options.add_argument('--no-sandbox')
@@ -86,12 +89,29 @@ class WebDriverPool:
             chrome_options.add_argument('--disable-renderer-backgrounding')
             chrome_options.add_argument('--disable-features=TranslateUI')
             chrome_options.add_argument('--disable-ipc-flooding-protection')
-            
-            # 靜默日誌
+            chrome_options.add_argument('--disable-site-isolation-trials')
+            chrome_options.add_argument("--window-size=1920,1080")
+
+            # 靜默日誌和錯誤抑制
             chrome_options.add_argument('--log-level=3')  # 只有嚴重錯誤才會輸出
             chrome_options.add_argument('--silent')
+            chrome_options.add_argument('--disable-logging')
+            chrome_options.add_argument('--disable-gpu-logging')
+            chrome_options.add_argument('--disable-software-rasterizer')
+            chrome_options.add_argument('--disable-background-timer-throttling')
+            chrome_options.add_argument('--disable-backgrounding-occluded-windows')
+            chrome_options.add_argument('--disable-renderer-backgrounding')
             chrome_options.add_experimental_option('excludeSwitches', ['enable-logging'])
             chrome_options.add_experimental_option('useAutomationExtension', False)
+
+            # 抑制WebGL和GPU相關錯誤
+            chrome_options.add_argument('--disable-webgl')
+            chrome_options.add_argument('--disable-webgl2')
+            chrome_options.add_argument('--disable-3d-apis')
+            chrome_options.add_argument('--disable-accelerated-2d-canvas')
+            chrome_options.add_argument('--disable-accelerated-jpeg-decoding')
+            chrome_options.add_argument('--disable-accelerated-mjpeg-decode')
+            chrome_options.add_argument('--disable-accelerated-video-decode')
             
             # 記憶體優化
             chrome_options.add_argument('--memory-pressure-off')
@@ -134,14 +154,24 @@ class WebDriverPool:
                 driver = self.pool.get_nowait()
                 print("♻️  從池中獲取 WebDriver")
             except Empty:
-                # 池為空，創建新實例
+                # 池為空，檢查是否可以創建新實例
                 with self.lock:
-                    if len(self.active_drivers) < self.max_instances:
+                    current_active = len(self.active_drivers)
+                    print(f"🔍 當前活躍驅動數: {current_active}/{self.max_instances}")
+
+                    if current_active < self.max_instances:
                         driver = self._create_driver()
+                        print(f"🆕 創建新 WebDriver，總數: {current_active + 1}/{self.max_instances}")
                     else:
-                        # 等待可用實例
+                        # 等待可用實例，但設置較短的超時時間
                         print("⏳ 等待可用的 WebDriver...")
-                        driver = self.pool.get(timeout=60)
+                        try:
+                            driver = self.pool.get(timeout=30)  # 減少超時時間
+                        except Empty:
+                            # 如果等待超時，強制清理並重新創建
+                            print("⚠️ 等待超時，強制清理WebDriver池...")
+                            self._force_cleanup()
+                            driver = self._create_driver()
             
             # 記錄活躍驅動
             with self.lock:
@@ -179,10 +209,33 @@ class WebDriverPool:
                     except:
                         pass
     
+    def _force_cleanup(self):
+        """強制清理所有WebDriver實例"""
+        print("🧹 強制清理 WebDriver 池...")
+
+        # 清理池中的實例
+        while not self.pool.empty():
+            try:
+                driver = self.pool.get_nowait()
+                driver.quit()
+            except:
+                pass
+
+        # 清理活躍實例
+        with self.lock:
+            for driver in list(self.active_drivers):
+                try:
+                    driver.quit()
+                except:
+                    pass
+            self.active_drivers.clear()
+
+        print("✅ 強制清理完成，重置WebDriver池")
+
     def close_all(self):
         """關閉所有 WebDriver 實例"""
         print("🛑 關閉所有 WebDriver 實例...")
-        
+
         # 關閉池中的實例
         while not self.pool.empty():
             try:
@@ -190,7 +243,7 @@ class WebDriverPool:
                 driver.quit()
             except:
                 pass
-        
+
         # 關閉活躍的實例
         with self.lock:
             for driver in list(self.active_drivers):
@@ -198,7 +251,7 @@ class WebDriverPool:
                     driver.quit()
                 except:
                     pass
-            
+
             self.active_drivers.clear()
             self.created_count = 0
     

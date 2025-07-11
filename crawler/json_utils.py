@@ -353,34 +353,43 @@ def append_href_data(platform: str, legislator: str, urls: List[str]) -> bool:
     
     return append_json_data(file_path, url_data, unique_key="url")
 
-def append_crawler_data(platform: str, legislator: str, comments: List[Dict]) -> bool:
+def append_crawler_data(platform: str, legislator: str, data: List[Dict]) -> bool:
     """
-    Append爬蟲資料（留言數據）
-    
+    Append爬蟲資料（根據平台處理不同的數據結構）
+
     Args:
         platform: 平台名稱 (youtube, ptt, threads, facebook)
         legislator: 立委名稱
-        comments: 留言數據列表
-        
+        data: 數據列表（YouTube是影片數據，其他是留言數據）
+
     Returns:
         操作是否成功
     """
-    if not comments:
+    if not data:
         return True
-        
+
     current_dir = os.path.dirname(os.path.abspath(__file__))
     file_path = os.path.join(current_dir, "data", platform, f"{legislator}.json")
-    
-    # 根據平台決定unique_key
-    unique_key_map = {
-        "youtube": "video_id",  # YouTube 改用 video_id
-        "ptt": "ptt_comment_id", 
-        "threads": "threads_post_id",  # Threads 使用 threads_post_id
-        "facebook": "facebook_post_id"  # Facebook 使用 facebook_post_id
-    }
-    
-    unique_key = unique_key_map.get(platform)
-    return append_json_data(file_path, comments, unique_key=unique_key)
+
+    # 確保目錄存在
+    os.makedirs(os.path.dirname(file_path), exist_ok=True)
+
+    # 根據平台決定unique_key和數據處理方式
+    if platform == "youtube":
+        # YouTube: 數據是影片列表，每個影片有video_id
+        unique_key = "video_id"
+        processed_data = data  # 直接使用影片數據
+    else:
+        # 其他平台: 數據是留言列表
+        unique_key_map = {
+            "ptt": "ptt_comment_id",
+            "threads": "threads_post_id",
+            "facebook": "facebook_post_id"
+        }
+        unique_key = unique_key_map.get(platform)
+        processed_data = data
+
+    return append_json_data(file_path, processed_data, unique_key=unique_key)
 
 def append_href_data_with_metadata(platform: str, legislator: str, data_entries: List[dict]) -> bool:
     """

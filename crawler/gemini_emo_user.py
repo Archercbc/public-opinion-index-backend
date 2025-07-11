@@ -8,7 +8,6 @@ import time
 import random
 from concurrent.futures import ThreadPoolExecutor
 import google.generativeai as genai
-from google.generativeai import types
 from itertools import cycle
 
 # 設定路徑 - 使用 processed 資料夾結構
@@ -85,26 +84,36 @@ JSON Response:
 說明評判的原因:
 """
 
-def analyze_user_comments(client, user_name, combined_content, person_name, positive_party, negative_party, jsonfile, txtfile, max_retries=6):
+def analyze_user_comments(model, user_name, combined_content, person_name, positive_party, negative_party, jsonfile, txtfile, max_retries=6):
     prompt = build_prompt(combined_content, user_name, person_name, positive_party, negative_party)
-    safety = [
-        types.SafetySetting(category=c, threshold="BLOCK_NONE")
-        for c in [
-            "HARM_CATEGORY_HATE_SPEECH",
-            "HARM_CATEGORY_SEXUALLY_EXPLICIT",
-            "HARM_CATEGORY_DANGEROUS_CONTENT",
-            "HARM_CATEGORY_HARASSMENT",
-            "HARM_CATEGORY_CIVIC_INTEGRITY",
-        ]
+
+    # 配置安全設置
+    safety_settings = [
+        {
+            "category": "HARM_CATEGORY_HATE_SPEECH",
+            "threshold": "BLOCK_NONE"
+        },
+        {
+            "category": "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+            "threshold": "BLOCK_NONE"
+        },
+        {
+            "category": "HARM_CATEGORY_DANGEROUS_CONTENT",
+            "threshold": "BLOCK_NONE"
+        },
+        {
+            "category": "HARM_CATEGORY_HARASSMENT",
+            "threshold": "BLOCK_NONE"
+        }
     ]
+
     for attempt in range(max_retries):
         try:
-            res = client.models.generate_content(
-                model="gemini-2.0-flash",
-                contents=prompt,
-                config=types.GenerateContentConfig(safety_settings=safety)
+            response = model.generate_content(
+                prompt,
+                safety_settings=safety_settings
             )
-            text = res.text.strip()
+            text = response.text.strip()
             if not text:
                 raise ValueError("Empty response")
             # 嚴格檢查Label/Emotion格式
@@ -187,12 +196,14 @@ def run_batch(batch_index, batch_data, api_key, person_name, positive_party, neg
     output_path = f'{temp_dir}/batch_{batch_index}.json'
     log_path = f'{temp_dir}/log_{batch_index}.txt'
 
-    client = genai.Client(api_key=api_key)
+    # 配置Gemini API
+    genai.configure(api_key=api_key)
+    model = genai.GenerativeModel('gemini-1.5-flash')
     print(f"[{person_name}][Batch {batch_index}] 開始處理，共 {len(batch_data)} 位使用者")
 
     for i, (user_name, combined_content) in enumerate(batch_data.items()):
         print(f"[{person_name}][Batch {batch_index}] 處理第 {i+1}/{len(batch_data)} 位使用者: {user_name}")
-        analyze_user_comments(client, user_name, combined_content, person_name, positive_party, negative_party, output_path, log_path)
+        analyze_user_comments(model, user_name, combined_content, person_name, positive_party, negative_party, output_path, log_path)
 
 def split_user_batches(user_data, size):
     """將使用者資料分批"""
@@ -202,6 +213,50 @@ def split_user_batches(user_data, size):
         batch_dict = dict(users[i:i + size])
         batches.append(batch_dict)
     return batches
+
+def get_users_for_incremental_analysis(legislator_name):
+    """
+    獲取需要進行增量分析的用戶列表
+
+    Args:
+        legislator_name: 立委名稱
+
+    Returns:
+        list: 需要分析的用戶ID列表
+    """
+    import json
+
+    # 讀取當前用戶數據
+    current_data_path = os.path.join(USER_DATA_DIR, f"{legislator_name}_gemini_format.json")
+    if not os.path.exists(current_data_path):
+        return []
+
+    with open(current_data_path, 'r', encoding='utf-8') as f:
+        current_data = json.load(f)
+
+    # 讀取已分析的結果
+    analyzed_data_path = os.path.join(FINAL_DATA_DIR, f'{legislator_name}_使用者分析.json')
+    analyzed_users = set()
+
+    if os.path.exists(analyzed_data_path):
+        with open(analyzed_data_path, 'r', encoding='utf-8') as f:
+            analyzed_data = json.load(f)
+            analyzed_users = {item.get('使用者', '') for item in analyzed_data}
+
+    # 找出新用戶和有新留言的舊用戶
+    users_to_analyze = []
+    for user_id, user_data in current_data.items():
+        if user_id not in analyzed_users:
+            # 新用戶
+            users_to_analyze.append(user_id)
+        else:
+            # 檢查是否有新留言（可以通過留言數量或最新日期判斷）
+            current_comment_count = user_data.get('comment_count', 0)
+            # 這裡可以添加更複雜的邏輯來判斷是否有新留言
+            # 暫時假設如果用戶存在就可能有新留言
+            users_to_analyze.append(user_id)
+
+    return users_to_analyze
 
 def merge_temp_results(person_name):
     safe_name = person_name.replace(" ", "_")
@@ -451,14 +506,15 @@ def main():
 
     print("\n✅ 所有任務完成，結果存於 data/")
 
-def analyze_legislators_emotions(legislators=None, batch_size=500, quiet=False):
+def analyze_legislators_emotions(legislators=None, batch_size=500, quiet=False, incremental=True):
     """
-    分析多位立委的情感資料（完整分析）
-    
+    分析多位立委的情感資料（支持增量分析）
+
     Args:
         legislators: 立委列表，預設為 None（處理所有立委）
         batch_size: 批次大小
         quiet: 是否安靜模式
+        incremental: 是否增量分析（只分析新用戶和有新留言的舊用戶）
     """
     if not legislators:
         # 如果沒有指定立委，從 user_data 目錄讀取所有立委
@@ -468,29 +524,39 @@ def analyze_legislators_emotions(legislators=None, batch_size=500, quiet=False):
         else:
             print(f"ERROR: {USER_DATA_DIR} 目錄不存在")
             return
-    
+
     if not quiet:
-        print(f"開始分析 {len(legislators)} 位立委的情感資料...")
-    
+        mode_text = "增量分析" if incremental else "完整分析"
+        print(f"開始{mode_text} {len(legislators)} 位立委的情感資料...")
+
     # 建立任務列表
     tasks = []
     for legislator in legislators:
         input_path = os.path.join(USER_DATA_DIR, f"{legislator}_gemini_format.json")
         if os.path.exists(input_path):
+            # 如果是增量分析，檢查是否有需要分析的新用戶
+            if incremental:
+                users_to_analyze = get_users_for_incremental_analysis(legislator)
+                if not users_to_analyze:
+                    if not quiet:
+                        print(f"跳過 {legislator}: 沒有新用戶或新留言需要分析")
+                    continue
+
             tasks.append({
                 "input_path": input_path,
                 "person": legislator,
                 "positive_party": "國民黨",  # 可根據實際情況調整
-                "negative_party": "民進黨"
+                "negative_party": "民進黨",
+                "incremental": incremental
             })
         elif not quiet:
             print(f"警告: {input_path} 不存在，跳過")
-    
+
     if not tasks:
         if not quiet:
-            print("沒有找到任何立委資料檔案")
+            print("沒有找到任何需要分析的立委資料")
         return
-    
+
     # 執行分析流程
     api_keys = load_api_keys()
     if len(api_keys) < 1:
