@@ -166,7 +166,7 @@ class WebDriverPool:
                         # 等待可用實例，但設置較短的超時時間
                         print("⏳ 等待可用的 WebDriver...")
                         try:
-                            driver = self.pool.get(timeout=30)  # 減少超時時間
+                            driver = self.pool.get(timeout=10)  # 減少超時時間到10秒
                         except Empty:
                             # 如果等待超時，強制清理並重新創建
                             print("⚠️ 等待超時，強制清理WebDriver池...")

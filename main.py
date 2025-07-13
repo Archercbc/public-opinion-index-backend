@@ -65,7 +65,7 @@ def validate_setup():
             return False
             
         # 檢查必要目錄
-        required_dirs = ['crawler/processed', 'crawler/processed/all_data', 
+        required_dirs = ['crawler/processed', 'crawler/processed/alldata', 
                         'crawler/processed/user_data', 'crawler/processed/final_data']
         
         for dir_path in required_dirs:
@@ -103,7 +103,10 @@ def parse_arguments():
     
     parser.add_argument('--legislators', nargs='+',
                         help='指定立委姓名 (預設: 所有立委)')
-    
+
+    parser.add_argument('--process-only', action='store_true',
+                        help='跳過爬蟲階段，自動處理所有平台數據 (統整→合併→用戶統整→Gemini分析→MongoDB存儲)')
+
     return parser.parse_args()
 
 def get_date_range(args):
@@ -111,6 +114,31 @@ def get_date_range(args):
     end_date = datetime.now()
     start_date = end_date - timedelta(days=args.days)
     return start_date, end_date
+
+def get_legislators_with_data():
+    """自動檢測有數據的立委"""
+    import os
+    legislators_with_data = []
+
+    # 檢查 YouTube 數據
+    youtube_data_dir = "crawler/data/youtube"
+    if os.path.exists(youtube_data_dir):
+        for file in os.listdir(youtube_data_dir):
+            if file.endswith('.json'):
+                name = file.replace('.json', '')
+                if name not in legislators_with_data:
+                    legislators_with_data.append(name)
+
+    # 檢查 PTT 數據
+    ptt_data_dir = "crawler/data/ptt"
+    if os.path.exists(ptt_data_dir):
+        for file in os.listdir(ptt_data_dir):
+            if file.endswith('.json'):
+                name = file.replace('.json', '')
+                if name not in legislators_with_data:
+                    legislators_with_data.append(name)
+
+    return legislators_with_data
 
 def main():
     """簡化主程式 - 只執行爬蟲和數據處理"""
@@ -130,8 +158,22 @@ def main():
         
         # 獲取參數
         start_date, end_date = get_date_range(args)
-        legislators = args.legislators if args.legislators else ALL_LEGISLATORS
-        platforms = args.platforms.split(',') if isinstance(args.platforms, str) else args.platforms
+
+        # 當使用 --process-only 時，自動檢測有數據的立委和處理所有平台
+        if args.process_only:
+            legislators_with_data = get_legislators_with_data()
+            if legislators_with_data:
+                legislators = legislators_with_data  # 只處理有數據的立委
+                platforms = ['youtube', 'ptt']  # 處理所有平台
+                logger.info(f"🔄 --process-only 模式：自動檢測到 {len(legislators)} 位有數據的立委")
+                logger.info(f"📋 有數據的立委: {legislators}")
+            else:
+                logger.warning("⚠️ 未檢測到任何立委數據，將處理所有立委")
+                legislators = ALL_LEGISLATORS
+                platforms = ['youtube', 'ptt']
+        else:
+            legislators = args.legislators if args.legislators else ALL_LEGISLATORS
+            platforms = args.platforms.split(',') if isinstance(args.platforms, str) else args.platforms
         
         logger.info(f"📅 處理日期範圍: {start_date.strftime('%Y-%m-%d')} 到 {end_date.strftime('%Y-%m-%d')} ({args.days}天)")
         logger.info(f"🌐 處理平台: {', '.join(platforms)}")
@@ -146,7 +188,8 @@ def main():
             result = crawler_manager.crawl_all_legislators(
                 legislators=legislators,
                 days=args.days,
-                platforms=platforms
+                platforms=platforms,
+                process_only=args.process_only
             )
 
             if result and result.get('success', False):

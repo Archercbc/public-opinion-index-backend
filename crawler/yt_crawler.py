@@ -1226,31 +1226,45 @@ def crawl_youtube_comments_with_pool(name, webdriver_pool, last_crawled_time=Non
     
     # 使用線程池並行處理
     print(f"🔄 使用 {max_threads} 個線程並行爬取評論...")
-    
-    with ThreadPoolExecutor(max_workers=max_threads) as executor:
-        future_to_video = {
-            executor.submit(crawl_single_video, video_info): video_info
-            for video_info in video_urls  # 處理所有影片，不限制數量
-        }
-        
-        for future in as_completed(future_to_video):
-            video_info = future_to_video[future]
-            try:
-                video_data_list = future.result()
-                if video_data_list:
-                    # 🔥 立即保存每個影片的數據，而不是等所有影片爬完
-                    append_success = append_crawler_data("youtube", name, video_data_list)
+    print(f"📊 總共需要處理 {len(video_urls)} 個影片")
 
-                    if append_success:
-                        all_comments.extend(video_data_list)
-                        successful_videos += 1
-                        # 計算實際評論數量
-                        total_comments = sum(len(video.get('留言資料', [])) for video in video_data_list)
-                        print(f"💾 已保存影片數據: {len(video_data_list)} 個影片，{total_comments} 條評論，累計: {len(all_comments)} 個影片")
-                    else:
-                        print(f"❌ 保存影片數據失敗")
-            except Exception as e:
-                print(f"❌ 線程執行失敗: {e}")
+    # 批次處理，避免一次性提交太多任務
+    batch_size = max_threads * 2  # 每批處理的影片數量
+    total_batches = (len(video_urls) + batch_size - 1) // batch_size
+
+    for batch_idx in range(total_batches):
+        start_idx = batch_idx * batch_size
+        end_idx = min(start_idx + batch_size, len(video_urls))
+        batch_videos = video_urls[start_idx:end_idx]
+
+        print(f"🔄 處理第 {batch_idx + 1}/{total_batches} 批，影片 {start_idx + 1}-{end_idx}")
+
+        with ThreadPoolExecutor(max_workers=max_threads) as executor:
+            future_to_video = {
+                executor.submit(crawl_single_video, video_info): video_info
+                for video_info in batch_videos
+            }
+
+            for future in as_completed(future_to_video):
+                video_info = future_to_video[future]
+                try:
+                    video_data_list = future.result()
+                    if video_data_list:
+                        # 🔥 立即保存每個影片的數據，而不是等所有影片爬完
+                        append_success = append_crawler_data("youtube", name, video_data_list)
+
+                        if append_success:
+                            all_comments.extend(video_data_list)
+                            successful_videos += 1
+                            # 計算實際評論數量
+                            total_comments = sum(len(video.get('留言資料', [])) for video in video_data_list)
+                            print(f"💾 已保存影片數據: {len(video_data_list)} 個影片，{total_comments} 條評論，累計: {len(all_comments)} 個影片")
+                        else:
+                            print(f"❌ 保存影片數據失敗")
+                except Exception as e:
+                    print(f"❌ 線程執行失敗: {e}")
+
+        print(f"✅ 第 {batch_idx + 1} 批處理完成")
 
     # 第三步：返回最終結果
     print(f"✅ YouTube 爬取完成")
