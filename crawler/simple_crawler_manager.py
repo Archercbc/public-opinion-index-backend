@@ -40,15 +40,16 @@ class SimpleCrawlerManager:
             'threads': crawl_threads_all_in_one
         }
         
-    def crawl_all_legislators(self, legislators: List[str], days: int = 30, platforms: List[str] = None) -> Dict:
+    def crawl_all_legislators(self, legislators: List[str], days: int = 30, platforms: List[str] = None, process_only: bool = False) -> Dict:
         """
         執行完整的爬蟲流程
-        
+
         Args:
             legislators: 立委列表
             days: 爬取天數
             platforms: 平台列表
-            
+            process_only: 是否跳過爬蟲階段，直接執行數據處理
+
         Returns:
             處理結果統計
         """
@@ -66,10 +67,15 @@ class SimpleCrawlerManager:
         }
         
         try:
-            # 階段1: 爬蟲收集數據
-            self.logger.info("📡 階段1: 開始爬蟲收集...")
-            crawl_results = self._crawl_data(legislators, days, platforms)
-            
+            # 根據 process_only 參數決定是否跳過爬蟲階段
+            if process_only:
+                self.logger.info("⏭️ 跳過爬蟲階段，直接執行數據處理流程...")
+                crawl_results = []
+            else:
+                # 階段1: 爬蟲收集數據
+                self.logger.info("📡 階段1: 開始爬蟲收集...")
+                crawl_results = self._crawl_data(legislators, days, platforms)
+
             # 階段2: 整合數據到alldata
             self.logger.info("📊 階段2: 整合數據到alldata...")
             alldata_results = self._merge_to_alldata(legislators)
@@ -295,13 +301,13 @@ class SimpleCrawlerManager:
             if platform == 'youtube':
                 # 使用WebDriver池進行YouTube評論爬取
                 from webdriver_pool import WebDriverPool
-                webdriver_pool = WebDriverPool(max_instances=6, headless=True)
+                webdriver_pool = WebDriverPool(max_instances=16, headless=True)
 
                 try:
                     result = crawl_youtube_comments_with_pool(
                         legislator,
                         webdriver_pool,
-                        max_threads=6
+                        max_threads=16
                     )
 
                     if isinstance(result, dict) and result.get('success'):

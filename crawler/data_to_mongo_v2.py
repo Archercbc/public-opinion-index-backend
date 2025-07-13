@@ -399,6 +399,21 @@ class DataToMongo:
             processed_count = 0
             collection = self.db.crawler_data
 
+            # 檢查 analysis_data 的格式
+            if isinstance(analysis_data, list):
+                # 如果是列表格式，轉換為字典格式
+                analysis_dict = {}
+                for item in analysis_data:
+                    if isinstance(item, dict) and '使用者' in item:
+                        user_name = item['使用者']
+                        analysis_dict[user_name] = {
+                            'comments': [item.get('整合留言內容', '')],
+                            'sentiment': item.get('情感標籤', 'Unknown'),
+                            'emotion': item.get('情緒', 'Unknown'),
+                            'latest_date': datetime.now().strftime('%Y-%m-%d')
+                        }
+                analysis_data = analysis_dict
+
             # analysis_data 現在是 {user_id: {comments: [...], latest_date: "...", stance: "..."}} 格式
             for user_name, analysis_item in analysis_data.items():
                 if not user_name or not isinstance(analysis_item, dict):
@@ -409,15 +424,28 @@ class DataToMongo:
 
                 # 處理每個評論，創建單獨的文檔
                 for comment in user_comments:
-                    # 構建資料文檔
-                    document = {
-                        'name': politician_name,  # 立委姓名
-                        'user_name': user_name,   # 用戶名
-                        '情感標籤': comment.get('情感標籤', ''),
-                        '情緒': comment.get('情緒', ''),
-                        '標題': comment.get('標題', ''),
-                        '留言內容': comment.get('留言內容', ''),
-                        '日期': comment.get('日期', ''),
+                    # 檢查評論格式
+                    if isinstance(comment, str):
+                        # 如果是字符串，創建基本文檔
+                        document = {
+                            'name': politician_name,  # 立委姓名
+                            'user_name': user_name,   # 用戶名
+                            '情感標籤': analysis_item.get('sentiment', ''),
+                            '情緒': analysis_item.get('emotion', ''),
+                            '標題': '',
+                            '留言內容': comment,
+                            '日期': analysis_item.get('latest_date', ''),
+                        }
+                    else:
+                        # 如果是字典，使用原有邏輯
+                        document = {
+                            'name': politician_name,  # 立委姓名
+                            'user_name': user_name,   # 用戶名
+                            '情感標籤': comment.get('情感標籤', ''),
+                            '情緒': comment.get('情緒', ''),
+                            '標題': comment.get('標題', ''),
+                            '留言內容': comment.get('留言內容', ''),
+                            '日期': comment.get('日期', ''),
                         'source': comment.get('source', ''),
                         'stance': analysis_item.get('stance', ''),  # 用戶立場
                         'last_updated': datetime.now(),
@@ -425,11 +453,18 @@ class DataToMongo:
                     }
 
                     # 檢查是否已存在相同的記錄
+                    if isinstance(comment, str):
+                        comment_content = comment
+                        comment_source = ''
+                    else:
+                        comment_content = comment.get('留言內容', '')
+                        comment_source = comment.get('source', '')
+
                     existing_doc = collection.find_one({
                         'name': politician_name,
                         'user_name': user_name,
-                        '留言內容': comment.get('留言內容', ''),
-                        'source': comment.get('source', '')
+                        '留言內容': comment_content,
+                        'source': comment_source
                     })
 
                     if existing_doc and not is_incremental:
