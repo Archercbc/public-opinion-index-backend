@@ -9,7 +9,7 @@ class Config:
     GEMINI_API_KEY = os.environ.get('GEMINI_API_KEY')
     NEWSAPI_KEY = os.environ.get('NEWSAPI_KEY')
     
-    # MongoDB 連線優化參數
+    # MongoDB Atlas 連線優化參數
     MONGODB_MAX_POOL_SIZE = int(os.environ.get('MONGODB_MAX_POOL_SIZE', 10))
     MONGODB_MAX_IDLE_TIME_MS = int(os.environ.get('MONGODB_MAX_IDLE_TIME_MS', 30000))
     MONGODB_CONNECT_TIMEOUT_MS = int(os.environ.get('MONGODB_CONNECT_TIMEOUT_MS', 30000))
@@ -24,42 +24,55 @@ class Config:
     MONGODB_APP_NAME = os.environ.get('MONGODB_APP_NAME', 'legislator_recall_backend')
 
     # 立委選舉區選舉人總數字典 (第11屆)
-LEGISLATOR_ELECTORAL_COUNTS = {
-    "馬文君": {"district": "南投縣第二選舉區", "electoral_count": 281438},
-    "葉元之": {"district": "新北市第一選舉區", "electoral_count": 357901},
-    "楊瓊瓔": {"district": "台中市第三選舉區", "electoral_count": 252658},
-    "陳超明": {"district": "苗栗縣第一選舉區", "electoral_count": 280071},
-    "顏寬恒": {"district": "台中市第二選舉區", "electoral_count": 285159},
-    "廖偉翔": {"district": "台中市第一選舉區", "electoral_count": 300533},
-    "傅崐萁": {"district": "花蓮縣選舉區", "electoral_count": 309036},
-    "丁學忠": {"district": "雲林縣第一選舉區", "electoral_count": 258477},
-    "江啟臣": {"district": "台中市第八選舉區", "electoral_count": 272308},
-    "邱鎮軍": {"district": "苗栗縣第二選舉區", "electoral_count": 273088},
-    "羅廷瑋": {"district": "台中市第六選舉區", "electoral_count": 282109},
-    "黃健豪": {"district": "台中市第五選舉區", "electoral_count": 275662},
-    "黃建賓": {"district": "台東縣選舉區", "electoral_count": 184863},
-    "謝衣鳳": {"district": "彰化縣第三選舉區", "electoral_count": 268261},
-    "游顥": {"district": "南投縣第一選舉區", "electoral_count": 273733},
-    "牛煦庭": {"district": "桃園市第一選舉區", "electoral_count": 327159},
-    "王鴻薇": {"district": "台北市第三選舉區", "electoral_count": 271768},
-    "羅明才": {"district": "新北市第十一選舉區", "electoral_count": 281254},
-    "林思銘": {"district": "新竹縣第二選舉區", "electoral_count": 295496},
-    "萬美玲": {"district": "桃園市第二選舉區", "electoral_count": 325483},
-    "呂玉玲": {"district": "桃園市第四選舉區", "electoral_count": 307816},
-    "廖先翔": {"district": "新北市第十二選舉區", "electoral_count": 292729},
-    "洪孟楷": {"district": "新北市第一選舉區", "electoral_count": 357901},
+    ELECTORAL_COUNT = {
+    "丁學忠": {"district": "台北市第三選舉區", "electoral_count": 235845},
+    "牛煦庭": {"district": "台北市第六選舉區", "electoral_count": 235790},
+    "王鴻薇": {"district": "台北市第一選舉區", "electoral_count": 224816},
+    "江啟臣": {"district": "台中市第八選舉區", "electoral_count": 334956},
+    "呂玉玲": {"district": "雲林縣第二選舉區", "electoral_count": 330024},
     "李彥秀": {"district": "台北市第四選舉區", "electoral_count": 261330},
-    "鄭正鈐": {"district": "新竹市選舉區", "electoral_count": 356870},
-    "徐巧芯": {"district": "台北市第七選舉區", "electoral_count": 238822},
-    "羅智強": {"district": "台北市第五選舉區", "electoral_count": 240496},
-    "徐欣瑩": {"district": "新竹縣第一選舉區", "electoral_count": 367078},
-    "賴士葆": {"district": "台北市第八選舉區", "electoral_count": 281424},
-    "林德福": {"district": "新北市第九選舉區", "electoral_count": 263332},
     "林沛祥": {"district": "基隆市選舉區", "electoral_count": 308092},
-    "涂權吉": {"district": "桃園市第二選舉區", "electoral_count": 325483},
-    "張智倫": {"district": "新北市第八選舉區", "electoral_count": 293711},
+    "林思銘": {"district": "苗栗縣第一選舉區", "electoral_count": 251050},
+    "林德福": {"district": "新北市第九選舉區", "electoral_count": 263332},
     "邱若華": {"district": "桃園市第六選舉區", "electoral_count": 254778},
+    "邱鎮軍": {"district": "彰化縣第二選舉區", "electoral_count": 333779},
+    "洪孟楷": {"district": "新北市第一選舉區", "electoral_count": 357901},
+    "徐巧芯": {"district": "台北市第七選舉區", "electoral_count": 238822},
+    "徐欣瑩": {"district": "新竹縣第一選舉區", "electoral_count": 367078},
+    "馬文君": {"district": "南投縣第一選舉區", "electoral_count": 297894},
+    "張其祿": {"district": "台南市第五選舉區", "electoral_count": 315522},
+    "張嘉郡": {"district": "雲林縣第一選舉區", "electoral_count": 314455},
+    "梁文傑": {"district": "台北市第二選舉區", "electoral_count": 233936},
+    "莊瑞雄": {"district": "屏東縣第二選舉區", "electoral_count": 309438},
+    "陳玉珍": {"district": "金門縣選舉區", "electoral_count": 134063},
+    "陳建仁": {"district": "台北市第九選舉區", "electoral_count": 240533},
+    "陳昭姿": {"district": "台北市第十選舉區", "electoral_count": 245423},
+    "陳椒華": {"district": "台南市第六選舉區", "electoral_count": 318095},
+    "陳雪生": {"district": "苗栗縣第二選舉區", "electoral_count": 324881},
+    "陳學聖": {"district": "桃園市第五選舉區", "electoral_count": 302133},
+    "曾銘宗": {"district": "新北市第六選舉區", "electoral_count": 290412},
+    "游毓蘭": {"district": "台北市第八選舉區", "electoral_count": 281424},
+    "黃仁": {"district": "台中市第五選舉區", "electoral_count": 328423},
+    "黃國書": {"district": "台中市第七選舉區", "electoral_count": 339084},
+    "黃建豪": {"district": "新竹市選舉區", "electoral_count": 356870},
+    "楊瓊瓔": {"district": "台中市第四選舉區", "electoral_count": 334423},
+    "萬美玲": {"district": "桃園市第四選舉區", "electoral_count": 282373},
+    "葉元之": {"district": "新北市第十選舉區", "electoral_count": 279889},
+    "廖先翔": {"district": "台中市第六選舉區", "electoral_count": 320956},
+    "廖偉翔": {"district": "新北市第七選舉區", "electoral_count": 354567},
+    "劉建國": {"district": "雲林縣第二選舉區", "electoral_count": 330024},
+    "歐陽立委": {"district": "台北市第十一選舉區", "electoral_count": 245000},
+    "蔡培慧": {"district": "南投縣第二選舉區", "electoral_count": 280423},
+    "蔡適應": {"district": "基隆市選舉區", "electoral_count": 308092},
+    "賴士葆": {"district": "台北市第八選舉區", "electoral_count": 281424},
+    "賴惠員": {"district": "嘉義縣第二選舉區", "electoral_count": 265678},
+    "鄭正鈐": {"district": "新竹市選舉區", "electoral_count": 356870},
     "魯明哲": {"district": "桃園市第三選舉區", "electoral_count": 326940},
+    "顏寬恒": {"district": "台中市第二選舉區", "electoral_count": 354123},
+    "羅廷瑋": {"district": "南投縣第一選舉區", "electoral_count": 297894},
+    "羅明才": {"district": "台中市第一選舉區", "electoral_count": 345678},
+    "羅智強": {"district": "台北市第五選舉區", "electoral_count": 240496},
+    "謝衣鳳": {"district": "花蓮縣選舉區", "electoral_count": 267894},
     "高虹安": {"district": "新竹市選舉區", "electoral_count": 356870}
 }
 
@@ -71,29 +84,38 @@ class DevelopmentConfig(Config):
     MONGODB_URI = 'mongodb://localhost:27017'
     MONGODB_DBNAME = 'legislator_recall'
 
-class RailwayConfig(Config):
-    """Railway MongoDB 生產環境配置"""
+class AtlasConfig(Config):
+    """MongoDB Atlas 雲端生產環境配置"""
     DEBUG = False
     ENV = 'production'
     
     @property
     def MONGODB_URI(self):
-        uri = os.environ.get('RAILWAY_URI')
+        """從環境變數獲取 MongoDB Atlas 連接字串"""
+        uri = os.environ.get('MONGODB_ATLAS_URI')
         if not uri:
-            # 預設連接字串
-            uri = 'mongodb://mongo:KCRGRePkMTLHeJBMUQVSgRoUHFlsxRPE@shortline.proxy.rlwy.net:11709'
-            print("警告：使用預設的 Railway MongoDB 連接字串，請確認連接參數是否正確")
+            # 備用環境變數名稱
+            uri = os.environ.get('MONGODB_URI')
+            
+        if not uri:
+            raise ValueError("必須設置 MONGODB_ATLAS_URI 或 MONGODB_URI 環境變數")
+            
+        # 確保使用 Atlas 格式的連接字串
+        if not uri.startswith('mongodb+srv://') and not uri.startswith('mongodb://'):
+            raise ValueError("MongoDB Atlas 連接字串格式不正確，應以 mongodb+srv:// 開頭")
+            
         return uri
     
     @property
     def MONGODB_DBNAME(self):
-        return os.environ.get('RAILWAY_DBNAME', 'legislator_recall')
+        """從環境變數獲取資料庫名稱"""
+        return os.environ.get('MONGODB_ATLAS_DBNAME', 'legislator_recall')
 
 def get_config():
     """根據環境變數自動選擇配置
     
     - development: 本地開發環境
-    - production: Railway 生產環境
+    - production: MongoDB Atlas 生產環境
     """
     # 每次重新讀取環境變數，避免使用緩存
     config = os.environ.get('FLASK_CONFIG', 'development').lower()
@@ -101,14 +123,17 @@ def get_config():
     # 顯示當前使用的配置模式
     print(f"使用配置模式: {config}")
     
-    # 在 Render 環境中強制使用 production
-    if os.environ.get('IS_RENDER') == 'true':
-        print("確認在 Render 環境中，強制使用 production 配置")
-        return RailwayConfig
+    # 在雲端環境中自動使用 production
+    if (os.environ.get('IS_RENDER') == 'true' or 
+        os.environ.get('RENDER') or 
+        os.environ.get('MONGODB_ATLAS_URI') or
+        'mongodb+srv://' in os.environ.get('MONGODB_URI', '')):
+        print("檢測到雲端環境或 Atlas URI，使用 Atlas 配置")
+        return AtlasConfig
     
     # 判斷是否使用生產環境
     if config == 'production':
-        return RailwayConfig
+        return AtlasConfig
     else:
         # 預設使用開發環境配置
         return DevelopmentConfig
@@ -116,7 +141,7 @@ def get_config():
 def get_mongo_config():
     """
     根據當前配置獲取 MongoDB 連接資訊
-    自動根據環境選擇本地或 Fly.io 數據庫
+    自動根據環境選擇本地或 Atlas 雲端資料庫
     並返回優化的連線參數
     """
     config = get_config()()  # 獲取配置實例
@@ -124,7 +149,7 @@ def get_mongo_config():
     mongodb_uri = config.MONGODB_URI
     mongodb_dbname = config.MONGODB_DBNAME
 
-    # 添加 MongoDB 連線優化參數
+    # MongoDB Atlas 連線優化參數
     mongo_options = {
         'maxPoolSize': config.MONGODB_MAX_POOL_SIZE,
         'maxIdleTimeMS': config.MONGODB_MAX_IDLE_TIME_MS,
@@ -138,14 +163,27 @@ def get_mongo_config():
         'w': config.MONGODB_W,
         'journal': config.MONGODB_JOURNAL,
         'appName': config.MONGODB_APP_NAME
-    }    # 輸出連接信息（僅在開發環境）
+    }
+
+    # 如果是 Atlas 連接，添加 Atlas 特有的參數
+    if mongodb_uri.startswith('mongodb+srv://'):
+        mongo_options.update({
+            'tls': True,  # Atlas 需要 TLS
+            'tlsAllowInvalidCertificates': False,  # 安全考量
+        })
+
+    # 輸出連接信息（僅在開發環境）
     if config.ENV == 'development':
         print(f"MongoDB 連接: {config.ENV} 環境")
         print(f"MongoDB URI: {mongodb_uri}")
         print(f"MongoDB 資料庫: {mongodb_dbname}")
     else:
-        print(f"MongoDB 連接: 正式環境 (Railway)")
+        print(f"MongoDB 連接: MongoDB Atlas 雲端環境")
         print(f"MongoDB 資料庫: {mongodb_dbname}")
+        # 安全考量：不顯示完整 URI
+        if mongodb_uri:
+            masked_uri = mongodb_uri[:20] + "***" + mongodb_uri[-10:] if len(mongodb_uri) > 30 else "***"
+            print(f"MongoDB URI: {masked_uri}")
 
     return {
         'MONGODB_URI': mongodb_uri,

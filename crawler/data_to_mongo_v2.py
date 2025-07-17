@@ -119,9 +119,14 @@ class DataToMongo:
     """增量更新資料庫存儲管理器"""
     
     def __init__(self, mongodb_uri=None, database_name=None):
-        # 使用預設值，配合用戶的實際資料庫名稱
-        self.mongodb_uri = mongodb_uri or "mongodb://localhost:27017/"
-        self.database_name = database_name or "legislator_recall"
+        # 使用預設值，優先使用 Atlas 環境變數
+        if mongodb_uri is None:
+            mongodb_uri = (os.getenv('MONGODB_ATLAS_URI') or 
+                          os.getenv('MONGODB_URI') or 
+                          "mongodb://localhost:27017/")
+        
+        self.mongodb_uri = mongodb_uri
+        self.database_name = database_name or os.getenv('MONGODB_ATLAS_DBNAME', 'legislator_recall')
         
         try:
             # 直接使用基本URI，不要在URI中包含資料庫名
@@ -149,8 +154,12 @@ class DataToMongo:
                 print(f"⚠️ 統計更新器初始化失敗: {stats_e}")
                 self.stats_updater = None
             
-            print(f"✅ MongoDB 連接成功")
-            print(f"   URI: {base_uri}")
+            if base_uri.startswith('mongodb+srv://'):
+                print(f"✅ MongoDB Atlas 連接成功")
+            else:
+                print(f"✅ MongoDB 連接成功")
+                
+            print(f"   URI: {base_uri[:20]}***{base_uri[-10:] if len(base_uri) > 30 else base_uri}")
             print(f"   資料庫: {self.database_name}")
             print(f"   可用 Collections: {self.db.list_collection_names()}")
         except Exception as e:
@@ -491,12 +500,18 @@ class DataToMongo:
             return {'success': False, 'error': str(e)}
 
 class MongoDBManager:
-    """統一的MongoDB管理器"""
+    """統一的MongoDB管理器 - 支援 Atlas 和本地環境"""
     
     def __init__(self, uri: str = None, database: str = None):
-        # 使用預設值或從環境變數獲取
-        self.uri = uri or os.getenv('MONGODB_URI', 'mongodb://localhost:27017')
-        self.database_name = database or os.getenv('MONGODB_DBNAME', 'legislator_recall')
+        # 使用預設值或從環境變數獲取，優先使用 Atlas
+        self.uri = (uri or 
+                   os.getenv('MONGODB_ATLAS_URI') or 
+                   os.getenv('MONGODB_URI') or 
+                   'mongodb://localhost:27017')
+        self.database_name = (database or 
+                             os.getenv('MONGODB_ATLAS_DBNAME') or 
+                             os.getenv('MONGODB_DBNAME') or 
+                             'legislator_recall')
         
         self.client = None
         self.db = None
@@ -510,8 +525,13 @@ class MongoDBManager:
             
             # 測試連接
             self.client.admin.command('ping')
-            print(f"✅ MongoDB 連接成功")
-            print(f"   URI: {self.uri}")
+            
+            if self.uri.startswith('mongodb+srv://'):
+                print(f"✅ MongoDB Atlas 連接成功")
+            else:
+                print(f"✅ MongoDB 連接成功")
+                
+            print(f"   URI: {self.uri[:20]}***{self.uri[-10:] if len(self.uri) > 30 else self.uri}")
             print(f"   資料庫: {self.database_name}")
             print(f"   Collections: {self.db.list_collection_names()}")
             

@@ -1720,13 +1720,15 @@ def api_check_indexes():
         return jsonify({"error": f"檢查索引失敗: {str(e)}"}), 500
 
 
-# 避免在本地環境中誤檢測為生產環境
-def is_railway_environment():
+# 檢查是否處於雲端環境
+is_cloud = os.environ.get('RENDER') or os.environ.get('MONGODB_ATLAS_URI') or 'mongodb+srv://' in os.environ.get('MONGODB_URI', '')
+
+def is_cloud_environment():
     """
-    檢查是否在生產環境中運行
+    檢查是否在雲端環境中運行
     
     返回值:
-        bool: 是否為生產環境
+        bool: 是否為雲端環境
     """
     # 1. 檢查明確的環境設定
     if os.environ.get('FLASK_ENV', '').lower() == 'development' or os.environ.get('FLASK_CONFIG', '').lower() == 'development':
@@ -1736,13 +1738,17 @@ def is_railway_environment():
     if os.environ.get('FLASK_ENV', '').lower() == 'production' or os.environ.get('FLASK_CONFIG', '').lower() == 'production':
         return True
         
-    # 3. 檢查 Railway URI 是否存在
-    if 'RAILWAY_URI' in os.environ:
+    # 3. 檢查 Atlas URI 是否存在
+    if 'MONGODB_ATLAS_URI' in os.environ:
         return True
         
-    # 4. 檢查 MongoDB URI 是否包含 railway 關鍵字
+    # 4. 檢查 MongoDB URI 是否包含 Atlas 關鍵字
     mongodb_uri = os.environ.get('MONGODB_URI', '')
-    if 'railway' in mongodb_uri.lower() or 'rlwy' in mongodb_uri.lower():
+    if 'mongodb+srv://' in mongodb_uri:
+        return True
+        
+    # 5. 檢查是否在 Render 環境
+    if os.environ.get('RENDER') or os.environ.get('IS_RENDER'):
         return True
         
     return False

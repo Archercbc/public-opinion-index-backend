@@ -13,8 +13,13 @@ from webdriver_manager.chrome import ChromeDriverManager
 from selenium.webdriver.chrome.service import Service # 導入 Service
 
 # --- MongoDB 配置 ---
-MONGO_URI = "mongodb://localhost:27017/" # 替換為你的 MongoDB 連接字符串
-DB_NAME = "legislator_recall" # 替換為你的資料庫名稱
+# 優先使用 Atlas 環境變數，然後是本地預設值
+MONGO_URI = (os.getenv('MONGODB_ATLAS_URI') or 
+             os.getenv('MONGODB_URI') or 
+             "mongodb://localhost:27017/")
+DB_NAME = (os.getenv('MONGODB_ATLAS_DBNAME') or 
+           os.getenv('MONGODB_DBNAME') or 
+           "legislator_recall")
 COLLECTION_NAME = "legislators" # 你的集合名稱
 
 # --- 網頁爬蟲配置 ---
