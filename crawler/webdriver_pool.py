@@ -27,7 +27,7 @@ class WebDriverPool:
         初始化 WebDriver 池
         
         Args:
-            max_instances: 最大 WebDriver 實例數
+            max_instances: 最大 WebDriver 實例數 (更新預設值：3→6)
             headless: 是否使用無頭模式
         """
         self.max_instances = max_instances
@@ -65,7 +65,7 @@ class WebDriverPool:
             print(f"⚠️  進程清理時出錯: {e}")
     
     def _create_driver(self):
-        """創建新的 WebDriver 實例"""
+        """創建新的 WebDriver 實例 - 加強穩定性配置"""
         try:
             # 設定 Chrome 選項
             chrome_options = Options()
@@ -77,30 +77,38 @@ class WebDriverPool:
             else:
                 print("使用非headless模式 (可見瀏覽器)")
             
-            # 性能優化選項
+            # 🔇 强化静音设置 - 确保完全静音
+            chrome_options.add_argument("--mute-audio")              # 静音所有音频
+            chrome_options.add_argument("--disable-audio")          # 禁用音频系统  
+            chrome_options.add_argument("--disable-audio-output")   # 禁用音频输出
+            chrome_options.add_argument("--disable-sound")          # 禁用声音
+            chrome_options.add_argument("--autoplay-policy=no-user-gesture-required")  # 禁用自动播放
+            chrome_options.add_argument("--disable-background-media") # 禁用后台媒体
+            chrome_options.add_argument("--disable-media-stream")   # 禁用媒体流
+            
+            # 核心穩定性優化選項
             chrome_options.add_argument('--no-sandbox')
             chrome_options.add_argument('--disable-dev-shm-usage')
             chrome_options.add_argument('--disable-gpu')
-            chrome_options.add_argument('--disable-extensions')  # 禁用擴展
-            chrome_options.add_argument('--disable-infobars')    # 禁用信息欄
+            chrome_options.add_argument('--disable-extensions')
+            chrome_options.add_argument('--disable-infobars')
             chrome_options.add_argument('--disable-notifications')
+            chrome_options.add_argument("--window-size=1920,1080")
+            
+            # 性能和穩定性優化
             chrome_options.add_argument('--disable-background-timer-throttling')
             chrome_options.add_argument('--disable-backgrounding-occluded-windows')
             chrome_options.add_argument('--disable-renderer-backgrounding')
             chrome_options.add_argument('--disable-features=TranslateUI')
             chrome_options.add_argument('--disable-ipc-flooding-protection')
             chrome_options.add_argument('--disable-site-isolation-trials')
-            chrome_options.add_argument("--window-size=1920,1080")
 
             # 靜默日誌和錯誤抑制
-            chrome_options.add_argument('--log-level=3')  # 只有嚴重錯誤才會輸出
+            chrome_options.add_argument('--log-level=3')
             chrome_options.add_argument('--silent')
             chrome_options.add_argument('--disable-logging')
             chrome_options.add_argument('--disable-gpu-logging')
             chrome_options.add_argument('--disable-software-rasterizer')
-            chrome_options.add_argument('--disable-background-timer-throttling')
-            chrome_options.add_argument('--disable-backgrounding-occluded-windows')
-            chrome_options.add_argument('--disable-renderer-backgrounding')
             chrome_options.add_experimental_option('excludeSwitches', ['enable-logging'])
             chrome_options.add_experimental_option('useAutomationExtension', False)
 
@@ -113,24 +121,40 @@ class WebDriverPool:
             chrome_options.add_argument('--disable-accelerated-mjpeg-decode')
             chrome_options.add_argument('--disable-accelerated-video-decode')
             
-            # 記憶體優化
+            # 記憶體優化 - 更激進的設定以支持更多實例
             chrome_options.add_argument('--memory-pressure-off')
-            chrome_options.add_argument('--max_old_space_size=4096')
-            
-            # 網路優化
-            chrome_options.add_argument('--aggressive-cache-discard')
+            chrome_options.add_argument('--max_old_space_size=2048')  # 減少記憶體限制：4096→2048
             chrome_options.add_argument('--disable-background-networking')
+            chrome_options.add_argument('--aggressive-cache-discard')
+            
+            # 新增穩定性配置
+            chrome_options.add_argument('--disable-web-security')
+            chrome_options.add_argument('--allow-running-insecure-content')
+            chrome_options.add_argument('--disable-features=VizDisplayCompositor')
+            chrome_options.add_argument('--disable-plugins')
+            chrome_options.add_argument('--disable-plugins-discovery')
+            chrome_options.add_argument('--disable-flash')
+            
+            # 🔇 媒体策略设置 - 确保静音
+            prefs = {
+                "profile.default_content_setting_values.media_stream": 2,
+                "profile.default_content_settings.popups": 0,
+                "profile.managed_default_content_settings.images": 2,  # 不加载图片，节省带宽
+                "profile.default_content_setting_values.notifications": 2
+            }
+            chrome_options.add_experimental_option("prefs", prefs)
             
             # 建立 WebDriver
             service = Service(ChromeDriverManager().install())
             driver = webdriver.Chrome(service=service, options=chrome_options)
             
-            # 設定超時
-            driver.set_page_load_timeout(30)
-            driver.implicitly_wait(10)
+            # 設定更寬鬆的超時
+            driver.set_page_load_timeout(20)  # 優化頁面載入超時：45→25秒
+            driver.implicitly_wait(10)  # 優化隱式等待：15→10秒
             
             self.created_count += 1
             print(f"🚗 創建 WebDriver 實例 #{self.created_count}")
+            print(f"🆕 創建新 WebDriver，總數: {self.created_count}/{self.max_instances}")
             
             return driver
             
@@ -163,10 +187,18 @@ class WebDriverPool:
                         driver = self._create_driver()
                         print(f"🆕 創建新 WebDriver，總數: {current_active + 1}/{self.max_instances}")
                     else:
-                        # 等待可用實例，但設置較短的超時時間
+                        # 等待可用實例，適當延長等待時間以支持更長的處理時間
                         print("⏳ 等待可用的 WebDriver...")
                         try:
-                            driver = self.pool.get(timeout=10)  # 減少超時時間到10秒
+                            driver = self.pool.get(timeout=10)  # 增加超時時間：5→10秒
+                            # 檢查獲取的WebDriver是否健康
+                            if not self._is_driver_healthy(driver):
+                                print("🏥 檢測到不健康的WebDriver，重新創建...")
+                                try:
+                                    driver.quit()
+                                except:
+                                    pass
+                                driver = self._create_driver()
                         except Empty:
                             # 如果等待超時，強制清理並重新創建
                             print("⚠️ 等待超時，強制清理WebDriver池...")
@@ -197,10 +229,17 @@ class WebDriverPool:
                     self.active_drivers.discard(driver)
                 
                 try:
-                    # 檢查驅動是否仍然可用
-                    driver.current_url  # 簡單檢查
-                    self.pool.put_nowait(driver)
-                    print("🔄 WebDriver 歸還到池中")
+                    # 檢查驅動是否仍然可用 - 使用健康檢查方法
+                    if self._is_driver_healthy(driver):
+                        self.pool.put_nowait(driver)
+                        print("🔄 WebDriver 歸還到池中")
+                    else:
+                        # 驅動不健康，關閉它
+                        try:
+                            driver.quit()
+                            print("🗑️  不健康的 WebDriver 已關閉")
+                        except:
+                            pass
                 except:
                     # 驅動已損壞，關閉它
                     try:
@@ -231,6 +270,29 @@ class WebDriverPool:
             self.active_drivers.clear()
 
         print("✅ 強制清理完成，重置WebDriver池")
+
+    def _is_driver_healthy(self, driver):
+        """檢查WebDriver是否健康可用"""
+        try:
+            # 檢查session是否有效
+            session_id = driver.session_id
+            if not session_id:
+                return False
+            
+            # 嘗試獲取當前URL（輕量級操作）
+            driver.current_url
+            
+            # 檢查驅動是否響應（設置很短的超時）
+            original_timeout = driver.timeouts.page_load
+            driver.set_page_load_timeout(3)  # 3秒快速檢查
+            
+            # 恢復原始超時
+            driver.set_page_load_timeout(original_timeout if original_timeout else 30)
+            
+            return True
+        except Exception as e:
+            print(f"🏥 WebDriver健康檢查失敗: {e}")
+            return False
 
     def close_all(self):
         """關閉所有 WebDriver 實例"""

@@ -1,8 +1,0 @@
-{
-  "max_threads": 2,
-  "max_webdriver_instances": 2,
-  "retry_attempts": 3,
-  "timeout_seconds": 30,
-  "delay_between_requests": 2,
-  "use_simple_manager": true
-}

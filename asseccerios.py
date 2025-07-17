@@ -8,7 +8,7 @@ client = None
 db = None
 
 def init_mongodb():
-    """初始化 MongoDB 連接"""
+    """初始化 MongoDB 連接 - 支援 Atlas 雲端和本地環境"""
     global client, db
     try:
         # 獲取配置
@@ -28,8 +28,15 @@ def init_mongodb():
         
         # 測試連接
         client.admin.command('ping')
-        print(f"✅ 成功連接到 MongoDB: {mongo_conf['MONGODB_URI']}")
+        
+        # 檢查是否為 Atlas 連接
+        uri = mongo_conf['MONGODB_URI']
+        if uri.startswith('mongodb+srv://'):
+            print(f"✅ 成功連接到 MongoDB Atlas")
+        else:
+            print(f"✅ 成功連接到 MongoDB: {mongo_conf['MONGODB_URI']}")
         return True
+        
     except Exception as e:
         print(f"❌ MongoDB 連接錯誤: {e}")
         # 只有在開發環境才使用 fallback
@@ -58,7 +65,7 @@ def init_mongodb():
                 return False
         else:
             # 在生產環境不使用 fallback，直接返回失敗
-            print("❌ 生產環境：必須設置正確的 MONGODB_URI")
+            print("❌ 生產環境：必須設置正確的 MONGODB_ATLAS_URI 或 MONGODB_URI")
             client = None
             db = None
             return False

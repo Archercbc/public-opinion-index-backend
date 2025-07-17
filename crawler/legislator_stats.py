@@ -48,12 +48,38 @@ class LegislatorStatsCalculator:
         }
 
 class LegislatorStatsUpdater:
-    """立委統計更新器"""
+    """立委統計數據更新器 - 支援 Atlas 和本地環境"""
     
-    def __init__(self, database):
-        self.db = database
-        self.legislators_collection = database.legislators
-        self.crawler_data_collection = database.crawler_data
+    def __init__(self, database=None, mongodb_uri=None, database_name=None):
+        """
+        初始化統計更新器
+        
+        Args:
+            database: 已連接的資料庫實例（優先使用）
+            mongodb_uri: MongoDB 連接字串
+            database_name: 資料庫名稱
+        """
+        if database is not None:
+            # 使用已有的資料庫連接
+            self.db = database
+            self.client = database.client
+            self.mongodb_uri = None
+            self.database_name = database.name
+        else:
+            # 建立新連接，優先使用 Atlas 環境變數
+            self.mongodb_uri = (mongodb_uri or 
+                               os.getenv('MONGODB_ATLAS_URI') or 
+                               os.getenv('MONGODB_URI') or 
+                               "mongodb://localhost:27017/")
+            self.database_name = (database_name or 
+                                 os.getenv('MONGODB_ATLAS_DBNAME') or 
+                                 os.getenv('MONGODB_DBNAME') or 
+                                 "legislator_recall")
+            self.client = MongoClient(self.mongodb_uri)
+            self.db = self.client[self.database_name]
+        
+        self.legislators_collection = self.db.legislators
+        self.crawler_data_collection = self.db.crawler_data
         self.calculator = LegislatorStatsCalculator()
         self.logger = logging.getLogger(__name__)
         
@@ -386,8 +412,19 @@ def update_legislator_stats(force_recalc=False):
     """更新立委統計資料（向後兼容函數）"""
     logger = logging.getLogger(__name__)
     try:
-        client = MongoClient("mongodb://localhost:27017/")
-        updater = LegislatorStatsUpdater(client)
+        # 使用環境變數或本地預設值
+        mongodb_uri = (os.getenv('MONGODB_ATLAS_URI') or 
+                       os.getenv('MONGODB_URI') or 
+                       "mongodb://localhost:27017/")
+        client = MongoClient(mongodb_uri)
+        db = client["legislator_recall"]
+        
+        if mongodb_uri.startswith('mongodb+srv://'):
+            print("連接到 MongoDB Atlas")
+        else:
+            print("連接到本地 MongoDB")
+        
+        updater = LegislatorStatsUpdater(db)
         updater.update_all_legislators()
         logger.info("✅ 統計資料更新完成")
     except Exception as e:

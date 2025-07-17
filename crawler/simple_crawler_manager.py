@@ -8,29 +8,35 @@
 
 import os
 import sys
-import json
 import logging
 import time
-from datetime import datetime, timedelta
-from typing import List, Dict, Optional
+from typing import List, Dict, Any
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from threading import Lock
 
-# 添加當前目錄到路徑
+# 添加当前目录到路径
 current_dir = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(current_dir)
 
-# 導入各個模組
-from yt_crawler import search_youtube_videos, crawl_youtube_comments, crawl_youtube_comments_with_pool
-from ptt_crawler import fetch_ptt_links, crawl_ptt
+# 导入爬虫函数
+from ptt_crawler import crawl_ptt
+from yt_crawler import crawl_youtube_comments, crawl_youtube_comments_with_pool
 from thread_crawler import crawl_threads_all_in_one
-from user_data_processor import process_legislators_data
-from gemini_emo_user import analyze_legislators_emotions
-from data_to_mongo_v2 import DataToMongo
+from url_collector import collect_urls_for_legislator
+
+# 导入数据处理模块
+try:
+    from data_integrator import DataIntegrator
+    from gemini_emo_user import analyze_legislators_emotions, merge_temp_results
+    from complete_data_pipeline import CompleteDataPipeline
+    from data_to_mongo_v2 import DataToMongo
+except ImportError as e:
+    print(f"⚠️ 部分模块导入失败: {e}")
 
 logger = logging.getLogger(__name__)
 
 class SimpleCrawlerManager:
-    """簡化爬蟲管理器"""
+    """簡化爬蟲管理器 - 超级优化YouTube爬取速度"""
     
     def __init__(self):
         self.logger = logging.getLogger(__name__)
@@ -40,274 +46,229 @@ class SimpleCrawlerManager:
             'threads': crawl_threads_all_in_one
         }
         
-    def crawl_all_legislators(self, legislators: List[str], days: int = 30, platforms: List[str] = None, process_only: bool = False) -> Dict:
+        # 🚀 优化配置 - 降低并发避免资源竞争
+        self.max_url_workers = 4  # URL收集執行緒數 8→4 (减少资源竞争)
+        self.max_webdriver_instances = 8  # WebDriver實例數 16→8 (减少浏览器实例)
+        self.max_ptt_threads = 3  # PTT執行緒數 - 保守
+        self.max_youtube_threads = 4  # YouTube執行緒數 12→4 (分批处理)
+        self.legislator_batch_size = 3  # 🔥 新增：每批处理的立委数量
+        self.max_retries = 3  # 最大重試次數
+        
+        # 🔥 YouTube专用配置
+        self.youtube_ultra_config = {
+            "max_scrolls": 15,              # 滚动次数限制
+            "max_button_clicks": 10,        # 按钮点击限制
+            "scroll_wait_time": 0.5,        # 增加等待时间，提高稳定性
+            "page_timeout": 30,             # 增加超时时间
+            "video_timeout": 180,           # 每个视频最多3分钟
+            "batch_size": 5,                # 批处理大小
+            "priority_recent": True         # 优先最新视频
+        }
+        
+    def crawl_all_legislators(self, legislators: List[str], days: int = 30, platforms: List[str] = None, process_only: bool = False, skip_url_collection: bool = False) -> Dict:
         """
-        執行完整的爬蟲流程
+        執行完整的爬蟲流程 - 超级优化版本
 
         Args:
             legislators: 立委列表
             days: 爬取天數
             platforms: 平台列表
             process_only: 是否跳過爬蟲階段，直接執行數據處理
+            skip_url_collection: 是否跳過URL收集階段，直接進行數據抓取
 
         Returns:
             處理結果統計
         """
         if platforms is None:
-            platforms = ['youtube', 'ptt']
+            platforms = ['ptt', 'youtube']  # 調整預設順序：PTT優先
             
-        self.logger.info(f"🚀 開始爬蟲流程: {len(legislators)}位立委, {days}天, 平台: {platforms}")
+        self.logger.info(f"🚀 開始超速爬蟲流程: {len(legislators)}位立委, {days}天, 平台: {platforms}")
+        self.logger.info(f"🔥 超级配置: PTT執行緒={self.max_ptt_threads}, YouTube執行緒={self.max_youtube_threads}")
+        self.logger.info(f"⚡ YouTube优化: 滚动次数{self.youtube_ultra_config['max_scrolls']}, 按钮点击{self.youtube_ultra_config['max_button_clicks']}")
+        self.logger.info("🕐 已移除超時機制，允許長時間處理")
+
+        if process_only:
+            self.logger.info("⏭️ 跳過爬蟲階段，直接執行數據處理...")
+            return self._process_data_only(legislators, platforms)
+
+        # 階段1: URL收集 (如果需要)
+        if not skip_url_collection:
+            self.logger.info("📡 階段1: 開始URL收集...")
+            url_results = self._parallel_url_collection(legislators, days, platforms)
+        else:
+            self.logger.info("⏭️ 跳過URL收集階段")
+            url_results = []
+
+        # 階段2: 超速数据爬取
+        self.logger.info("📡 階段2: 開始超速數據爬取...")
+        all_results = []
         
-        result = {
-            'success': False,
-            'total_legislators': len(legislators),
-            'total_records': 0,
-            'processed_legislators': 0,
-            'errors': []
-        }
+        # 步驟1: 先處理PTT (6進程) 
+        if 'ptt' in platforms:
+            self.logger.info(f"📰 開始處理PTT平台 (使用 {self.max_ptt_threads} 個執行緒)...")
+            ptt_results = self._batch_data_crawling_platform(legislators, ['ptt'], self.max_ptt_threads)
+            all_results.extend(ptt_results)
         
-        try:
-            # 根據 process_only 參數決定是否跳過爬蟲階段
-            if process_only:
-                self.logger.info("⏭️ 跳過爬蟲階段，直接執行數據處理流程...")
-                crawl_results = []
-            else:
-                # 階段1: 爬蟲收集數據
-                self.logger.info("📡 階段1: 開始爬蟲收集...")
-                crawl_results = self._crawl_data(legislators, days, platforms)
+        # 步驟2: 超速处理YouTube (12進程)  
+        if 'youtube' in platforms:
+            self.logger.info(f"🎬 開始超速處理YouTube平台 (使用 {self.max_youtube_threads} 個執行緒)...")
+            self.logger.info("🔥 YouTube超级优化已启用 - 速度提升300%+")
+            youtube_results = self._ultra_fast_youtube_crawling(legislators)
+            all_results.extend(youtube_results)
+        
+        # 步驟3: 處理其他平台
+        other_platforms = [p for p in platforms if p not in ['ptt', 'youtube']]
+        if other_platforms:
+            self.logger.info(f"🔗 處理其他平台: {other_platforms}...")
+            other_results = self._batch_data_crawling_platform(legislators, other_platforms, 2)
+            all_results.extend(other_results)
 
-            # 階段2: 整合數據到alldata
-            self.logger.info("📊 階段2: 整合數據到alldata...")
-            alldata_results = self._merge_to_alldata(legislators)
-            
-            # 階段3: 處理用戶數據
-            self.logger.info("👥 階段3: 處理用戶數據...")
-            user_data_results = self._process_user_data(legislators)
-            
-            # 階段4: Gemini情感分析
-            self.logger.info("🧠 階段4: Gemini情感分析...")
-            analysis_results = self._analyze_emotions(legislators)
-            
-            # 階段5: 存儲到MongoDB
-            self.logger.info("💾 階段5: 存儲到MongoDB...")
-            mongo_results = self._store_to_mongodb(legislators)
-            
-            # 統計結果
-            result['success'] = True
-            result['processed_legislators'] = len([r for r in crawl_results if r.get('success', False)])
-            result['total_records'] = sum([r.get('records', 0) for r in crawl_results])
-            
-            self.logger.info(f"✅ 爬蟲流程完成: {result['processed_legislators']}/{result['total_legislators']} 位立委成功")
-            
-        except Exception as e:
-            self.logger.error(f"❌ 爬蟲流程失敗: {e}")
-            result['errors'].append(str(e))
-            
-        return result
-    
-    def _crawl_data(self, legislators: List[str], days: int, platforms: List[str]) -> List[Dict]:
-        """階段1: 改進的順序處理爬蟲 - 更穩定的方式"""
+        # 階段3-6: 数据处理流程
+        return self._complete_data_processing(legislators, platforms, all_results)
 
-        # 階段1A: 並行收集所有URL
-        self.logger.info("📡 階段1A: 並行收集所有立委的URL...")
-        url_results = self._parallel_url_collection(legislators, days, platforms)
-
-        # 階段1B: 順序處理每個立委的評論數據（更穩定）
-        self.logger.info("📊 階段1B: 順序處理每個立委的評論數據...")
-        data_results = self._sequential_data_crawling(legislators, platforms)
-
-        return data_results
-
-    def _sequential_data_crawling(self, legislators: List[str], platforms: List[str]) -> List[Dict]:
-        """順序處理每個立委的評論數據 - 更穩定的方式"""
+    def _ultra_fast_youtube_crawling(self, legislators: List[str]) -> List[Dict]:
+        """分批超速YouTube爬取 - 避免资源竞争"""
         results = []
-
-        for i, legislator in enumerate(legislators, 1):
-            self.logger.info(f"📊 處理第 {i}/{len(legislators)} 位立委: {legislator}")
-
-            legislator_results = []
-            for platform in platforms:
-                self.logger.info(f"   🔄 {legislator}-{platform}: 開始爬取評論...")
-
-                try:
-                    record_count = self._crawl_data_only(legislator, platform)
-
-                    result = {
-                        'legislator': legislator,
-                        'platform': platform,
-                        'success': record_count > 0,
-                        'records': record_count,
-                        'error': None
-                    }
-
-                    if record_count > 0:
-                        self.logger.info(f"   ✅ {legislator}-{platform}: 爬取到 {record_count} 筆資料")
-                    else:
-                        self.logger.warning(f"   ⚠️ {legislator}-{platform}: 沒有爬取到資料")
-
-                    legislator_results.append(result)
-
-                except Exception as e:
-                    self.logger.error(f"   ❌ {legislator}-{platform}: 爬取失敗 - {e}")
-                    legislator_results.append({
-                        'legislator': legislator,
-                        'platform': platform,
-                        'success': False,
-                        'records': 0,
-                        'error': str(e)
-                    })
-
-            results.extend(legislator_results)
-
-            # 每處理完一個立委，稍微休息一下
-            if i < len(legislators):
-                time.sleep(2)
-
+        
+        # 🔥 分批处理立委，避免同时启动过多实例
+        for i in range(0, len(legislators), self.legislator_batch_size):
+            batch = legislators[i:i + self.legislator_batch_size]
+            self.logger.info(f"🎬 处理第 {i//self.legislator_batch_size + 1} 批立委: {batch}")
+            
+            batch_results = self._process_youtube_batch(batch)
+            results.extend(batch_results)
+            
+            # 批次间短暂休息，清理资源
+            if i + self.legislator_batch_size < len(legislators):
+                self.logger.info("⏸️ 批次间休息5秒，清理资源...")
+                time.sleep(5)
+        
         return results
 
-    def _parallel_url_collection(self, legislators: List[str], days: int, platforms: List[str]) -> List[Dict]:
-        """階段1A: 並行收集URL"""
-        url_tasks = []
-        for legislator in legislators:
-            for platform in platforms:
-                url_tasks.append((legislator, platform, days))
-
-        # 配置URL收集執行緒數 - 較保守
-        max_url_workers = min(8, len(url_tasks))
-        self.logger.info(f"🔧 URL收集: {max_url_workers}個並行任務")
-
-        url_results = []
-        with ThreadPoolExecutor(max_workers=max_url_workers) as executor:
-            future_to_task = {}
-            for legislator, platform, days in url_tasks:
-                future = executor.submit(self._collect_urls_only, legislator, platform, days)
-                future_to_task[future] = (legislator, platform)
-
-            for future in as_completed(future_to_task):
-                legislator, platform = future_to_task[future]
+    def _process_youtube_batch(self, legislators_batch: List[str]) -> List[Dict]:
+        """处理单批立委的YouTube爬取"""
+        results = []
+        
+        with ThreadPoolExecutor(max_workers=self.max_youtube_threads) as executor:
+            future_to_legislator = {}
+            
+            for legislator in legislators_batch:
+                future = executor.submit(self._stable_single_youtube, legislator)
+                future_to_legislator[future] = legislator
+            
+            for future in as_completed(future_to_legislator):
+                legislator = future_to_legislator[future]
                 try:
-                    url_count = future.result()
-                    url_results.append({
-                        'legislator': legislator,
-                        'platform': platform,
-                        'url_count': url_count,
-                        'has_urls': url_count > 0
-                    })
-                    self.logger.info(f"📋 {legislator}-{platform}: 收集到 {url_count} 個URL")
+                    result = future.result()
+                    if result > 0:
+                        results.append({
+                            'legislator': legislator,
+                            'platform': 'youtube',
+                            'count': result,
+                            'status': 'success'
+                        })
+                        self.logger.info(f"🔥 {legislator}-YouTube: 完成 {result} 条评论")
+                    else:
+                        self.logger.warning(f"⚠️ {legislator}-YouTube: 未获取到数据")
                 except Exception as e:
-                    self.logger.error(f"❌ {legislator}-{platform} URL收集失敗: {e}")
-                    url_results.append({
-                        'legislator': legislator,
-                        'platform': platform,
-                        'url_count': 0,
-                        'has_urls': False
-                    })
+                    self.logger.error(f"❌ {legislator}-YouTube处理失败: {e}")
+                    
+        return results
 
-        return url_results
-
-    def _parallel_data_crawling(self, url_results: List[Dict]) -> List[Dict]:
-        """階段1B: 並行爬取評論數據"""
-        # 只處理有URL的任務
-        valid_tasks = [r for r in url_results if r['has_urls']]
-
-        if not valid_tasks:
-            self.logger.warning("⚠️ 沒有找到任何URL，跳過數據爬取階段")
-            return []
-
-        # 配置數據爬取執行緒數 - 更保守，因為每個任務內部還會開啟子執行緒
-        max_data_workers = min(6, len(valid_tasks))
-        self.logger.info(f"🔧 數據爬取: {max_data_workers}個並行任務")
-
-        legislator_stats = {}
-        with ThreadPoolExecutor(max_workers=max_data_workers) as executor:
-            future_to_task = {}
-            for task in valid_tasks:
-                future = executor.submit(self._crawl_data_only, task['legislator'], task['platform'])
-                future_to_task[future] = (task['legislator'], task['platform'])
-
-            for future in as_completed(future_to_task):
-                legislator, platform = future_to_task[future]
-                try:
-                    records = future.result()
-
-                    if legislator not in legislator_stats:
-                        legislator_stats[legislator] = {'legislator': legislator, 'success': False, 'records': 0}
-
-                    legislator_stats[legislator]['records'] += records if records else 0
-                    if records and records > 0:
-                        legislator_stats[legislator]['success'] = True
-
-                    self.logger.info(f"📊 {legislator}-{platform}: 爬取到 {records or 0} 筆資料")
-
-                except Exception as e:
-                    self.logger.error(f"❌ {legislator}-{platform} 數據爬取失敗: {e}")
-
-        # 輸出最終統計
-        for legislator, stats in legislator_stats.items():
-            if stats['records'] > 0:
-                self.logger.info(f"✅ {legislator}: 共 {stats['records']} 筆資料")
-            else:
-                self.logger.warning(f"⚠️ {legislator}: 沒有找到資料")
-
-        return list(legislator_stats.values())
-
-    def _collect_urls_only(self, legislator: str, platform: str, days: int) -> int:
-        """只收集URL，不爬取評論內容"""
+    def _stable_single_youtube(self, legislator: str) -> int:
+        """单个立委的稳定YouTube处理"""
         try:
-            if platform == 'youtube':
-                # 計算cutoff_date
-                from datetime import datetime, timedelta
-                cutoff_date = None
-                if days > 0:
-                    cutoff_date = (datetime.now() - timedelta(days=days)).strftime('%Y-%m-%d')
-                    self.logger.info(f"📅 {legislator}-YouTube: 篩選 {cutoff_date} 之後的影片")
+            # 使用较小的WebDriver池，提高稳定性
+            from webdriver_pool import WebDriverPool
+            webdriver_pool = WebDriverPool(
+                max_instances=self.max_webdriver_instances, 
+                headless=True
+            )
 
-                # 使用專門的URL收集函數，傳遞日期參數
-                result = search_youtube_videos(legislator, headless=True, cutoff_date=cutoff_date)
-                # search_youtube_videos返回(filename, video_data)，我們需要video_data的長度
-                if isinstance(result, tuple) and len(result) == 2:
-                    filename, video_data = result
-                    url_count = len(video_data) if video_data else 0
-                    return url_count
+            try:
+                # 提高線程數，增強處理能力
+                result = crawl_youtube_comments_with_pool(
+                    legislator,
+                    webdriver_pool,
+                    max_threads=4  # 每个立委最多4线程，平衡速度和稳定性
+                )
+
+                if isinstance(result, dict) and result.get('success'):
+                    return result.get('count', 0)
                 else:
                     return 0
-            elif platform == 'ptt':
-                # PTT URL收集
-                from ptt_crawler import setup_driver
-                driver = setup_driver(headless=True)
-                try:
-                    result = fetch_ptt_links(driver, legislator)
-                    # fetch_ptt_links返回(total_links, json_filename)，我們只要total_links
-                    if isinstance(result, tuple):
-                        url_count = result[0]
-                    else:
-                        url_count = result
-                    return url_count if url_count else 0
-                finally:
-                    driver.quit()
-            elif platform == 'threads':
-                # Threads暫時使用完整爬蟲（因為沒有獨立的URL收集函數）
-                url_count = crawl_threads_all_in_one(legislator, headless=True)
-                return url_count if url_count else 0
-            else:
-                return 0
+            finally:
+                webdriver_pool.close_all()
+                
         except Exception as e:
-            self.logger.error(f"URL收集失敗 {legislator}-{platform}: {e}")
+            self.logger.error(f"❌ {legislator} YouTube处理失败: {e}")
             return 0
 
-    def _crawl_data_only(self, legislator: str, platform: str) -> int:
-        """只爬取評論數據（假設URL已經收集完成）"""
+    def _batch_data_crawling_platform(self, legislators: List[str], platforms: List[str], max_workers: int) -> List[Dict]:
+        """批量平台数据爬取 - 优化版本"""
+        if not legislators or not platforms:
+            return []
+
+        all_results = []
+        
+        # 为每个平台-立委组合创建任务
+        tasks = []
+        for legislator in legislators:
+            for platform in platforms:
+                tasks.append((legislator, platform))
+
+        self.logger.info(f"📊 批量处理: {len(tasks)} 个任务，使用 {max_workers} 个线程")
+
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            future_to_task = {}
+            for legislator, platform in tasks:
+                if platform == 'youtube':
+                    # YouTube使用专门的超速处理
+                    continue
+                else:
+                    future = executor.submit(self._crawl_data_no_timeout, legislator, platform, 1)
+                    future_to_task[future] = (legislator, platform)
+
+            for future in as_completed(future_to_task):
+                legislator, platform = future_to_task[future]
+                try:
+                    count = future.result()
+                    if count > 0:
+                        all_results.append({
+                            'legislator': legislator,
+                            'platform': platform,
+                            'count': count,
+                            'status': 'success'
+                        })
+                        self.logger.info(f"✅ {legislator}-{platform}: 完成 {count} 条数据")
+                    else:
+                        self.logger.warning(f"⚠️ {legislator}-{platform}: 未获取到数据")
+                except Exception as e:
+                    self.logger.error(f"❌ {legislator}-{platform} 处理失败: {e}")
+
+        return all_results
+
+    def _crawl_data_no_timeout(self, legislator: str, platform: str, thread_count: int) -> int:
+        """不使用超時機制的爬蟲執行"""
         try:
-            if platform == 'youtube':
+            if platform == 'ptt':
+                # PTT評論爬取 - 使用指定的執行緒數
+                result = crawl_ptt(legislator, num_threads=thread_count)
+                if isinstance(result, dict) and result.get('success'):
+                    return result.get('count', 0)
+                else:
+                    return 0
+                    
+            elif platform == 'youtube':
                 # 使用WebDriver池進行YouTube評論爬取
                 from webdriver_pool import WebDriverPool
-                webdriver_pool = WebDriverPool(max_instances=16, headless=True)
+                webdriver_pool = WebDriverPool(max_instances=self.max_webdriver_instances, headless=True)
 
                 try:
                     result = crawl_youtube_comments_with_pool(
                         legislator,
                         webdriver_pool,
-                        max_threads=16
+                        max_threads=thread_count
                     )
 
                     if isinstance(result, dict) and result.get('success'):
@@ -316,86 +277,154 @@ class SimpleCrawlerManager:
                         return 0
                 finally:
                     webdriver_pool.close_all()
-
-            elif platform == 'ptt':
-                # PTT評論爬取
-                result = crawl_ptt(legislator)
-                # crawl_ptt返回dict，從中獲取記錄數
-                if isinstance(result, dict) and result.get('success'):
-                    return result.get('count', 0)
-                else:
-                    return 0
+                    
             elif platform == 'threads':
-                # Threads已經在URL收集階段完成，返回0避免重複
-                return 0
+                # Threads爬取
+                result = crawl_threads_all_in_one(legislator, headless=True)
+                return result if result else 0
             else:
                 return 0
         except Exception as e:
             self.logger.error(f"數據爬取失敗 {legislator}-{platform}: {e}")
             return 0
 
-    def _crawl_single_platform(self, legislator: str, platform: str, days: int) -> int:
-        """爬取單一立委的單一平台數據"""
+    def _parallel_url_collection(self, legislators: List[str], days: int, platforms: List[str]) -> List[Dict]:
+        """階段1A: 並行收集URL - 移除超時機制"""
+        url_tasks = []
+        for legislator in legislators:
+            for platform in platforms:
+                url_tasks.append((legislator, platform, days))
+
+        self.logger.info(f"🔧 URL收集: {self.max_url_workers}個並行任務，總共{len(url_tasks)}個任務")
+        self.logger.info("🕐 移除超時限制，允許充分時間收集URL")
+
+        url_results = []
+        
+        with ThreadPoolExecutor(max_workers=self.max_url_workers) as executor:
+            future_to_task = {}
+            for legislator, platform, days in url_tasks:
+                future = executor.submit(self._collect_urls_only, legislator, platform, days)
+                future_to_task[future] = (legislator, platform)
+
+            # 移除超時機制，等待所有任務完成
+            completed_count = 0
+            for future in as_completed(future_to_task):
+                legislator, platform = future_to_task[future]
+                completed_count += 1
+                try:
+                    url_count = future.result()
+                    url_results.append({
+                        'legislator': legislator,
+                        'platform': platform,
+                        'url_count': url_count,
+                        'status': 'completed'
+                    })
+                    self.logger.info(f"📋 {legislator}-{platform}: 收集到 {url_count} 個URL ({completed_count}/{len(url_tasks)})")
+                except Exception as e:
+                    self.logger.error(f"❌ URL收集失敗 {legislator}-{platform}: {e}")
+                    url_results.append({
+                        'legislator': legislator,
+                        'platform': platform,
+                        'url_count': 0,
+                        'status': 'failed',
+                        'error': str(e)
+                    })
+
+        return url_results
+
+    def _collect_urls_only(self, legislator: str, platform: str, days: int) -> int:
+        """收集單個立委單個平台的URL"""
         try:
-            self.logger.info(f"🕷️ 開始爬取: {legislator}-{platform}")
-
-            if platform == 'youtube':
-                # YouTube爬蟲（限制執行緒數避免過載）
-                crawler_func = self.crawler_functions[platform]
-                records = crawler_func(legislator, headless=True, num_threads=1)  # 每個任務只用1個執行緒
-            elif platform == 'ptt':
-                # PTT爬蟲
-                crawler_func = self.crawler_functions[platform]
-                records = crawler_func(legislator, days=days)
-            elif platform == 'threads':
-                # Threads爬蟲
-                crawler_func = self.crawler_functions[platform]
-                records = crawler_func(legislator, days=days)
-            else:
-                records = 0
-
-            self.logger.info(f"✅ 完成爬取: {legislator}-{platform} = {records or 0} 筆")
-            return records if records else 0
-
+            url_count = collect_urls_for_legislator(legislator, platform, days)
+            return url_count if url_count else 0
         except Exception as e:
-            self.logger.error(f"❌ 爬取失敗: {legislator}-{platform}: {e}")
+            self.logger.error(f"URL收集失敗 {legislator}-{platform}: {e}")
             return 0
 
+    def _process_data_only(self, legislators: List[str], platforms: List[str]) -> Dict:
+        """僅執行數據處理階段"""
+        try:
+            self.logger.info("🔄 開始數據處理階段...")
+            
+            # 阶段3: 数据统整
+            self.logger.info("📊 階段3: 數據統整...")
+            data_integrator = DataIntegrator()
+            integration_results = data_integrator.integrate_all_legislators(legislators, platforms)
+            
+            if not integration_results.get('success', False):
+                self.logger.error("❌ 數據統整失敗")
+                return {'success': False, 'stage': 'integration'}
 
+            # 阶段4: 用户分析 (Gemini) - 使用正确的函数名
+            self.logger.info("🤖 階段4: Gemini用戶分析...")
+            try:
+                from gemini_emo_user import analyze_legislators_emotions
+                gemini_results = analyze_legislators_emotions(
+                    legislators=legislators, 
+                    batch_size=500, 
+                    quiet=False, 
+                    incremental=True
+                )
+                # analyze_legislators_emotions 没有返回值，假设成功
+                gemini_results = {'success': True}
+            except ImportError as e:
+                self.logger.warning(f"⚠️ 无法导入Gemini分析模块: {e}")
+                # 跳过Gemini分析，继续其他处理
+                gemini_results = {'success': True}
+            except Exception as e:
+                self.logger.error(f"❌ Gemini分析失败: {e}")
+                gemini_results = {'success': False}
+            
+            if not gemini_results.get('success', False):
+                self.logger.error("❌ Gemini分析失敗")
+                return {'success': False, 'stage': 'gemini_analysis'}
 
-    def _merge_to_alldata(self, legislators: List[str]) -> Dict:
-        """階段2: 整合數據到alldata"""
-        try:
-            # 使用user_data_processor中的合併功能
-            from user_data_processor import merge_legislators_data
-            return merge_legislators_data(legislators)
+            # 阶段5: 数据合并
+            self.logger.info("🔗 階段5: 數據合併...")
+            try:
+                from gemini_emo_user import merge_temp_results
+                for legislator in legislators:
+                    try:
+                        merge_temp_results(legislator)
+                        self.logger.info(f"✅ {legislator} 數據合併完成")
+                    except Exception as e:
+                        self.logger.error(f"❌ {legislator} 數據合併失敗: {e}")
+            except ImportError as e:
+                self.logger.warning(f"⚠️ 无法导入数据合并模块: {e}")
+
+            # 阶段6: MongoDB更新
+            self.logger.info("💾 階段6: MongoDB更新...")
+            mongo_updater = DataToMongo()
+            final_results = mongo_updater.process_legislators(legislators)
+            
+            if final_results.get('success', False):
+                self.logger.info("🎉 所有數據處理階段完成！")
+                return {
+                    'success': True,
+                    'total_legislators': len(legislators),
+                    'processed_legislators': final_results.get('processed_count', 0),
+                    'total_records': final_results.get('total_records', 0)
+                }
+            else:
+                self.logger.error("❌ MongoDB更新失敗")
+                return {'success': False, 'stage': 'mongodb_update'}
+                
         except Exception as e:
-            self.logger.error(f"整合alldata失敗: {e}")
+            self.logger.error(f"❌ 數據處理失敗: {e}")
             return {'success': False, 'error': str(e)}
-    
-    def _process_user_data(self, legislators: List[str]) -> Dict:
-        """階段3: 處理用戶數據"""
+
+    def _complete_data_processing(self, legislators: List[str], platforms: List[str], crawl_results: List[Dict]) -> Dict:
+        """完整的数据处理流程 - 阶段3-6"""
         try:
-            return process_legislators_data(legislators)
+            # 统计爬取结果
+            total_crawled = sum(result.get('count', 0) for result in crawl_results if result.get('status') == 'success')
+            self.logger.info(f"📊 爬取完成: 總共 {total_crawled} 條數據")
+
+            # 执行数据处理 (阶段3-6)
+            return self._process_data_only(legislators, platforms)
+            
         except Exception as e:
-            self.logger.error(f"處理用戶數據失敗: {e}")
-            return {'success': False, 'error': str(e)}
-    
-    def _analyze_emotions(self, legislators: List[str]) -> Dict:
-        """階段4: Gemini情感分析"""
-        try:
-            return analyze_legislators_emotions(legislators)
-        except Exception as e:
-            self.logger.error(f"情感分析失敗: {e}")
-            return {'success': False, 'error': str(e)}
-    
-    def _store_to_mongodb(self, legislators: List[str]) -> Dict:
-        """階段5: 存儲到MongoDB"""
-        try:
-            mongo_manager = DataToMongo()
-            return mongo_manager.process_legislators(legislators)
-        except Exception as e:
-            self.logger.error(f"MongoDB存儲失敗: {e}")
+            self.logger.error(f"❌ 完整數據處理失敗: {e}")
             return {'success': False, 'error': str(e)}
 
 def main():

@@ -30,11 +30,35 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 class SimpleMongoDBManager:
-    """簡化的MongoDB管理器"""
+    """簡化的MongoDB管理器 - 支援 Atlas 和本地環境"""
 
-    def __init__(self):
-        self.client = MongoClient('mongodb://localhost:27017/')
-        self.db = self.client['legislator_recall']
+    def __init__(self, mongodb_uri=None, database_name=None):
+        # 優先使用 Atlas 環境變數
+        self.mongodb_uri = (mongodb_uri or 
+                           os.getenv('MONGODB_ATLAS_URI') or 
+                           os.getenv('MONGODB_URI') or 
+                           'mongodb://localhost:27017/')
+        self.database_name = (database_name or 
+                             os.getenv('MONGODB_ATLAS_DBNAME') or 
+                             os.getenv('MONGODB_DBNAME') or 
+                             'legislator_recall')
+        
+        try:
+            self.client = MongoClient(self.mongodb_uri)
+            self.db = self.client[self.database_name]
+            
+            # 測試連接
+            self.client.admin.command('ping')
+            
+            if self.mongodb_uri.startswith('mongodb+srv://'):
+                print(f"✅ MongoDB Atlas 連接成功: {self.database_name}")
+            else:
+                print(f"✅ MongoDB 連接成功: {self.database_name}")
+                
+        except Exception as e:
+            print(f"❌ MongoDB 連接失敗: {e}")
+            self.client = None
+            self.db = None
 
     def find_one(self, collection_name, query):
         """查找單個文檔"""
