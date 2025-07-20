@@ -1,7 +1,10 @@
 import os
 from dotenv import load_dotenv
+import logging
 
 load_dotenv()
+
+logger = logging.getLogger(__name__)
 
 class Config:
     """基礎配置類"""
@@ -103,6 +106,12 @@ class AtlasConfig(Config):
         # 確保使用 Atlas 格式的連接字串
         if not uri.startswith('mongodb+srv://') and not uri.startswith('mongodb://'):
             raise ValueError("MongoDB Atlas 連接字串格式不正確，應以 mongodb+srv:// 開頭")
+        
+        # 處理無密碼的情況
+        if '<db_password>' in uri:
+            # 如果沒有設置密碼，使用本地MongoDB
+            logger.warning("MongoDB Atlas 密碼未設置，將使用本地MongoDB")
+            return 'mongodb://localhost:27017'
             
         return uri
     
@@ -123,12 +132,28 @@ def get_config():
     # 顯示當前使用的配置模式
     print(f"使用配置模式: {config}")
     
-    # 在雲端環境中自動使用 production
-    if (os.environ.get('IS_RENDER') == 'true' or 
-        os.environ.get('RENDER') or 
-        os.environ.get('MONGODB_ATLAS_URI') or
-        'mongodb+srv://' in os.environ.get('MONGODB_URI', '')):
-        print("檢測到雲端環境或 Atlas URI，使用 Atlas 配置")
+    # 檢查Atlas URI是否有效（不是模板）
+    atlas_uri = os.environ.get('MONGODB_ATLAS_URI') or os.environ.get('MONGODB_URI', '')
+    
+    # 如果沒有設置Atlas URI，使用本地MongoDB
+    if not atlas_uri:
+        print("ℹ️ 未設置MongoDB Atlas URI，使用本地MongoDB")
+        return DevelopmentConfig
+    
+    # 檢查是否包含密碼模板
+    if '<db_password>' in atlas_uri or '<password>' in atlas_uri or 'password_placeholder' in atlas_uri:
+        print("⚠️ 檢測到無效的Atlas URI（包含密碼模板），自動切換到本地MongoDB")
+        print("💡 提示：請設置正確的MONGODB_ATLAS_URI環境變數")
+        return DevelopmentConfig
+    
+    # 檢查Atlas URI格式是否正確
+    if not (atlas_uri.startswith('mongodb+srv://') or atlas_uri.startswith('mongodb://')):
+        print("⚠️ Atlas URI格式不正確，自動切換到本地MongoDB")
+        return DevelopmentConfig
+    
+    # 檢查是否為有效的Atlas URI
+    if atlas_uri and 'mongodb+srv://' in atlas_uri and '<db_password>' not in atlas_uri:
+        print("✅ 檢測到有效Atlas URI，使用 Atlas 配置")
         return AtlasConfig
     
     # 判斷是否使用生產環境

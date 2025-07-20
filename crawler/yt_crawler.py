@@ -4,6 +4,7 @@ import time
 import threading
 import re
 from datetime import datetime, timedelta
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from selenium import webdriver
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
@@ -170,9 +171,11 @@ def search_youtube_videos(name, output_dir=None, headless=True, cutoff_date=None
     video_data = []
     processed_urls = set()
     last_new_url_time = time.time()
-    max_scrolls = 15  # 🔥 超级优化：100→15 (-85%)
-    max_wait_time = 30  # 🔥 超级优化：60→30 (-50%)
+    max_scrolls = 500  # 🔥 優化：300→500 大幅增加滾動次數以收集更多影片
+    max_wait_time = 60  # 🔥 優化：45→60 增加等待時間，確保載入完整
     print(f"⚡ YouTube超速搜尋設置: 最大等待時間={max_wait_time}秒, 最大滾動次數={max_scrolls}")
+    print(f"📏 每次下滑1200像素，總計最多下滑 {max_scrolls * 1200} 像素")
+    print(f"🎯 目標：盡可能收集完整的影片列表")
     counter = 0
     
     # 準備即時寫入href檔案
@@ -182,9 +185,10 @@ def search_youtube_videos(name, output_dir=None, headless=True, cutoff_date=None
     
     # 超时控制
     timeout_start = time.time()
-    max_total_time = 300  # 🔥 超级优化：900→300秒 (5分钟超时)
+    max_total_time = 600  # 🔥 超級優化：300→600秒 (10分鐘超時)
     
     print(f"🔍 開始收集 {name} 的YouTube影片URL...")
+    print(f"⏰ URL收集超時設置: {max_total_time}秒（{max_total_time//60}分鐘）")
     
     while counter <= max_scrolls:
         # 檢查總時間超時
@@ -315,7 +319,7 @@ def search_youtube_videos(name, output_dir=None, headless=True, cutoff_date=None
                 break
             
             # 檢查影片數量是否足夠
-            if len(video_data) >= 1000:  # 限制最大影片數量
+            if len(video_data) >= 2000:  # 🔥 優化：1000→2000 增加最大影片數量限制
                 print(f"📊 YouTube: 已收集足夠影片數量({len(video_data)})，結束搜尋")
                 break
                 
@@ -352,27 +356,57 @@ def search_youtube_videos(name, output_dir=None, headless=True, cutoff_date=None
         return filename, empty_data
 
 def scroll_to_bottom(driver):
-    """滾動到底部，直到沒有新留言載入，並記錄最終的頁面高度 - 超级优化版本"""
+    """滾動到底部，直到沒有新留言載入，並記錄最終的頁面高度 - 超级优化版本 + 強制超時"""
     last_comment_count = 0
     no_new_comments_count = 0
     max_no_new_comments = 2  # 🔥 超级优化：4→2 (-50%)
     last_height = driver.execute_script("return document.documentElement.scrollHeight")  # 初始頁面高度
     
-    print("🔥 超速滾動模式：大幅減少等待時間，極速處理")
+    # 🚨 新增：強制超時機制，防止卡住
+    scroll_start_time = time.time()
+    max_scroll_time = 180  # 最多滾動3分鐘
+    max_scroll_attempts = 20  # 最多滾動20次
+    scroll_attempts = 0
+    
+    print("�� 超速滾動模式：大幅減少等待時間，極速處理")
+    print(f"⏰ 滾動超時設置: 最多{max_scroll_time}秒或{max_scroll_attempts}次滾動")
     
     while True:
-        driver.execute_script("window.scrollBy(0, 1200);")  # 🔥 超级优化：800→1200 (+50%)
-        time.sleep(0.3)  # 🔥 超级优化：0.8→0.3 (-62.5%)
-        comments = driver.find_elements(By.XPATH, '//*[@id="contents"]/ytd-comment-thread-renderer')
-        current_comment_count = len(comments)
-        if current_comment_count == last_comment_count:
-            no_new_comments_count += 1
-            if no_new_comments_count >= max_no_new_comments:
-                last_height = driver.execute_script("return document.documentElement.scrollHeight")  # 記錄當前頁面高度
-                break
-        else:
-            no_new_comments_count = 0
-        last_comment_count = current_comment_count
+        # 🚨 檢查時間超時
+        if time.time() - scroll_start_time > max_scroll_time:
+            print(f"⏰ 滾動超時({max_scroll_time}秒)，強制退出")
+            break
+            
+        # 🚨 檢查滾動次數超限
+        if scroll_attempts >= max_scroll_attempts:
+            print(f"📊 滾動次數達到上限({max_scroll_attempts}次)，強制退出")
+            break
+            
+        try:
+            driver.execute_script("window.scrollBy(0, 1200);")  # 🔥 超级优化：800→1200 (+50%)
+            scroll_attempts += 1
+            time.sleep(0.3)  # 🔥 超级优化：0.8→0.3 (-62.5%)
+            
+            comments = driver.find_elements(By.XPATH, '//*[@id="contents"]/ytd-comment-thread-renderer')
+            current_comment_count = len(comments)
+            
+            if current_comment_count == last_comment_count:
+                no_new_comments_count += 1
+                print(f"🔄 滾動第{scroll_attempts}次，評論數量無變化({current_comment_count})，連續{no_new_comments_count}次")
+                if no_new_comments_count >= max_no_new_comments:
+                    last_height = driver.execute_script("return document.documentElement.scrollHeight")  # 記錄當前頁面高度
+                    print(f"✅ 滾動完成：共滾動{scroll_attempts}次，最終評論數{current_comment_count}")
+                    break
+            else:
+                no_new_comments_count = 0
+                print(f"📈 滾動第{scroll_attempts}次，評論數量: {last_comment_count} → {current_comment_count}")
+                
+            last_comment_count = current_comment_count
+            
+        except Exception as e:
+            print(f"❌ 滾動過程中出錯: {e}")
+            break
+            
     return last_height  # 返回最終頁面高度
 
 def get_buttons(driver):
@@ -386,7 +420,7 @@ def get_buttons(driver):
 def click_buttons(driver):
     """
     按順序逐一點擊按鈕，直到按鈕數量不再變化或已經點擊所有按鈕，加入錯誤處理和重試機制
-    🔥 超级优化版本：大幅减少循环次数和等待时间
+    🔥 超级优化版本：大幅减少循环次数和等待时间 + 強制超時防卡住
     
     Args:
         driver: Selenium WebDriver 實例
@@ -406,9 +440,19 @@ def click_buttons(driver):
     max_loops = 15  # 🔥 超级优化：30→15 (-50%)
     loop_count = 0
     
+    # 🚨 新增：強制超時機制
+    click_start_time = time.time()
+    max_click_time = 300  # 最多點擊5分鐘
+    
     print(f"🔥 超速模式：最多處理{max_loops}個循環，目標點擊{min(total_buttons, 10)}個按鈕")
+    print(f"⏰ 點擊超時設置: 最多{max_click_time}秒")
     
     while loop_count < max_loops:
+        # 🚨 檢查時間超時
+        if time.time() - click_start_time > max_click_time:
+            print(f"⏰ 點擊超時({max_click_time}秒)，強制退出")
+            break
+            
         loop_count += 1
         try:
             buttons, current_height = get_buttons(driver)
@@ -418,7 +462,7 @@ def click_buttons(driver):
                 break
 
             # 🔥 超级优化：限制点击按钮数量
-            if clicked_buttons >= 10:  # 🔥 超级优化：20→10 (-50%)
+            if clicked_buttons >= 30:  # 🔥 超级优化：20→10 (-50%)
                 print(f"已點擊{clicked_buttons}個按鈕，達到限制，停止處理")
                 break
 
@@ -431,6 +475,7 @@ def click_buttons(driver):
                     time.sleep(0.3)  # 🔥 超级优化：0.5→0.3 (-40%)
                 new_height = driver.execute_script("return document.documentElement.scrollHeight")
                 if new_height == current_height:
+                    print("⛔ 頁面高度確認無變化，退出點擊循環")
                     break
                 else:
                     current_height = new_height
@@ -448,6 +493,11 @@ def click_buttons(driver):
             
             clicked = False
             for i, button in enumerate(buttons):
+                # 🚨 再次檢查超時
+                if time.time() - click_start_time > max_click_time:
+                    print(f"⏰ 點擊過程中超時，立即退出")
+                    return
+                    
                 if i % 5 == 0:  # 🔥 超级优化：每隔3个→每隔5个 (+67%)
                     retry_count = 0
                     while retry_count < max_retries:
@@ -467,7 +517,7 @@ def click_buttons(driver):
                             driver.execute_script("arguments[0].click();", button)
                             clicked = True
                             clicked_buttons += 1
-                            print(f"成功點擊第 {clicked_buttons} 個按鈕")
+                            print(f"✅ 成功點擊第 {clicked_buttons} 個按鈕 (循環{loop_count}/{max_loops})")
                             
                             # 給予頁面響應時間
                             time.sleep(0.5)  # 🔥 超级优化：0.8→0.5 (-37.5%)
@@ -507,9 +557,9 @@ def click_buttons(driver):
 
         # 向下滾動，便於加載新內容
         driver.execute_script("window.scrollBy(0, 1200);")  # 🔥 超级优化：600→800 (+33%)
-        time.sleep(0.5)  # 减少等待：1→0.5 (-50%)
-
-    print(f"點擊按鈕程序結束：共點擊了 {clicked_buttons} 個按鈕，總共處理了 {loop_count} 個循環")
+        time.sleep(0.5)
+        
+    print(f"🏁 點擊按鈕程序結束：共點擊了 {clicked_buttons} 個按鈕，總共處理了 {loop_count} 個循環")
 
 def convert_relative_time(relative_time):
     """
@@ -903,7 +953,7 @@ def crawl_youtube_comments(name, headless=True, num_threads=4, last_crawled_time
                             main_user = thread.find_element(By.XPATH, './/*[@id="header-author"]/h3').text.strip()
                             main_time = thread.find_element(By.XPATH, './/*[@id="published-time-text"]').text.strip()
                             main_comment = thread.find_element(By.XPATH, './/*[@id="content-text"]/span').text.strip()
-                            main_likes = thread.find_element(By.XPATH, './/*[@id="vote-count-middle"]').text.strip()
+                            main_likes = thread.find_element(By.XPATH, './/*[@id="vote-count-middle"]').text.strip() or "0"
                             comment_entry = {
                                 '主留言': {
                                     '用戶名': main_user,
@@ -998,287 +1048,206 @@ def crawl_youtube_comments(name, headless=True, num_threads=4, last_crawled_time
 
 def crawl_youtube_comments_with_pool(name, webdriver_pool, last_crawled_time=None, max_threads=3):
     """
-    使用 WebDriver 池爬取 YouTube 評論，支援多線程優化
-    讀取已搜尋的URL並進行留言爬取
-    
-    參數:
-        name: 要搜尋的關鍵字
-        webdriver_pool: WebDriver 池實例
-        last_crawled_time: 上次爬取的時間點
+    使用WebDriver池並行爬取YouTube評論 - 新增強制超時機制
+
+    Args:
+        name: 立委姓名
+        webdriver_pool: WebDriver池對象
+        last_crawled_time: 上次爬取時間（增量爬取用）
         max_threads: 最大線程數
+
+    Returns:
+        dict: 爬取結果統計
     """
-    import threading
-    from concurrent.futures import ThreadPoolExecutor, as_completed
+    # 🚨 新增：整體超時機制
+    overall_start_time = time.time()
+    max_overall_time = 7200  # 最多處理2小時，確保能處理大量影片
     
-    print(f"🚀 使用 WebDriver 池爬取 YouTube: {name}")
-    
-    # 第一步：讀取已搜尋的影片 URL（從 href 檔案讀取）
-    video_urls = []
+    print(f"🚀 開始使用WebDriver池爬取 {name} 的YouTube評論...")
+    print(f"⏰ 整體超時設置: 最多{max_overall_time}秒（{max_overall_time//60}分鐘）")
+
+    # 第一步：從檔案中讀取影片URLs
+    current_dir = os.path.dirname(os.path.abspath(__file__))
+    href_file = os.path.join(current_dir, 'href', 'youtube', f'{name}.json')
+
+    if not os.path.exists(href_file):
+        print(f"❌ 找不到 {name} 的YouTube URL檔案: {href_file}")
+        return {'success': False, 'error': 'URL檔案不存在', 'count': 0}
+
     try:
-        # 讀取 href 檔案中的 URL
-        current_dir = os.path.dirname(os.path.abspath(__file__))
-        href_file = os.path.join(current_dir, 'href', 'youtube', f'{name}.json')
-        
-        if os.path.exists(href_file):
-            href_data = read_json_file(href_file, [])
-            print(f"� 從href檔案讀取到 {len(href_data)} 個URL")
-            
-            # 轉換為標準格式
-            for item in href_data:
-                if isinstance(item, dict) and 'url' in item:
-                    video_urls.append({
-                        'url': item['url'],
-                        'time': item.get('time', 'Unknown'),
-                        'date': item.get('date', datetime.now().strftime('%Y-%m-%d'))
-                    })
-                elif isinstance(item, str):
-                    video_urls.append({
-                        'url': item,
-                        'time': 'Unknown', 
-                        'date': datetime.now().strftime('%Y-%m-%d')
-                    })
-        else:
-            print(f"⚠️  href檔案不存在: {href_file}")
-            return None
-            
+        with open(href_file, 'r', encoding='utf-8') as f:
+            video_urls = json.load(f)
+        print(f"✅ 成功讀取 {len(video_urls)} 個影片URL")
     except Exception as e:
-        print(f"❌ 讀取href檔案時出錯: {e}")
-        return None
-    
+        print(f"❌ 讀取URL檔案失敗: {e}")
+        return {'success': False, 'error': f'讀取URL檔案失敗: {e}', 'count': 0}
+
     if not video_urls:
-        print("⚠️  沒有找到任何影片URL")
-        return None
-    
-    # 注意：不在內容爬取階段進行日期篩選，因為URL收集階段已經篩選過了
-    # 這裡直接爬取所有從href文件讀取到的影片
-    print(f"📅 準備爬取所有收集到的影片: {len(video_urls)} 個")
-    
-    if not video_urls:
-        print("⚠️  日期篩選後沒有符合條件的影片")
-        return None
-    
-    print(f"✅ 準備爬取 {len(video_urls)} 個影片的留言")
-    
-    # 第二步：並行爬取影片評論
+        print("⚠️ 沒有可處理的影片URL")
+        return {'success': False, 'error': '沒有可處理的影片URL', 'count': 0}
+
+    # 🚨 檢查是否已經超時
+    if time.time() - overall_start_time > max_overall_time:
+        print(f"⏰ 讀取URL階段就已超時，停止處理")
+        return {'success': False, 'error': '讀取URL階段超時', 'count': 0}
+
+    # 第二步：使用線程池並行爬取
     all_comments = []
     successful_videos = 0
-    
+
     def crawl_single_video(video_info):
         """爬取單個影片的評論"""
+        # 🚨 檢查單個影片處理超時
+        video_start_time = time.time()
+        max_video_time = 900  # 單個影片最多20分鐘，確保能充分處理每個影片
+        
+        # 🚨 檢查整體超時
+        if time.time() - overall_start_time > max_overall_time:
+            print(f"⏰ 整體超時，跳過影片處理")
+            return []
+        
+        url = video_info.get('url') if isinstance(video_info, dict) else video_info
+        print(f"🎬 開始處理影片: {url}")
+
         try:
-            with webdriver_pool.get_driver() as video_driver:
-                url = video_info['url']
-                print(f"🎬 爬取影片評論: {url}")
-                
-                video_driver.get(url)
-                time.sleep(5)  # 增加等待時間
-                
+            # 🚨 使用正確的上下文管理器獲取WebDriver
+            print(f"🔄 從WebDriver池獲取瀏覽器...")
+            with webdriver_pool.get_driver() as driver:
+                # 🚨 檢查影片處理超時
+                if time.time() - video_start_time > max_video_time:
+                    print(f"⏰ 單個影片處理超時({max_video_time}秒)，跳過")
+                    return []
+
+                # 導航到影片頁面
+                driver.get(url)
+                time.sleep(5)  # 等待頁面加載
+
+                # 🚨 再次檢查超時
+                if time.time() - overall_start_time > max_overall_time:
+                    print(f"⏰ 頁面加載後整體超時，停止處理")
+                    return []
+
                 # 嘗試暫停影片播放
                 try:
-                    video_element = video_driver.find_element(By.CSS_SELECTOR, 'video')
-                    video_driver.execute_script("arguments[0].pause();", video_element)
-                    print(f"已暫停影片播放")
-                except Exception:
-                    pass
-                
-                # 獲取影片標題
-                try:
-                    title_element = WebDriverWait(video_driver, 10).until(
-                        EC.presence_of_element_located((By.CSS_SELECTOR, '#title.style-scope.ytd-watch-metadata'))
-                    )
-                    video_title = title_element.text
-                    print(f"影片標題: {video_title[:50]}...")
-                except Exception:
-                    video_title = "未知標題"
-                
-                # 獲取影片基本資訊
-                try:
-                    view_count_element = video_driver.find_element(By.XPATH, '//*[@id="info"]/span[1]')
-                    view_count = view_count_element.text
-                except Exception:
-                    view_count = "未知"
-                
-                try:
-                    video_like_element = video_driver.find_element(By.XPATH, '//*[@id="top-level-buttons-computed"]/segmented-like-dislike-button-view-model/yt-smartination/div/div/like-button-view-model/toggle-button-view-model/button-view-model/button/div[2]')
-                    video_like = video_like_element.text
-                except Exception:
-                    video_like = "未知"
-                
-                try:
-                    post_time_element = video_driver.find_element(By.XPATH, '//*[@id="info"]/span[3]')
-                    video_publish_time = post_time_element.text
-                except Exception:
-                    video_publish_time = "未知"
-                video_driver.execute_script("window.scrollBy(0, 350);")
-                time.sleep(3)
-                time.sleep(3)
-                # 設定評論排序為由新到舊
-                print("🔄 設定評論排序為由新到舊...")
-                try:
-                    # 等待頁面載入完成
-                    time.sleep(7)
-
-                    # 嘗試多種選擇器找到排序按鈕
-                    sort_selectors = [
-                        'tp-yt-paper-button[aria-label*="排列留言順序"]',
-                        'tp-yt-paper-button[aria-label*="排序"]',
-                        '#label.dropdown-trigger.style-scope.yt-dropdown-menu',
-                        'yt-dropdown-menu #label',
-                        '[aria-label*="Sort"]'
-                    ]
-
-                    sort_button = None
-                    for selector in sort_selectors:
-                        try:
-                            sort_button = video_driver.find_element(By.CSS_SELECTOR, selector)
-                            break
-                        except:
-                            continue
-
-                    if sort_button:
-                        sort_button.click()
-                        time.sleep(4)
-
-                        # 嘗試點擊"由新到舊"選項
-                        newest_selectors = [
-                            '//tp-yt-paper-item[contains(.,"由新到舊")]',
-                            '//tp-yt-paper-item[@role="option" and contains(.,"由新到舊")]',
-                            '//div[contains(@class,"item") and contains(.,"由新到舊")]',
-                            '//tp-yt-paper-item[contains(.,"Newest")]',
-                            '//tp-yt-paper-item[contains(.,"newest")]'
-                        ]
-
-                        for selector in newest_selectors:
-                            try:
-                                newest_option = video_driver.find_element(By.XPATH, selector)
-                                newest_option.click()
-                                print("✅ 成功設定評論排序為由新到舊")
-                                time.sleep(2)
-                                break
-                            except:
-                                continue
-                    else:
-                        print("⚠️ 未找到排序按鈕，使用預設排序")
-
+                    video_element = driver.find_element(By.CSS_SELECTOR, 'video')
+                    driver.execute_script("arguments[0].pause();", video_element)
+                    print(f"✅ 已暫停影片播放")
                 except Exception as e:
-                    print(f"⚠️ 設定排序失敗: {e}")
-                    pass
-                # 滾動到評論區
-                video_driver.execute_script("window.scrollBy(0, 450);")
-                time.sleep(3)
-                video_driver.execute_script("window.scrollBy(0, 450);")
-                time.sleep(3)
-                
-                # 點擊按鈕展開評論
-                click_buttons(video_driver)
-                
-                # 展開描述
-                try:
-                    expand_button = video_driver.find_element(By.XPATH, '//*[@id="expand"]')
-                    expand_button.click()
-                    time.sleep(2)
-                except Exception:
-                    pass
-                
-              
-                
-                # 滾動載入更多評論
-                scroll_to_bottom(video_driver)
-                
-                # 收集詳細的評論資料
+                    print(f"⚠️ 無法暫停影片: {e}")
+
+                # 🚨 檢查超時後再滾動
+                if time.time() - overall_start_time > max_overall_time:
+                    print(f"⏰ 滾動前整體超時，停止處理")
+                    return []
+
+                # 滾動頁面以確保加載留言（加入超時保護）
+                print(f"🔄 滾動頁面載入評論...")
+                scroll_to_bottom(driver)  # 這個函數現在有超時保護
+
+                # 🚨 檢查超時後再點擊按鈕
+                if time.time() - overall_start_time > max_overall_time:
+                    print(f"⏰ 點擊按鈕前整體超時，停止處理")
+                    return []
+
+                # 點擊"顯示更多"按鈕載入更多留言（加入超時保護）
+                print(f"🔄 點擊顯示更多按鈕...")
+                click_buttons(driver)  # 使用已存在的函數
+
+                # 🚨 檢查超時後再爬取評論
+                if time.time() - overall_start_time > max_overall_time:
+                    print(f"⏰ 爬取評論前整體超時，停止處理")
+                    return []
+
+                # 爬取評論資料（加入超時保護）
+                print(f"📝 爬取評論資料...")
                 comments_data = []
-                comment_threads = video_driver.find_elements(By.XPATH, '//*[@id="contents"]/ytd-comment-thread-renderer')
-                
-                for i, thread in enumerate(comment_threads):
-                    try:
-                        # 主留言資訊
-                        main_user = thread.find_element(By.XPATH, './/*[@id="header-author"]/h3').text.strip()
-                        main_time = thread.find_element(By.XPATH, './/*[@id="published-time-text"]').text.strip()
-                        main_comment = thread.find_element(By.XPATH, './/*[@id="content-text"]/span').text.strip()
-                        main_likes = thread.find_element(By.XPATH, './/*[@id="vote-count-middle"]').text.strip()
+                try:
+                    comment_threads = driver.find_elements(By.XPATH, '//*[@id="contents"]/ytd-comment-thread-renderer')
+                    print(f"📊 找到 {len(comment_threads)} 個評論線程")
+                    
+                    # 🚨 限制評論處理數量，避免卡太久
+                    max_comments_to_process = min(100, len(comment_threads))  # 最多處理100個評論
+                    
+                    for i, thread in enumerate(comment_threads[:max_comments_to_process]):
+                        # 🚨 處理每個評論時也檢查超時
+                        if time.time() - overall_start_time > max_overall_time:
+                            print(f"⏰ 評論處理中整體超時，停止處理")
+                            break
+                            
+                        if time.time() - video_start_time > max_video_time:
+                            print(f"⏰ 單個影片評論處理超時，停止處理")
+                            break
                         
-                        # 建立主留言資料（與備份格式一致）
-                        comment_entry = {
-                            '主留言': {
-                                '用戶名': main_user,
-                                '留言時間': main_time,
-                                '留言內容': main_comment,
-                                '按讚數': main_likes
-                            },
-                            '回覆': []
-                        }
-                        
-                        # 收集回覆留言
                         try:
-                            # 展開回覆 
-                            reply_button = thread.find_element(By.CSS_SELECTOR, '#more-replies')
-                            reply_button.click()
-                            time.sleep(1)
-                        except:
-                            pass
-                        
-                        reply_elements = thread.find_elements(By.CSS_SELECTOR, '#replies .style-scope.ytd-comment-replies-renderer')
-                        reply_set = set()
-                        for element in reply_elements:
-                            try:
-                                reply_user = element.find_element(By.XPATH, './/*[@id="header-author"]/h3').text.strip()
-                                reply_comment = element.find_element(By.XPATH, './/*[@id="content-text"]').text.strip()
-                                reply_time = element.find_element(By.XPATH, './/*[@id="published-time-text"]').text.strip()
-                                reply_likes = element.find_element(By.XPATH, './/*[@id="vote-count-middle"]').text.strip() or "0"
+                            # 提取評論數據
+                            comment_data = extract_comment_data(thread, driver)
+                            if comment_data:
+                                comments_data.append(comment_data)
                                 
-                                reply_entry = (reply_user, reply_time, reply_comment, reply_likes)
-                                if reply_entry not in reply_set:
-                                    reply_set.add(reply_entry)
-                                    comment_entry['回覆'].append({
-                                        "回覆留言者": reply_user,
-                                        "回覆留言時間": reply_time,
-                                        "回覆留言內容": reply_comment,
-                                        "回覆留言按讚數": reply_likes
-                                    })
-                            except:
-                                continue
-                        
-                        comments_data.append(comment_entry)
-                        
+                        except Exception as e:
+                            print(f"⚠️ 處理評論 {i+1} 時出錯: {e}")
+                            continue
+                            
+                except Exception as e:
+                    print(f"❌ 獲取評論時出錯: {e}")
+
+                # 獲取影片資訊
+                def safe_get_text(selector, attribute=None):
+                    """安全獲取元素文本"""
+                    try:
+                        element = driver.find_element(By.CSS_SELECTOR, selector)
+                        if attribute:
+                            return element.get_attribute(attribute) or "未知"
+                        return element.text or "未知"
                     except Exception:
-                        continue
-                
-                # 建立影片資料（與備份格式一致）
+                        return "未知"
+
+                # 整理影片數據
                 video_data = {
-                    'video_id': f"youtube_{video_title}_{url}",  # 添加 unique ID
-                    '影片標題': video_title,
-                    '影片留言數': len(comments_data),
-                    '影片觀看次數': view_count,
-                    '影片按讚數': video_like,
-                    '影片發布時間': video_publish_time,
-                    '留言資料': comments_data,
-                    'video_url': url  # 保留URL以便識別
+                    "影片網址": url,
+                    "影片標題": safe_get_text('#title.style-scope.ytd-watch-metadata'),
+                    "頻道名稱": safe_get_text('#channel-name'),
+                    "發布時間": safe_get_text('#info-strings yt-formatted-string'),
+                    "觀看次數": safe_get_text('#info span.view-count'),
+                    "按讚數": safe_get_text('#segmented-like-button button'),
+                    "留言資料": comments_data,
+                    "爬取時間": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
                 }
-                
-                print(f"✅ 影片爬取完成，收集到 {len(comments_data)} 條評論")
-                return [video_data]  # 返回影片資料列表
-                
+
+                processing_time = time.time() - video_start_time
+                print(f"✅ 影片爬取完成，收集到 {len(comments_data)} 條評論 (耗時{processing_time:.1f}秒)")
+                return [video_data]
+
         except Exception as e:
             print(f"❌ 爬取影片評論時出錯: {e}")
             import traceback
             traceback.print_exc()
             return []
-    
-    # 使用線程池並行處理
+
+    # 🚨 批次處理改為更小的批次，加入超時檢查
     print(f"🔄 使用 {max_threads} 個線程並行爬取評論...")
     print(f"📊 總共需要處理 {len(video_urls)} 個影片")
 
     # 批次處理，避免一次性提交太多任務
-    batch_size = max_threads * 2  # 每批處理的影片數量
+    batch_size = max(2, max_threads)  # 🚨 減小批次大小，避免資源競爭
     total_batches = (len(video_urls) + batch_size - 1) // batch_size
 
     for batch_idx in range(total_batches):
+        # 🚨 每個批次開始前檢查整體超時
+        if time.time() - overall_start_time > max_overall_time:
+            print(f"⏰ 批次處理前整體超時，停止所有處理")
+            break
+            
         start_idx = batch_idx * batch_size
         end_idx = min(start_idx + batch_size, len(video_urls))
         batch_videos = video_urls[start_idx:end_idx]
 
         print(f"🔄 處理第 {batch_idx + 1}/{total_batches} 批，影片 {start_idx + 1}-{end_idx}")
 
+        # 🚨 使用更小的超時設置
+        batch_start_time = time.time()
+        max_batch_time = 1800  # 每批最多30分鐘，給予充足處理時間
+        
         with ThreadPoolExecutor(max_workers=max_threads) as executor:
             future_to_video = {
                 executor.submit(crawl_single_video, video_info): video_info
@@ -1286,9 +1255,18 @@ def crawl_youtube_comments_with_pool(name, webdriver_pool, last_crawled_time=Non
             }
 
             for future in as_completed(future_to_video):
+                # 🚨 檢查批次超時
+                if time.time() - batch_start_time > max_batch_time:
+                    print(f"⏰ 批次處理超時({max_batch_time}秒)，跳過剩餘影片")
+                    break
+                    
+                if time.time() - overall_start_time > max_overall_time:
+                    print(f"⏰ 整體超時，強制停止所有處理")
+                    break
+
                 video_info = future_to_video[future]
                 try:
-                    video_data_list = future.result()
+                    video_data_list = future.result(timeout=300)  # 🚨 單個任務最多5分鐘
                     if video_data_list:
                         # 🔥 立即保存每個影片的數據，而不是等所有影片爬完
                         append_success = append_crawler_data("youtube", name, video_data_list)
@@ -1304,10 +1282,17 @@ def crawl_youtube_comments_with_pool(name, webdriver_pool, last_crawled_time=Non
                 except Exception as e:
                     print(f"❌ 線程執行失敗: {e}")
 
-        print(f"✅ 第 {batch_idx + 1} 批處理完成")
+        elapsed_time = time.time() - overall_start_time
+        print(f"✅ 第 {batch_idx + 1} 批處理完成 (已用時{elapsed_time:.1f}秒)")
+        
+        # 🚨 批次間檢查是否需要停止
+        if time.time() - overall_start_time > max_overall_time:
+            print(f"⏰ 整體時間已到，停止處理")
+            break
 
     # 第三步：返回最終結果
-    print(f"✅ YouTube 爬取完成")
+    total_elapsed = time.time() - overall_start_time
+    print(f"✅ YouTube 爬取完成 (總耗時{total_elapsed:.1f}秒)")
     print(f"   處理影片數: {successful_videos}/{len(video_urls)}")
     print(f"   總評論數: {len(all_comments)}")
 
@@ -1321,15 +1306,78 @@ def crawl_youtube_comments_with_pool(name, webdriver_pool, last_crawled_time=Non
             'data_file': data_file,
             'count': len(all_comments),
             'videos_processed': successful_videos,
-            'total_videos': len(video_urls)
+            'total_videos': len(video_urls),
+            'processing_time': total_elapsed
         }
     else:
         print("⚠️  沒有成功爬取任何影片")
         return {
             'success': False,
             'error': '沒有成功爬取任何影片',
-            'count': 0
+            'count': 0,
+            'processing_time': total_elapsed
         }
+
+def extract_comment_data(thread, driver):
+    """快速提取主評論數據"""
+    try:
+        main_user = thread.find_element(By.XPATH, './/*[@id="header-author"]/h3').text.strip()
+        main_time = thread.find_element(By.XPATH, './/*[@id="published-time-text"]').text.strip()
+        main_comment = thread.find_element(By.XPATH, './/*[@id="content-text"]/span').text.strip()
+        main_likes = thread.find_element(By.XPATH, './/*[@id="vote-count-middle"]').text.strip() or "0"
+        
+        return {
+            '主留言': {
+                '用戶名': main_user,
+                '留言時間': main_time,
+                '留言內容': main_comment,
+                '按讚數': main_likes
+            },
+            '回覆': []
+        }
+    except Exception as e:
+        print(f"⚠️ 提取主評論失敗: {e}")
+        return None
+
+def extract_replies_data(thread, driver, max_replies=10):
+    """快速提取回覆評論數據，限制數量避免卡住"""
+    replies_data = []
+    try:
+        # 嘗試展開回覆（快速失敗）
+        try:
+            reply_button = thread.find_element(By.CSS_SELECTOR, '#more-replies')
+            reply_button.click()
+            time.sleep(0.5)  # 減少等待時間
+        except:
+            pass
+        
+        reply_elements = thread.find_elements(By.CSS_SELECTOR, '#replies .style-scope.ytd-comment-replies-renderer')
+        
+        # 限制回覆數量
+        max_process = min(max_replies, len(reply_elements))
+        
+        for i, element in enumerate(reply_elements[:max_process]):
+            try:
+                reply_user = element.find_element(By.XPATH, './/*[@id="header-author"]/h3').text.strip()
+                reply_comment = element.find_element(By.XPATH, './/*[@id="content-text"]').text.strip()
+                reply_time = element.find_element(By.XPATH, './/*[@id="published-time-text"]').text.strip()
+                reply_likes = element.find_element(By.XPATH, './/*[@id="vote-count-middle"]').text.strip() or "0"
+                
+                replies_data.append({
+                    "回覆留言者": reply_user,
+                    "回覆留言時間": reply_time,
+                    "回覆留言內容": reply_comment,
+                    "回覆留言按讚數": reply_likes
+                })
+                
+            except Exception as e:
+                print(f"⚠️ 提取回覆 {i+1} 失敗: {e}")
+                continue
+                
+    except Exception as e:
+        print(f"⚠️ 提取回覆評論失敗: {e}")
+    
+    return replies_data
 
 if __name__ == '__main__':
     crawl_youtube_comments('葉元之',False ,4, '2025-06-29')

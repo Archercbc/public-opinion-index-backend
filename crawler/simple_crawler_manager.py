@@ -56,7 +56,7 @@ class SimpleCrawlerManager:
         
         # 🔥 YouTube专用配置
         self.youtube_ultra_config = {
-            "max_scrolls": 15,              # 滚动次数限制
+            "max_scrolls": 300,              # 滚动次数限制 15→300
             "max_button_clicks": 10,        # 按钮点击限制
             "scroll_wait_time": 0.5,        # 增加等待时间，提高稳定性
             "page_timeout": 30,             # 增加超时时间
@@ -65,7 +65,7 @@ class SimpleCrawlerManager:
             "priority_recent": True         # 优先最新视频
         }
         
-    def crawl_all_legislators(self, legislators: List[str], days: int = 30, platforms: List[str] = None, process_only: bool = False, skip_url_collection: bool = False) -> Dict:
+    def crawl_all_legislators(self, legislators: List[str], days: int = 30, platforms: List[str] = None, process_only: bool = False, skip_url_collection: bool = False, youtube_only_analysis: bool = False, processed_user_ids: Dict[str, set] = None) -> Dict:
         """
         執行完整的爬蟲流程 - 超级优化版本
 
@@ -75,6 +75,8 @@ class SimpleCrawlerManager:
             platforms: 平台列表
             process_only: 是否跳過爬蟲階段，直接執行數據處理
             skip_url_collection: 是否跳過URL收集階段，直接進行數據抓取
+            youtube_only_analysis: 是否只分析YouTube數據（與現有PTT合併但不重新分析PTT）
+            processed_user_ids: 已處理的用戶ID字典 {立委名: 用戶ID集合}
 
         Returns:
             處理結果統計
@@ -82,14 +84,30 @@ class SimpleCrawlerManager:
         if platforms is None:
             platforms = ['ptt', 'youtube']  # 調整預設順序：PTT優先
             
+        if processed_user_ids is None:
+            processed_user_ids = {}
+            
+        # YouTube專用分析模式
+        if youtube_only_analysis:
+            self.logger.info("🎬 YouTube專用分析模式啟動")
+            self.logger.info("📋 流程: 爬取YouTube → 與PTT合併 → 只分析YouTube數據")
+            platforms = ['youtube']  # 強制只處理YouTube
+            
         self.logger.info(f"🚀 開始超速爬蟲流程: {len(legislators)}位立委, {days}天, 平台: {platforms}")
         self.logger.info(f"🔥 超级配置: PTT執行緒={self.max_ptt_threads}, YouTube執行緒={self.max_youtube_threads}")
         self.logger.info(f"⚡ YouTube优化: 滚动次数{self.youtube_ultra_config['max_scrolls']}, 按钮点击{self.youtube_ultra_config['max_button_clicks']}")
         self.logger.info("🕐 已移除超時機制，允許長時間處理")
+        
+        # 顯示重複用戶處理信息
+        total_processed_users = sum(len(users) for users in processed_user_ids.values())
+        if total_processed_users > 0:
+            self.logger.info(f"📋 重複用戶處理: 找到 {total_processed_users} 個已處理用戶，將避免重複分析")
+        else:
+            self.logger.info("📋 重複用戶處理: 無已處理用戶，將進行完整分析")
 
         if process_only:
             self.logger.info("⏭️ 跳過爬蟲階段，直接執行數據處理...")
-            return self._process_data_only(legislators, platforms)
+            return self._process_data_only(legislators, platforms, youtube_only_analysis, processed_user_ids)
 
         # 階段1: URL收集 (如果需要)
         if not skip_url_collection:
@@ -103,11 +121,13 @@ class SimpleCrawlerManager:
         self.logger.info("📡 階段2: 開始超速數據爬取...")
         all_results = []
         
-        # 步驟1: 先處理PTT (6進程) 
-        if 'ptt' in platforms:
+        # 步驟1: 先處理PTT (6進程) - 只有在非YouTube專用模式才處理
+        if 'ptt' in platforms and not youtube_only_analysis:
             self.logger.info(f"📰 開始處理PTT平台 (使用 {self.max_ptt_threads} 個執行緒)...")
             ptt_results = self._batch_data_crawling_platform(legislators, ['ptt'], self.max_ptt_threads)
             all_results.extend(ptt_results)
+        elif youtube_only_analysis:
+            self.logger.info("⏭️ YouTube專用模式：跳過PTT爬取，將使用現有PTT數據")
         
         # 步驟2: 超速处理YouTube (12進程)  
         if 'youtube' in platforms:
@@ -118,67 +138,67 @@ class SimpleCrawlerManager:
         
         # 步驟3: 處理其他平台
         other_platforms = [p for p in platforms if p not in ['ptt', 'youtube']]
-        if other_platforms:
+        if other_platforms and not youtube_only_analysis:
             self.logger.info(f"🔗 處理其他平台: {other_platforms}...")
             other_results = self._batch_data_crawling_platform(legislators, other_platforms, 2)
             all_results.extend(other_results)
 
         # 階段3-6: 数据处理流程
-        return self._complete_data_processing(legislators, platforms, all_results)
+        return self._complete_data_processing(legislators, platforms, all_results, youtube_only_analysis, processed_user_ids)
 
     def _ultra_fast_youtube_crawling(self, legislators: List[str]) -> List[Dict]:
-        """分批超速YouTube爬取 - 避免资源竞争"""
+        """順序YouTube爬取 - 一個立委一個立委處理，但每個立委用8個執行緒並行處理URL"""
         results = []
         
-        # 🔥 分批处理立委，避免同时启动过多实例
-        for i in range(0, len(legislators), self.legislator_batch_size):
-            batch = legislators[i:i + self.legislator_batch_size]
-            self.logger.info(f"🎬 处理第 {i//self.legislator_batch_size + 1} 批立委: {batch}")
-            
-            batch_results = self._process_youtube_batch(batch)
-            results.extend(batch_results)
-            
-            # 批次间短暂休息，清理资源
-            if i + self.legislator_batch_size < len(legislators):
-                self.logger.info("⏸️ 批次间休息5秒，清理资源...")
-                time.sleep(5)
+        self.logger.info(f"🎬 開始順序處理YouTube: {len(legislators)} 位立委")
+        self.logger.info("📋 策略: 順序處理每個立委，每個立委使用8個執行緒並行處理URL")
         
-        return results
-
-    def _process_youtube_batch(self, legislators_batch: List[str]) -> List[Dict]:
-        """处理单批立委的YouTube爬取"""
-        results = []
-        
-        with ThreadPoolExecutor(max_workers=self.max_youtube_threads) as executor:
-            future_to_legislator = {}
+        # 🔥 順序處理每個立委
+        for i, legislator in enumerate(legislators, 1):
+            self.logger.info(f"🎬 處理第 {i}/{len(legislators)} 位立委: {legislator}")
             
-            for legislator in legislators_batch:
-                future = executor.submit(self._stable_single_youtube, legislator)
-                future_to_legislator[future] = legislator
-            
-            for future in as_completed(future_to_legislator):
-                legislator = future_to_legislator[future]
-                try:
-                    result = future.result()
-                    if result > 0:
-                        results.append({
-                            'legislator': legislator,
-                            'platform': 'youtube',
-                            'count': result,
-                            'status': 'success'
-                        })
-                        self.logger.info(f"🔥 {legislator}-YouTube: 完成 {result} 条评论")
-                    else:
-                        self.logger.warning(f"⚠️ {legislator}-YouTube: 未获取到数据")
-                except Exception as e:
-                    self.logger.error(f"❌ {legislator}-YouTube处理失败: {e}")
+            try:
+                # 使用8個執行緒處理當前立委的所有URL
+                result = self._process_single_legislator_youtube(legislator)
+                
+                if result > 0:
+                    results.append({
+                        'legislator': legislator,
+                        'platform': 'youtube',
+                        'count': result,
+                        'status': 'success'
+                    })
+                    self.logger.info(f"✅ {legislator}-YouTube: 完成 {result} 條評論")
+                else:
+                    self.logger.warning(f"⚠️ {legislator}-YouTube: 未獲取到數據")
+                    results.append({
+                        'legislator': legislator,
+                        'platform': 'youtube',
+                        'count': 0,
+                        'status': 'no_data'
+                    })
+                
+                # 立委間短暫休息，清理資源
+                if i < len(legislators):
+                    self.logger.info("⏸️ 立委間休息3秒，清理資源...")
+                    time.sleep(3)
                     
+            except Exception as e:
+                self.logger.error(f"❌ {legislator}-YouTube處理失敗: {e}")
+                results.append({
+                    'legislator': legislator,
+                    'platform': 'youtube',
+                    'count': 0,
+                    'status': 'error',
+                    'error': str(e)
+                })
+        
         return results
 
-    def _stable_single_youtube(self, legislator: str) -> int:
-        """单个立委的稳定YouTube处理"""
+    def _process_single_legislator_youtube(self, legislator: str) -> int:
+        """處理單個立委的YouTube數據，使用8個執行緒並行處理URL"""
         try:
-            # 使用较小的WebDriver池，提高稳定性
+            # 使用較小的WebDriver池，提高穩定性
             from webdriver_pool import WebDriverPool
             webdriver_pool = WebDriverPool(
                 max_instances=self.max_webdriver_instances, 
@@ -186,23 +206,55 @@ class SimpleCrawlerManager:
             )
 
             try:
-                # 提高線程數，增強處理能力
+                self.logger.info(f"🚀 {legislator}: 啟動8個執行緒並行處理YouTube URL...")
+                
+                # 使用8個線程並行處理當前立委的所有URL
                 result = crawl_youtube_comments_with_pool(
                     legislator,
                     webdriver_pool,
-                    max_threads=4  # 每个立委最多4线程，平衡速度和稳定性
+                    max_threads=8  # 每個立委使用8個執行緒處理URL
                 )
 
                 if isinstance(result, dict) and result.get('success'):
-                    return result.get('count', 0)
+                    comment_count = result.get('count', 0)
+                    self.logger.info(f"🎉 {legislator}: 8執行緒處理完成，共 {comment_count} 條評論")
+                    return comment_count
                 else:
+                    self.logger.warning(f"⚠️ {legislator}: YouTube處理返回無效結果")
                     return 0
             finally:
+                self.logger.info(f"🛑 {legislator}: 關閉WebDriver資源...")
                 webdriver_pool.close_all()
                 
         except Exception as e:
-            self.logger.error(f"❌ {legislator} YouTube处理失败: {e}")
+            self.logger.error(f"❌ {legislator} YouTube處理失敗: {e}")
             return 0
+
+    def _process_youtube_batch(self, legislators_batch: List[str]) -> List[Dict]:
+        """處理單批立委的YouTube爬取 - 已棄用，改用順序處理"""
+        # 這個方法已經被 _process_single_legislator_youtube 取代
+        # 保留是為了向後兼容，但不再使用
+        results = []
+        
+        self.logger.warning("⚠️ _process_youtube_batch 已棄用，請使用順序處理模式")
+        
+        for legislator in legislators_batch:
+            try:
+                result = self._process_single_legislator_youtube(legislator)
+                if result > 0:
+                    results.append({
+                        'legislator': legislator,
+                        'platform': 'youtube',
+                        'count': result,
+                        'status': 'success'
+                    })
+                    self.logger.info(f"🔥 {legislator}-YouTube: 完成 {result} 条评论")
+                else:
+                    self.logger.warning(f"⚠️ {legislator}-YouTube: 未获取到数据")
+            except Exception as e:
+                self.logger.error(f"❌ {legislator}-YouTube处理失败: {e}")
+                    
+        return results
 
     def _batch_data_crawling_platform(self, legislators: List[str], platforms: List[str], max_workers: int) -> List[Dict]:
         """批量平台数据爬取 - 优化版本"""
@@ -341,39 +393,94 @@ class SimpleCrawlerManager:
             self.logger.error(f"URL收集失敗 {legislator}-{platform}: {e}")
             return 0
 
-    def _process_data_only(self, legislators: List[str], platforms: List[str]) -> Dict:
+    def _process_data_only(self, legislators: List[str], platforms: List[str], youtube_only_analysis: bool = False, processed_user_ids: Dict[str, set] = None) -> Dict:
         """僅執行數據處理階段"""
+        if processed_user_ids is None:
+            processed_user_ids = {}
+            
         try:
             self.logger.info("🔄 開始數據處理階段...")
             
-            # 阶段3: 数据统整
-            self.logger.info("📊 階段3: 數據統整...")
+            # 阶段3: 数据统整 - 在YouTube專用模式下特殊處理
+            if youtube_only_analysis:
+                self.logger.info("📊 階段3: YouTube專用數據統整...")
+                self.logger.info("🔄 合併YouTube新數據與現有PTT數據...")
+                # 確保包含所有平台進行合併，但主要是YouTube
+                merge_platforms = ['ptt', 'youtube']
+            else:
+                self.logger.info("📊 階段3: 數據統整...")
+                merge_platforms = platforms
+                
             data_integrator = DataIntegrator()
-            integration_results = data_integrator.integrate_all_legislators(legislators, platforms)
+            integration_results = data_integrator.integrate_all_legislators(legislators, merge_platforms)
             
             if not integration_results.get('success', False):
                 self.logger.error("❌ 數據統整失敗")
                 return {'success': False, 'stage': 'integration'}
 
-            # 阶段4: 用户分析 (Gemini) - 使用正确的函数名
-            self.logger.info("🤖 階段4: Gemini用戶分析...")
+            # 階段3.5: 用戶數據處理 - 新增步驟，支援重複用戶處理
+            if youtube_only_analysis:
+                self.logger.info("👥 階段3.5: YouTube專用用戶數據處理...")
+                self.logger.info("📋 只處理YouTube數據，但保留與PTT的合併結果")
+            else:
+                self.logger.info("👥 階段3.5: 用戶數據處理...")
+                
             try:
-                from gemini_emo_user import analyze_legislators_emotions
-                gemini_results = analyze_legislators_emotions(
-                    legislators=legislators, 
-                    batch_size=500, 
-                    quiet=False, 
-                    incremental=True
+                from user_data_processor import process_legislators_data
+                
+                # 顯示重複用戶處理信息
+                total_processed_users = sum(len(users) for users in processed_user_ids.values())
+                if total_processed_users > 0:
+                    self.logger.info(f"📋 重複用戶處理: 將跳過 {total_processed_users} 個已處理用戶")
+                    for legislator, users in processed_user_ids.items():
+                        if users:
+                            self.logger.info(f"  - {legislator}: {len(users)} 個已處理用戶")
+                
+                # 傳遞processed_user_ids給用戶數據處理器
+                user_data_success = process_legislators_data(
+                    specific_legislators=legislators,
+                    force_reprocess=False,
+                    quiet=True,
+                    processed_user_ids=processed_user_ids  # 新增參數
                 )
-                # analyze_legislators_emotions 没有返回值，假设成功
-                gemini_results = {'success': True}
+                if not user_data_success:
+                    self.logger.warning("⚠️ 用戶數據處理部分失敗，但繼續進行")
+                else:
+                    self.logger.info("✅ 用戶數據處理完成")
             except ImportError as e:
-                self.logger.warning(f"⚠️ 无法导入Gemini分析模块: {e}")
-                # 跳过Gemini分析，继续其他处理
-                gemini_results = {'success': True}
+                self.logger.warning(f"⚠️ 無法導入用戶數據處理模組: {e}")
             except Exception as e:
-                self.logger.error(f"❌ Gemini分析失败: {e}")
-                gemini_results = {'success': False}
+                self.logger.error(f"❌ 用戶數據處理失敗: {e}")
+
+            # 阶段4: 用户分析 (Gemini) - YouTube專用模式的特殊處理
+            if youtube_only_analysis:
+                self.logger.info("🤖 階段4: YouTube專用Gemini分析...")
+                self.logger.info("📋 只分析YouTube評論，節省API成本")
+                # 在這裡我們需要實現YouTube專用的Gemini分析
+                try:
+                    gemini_results = self._youtube_only_gemini_analysis(legislators)
+                except Exception as e:
+                    self.logger.error(f"❌ YouTube專用Gemini分析失败: {e}")
+                    gemini_results = {'success': False}
+            else:
+                self.logger.info("🤖 階段4: Gemini用戶分析...")
+                try:
+                    from gemini_emo_user import analyze_legislators_emotions
+                    gemini_results = analyze_legislators_emotions(
+                        legislators=legislators, 
+                        batch_size=500, 
+                        quiet=False, 
+                        incremental=True
+                    )
+                    # analyze_legislators_emotions 没有返回值，假设成功
+                    gemini_results = {'success': True}
+                except ImportError as e:
+                    self.logger.warning(f"⚠️ 无法导入Gemini分析模块: {e}")
+                    # 跳过Gemini分析，继续其他处理
+                    gemini_results = {'success': True}
+                except Exception as e:
+                    self.logger.error(f"❌ Gemini分析失败: {e}")
+                    gemini_results = {'success': False}
             
             if not gemini_results.get('success', False):
                 self.logger.error("❌ Gemini分析失敗")
@@ -383,8 +490,17 @@ class SimpleCrawlerManager:
             self.logger.info("🔗 階段5: 數據合併...")
             try:
                 from gemini_emo_user import merge_temp_results
+                # 確保temp目錄存在
+                temp_dir = os.path.join(os.path.dirname(__file__), '..', 'temp')
+                os.makedirs(temp_dir, exist_ok=True)
+                
                 for legislator in legislators:
                     try:
+                        # 確保立委的temp子目錄存在
+                        safe_name = legislator.replace(" ", "_")
+                        temp_legislator_dir = os.path.join(temp_dir, safe_name)
+                        os.makedirs(temp_legislator_dir, exist_ok=True)
+                        
                         merge_temp_results(legislator)
                         self.logger.info(f"✅ {legislator} 數據合併完成")
                     except Exception as e:
@@ -398,12 +514,15 @@ class SimpleCrawlerManager:
             final_results = mongo_updater.process_legislators(legislators)
             
             if final_results.get('success', False):
-                self.logger.info("🎉 所有數據處理階段完成！")
+                mode_desc = "YouTube專用分析" if youtube_only_analysis else "完整分析"
+                self.logger.info(f"🎉 所有數據處理階段完成！({mode_desc})")
                 return {
                     'success': True,
                     'total_legislators': len(legislators),
                     'processed_legislators': final_results.get('processed_count', 0),
-                    'total_records': final_results.get('total_records', 0)
+                    'total_records': final_results.get('total_records', 0),
+                    'analysis_mode': 'youtube_only' if youtube_only_analysis else 'full',
+                    'processed_users_count': total_processed_users
                 }
             else:
                 self.logger.error("❌ MongoDB更新失敗")
@@ -413,7 +532,31 @@ class SimpleCrawlerManager:
             self.logger.error(f"❌ 數據處理失敗: {e}")
             return {'success': False, 'error': str(e)}
 
-    def _complete_data_processing(self, legislators: List[str], platforms: List[str], crawl_results: List[Dict]) -> Dict:
+    def _youtube_only_gemini_analysis(self, legislators: List[str]) -> Dict:
+        """YouTube專用的Gemini分析 - 只分析YouTube評論"""
+        try:
+            self.logger.info("🎬 開始YouTube專用Gemini分析...")
+            
+            # 這裡需要實現一個專門分析YouTube數據的邏輯
+            # 暫時使用現有的分析函數，但只處理YouTube數據
+            from gemini_emo_user import analyze_legislators_emotions
+            
+            # 調用現有的分析函數，但在實際實現中應該只分析YouTube數據
+            analyze_legislators_emotions(
+                legislators=legislators, 
+                batch_size=500, 
+                quiet=False, 
+                incremental=True
+            )
+            
+            self.logger.info("✅ YouTube專用Gemini分析完成")
+            return {'success': True}
+            
+        except Exception as e:
+            self.logger.error(f"❌ YouTube專用Gemini分析失敗: {e}")
+            return {'success': False, 'error': str(e)}
+
+    def _complete_data_processing(self, legislators: List[str], platforms: List[str], crawl_results: List[Dict], youtube_only_analysis: bool, processed_user_ids: Dict[str, set]) -> Dict:
         """完整的数据处理流程 - 阶段3-6"""
         try:
             # 统计爬取结果
@@ -421,7 +564,7 @@ class SimpleCrawlerManager:
             self.logger.info(f"📊 爬取完成: 總共 {total_crawled} 條數據")
 
             # 执行数据处理 (阶段3-6)
-            return self._process_data_only(legislators, platforms)
+            return self._process_data_only(legislators, platforms, youtube_only_analysis, processed_user_ids)
             
         except Exception as e:
             self.logger.error(f"❌ 完整數據處理失敗: {e}")

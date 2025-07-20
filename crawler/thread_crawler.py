@@ -26,7 +26,7 @@ import re
 THREADS_EMAIL = os.environ.get('THREADS_EMAIL')
 THREADS_PASSWORD = os.environ.get('THREADS_PASSWORD')
 
-def initialize_driver(headless=True, retries=3, thread_id=None):
+def initialize_driver(headless=False, retries=3, thread_id=None):
     """
     建立Chrome瀏覽器驅動，支援headless模式與自動重試
     
@@ -50,7 +50,8 @@ def initialize_driver(headless=True, retries=3, thread_id=None):
             
             # 設定 headless 模式
             if headless:
-                options.add_argument("--headless=new")  # 使用新版 headless 模式
+                #options.add_argument("--headless=new")  # 使用新版 headless 模式
+                print("headless mode")
             
             # 基本設定
             options.add_argument('--mute-audio')
@@ -206,13 +207,18 @@ def search_in_threads(driver, input_name):
         driver.get(search_url)
         time.sleep(3)
 
-def scrape_post_urls_with_time(driver, max_scroll_attempts=10, cutoff_date=None):
+def scrape_post_urls_with_time(driver, max_scroll_attempts=300, cutoff_date=None):
     """
     收集 Threads 貼文URL並同時抓取發布時間，支援日期篩選
+    使用新的URL收集邏輯：const base = "https://www.threads.net";
+    const links = [...document.querySelectorAll('a[href*="/post/"]')]
+      .map(a => base + a.getAttribute("href"))
+      .filter(url => !url.includes("/media")) // 過濾圖片頁面
+      .filter((url, index, self) => self.indexOf(url) === index); // 去除重複
     
     參數:
         driver: WebDriver 實例
-        max_scroll_attempts: 最大滾動次數
+        max_scroll_attempts: 最大滾動次數 (預設300)
         cutoff_date: 截止日期，只收集此日期之後的貼文
         
     返回:
@@ -224,6 +230,7 @@ def scrape_post_urls_with_time(driver, max_scroll_attempts=10, cutoff_date=None)
     last_height = driver.execute_script("return document.body.scrollHeight")
     
     print(f"🔍 開始收集 Threads 貼文URL和時間，最大滾動次數: {max_scroll_attempts}")
+    print(f"📏 每次下滑1200像素，總計最多下滑 {max_scroll_attempts * 1200} 像素")
     if cutoff_date:
         if isinstance(cutoff_date, str):
             try:
@@ -233,94 +240,128 @@ def scrape_post_urls_with_time(driver, max_scroll_attempts=10, cutoff_date=None)
         print(f"📅 將篩選 {cutoff_date.strftime('%Y-%m-%d') if cutoff_date else '無'} 之後的貼文")
     
     while counter <= max_scroll_attempts:
-        driver.execute_script("window.scrollTo(0, document.body.scrollHeight);")
-        time.sleep(3)
+        # 使用新的下滑邏輯：一次下滑1200像素
+        driver.execute_script("window.scrollBy(0, 1200);")
+        time.sleep(2)  # 等待內容載入
         
         try:
-            # 找到所有貼文容器
-            post_containers = driver.find_elements(By.CSS_SELECTOR, "article, div[role='article']")
+            # 使用新的URL收集邏輯
+            # 1. 找到所有包含 /post/ 的連結
+            # 2. 過濾掉包含 /media 的圖片頁面
+            # 3. 去除重複URL
             
+            # 執行JavaScript來收集URL
+            js_code = """
+            const base = "https://www.threads.net";
+            // 收集所有包含 /post/ 的連結，包括直接包含時間元素的連結
+            const allLinks = [...document.querySelectorAll('a[href*="/post/"]')];
+            const links = allLinks
+              .map(a => {
+                const href = a.getAttribute("href");
+                if (href && href.includes("/post/")) {
+                  return base + href;
+                }
+                return null;
+              })
+              .filter(url => url && !url.includes("/media")) // 過濾圖片頁面
+              .filter((url, index, self) => self.indexOf(url) === index); // 去除重複
+            return links;
+            """
+            
+            new_urls = driver.execute_script(js_code)
+            
+            # 處理新找到的URL
             new_posts_found = 0
-            for container in post_containers:
+            for url in new_urls:
+                if url in processed_urls:
+                    continue
+                
                 try:
-                    # 找到貼文連結
-                    post_link = None
-                    link_elements = container.find_elements(By.CSS_SELECTOR, "a[href*='/post/']")
+                    # 找到包含此URL的貼文容器
+                    container = None
+                    try:
+                        # 嘗試找到包含此URL的貼文容器
+                        post_containers = driver.find_elements(By.CSS_SELECTOR, "article, div[role='article']")
+                        for cont in post_containers:
+                            link_elements = cont.find_elements(By.CSS_SELECTOR, "a[href*='/post/']")
+                            for link in link_elements:
+                                if link.get_attribute('href') == url:
+                                    container = cont
+                                    break
+                            if container:
+                                break
+                    except Exception as e:
+                        print(f"⚠️ 查找貼文容器失敗: {e}")
                     
-                    for link in link_elements:
-                        url = link.get_attribute('href')
-                        if url and '/post/' in url:
-                            post_link = url
-                            break
-                    
-                    if not post_link or post_link in processed_urls:
-                        continue
-                    
-                    # 找到時間元素
+                    # 如果找不到容器，使用默認時間
                     time_info = None
                     relative_time = None
                     
-                    # 方法1: 尋找 time 元素並優先使用 datetime 屬性（最精確）
-                    try:
-                        time_elements = container.find_elements(By.CSS_SELECTOR, "time")
-                        for time_elem in time_elements:
-                            datetime_attr = time_elem.get_attribute('datetime')
-                            if datetime_attr:
-                                try:
-                                    # 解析 ISO 格式時間 (例如 2025-07-08T00:55:17.000Z)
-                                    parsed_time = datetime.fromisoformat(datetime_attr.replace('Z', '+00:00'))
-                                    time_info = parsed_time.strftime('%Y-%m-%d')
-                                    
-                                    # 同時獲取相對時間文字用於顯示
+                    if container:
+                        # 找到時間元素 - 改進的時間抓取邏輯
+                        try:
+                            # 方法1: 尋找 time 元素並優先使用 datetime 屬性（最精確）
+                            time_elements = container.find_elements(By.CSS_SELECTOR, "time")
+                            for time_elem in time_elements:
+                                datetime_attr = time_elem.get_attribute('datetime')
+                                if datetime_attr:
                                     try:
-                                        # 先嘗試獲取 abbr 元素內的文字
-                                        abbr_elems = time_elem.find_elements(By.CSS_SELECTOR, "abbr")
-                                        if abbr_elems:
-                                            relative_time = abbr_elems[0].text.strip()
-                                            # 如果仍是空的，嘗試獲取 span 元素
-                                            if not relative_time:
-                                                span_elems = time_elem.find_elements(By.CSS_SELECTOR, "span span")
+                                        # 解析 ISO 格式時間 (例如 2025-07-19T18:27:15.000Z)
+                                        parsed_time = datetime.fromisoformat(datetime_attr.replace('Z', '+00:00'))
+                                        time_info = parsed_time.strftime('%Y-%m-%d')  # 直接轉換為 YYYY-MM-DD 格式
+                                        
+                                        # 同時獲取相對時間文字用於顯示
+                                        try:
+                                            # 先嘗試獲取 abbr 元素內的文字
+                                            abbr_elems = time_elem.find_elements(By.CSS_SELECTOR, "abbr")
+                                            if abbr_elems:
+                                                relative_time = abbr_elems[0].text.strip()
+                                                # 如果 abbr 是空的，嘗試獲取 aria-label
+                                                if not relative_time:
+                                                    aria_label = abbr_elems[0].get_attribute('aria-label')
+                                                    if aria_label:
+                                                        relative_time = aria_label.strip()
+                                            else:
+                                                # 嘗試直接獲取 span 元素
+                                                span_elems = time_elem.find_elements(By.CSS_SELECTOR, "span")
                                                 if span_elems:
                                                     relative_time = span_elems[0].text.strip()
-                                        else:
-                                            # 嘗試直接獲取 span 元素
-                                            span_elems = time_elem.find_elements(By.CSS_SELECTOR, "span")
-                                            if span_elems:
-                                                relative_time = span_elems[0].text.strip()
-                                                # 嘗試更深層的 span
-                                                if not relative_time:
-                                                    inner_spans = time_elem.find_elements(By.CSS_SELECTOR, "span span")
-                                                    if inner_spans:
-                                                        relative_time = inner_spans[0].text.strip()
+                                                    # 嘗試更深層的 span
+                                                    if not relative_time:
+                                                        inner_spans = time_elem.find_elements(By.CSS_SELECTOR, "span span")
+                                                        if inner_spans:
+                                                            relative_time = inner_spans[0].text.strip()
+                                        except Exception as e:
+                                            print(f"⚠️  無法從時間元素獲取相對時間文字: {e}")
+                                            relative_time = "Unknown"
+                                        
+                                        print(f"🕐 找到精確時間: datetime='{datetime_attr}' -> date='{time_info}', text='{relative_time}'")
+                                        break
                                     except Exception as e:
-                                        print(f"⚠️  無法從時間元素獲取相對時間文字: {e}")
-                                        relative_time = "Unknown"
-                                    
-                                    print(f"🕐 找到精確時間: datetime='{datetime_attr}' -> date='{time_info}', text='{relative_time}'")
-                                    break
-                                except Exception as e:
-                                    print(f"⚠️  解析 datetime 屬性失敗: {datetime_attr} -> {e}")
-                                    continue
-                    except Exception as e:
-                        print(f"⚠️  查找 time 元素失敗: {e}")
-                    
-                    # 方法2: 如果沒找到 time 元素，嘗試找包含時間文字的元素
-                    if not time_info:
-                        try:
-                            time_text_elements = container.find_elements(By.XPATH, ".//span[contains(text(), '小時') or contains(text(), '分鐘') or contains(text(), '天') or contains(text(), '週') or contains(text(), '月')]")
-                            for elem in time_text_elements:
-                                text = elem.text.strip()
-                                if any(keyword in text for keyword in ['小時', '分鐘', '天', '週', '月']):
-                                    relative_time = text
-                                    # 使用現有的時間轉換函數
-                                    current_time = datetime.now()
-                                    converted_time = convert_relative_time_to_datetime(text, current_time)
-                                    if isinstance(converted_time, datetime):
-                                        time_info = converted_time.strftime('%Y-%m-%d')
-                                        print(f"🕐 相對時間轉換: '{text}' -> '{time_info}'")
-                                    break
+                                        print(f"⚠️  解析 datetime 屬性失敗: {datetime_attr} -> {e}")
+                                        continue
                         except Exception as e:
-                            print(f"⚠️  查找時間文字失敗: {e}")
+                            print(f"⚠️  查找 time 元素失敗: {e}")
+                        
+                        # 方法2: 如果沒找到 time 元素，嘗試找包含時間文字的元素
+                        if not time_info:
+                            try:
+                                # 尋找包含時間關鍵字的元素
+                                time_keywords = ['小時', '分鐘', '天', '週', '月', '年', '前']
+                                time_text_elements = container.find_elements(By.XPATH, ".//*[contains(text(), '小時') or contains(text(), '分鐘') or contains(text(), '天') or contains(text(), '週') or contains(text(), '月') or contains(text(), '年') or contains(text(), '前')]")
+                                for elem in time_text_elements:
+                                    text = elem.text.strip()
+                                    if any(keyword in text for keyword in time_keywords):
+                                        relative_time = text
+                                        # 使用現有的時間轉換函數
+                                        current_time = datetime.now()
+                                        converted_time = convert_relative_time_to_datetime(text, current_time)
+                                        if isinstance(converted_time, datetime):
+                                            time_info = converted_time.strftime('%Y-%m-%d')
+                                            print(f"🕐 相對時間轉換: '{text}' -> '{time_info}'")
+                                        break
+                            except Exception as e:
+                                print(f"⚠️  查找時間文字失敗: {e}")
                     
                     # 如果還是沒找到時間，使用當前時間
                     if not time_info:
@@ -342,9 +383,9 @@ def scrape_post_urls_with_time(driver, max_scroll_attempts=10, cutoff_date=None)
                             pass  # 日期解析失敗，仍然收集
                     
                     # 添加到結果
-                    processed_urls.add(post_link)
+                    processed_urls.add(url)
                     post_entry = {
-                        'url': post_link,
+                        'url': url,
                         'time': relative_time,
                         'date': time_info,
                         'post_time': time_info,  # 新增：用於快速篩選的標準化時間
@@ -354,20 +395,20 @@ def scrape_post_urls_with_time(driver, max_scroll_attempts=10, cutoff_date=None)
                     new_posts_found += 1
                     
                 except Exception as e:
-                    print(f"⚠️  處理貼文容器時出錯: {e}")
+                    print(f"⚠️  處理URL時出錯: {e}")
                     continue
             
             # 顯示進度
             if new_posts_found > 0:
                 print(f"🔄 Threads: 已收集 {len(post_data)} 個貼文 (+{new_posts_found})")
-            elif counter % 3 == 0:
+            elif counter % 10 == 0:  # 每10次滾動才顯示一次，避免日誌過多
                 print(f"🔄 Threads: 已收集 {len(post_data)} 個貼文 (滾動 {counter}/{max_scroll_attempts})")
             
         except Exception as e:
             print(f"❌ 滾動 {counter} 時出錯: {e}")
         
         counter += 1
-        time.sleep(2)
+        time.sleep(1)  # 減少等待時間，提高效率
         
         # 檢查是否到達頁面底部
         new_height = driver.execute_script("return document.body.scrollHeight")
@@ -1123,7 +1164,7 @@ def record_failed_url(log_path, name, url, error):
     except Exception as e:
         print(f"記錄失敗URL時出錯: {e}")
 
-def multi_thread_crawl_posts(post_urls, cookies, output_path, headless=True, num_threads=1, name=None, 
+def multi_thread_crawl_posts(post_urls, cookies, output_path, headless=False, num_threads=1, name=None, 
                        last_crawled_time=None, processed_post_ids=None):
     """
     多執行緒爬取貼文，支援增量式更新
@@ -1347,7 +1388,7 @@ def multi_thread_crawl_posts(post_urls, cookies, output_path, headless=True, num
 def crawl_threads_all_in_one(
     name,
     output_dir=None,
-    headless=True,
+    headless=False,
     num_threads=4,
     ext_driver=None,
     ext_cookies=None,
@@ -1444,7 +1485,7 @@ def crawl_threads_all_in_one(
                     print(f"增量式更新模式，篩選 {cutoff_date.strftime('%Y-%m-%d')} 之後的貼文")
             
             # 使用新的函數收集URL和時間
-            post_data = scrape_post_urls_with_time(driver, max_scroll_attempts=10, cutoff_date=cutoff_date)
+            post_data = scrape_post_urls_with_time(driver, max_scroll_attempts=300, cutoff_date=cutoff_date)
             print(f"找到 {len(post_data)} 個貼文（包含時間資訊）")
             
             # 檢查是否找到任何資料
@@ -1677,3 +1718,6 @@ def crawl_threads_with_pool(name, output_dir, webdriver_pool, last_crawled_time=
             'error': f'Threads爬蟲初始化失敗: {str(e)}',
             'count': 0
         }
+
+if __name__ == "__main__":
+    crawl_threads_all_in_one("蔡培慧")

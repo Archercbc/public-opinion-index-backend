@@ -12,6 +12,7 @@ from config import get_config
 import logging
 from datetime import datetime
 from src.visitor_counter import visitor_counter_bp  # 導入訪問計數器藍圖
+from src.web_ai_assistant import web_ai_bp  # 導入AI助手藍圖
 
 # 設定爬蟲排程的日誌
 logging.basicConfig(level=logging.INFO)
@@ -57,6 +58,9 @@ app.register_blueprint(legislator_app, url_prefix='/api/legislators')
 
 # 註冊訪問統計藍圖
 app.register_blueprint(visitor_counter_bp, url_prefix='/api/visitor')
+
+# 註冊AI助手藍圖
+app.register_blueprint(web_ai_bp)
 
 @app.route('/')
 def health_check():

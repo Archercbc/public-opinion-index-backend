@@ -121,7 +121,7 @@ class DataIntegrator:
                             for comment in video.get('留言資料', []):
                                 normalized.append({
                                     'platform': 'youtube',
-                                    'source': video.get('影片標題', ''),
+                                    'title': video.get('影片標題', ''),
                                     'user': comment.get('主留言', {}).get('用戶名', ''),
                                     'content': comment.get('主留言', {}).get('留言內容', ''),
                                     'time': comment.get('主留言', {}).get('留言時間', ''),
@@ -134,7 +134,7 @@ class DataIntegrator:
                                 for reply in comment.get('回覆', []):
                                     normalized.append({
                                         'platform': 'youtube',
-                                        'source': video.get('影片標題', ''),
+                                        'title': video.get('影片標題', ''),
                                         'user': reply.get('回覆留言者', ''),
                                         'content': reply.get('回覆留言內容', ''),
                                         'time': reply.get('回覆留言時間', ''),
@@ -151,7 +151,7 @@ class DataIntegrator:
                             # 主文章
                             normalized.append({
                                 'platform': 'ptt',
-                                'source': article.get('標題', ''),
+                                'title': article.get('標題', ''),
                                 'user': article.get('作者', ''),
                                 'content': article.get('內容', ''),
                                 'time': article.get('時間', ''),
@@ -163,7 +163,7 @@ class DataIntegrator:
                             for comment in article.get('推文', []):
                                 normalized.append({
                                     'platform': 'ptt',
-                                    'source': article.get('標題', ''),
+                                    'title': article.get('標題', ''),
                                     'user': comment.get('用戶', ''),
                                     'content': comment.get('內容', ''),
                                     'time': comment.get('時間', ''),
@@ -180,7 +180,7 @@ class DataIntegrator:
                         if isinstance(post, dict):
                             normalized.append({
                                 'platform': 'threads',
-                                'source': 'threads_post',
+                                'title': post.get('貼文內容', '')[:100] + '...' if len(post.get('貼文內容', '')) > 100 else post.get('貼文內容', ''),
                                 'user': post.get('用戶名稱', ''),
                                 'content': post.get('貼文內容', ''),
                                 'time': post.get('發布時間', ''),
