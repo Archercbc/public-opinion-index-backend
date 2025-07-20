@@ -3,10 +3,7 @@
 立委罷免數據爬蟲系統 - 簡化版
 只保留核心功能：指定立委、天數、平台進行爬蟲和數據處理
 """
-#'丁學忠', '牛煦庭', '王鴻薇', '江啟臣', '呂玉玲', '李彥秀', '林沛祥', '林思銘',
-#'林德福', '邱若華', '邱鎮軍', '洪孟楷', '徐巧芯', '徐欣瑩', '馬文君', '張其祿',
-#'張嘉郡', '梁文傑', '莊瑞雄', '陳玉珍', '陳建仁', '陳昭姿', '陳椒華', '陳雪生',
-#'陳學聖', '曾銘宗', '游毓蘭'
+
 import os
 import sys
 import json
@@ -22,12 +19,18 @@ if project_root not in sys.path:
     sys.path.insert(0, project_root)
 # 導入必要模組
 from crawler.simple_crawler_manager import SimpleCrawlerManager
+from backup_manager import BackupManager
 
-#'黃仁', '黃國書', '黃建豪', '楊瓊瓔', '萬美玲','葉元之', '廖先翔', '廖偉翔',
+#,
 # 立委列表
 ALL_LEGISLATORS = [
- '劉建國', '歐陽立委', '蔡培慧', '蔡適應', '賴士葆',
-'賴惠員', '鄭正鈐', '魯明哲', '顏寬恒', '羅廷瑋', '羅明才', '羅智強', '謝衣鳳','高虹安'
+ '劉建國', '歐陽立委',  '蔡適應', '賴士葆',
+ '黃仁', '黃國書', '黃建豪', '楊瓊瓔', '萬美玲','葉元之', '廖先翔',
+'賴惠員', '鄭正鈐', '魯明哲', '顏寬恒', '羅廷瑋', '羅明才', '羅智強', '謝衣鳳','高虹安',
+'丁學忠', '牛煦庭', '王鴻薇', '江啟臣', '呂玉玲', '李彥秀', '林沛祥', '林思銘',
+'林德福', '邱若華', '邱鎮軍', '洪孟楷', '徐巧芯', '徐欣瑩', '馬文君', '張其祿',
+'張嘉郡', '梁文傑', '莊瑞雄', '陳玉珍', '陳建仁', '陳昭姿', '陳椒華', '陳椒華',
+'陳學聖', '曾銘宗', '游毓蘭','蔡培慧', '廖偉翔'
 ]
 
 def setup_logging():
@@ -93,6 +96,9 @@ def parse_arguments():
   python main.py --days 400 --platforms ptt,youtube  # 400天PTT+YouTube資料 (YouTube已加速)
   python main.py --skip-url-collection               # 跳過URL收集，只抓數據和處理
   python main.py --process-only                      # 跳過所有爬蟲，只做數據處理
+  python main.py --update-mongo-only                 # 只進行MongoDB更新 (包含最近7天一天一個統計點等)
+  python main.py --backup-only                       # 只進行數據備份，跳過爬蟲和處理
+  python main.py --no-backup                         # 不進行數據備份
         """
     )
     
@@ -112,6 +118,21 @@ def parse_arguments():
 
     parser.add_argument('--skip-url-collection', action='store_true',
                         help='跳過URL收集階段，直接進行數據抓取和後續處理 (適用於URL已收集完成的情況)')
+
+    parser.add_argument('--reset-youtube-data', action='store_true',
+                        help='重置YouTube數據，清理舊的URL和評論數據，重新開始抓取')
+
+    parser.add_argument('--youtube-only-analysis', action='store_true',
+                        help='只爬取和分析YouTube數據，與現有PTT數據合併但不重新分析PTT')
+
+    parser.add_argument('--update-mongo-only', action='store_true',
+                        help='只進行MongoDB更新，跳過URL抓取、資料爬蟲、資料合併分析 (包含最近7天一天一個統計點、最近兩個禮拜兩天一個統計點等)')
+
+    parser.add_argument('--backup-only', action='store_true',
+                        help='只進行數據備份，跳過爬蟲和處理')
+
+    parser.add_argument('--no-backup', action='store_true',
+                        help='不進行數據備份')
 
     return parser.parse_args()
 
@@ -146,6 +167,52 @@ def get_legislators_with_data():
 
     return legislators_with_data
 
+def reset_youtube_data(legislators):
+    """重置YouTube數據，清理舊的URL和評論數據"""
+    import os
+    import shutil
+    
+    for legislator in legislators:
+        # 清理YouTube URL檔案
+        youtube_href_file = f"crawler/href/youtube/{legislator}.json"
+        if os.path.exists(youtube_href_file):
+            try:
+                os.remove(youtube_href_file)
+                print(f"🗑️ 已刪除 {legislator} 的YouTube URL檔案")
+            except Exception as e:
+                print(f"⚠️ 刪除 {legislator} URL檔案失敗: {e}")
+        
+        # 清理YouTube評論數據檔案
+        youtube_data_file = f"crawler/data/youtube/{legislator}.json"
+        if os.path.exists(youtube_data_file):
+            try:
+                os.remove(youtube_data_file)
+                print(f"🗑️ 已刪除 {legislator} 的YouTube評論數據")
+            except Exception as e:
+                print(f"⚠️ 刪除 {legislator} 評論數據失敗: {e}")
+        
+        # 清理已處理的數據
+        alldata_file = f"crawler/processed/alldata/{legislator}.json"
+        if os.path.exists(alldata_file):
+            try:
+                os.remove(alldata_file)
+                print(f"🗑️ 已刪除 {legislator} 的整合數據")
+            except Exception as e:
+                print(f"⚠️ 刪除 {legislator} 整合數據失敗: {e}")
+                
+        # 清理用戶數據
+        user_files = [
+            f"crawler/processed/user_data/{legislator}_users.json",
+            f"crawler/processed/user_data/{legislator}_gemini_format.json"
+        ]
+        for user_file in user_files:
+            if os.path.exists(user_file):
+                try:
+                    os.remove(user_file)
+                    print(f"🗑️ 已刪除 {legislator} 的用戶數據檔案")
+                except Exception as e:
+                    print(f"⚠️ 刪除 {legislator} 用戶數據失敗: {e}")
+
 def main():
     """簡化主程式 - 只執行爬蟲和數據處理"""
     # 設置日誌
@@ -164,6 +231,59 @@ def main():
             input("按 Enter 鍵退出...")  # 防止窗口立即关闭
             return 1
         
+        # 處理 --update-mongo-only 模式
+        if args.update_mongo_only:
+            logger.info("🔄 --update-mongo-only 模式啟動...")
+            try:
+                from simple_wordcloud_analyzer import MongoUpdateAnalyzer
+                analyzer = MongoUpdateAnalyzer()
+                
+                # 獲取要分析的立委
+                if args.legislators:
+                    legislators = args.legislators
+                    logger.info(f"📊 指定更新立委: {legislators}")
+                    results = analyzer.analyze_all_legislators(legislators)
+                else:
+                    # 分析所有有數據的立委
+                    logger.info("📊 更新所有立委數據")
+                    results = analyzer.analyze_all_legislators()
+                
+                if results:
+                    logger.info(f"✅ MongoDB更新完成: 成功更新 {len(results)} 位立委")
+                    logger.info("🎉 所有MongoDB更新完成！")
+                else:
+                    logger.warning("⚠️ MongoDB更新未產生結果")
+                
+                input("按 Enter 鍵退出...")
+                return 0
+                
+            except ImportError as e:
+                logger.error(f"❌ 導入文字雲分析器失敗: {e}")
+                input("按 Enter 鍵退出...")
+                return 1
+            except Exception as e:
+                logger.error(f"❌ 文字雲分析失敗: {e}")
+                import traceback
+                logger.error(f"詳細錯誤: {traceback.format_exc()}")
+                input("按 Enter 鍵退出...")
+            return 1
+        
+        # 處理 --backup-only 模式
+        if args.backup_only:
+            logger.info("🔄 --backup-only 模式啟動...")
+            try:
+                backup_manager = BackupManager()
+                backup_manager.backup_all_legislators()
+                logger.info("✅ 數據備份完成！")
+                input("按 Enter 鍵退出...")
+                return 0
+            except Exception as e:
+                logger.error(f"❌ 數據備份失敗: {e}")
+                import traceback
+                logger.error(f"詳細錯誤: {traceback.format_exc()}")
+                input("按 Enter 鍵退出...")
+            return 1
+
         # 獲取參數
         start_date, end_date = get_date_range(args)
 
@@ -193,8 +313,56 @@ def main():
             logger.info("⏭️ 執行模式: 只進行數據處理 (跳過所有爬蟲)")
         elif args.skip_url_collection:
             logger.info("⏭️ 執行模式: 跳過URL收集，直接抓取數據和處理")
+        elif args.youtube_only_analysis:
+            logger.info("🎬 執行模式: YouTube專用流程 (爬取YT→合併現有PTT→只分析YT數據)")
+            platforms = ['youtube']  # 強制只處理YouTube
         else:
             logger.info("🚀 執行模式: 完整爬蟲流程 (URL收集→數據抓取→處理)")
+
+        # 🔄 數據備份處理
+        backup_manager = None
+        processed_user_ids = {}  # 儲存每個立委的已處理用戶ID
+        
+        if not args.no_backup and not args.update_mongo_only:
+            logger.info("🔄 開始數據備份流程...")
+            try:
+                backup_manager = BackupManager()
+                
+                # 為每個立委進行備份
+                for legislator in legislators:
+                    logger.info(f"📁 備份 {legislator} 的現有資料...")
+                    
+                    # 1. 備份現有資料
+                    backup_paths = backup_manager.backup_existing_data(legislator)
+                    logger.info(f"✅ {legislator} 備份完成: {backup_paths}")
+                    
+                    # 2. 獲取已處理的用戶ID（用於避免重複處理）
+                    processed_users = backup_manager.get_processed_user_ids(legislator)
+                    processed_user_ids[legislator] = processed_users
+                    logger.info(f"📋 {legislator} 找到 {len(processed_users)} 個已處理用戶")
+                    
+                    # 3. 清理現有資料（為新抓取做準備）
+                    if not args.process_only:  # 只有在非process-only模式下才清理
+                        backup_manager.clear_existing_data(legislator)
+                        logger.info(f"🧹 {legislator} 現有資料已清理")
+                
+                logger.info("✅ 所有立委備份完成！")
+                
+            except Exception as e:
+                logger.error(f"❌ 數據備份失敗: {e}")
+                import traceback
+                logger.error(f"詳細錯誤: {traceback.format_exc()}")
+                if not args.process_only:  # 只有在非process-only模式下才中斷
+                    input("按 Enter 鍵退出...")
+                    return 1
+        else:
+            logger.info("⏭️ 跳過數據備份")
+        
+        # 重置YouTube數據 (如果需要)
+        if args.reset_youtube_data:
+            logger.info("🔄 重置YouTube數據...")
+            reset_youtube_data(legislators)
+            logger.info("✅ YouTube數據重置完成")
         
         # 確認繼續
         if not args.process_only and len(legislators) > 5:
@@ -227,12 +395,17 @@ def main():
                 days=args.days,
                 platforms=platforms,
                 process_only=args.process_only,
-                skip_url_collection=args.skip_url_collection
+                skip_url_collection=args.skip_url_collection,
+                youtube_only_analysis=args.youtube_only_analysis,
+                processed_user_ids=processed_user_ids  # 傳遞已處理的用戶ID
             )
 
             if result and result.get('success', False):
+                processed_users_count = result.get('processed_users_count', 0)
                 logger.info(f"✅ 爬蟲流程完成: 處理了 {result.get('total_legislators', 0)} 位立委")
                 logger.info(f"📊 統計: 爬取 {result.get('total_records', 0)} 筆資料")
+                if processed_users_count > 0:
+                    logger.info(f"📋 重複用戶處理: 跳過了 {processed_users_count} 個已處理用戶")
                 logger.info("🎉 所有流程執行完成！")
                 input("按 Enter 鍵退出...")
                 return 0

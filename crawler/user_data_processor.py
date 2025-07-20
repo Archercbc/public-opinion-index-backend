@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """
-用戶留言資料處理工具
+用戶留言資料處理工具 - 優化版
 
 功能：
 1. 合併各大平台的原始資料（YouTube、PTT、Threads、Facebook）到 alldata
 2. 從 alldata 讀取已合併的原始資料
 3. 統整每個用戶的留言內容，處理時間格式
 4. 生成用戶留言統整結果，儲存至 processed/user_data 目錄
+5. 📌 只生成兩種檔案：{立委名}_users.json 和 {立委名}_gemini_format.json
 
 用法：
 python user_data_processor.py [--merge-first] [--legislators 立委名稱...]
@@ -34,6 +35,8 @@ def parse_arguments():
                        help='先執行各平台資料合併再處理用戶資料')
     parser.add_argument('--quiet', action='store_true',
                        help='減少輸出訊息')
+    parser.add_argument('--clean-extra-files', action='store_true',
+                       help='清理多餘的emotion_ready檔案')
     return parser.parse_args()
 
 # 設置日誌
@@ -60,6 +63,33 @@ os.makedirs(PROCESSED_DIR, exist_ok=True)
 os.makedirs(ALLDATA_DIR, exist_ok=True)
 os.makedirs(USER_DATA_DIR, exist_ok=True)
 os.makedirs(FINAL_DATA_DIR, exist_ok=True)
+
+def clean_extra_user_data_files():
+    """清理多餘的emotion_ready檔案"""
+    logger.info("🧹 開始清理多餘的user_data檔案...")
+    
+    if not os.path.exists(USER_DATA_DIR):
+        logger.info("user_data目錄不存在，跳過清理")
+        return
+    
+    # 尋找所有emotion_ready檔案
+    emotion_files = glob.glob(os.path.join(USER_DATA_DIR, "*_emotion_ready.json"))
+    
+    if not emotion_files:
+        logger.info("✅ 沒有找到需要清理的emotion_ready檔案")
+        return
+    
+    cleaned_count = 0
+    for file_path in emotion_files:
+        try:
+            os.remove(file_path)
+            filename = os.path.basename(file_path)
+            logger.info(f"🗑️ 已刪除: {filename}")
+            cleaned_count += 1
+        except Exception as e:
+            logger.error(f"❌ 刪除檔案失敗 {file_path}: {e}")
+    
+    logger.info(f"🧹 清理完成: 共刪除 {cleaned_count} 個多餘檔案")
 
 def merge_platform_data():
     """
@@ -172,7 +202,7 @@ def process_youtube_data(data, filename):
                                 "標題": video_title,
                                 "留言內容": main_comment.get('留言內容', ''),
                                 "日期": main_comment.get('留言時間', ''),
-                                "source": "youtube",
+                                "platform": "youtube",
                                 "url": video_url,
                                 "按讚數": main_comment.get('按讚數', '0')
                             }
@@ -187,7 +217,7 @@ def process_youtube_data(data, filename):
                                     "標題": video_title,
                                     "留言內容": reply.get('回覆留言內容', ''),
                                     "日期": reply.get('回覆留言時間', ''),
-                                    "source": "youtube",
+                                    "platform": "youtube",
                                     "url": video_url,
                                     "按讚數": reply.get('回覆留言按讚數', '0')
                                 }
@@ -201,7 +231,7 @@ def process_youtube_data(data, filename):
                         "標題": item.get('影片標題', item.get('video_title', '')),
                         "留言內容": item.get('留言內容', item.get('text', item.get('content', ''))),
                         "日期": item.get('日期', item.get('date', item.get('crawl_time', ''))),
-                        "source": "youtube",
+                        "platform": "youtube",
                         "url": item.get('video_url', ''),
                         "按讚數": item.get('按讚數', item.get('likes', '0'))
                     }
@@ -221,7 +251,7 @@ def process_youtube_data(data, filename):
                             "標題": video_title,
                             "留言內容": main_comment.get('留言內容', ''),
                             "日期": main_comment.get('留言時間', ''),
-                            "source": "youtube",
+                            "platform": "youtube",
                             "按讚數": main_comment.get('按讚數', '0')
                         }
                         if comment["留言內容"]:
@@ -235,7 +265,7 @@ def process_youtube_data(data, filename):
                                 "標題": video_title,
                                 "留言內容": reply.get('回覆留言內容', ''),
                                 "日期": reply.get('回覆留言時間', ''),
-                                "source": "youtube",
+                                "platform": "youtube",
                                 "按讚數": reply.get('回覆留言按讚數', '0')
                             }
                             if comment["留言內容"]:
@@ -256,7 +286,7 @@ def process_ptt_data(data, filename):
                     "標題": item.get('標題', ''),
                     "留言內容": item.get('留言', ''),  # PTT 使用 '留言' 欄位
                     "日期": item.get('日期', ''),
-                    "source": "ptt",
+                    "platform": "ptt",
                     "url": item.get('url', ''),
                     "推噓": item.get('標籤', ''),  # PTT 使用 '標籤' 表示推噓
                     "IP地址": item.get('IP地址', '')
@@ -272,7 +302,7 @@ def process_ptt_data(data, filename):
                             "標題": item.get('標題', ''),  # 使用主留言的標題
                             "留言內容": reply.get('留言', ''),
                             "日期": reply.get('日期', ''),
-                            "source": "ptt",
+                            "platform": "ptt",
                             "url": item.get('url', ''),
                             "推噓": "回覆",
                             "IP地址": reply.get('IP地址', '')
@@ -297,7 +327,7 @@ def process_threads_data(data, filename):
                         "標題": "",  # Threads沒有標題概念
                         "留言內容": main_post.get('內容', ''),
                         "日期": main_post.get('時間', ''),
-                        "source": "threads",
+                        "platform": "threads",
                         "threads_post_id": item.get('threads_post_id', ''),
                         "threads_post_url": item.get('threads_post_url', ''),
                         "推噓": "推",  # 主貼文標記為推
@@ -316,7 +346,7 @@ def process_threads_data(data, filename):
                             "標題": "",
                             "留言內容": reply.get('留言', ''),
                             "日期": reply.get('時間', ''),
-                            "source": "threads",
+                            "platform": "threads",
                             "threads_comment_id": reply.get('threads_comment_id', ''),
                             "threads_post_url": item.get('threads_post_url', ''),
                             "推噓": "推",  # 預設為推
@@ -343,7 +373,7 @@ def process_facebook_data(data, filename):
                         "標題": "",
                         "留言內容": post_content,
                         "日期": "",
-                        "source": "facebook",
+                        "platform": "facebook",
                         "facebook_post_id": "",  # 需要從爬蟲補充
                         "推噓": "推",  # 主貼文標記為推
                         "按讚數": 0,
@@ -361,7 +391,7 @@ def process_facebook_data(data, filename):
                             "標題": "",
                             "留言內容": fb_comment.get('留言內容', ''),
                             "日期": fb_comment.get('留言時間', ''),
-                            "source": "facebook",
+                            "platform": "facebook",
                             "facebook_comment_id": "",  # 需要從爬蟲補充
                             "推噓": "推",  # 預設為推
                             "按讚數": fb_comment.get('按讚數', 0),
@@ -520,8 +550,9 @@ def consolidate_comments_from_files_by_user_parsed():
                     "留言內容": comment.get('留言內容') or comment.get('content') or "",
                     "情感標籤": comment.get('情感標籤') or "",
                     "情緒": comment.get('情緒') or "",
-                    "日期": comment.get('日期') or comment.get('date') or "",
-                    "source": comment.get('source') or ""
+                    "日期": comment.get('日期') or comment.get('date') or comment.get('時間') or "",
+                    "source": comment.get('source') or comment.get('平台') or "",
+                    "平台": comment.get('平台') or comment.get('source') or ""
                 }
 
                 # 合併上文留言到標題
@@ -572,7 +603,7 @@ def save_consolidated_comments_by_user_parsed(consolidated_data):
     
     logger.info(f"已保存用戶總覽資訊，共 {all_users_count} 個用戶")
 
-def process_all_legislators():
+def process_all_legislators(processed_user_ids=None):
     """處理所有立委的用戶資料"""
     # 1. 統整用戶留言資料
     logger.info("開始統整用戶留言資料...")
@@ -596,10 +627,9 @@ def extract_comment_details(user_comments):
         user_comments: 用戶的所有留言列表
     
     Returns:
-        dict: 包含最後留言時間、來源平台等資訊
+        dict: 包含最後留言時間等資訊
     """
     latest_time = None
-    source_platforms = set()
     total_comments = len(user_comments)
     
     for comment in user_comments:
@@ -607,16 +637,9 @@ def extract_comment_details(user_comments):
         comment_time = parse_date(comment.get('日期', ''))
         if comment_time and (not latest_time or comment_time > latest_time):
             latest_time = comment_time
-        
-        # 提取平台
-        platform = comment.get('source', '')
-        if platform:
-            source_platforms.add(platform)
     
     return {
         'latest_comment_time': latest_time.strftime('%Y-%m-%d') if latest_time else '',
-        'source_platforms': list(source_platforms),
-        'primary_platform': list(source_platforms)[0] if source_platforms else '未知',
         'comment_count': total_comments
     }
 
@@ -640,11 +663,21 @@ def prepare_for_emotion_analysis(user_data_summary):
         # 格式化留言內容
         formatted_comments = []
         for comment in comments:
+            # 確保所有欄位都有正確的值
+            title = comment.get('title', '') or comment.get('標題', '')
+            content = comment.get('content', '') or comment.get('留言內容', '')
+            time = comment.get('time', '') or comment.get('時間', '') or comment.get('日期', '')
+            platform = comment.get('platform', '') or comment.get('來源', '')
+            
+            # 如果標題為空，使用內容的前50個字符作為標題
+            if not title and content:
+                title = content[:50] + '...' if len(content) > 50 else content
+            
             formatted_comment = {
-                '標題': comment.get('標題', ''),
-                '留言內容': comment.get('留言內容', ''),
-                '日期': comment.get('日期', ''),
-                '來源': comment.get('source', '')
+                '標題': title,
+                '留言內容': content,
+                '日期': time,
+                '來源': platform
             }
             formatted_comments.append(formatted_comment)
         
@@ -654,7 +687,7 @@ def prepare_for_emotion_analysis(user_data_summary):
     
     return formatted_data
 
-def process_legislators_data(specific_legislators=None, force_reprocess=False, quiet=False):
+def process_legislators_data(specific_legislators=None, force_reprocess=False, quiet=False, processed_user_ids=None):
     """
     統一的立委資料處理接口
     
@@ -662,12 +695,27 @@ def process_legislators_data(specific_legislators=None, force_reprocess=False, q
         specific_legislators: 要處理的特定立委列表，None表示處理所有立委
         force_reprocess: 是否強制重新處理
         quiet: 是否使用安靜模式
+        processed_user_ids: 已處理的用戶ID字典 {立委名: {用戶ID: {'last_analysis_time': '2025-07-20', 'comment_count': 5}}}
     
     Returns:
         bool: 處理是否成功
     """
     if quiet:
         logger.setLevel(logging.WARNING)
+    
+    if processed_user_ids is None:
+        processed_user_ids = {}
+    
+    # 顯示重複用戶處理信息
+    total_processed_users = sum(len(users) for users in processed_user_ids.values())
+    if total_processed_users > 0:
+        logger.info(f"📋 重複用戶處理: 找到 {total_processed_users} 個已處理用戶")
+        logger.info("🔄 重複用戶處理策略: 重新分析有新留言的用戶（立場可能轉變）")
+        for legislator, users in processed_user_ids.items():
+            if users:
+                logger.info(f"  - {legislator}: {len(users)} 個已處理用戶")
+    else:
+        logger.info("📋 重複用戶處理: 無已處理用戶，將進行完整分析")
     
     if specific_legislators:
         logger.info(f"開始處理特定立委的用戶資料：{specific_legislators}")
@@ -678,7 +726,7 @@ def process_legislators_data(specific_legislators=None, force_reprocess=False, q
             logger.warning("合併資料失敗，嘗試處理現有的合併資料...")
         
         # 然後處理用戶統計（針對特定立委）
-        process_success = process_specific_legislators_users(specific_legislators)
+        process_success = process_specific_legislators_users(specific_legislators, processed_user_ids)
         if not process_success:
             logger.error("用戶統計失敗")
             return False
@@ -696,7 +744,7 @@ def process_legislators_data(specific_legislators=None, force_reprocess=False, q
             return False
         
         # 然後處理用戶統計
-        success = process_all_legislators()
+        success = process_all_legislators(processed_user_ids)
         if not success:
             logger.error("用戶統計失敗")
             return False
@@ -798,11 +846,17 @@ def merge_legislators_data(legislators):
     """合併立委數據的別名函數"""
     return merge_specific_legislators_data(legislators)
 
-def process_specific_legislators_users(legislators):
+def process_specific_legislators_users(legislators, processed_user_ids=None):
     """處理特定立委的用戶統計"""
+    if processed_user_ids is None:
+        processed_user_ids = {}
+        
     logger.info(f"📊 開始處理特定立委的用戶統計: {legislators}")
     # 目錄已在上方創建
     success_count = 0
+    skipped_users_count = 0
+    reanalyzed_users_count = 0
+    
     for legislator in legislators:
         logger.info(f"   📋 處理立委: {legislator}")
         alldata_file = os.path.join(ALLDATA_DIR, f"{legislator}.json")
@@ -813,11 +867,53 @@ def process_specific_legislators_users(legislators):
         try:
             with open(alldata_file, 'r', encoding='utf-8') as f:
                 comments = json.load(f)
+            
             user_stats = defaultdict(list)
+            processed_users = processed_user_ids.get(legislator, {})
+            
+            # 統計跳過的用戶和重新分析的用戶
+            skipped_users = 0
+            reanalyzed_users = 0
+            
             for comment in comments:
                 user_name = (comment.get('用戶', '') or comment.get('user', '')).strip()
                 if user_name:
+                    # 檢查是否為已處理的用戶
+                    if user_name in processed_users:
+                        # 檢查是否有新留言
+                        last_analysis_time = processed_users[user_name].get('last_analysis_time')
+                        if last_analysis_time:
+                            try:
+                                # 解析日期
+                                last_analysis_date = datetime.strptime(last_analysis_time, '%Y-%m-%d')
+                                # 解析當前留言的日期
+                                comment_date = parse_date(comment.get('日期', ''))
+                                if comment_date and comment_date > last_analysis_date:
+                                    logger.info(f"   🔄 {user_name} 有新留言（{comment.get('日期', '')}），重新分析立場")
+                                    reanalyzed_users += 1
+                                    # 更新處理時間
+                                    processed_users[user_name]['last_analysis_time'] = comment.get('日期', '')
+                                else:
+                                    skipped_users += 1
+                                    continue  # 跳過已處理的用戶
+                            except Exception as e:
+                                logger.warning(f"   ⚠️ 日期解析失敗 {user_name}: {e}")
+                                # 如果日期解析失敗，重新分析
+                                reanalyzed_users += 1
+                        else:
+                            # 如果沒有上次分析時間，則視為新用戶
+                            logger.info(f"   🔄 {user_name} 是新用戶，進行完整分析")
+                            reanalyzed_users += 1
                     user_stats[user_name].append(comment)
+            
+            if skipped_users > 0:
+                logger.info(f"   ⏭️ 跳過 {skipped_users} 個無新留言的已處理用戶")
+                skipped_users_count += skipped_users
+            
+            if reanalyzed_users > 0:
+                logger.info(f"   🔄 重新分析 {reanalyzed_users} 個有新留言的用戶")
+                reanalyzed_users_count += reanalyzed_users
+            
             user_summary = []
             for user_name, user_comments in user_stats.items():
                 details = extract_comment_details(user_comments)
@@ -825,40 +921,53 @@ def process_specific_legislators_users(legislators):
                     'user_name': user_name,
                     'comment_count': details['comment_count'],
                     'latest_comment_time': details['latest_comment_time'],
-                    'source_platforms': details['source_platforms'],
-                    'primary_platform': details['primary_platform'],
                     'all_comments': user_comments
                 }
                 user_summary.append(user_info)
+            
             output_file = os.path.join(USER_DATA_DIR, f"{legislator}_users.json")
             with open(output_file, 'w', encoding='utf-8') as f:
                 json.dump(user_summary, f, ensure_ascii=False, indent=2)
+            
             emotion_analysis_data = prepare_for_emotion_analysis(user_summary)
             # 修復文件名：使用_gemini_format.json而不是_emotion_ready.json
             emotion_file = os.path.join(USER_DATA_DIR, f"{legislator}_gemini_format.json")
             with open(emotion_file, 'w', encoding='utf-8') as f:
                 json.dump(emotion_analysis_data, f, ensure_ascii=False, indent=2)
+            
             success_count += 1
-            logger.info(f"   💾 用戶統計完成: {legislator} ({len(user_summary)} 位用戶)")
+            logger.info(f"   💾 用戶統計完成: {legislator} ({len(user_summary)} 位用戶, 跳過 {skipped_users} 位, 重新分析 {reanalyzed_users} 位)")
+            
         except Exception as e:
             logger.error(f"   ❌ 處理用戶統計失敗: {legislator} - {e}")
+    
     logger.info(f"✅ 特定立委用戶統計完成！處理立委數: {success_count}")
+    if skipped_users_count > 0:
+        logger.info(f"⏭️ 總共跳過 {skipped_users_count} 個無新留言的已處理用戶")
+    if reanalyzed_users_count > 0:
+        logger.info(f"🔄 總共重新分析 {reanalyzed_users_count} 個有新留言的用戶")
     if success_count == 0:
         logger.info("💡 沒有處理任何立委資料，可能需要先執行爬蟲收集資料")
     return True
 
 def main():
-    """主程式"""
+    """主程式 - 優化版"""
     args = parse_arguments()
     
     if args.quiet:
         logger.setLevel(logging.WARNING)
     
+    # 🧹 清理多餘檔案
+    if args.clean_extra_files:
+        clean_extra_user_data_files()
+        return
+    
     if not args.quiet:
-        print("\n===== 用戶留言資料處理工具 =====\n")
+        print("\n===== 用戶留言資料處理工具 (優化版) =====\n")
         print("功能：")
         print("1. 合併各大平台資料到 alldata")
         print("2. 統整用戶留言並儲存結果到 processed/user_data 目錄")
+        print("3. 📌 只生成 _users.json 和 _gemini_format.json 兩種檔案")
         print("\n處理中，請稍候...")
     
     # 步驟1：如果指定了 --merge-first，先執行資料合併
@@ -885,15 +994,21 @@ def main():
         for legislator in args.legislators:
             if not args.quiet:
                 print(f"處理立委: {legislator}")
-            # 處理特定立委的邏輯
-            success = process_all_legislators()
+        success = process_all_legislators()
     else:
         # 處理所有立委
         success = process_all_legislators()
     
-    if success:
+    # 步驟3：生成Gemini格式數據
+    if not args.quiet:
+        print("\n🤖 步驟3: 生成Gemini分析格式數據...")
+    
+    gemini_success = create_user_format_for_gemini(args.legislators)
+    
+    if success and gemini_success:
         if not args.quiet:
             print("\n✅ 處理完成！資料已儲存到 processed/user_data 目錄")
+            print("📌 只生成了必要的檔案：_users.json 和 _gemini_format.json")
     else:
         if not args.quiet:
             print("\n❌ 處理過程中發生錯誤，請查看日誌檔案")
@@ -926,6 +1041,7 @@ def process_legislators_data_legacy():
 def create_user_format_for_gemini(legislators=None):
     """
     創建符合Gemini分析要求的用戶格式數據
+    📌 只生成 gemini_format.json，不生成多餘檔案
     格式: "user_id": {"comments": [...], "latest_date": "..."}
 
     Args:
@@ -990,52 +1106,59 @@ def create_user_format_for_gemini(legislators=None):
                                 "source": "ptt"
                             }
                     elif item.get('source') == 'threads':
-                        # Threads貼文 - 使用'用戶'字段作為user_id
+                        # Threads留言
                         if '用戶' in item:
                             user_id = item['用戶']
                             comment_data = {
                                 "標題": item.get('標題', ''),
-                                "留言內容": item.get('內容', ''),
+                                "留言內容": item.get('留言內容', ''),
                                 "情感標籤": "",  # 待Gemini分析
                                 "情緒": "",     # 待Gemini分析
                                 "日期": item.get('日期', ''),
                                 "source": "threads"
                             }
 
-                    # 添加到用戶數據中
+                    # 將數據加入用戶列表
                     if user_id and comment_data:
                         user_data[user_id].append(comment_data)
 
-                # 轉換為最終格式
-                final_user_data = {}
+                # 轉換為Gemini所需的格式
+                gemini_format_data = {}
                 for user_id, comments in user_data.items():
-                    # 按日期排序，取最新日期
-                    sorted_comments = sorted(comments, key=lambda x: x.get('日期', ''), reverse=True)
-                    latest_date = sorted_comments[0].get('日期', '') if sorted_comments else ''
-
-                    final_user_data[user_id] = {
-                        "comments": sorted_comments,
+                    if not comments:
+                        continue
+                    
+                    # 找出最新日期
+                    latest_date = ""
+                    for comment in comments:
+                        comment_date = comment.get('日期', '')
+                        if comment_date and (not latest_date or comment_date > latest_date):
+                            latest_date = comment_date
+                    
+                    gemini_format_data[user_id] = {
+                        "comments": comments,
                         "latest_date": latest_date,
                         "comment_count": len(comments)
                     }
 
-                # 保存到user_data目錄
+                # 📌 只保存gemini_format格式，不生成多餘檔案
                 output_file = os.path.join(USER_DATA_DIR, f"{legislator}_gemini_format.json")
+                
                 with open(output_file, 'w', encoding='utf-8') as f:
-                    json.dump(final_user_data, f, ensure_ascii=False, indent=2)
+                    json.dump(gemini_format_data, f, ensure_ascii=False, indent=2)
 
-                logger.info(f"✅ {legislator} 用戶格式數據已保存: {len(final_user_data)} 個用戶")
+                logger.info(f"✅ {legislator}: 生成Gemini格式數據 - {len(gemini_format_data)} 位用戶")
                 success_count += 1
 
             except Exception as e:
                 logger.error(f"❌ 處理 {legislator} 時發生錯誤: {e}")
                 continue
 
-        logger.info(f"🎉 Gemini格式用戶數據創建完成！成功處理 {success_count} 位立委")
+        logger.info(f"🎉 Gemini格式數據生成完成: {success_count}/{len(legislators)} 位立委")
         return success_count > 0
 
     except Exception as e:
-        logger.error(f"❌ 創建Gemini格式數據時發生錯誤: {e}")
+        logger.error(f"❌ 創建Gemini格式數據失敗: {e}")
         return False
 
 if __name__ == "__main__":

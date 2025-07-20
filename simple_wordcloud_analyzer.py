@@ -1,0 +1,1200 @@
+"""
+MongoDB更新分析器
+專門處理立委數據的MongoDB更新，包含最近7天一天一個統計點、最近兩個禮拜兩天一個統計點等
+"""
+
+import os
+import json
+import logging
+from datetime import datetime, timedelta
+from typing import Dict, Any, List, Optional
+from collections import Counter, defaultdict
+from pathlib import Path
+import jieba
+import re
+
+# 設置日誌
+logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
+logger = logging.getLogger(__name__)
+
+class MongoUpdateAnalyzer:
+    """MongoDB更新分析器"""
+    
+    def __init__(self):
+        """初始化分析器"""
+        # 設置日誌
+        logging.basicConfig(level=logging.INFO)
+        self.logger = logging.getLogger(__name__)
+        
+        # 設置目錄
+        self.base_dir = Path("crawler")
+        self.final_data_dir = self.base_dir / "processed" / "final_data"
+        self.analysis_dir = self.base_dir / "processed" / "analysis"
+        self.analysis_dir.mkdir(exist_ok=True)
+        
+        # 加載停用詞
+        self.stopwords = self._load_stopwords()
+        
+        # 情感分析關鍵詞
+        self.positive_words = {
+            'joy': ['高興', '開心', '快樂', '興奮', '歡喜', '愉悅', '滿意', '讚', '棒', '好', '優秀', '專業', '加油'],
+            'trust': ['信任', '相信', '可靠', '誠實', '正直', '負責', '認真', '用心', '努力'],
+            'anticipation': ['期待', '希望', '展望', '未來', '進步', '發展', '改善', '提升']
+        }
+        
+        self.negative_words = {
+            'anger': ['憤怒', '生氣', '火大', '不爽', '討厭', '恨', '垃圾', '爛', '差', '廢物', '無能'],
+            'sadness': ['悲傷', '難過', '失望', '沮喪', '傷心', '痛苦', '絕望', '無奈'],
+            'fear': ['恐懼', '害怕', '擔心', '憂慮', '不安', '緊張', '恐慌', '驚慌'],
+            'disgust': ['噁心', '厭惡', '反感', '討厭', '嫌棄', '鄙視', '看不起'],
+            'surprise': ['驚訝', '震驚', '意外', '沒想到', '不可思議', '難以置信']
+        }
+        
+        # 政治相關停用詞
+        self.political_stopwords = {
+            '政黨相關': ['民進黨', '國民黨', '民眾黨', '時代力量', '基進黨', '綠黨', '藍營', '綠營', '白營'],
+            '政治術語': ['立委', '議員', '市長', '總統', '行政院長', '部長', '局長', '官員', '政治人物'],
+            '政策相關': ['法案', '政策', '預算', '質詢', '委員會', '院會', '黨團', '協商'],
+            '選舉相關': ['選舉', '投票', '民調', '支持度', '當選', '落選', '初選', '大選'],
+            '媒體相關': ['新聞', '報導', '記者', '媒體', '電視', '報紙', '網路', '社群'],
+            '時間相關': ['今天', '昨天', '明天', '週一', '週二', '週三', '週四', '週五', '週六', '週日'],
+            '地點相關': ['台北', '新北', '桃園', '台中', '台南', '高雄', '基隆', '新竹', '苗栗', '彰化', '南投', '雲林', '嘉義', '屏東', '宜蘭', '花蓮', '台東', '澎湖', '金門', '馬祖'],
+            '網路用語': ['推', '噓', '爆', '熱門', '置頂', '精華', '刪文', '水桶', '版主', '管理員'],
+            '表情符號': ['😀', '😃', '😄', '😁', '😆', '😅', '😂', '🤣', '😊', '😇', '🙂', '🙃', '😉', '😌', '😍', '🥰', '😘', '😗', '😙', '😚', '😋', '😛', '😝', '😜', '🤪', '🤨', '🧐', '🤓', '😎', '🤩', '🥳', '😏', '😒', '😞', '😔', '😟', '😕', '🙁', '☹️', '😣', '😖', '😫', '😩', '🥺', '😢', '😭', '😤', '😠', '😡', '🤬', '🤯', '😳', '🥵', '🥶', '😱', '😨', '😰', '😥', '😓', '🤗', '🤔', '🤭', '🤫', '🤥', '😶', '😐', '😑', '😯', '😦', '😧', '😮', '😲', '🥱', '😴', '🤤', '😪', '😵', '🤐', '🥴', '🤢', '🤮', '🤧', '😷', '🤒', '🤕', '🤑', '🤠', '💩', '👻', '💀', '☠️', '👽', '👾', '🤖', '😺', '😸', '😹', '😻', '😼', '😽', '🙀', '😿', '😾']
+        }
+        
+        # 將所有停用詞合併到一個集合中
+        for category, words in self.political_stopwords.items():
+            self.stopwords.update(words)
+    
+    def _load_stopwords(self) -> set:
+        """載入停用詞"""
+        stopwords = {
+            # 基本停用詞
+            '的', '了', '是', '我', '也', '和', '就', '都', '不', '在', '會', '要', '很',
+            '有', '這', '那', '個', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十',
+            '他', '她', '它', '們', '你', '您', '我們', '你們', '他們', '她們',
+            '但', '而', '或', '與', '及', '以', '為', '於', '從', '到', '由', '對',
+            '可以', '可能', '應該', '必須', '需要', '想要', '希望', '覺得', '認為',
+            '什麼', '怎麼', '為什麼', '哪裡', '什麼時候', '誰', '哪個', '多少',
+            '這樣', '那樣', '如此', '這麼', '那麼', '非常', '特別', '尤其',
+            '因為', '所以', '如果', '雖然', '但是', '然而', '不過', '而且', '另外',
+            '首先', '其次', '最後', '總之', '因此', '所以', '然後', '接著',
+            '比較', '相對', '絕對', '完全', '幾乎', '差不多', '大概', '可能',
+            '真的', '確實', '當然', '其實', '實際', '基本', '主要', '重要',
+            '一些', '一點', '一下', '一直', '一起', '一樣', '一定', '一般',
+            '現在', '以前', '之前', '以後', '之後', '目前', '當時', '那時',
+            '今天', '昨天', '明天', '今年', '去年', '明年', '這次', '上次', '下次',
+            
+            # 網路用語
+            '哈哈', '呵呵', '嗯嗯', '喔喔', '哦哦', '嘿嘿', '嘻嘻',
+            '讚', '推', '頂', '樓主', '原po', 'po', 'Po', 'PO',
+            '回覆', '留言', '評論', '分享', '轉發', '按讚',
+            '網友', '鄉民', '大家', '各位', '朋友們',
+            '影片', '文章', '新聞', '報導', '消息', '資訊',
+            '連結', '網址', '來源', '出處', '引用',
+            '更新', '編輯', '修改', '刪除', '發布', '上傳',
+            
+            # 政治相關
+            '立委', '議員', '市長', '縣長', '總統', '院長', '部長', '局長',
+            '政府', '政治', '政策', '選舉', '投票', '民調', '支持', '反對',
+            '黨', '政黨', '民進黨', '國民黨', '民眾黨', '時代力量',
+            '立法院', '行政院', '監察院', '司法院', '考試院',
+            '台灣', '中華民國', '中國', '大陸', '兩岸',
+            '民眾', '人民', '國民', '市民', '鄉親', '同胞',
+            
+            # 無意義詞彙（新增）
+            '不要', '自己', '出來', '這個', '那個', '這些', '那些',
+            '什麼', '怎麼', '為什麼', '哪裡', '什麼時候', '誰', '哪個',
+            '可以', '可能', '應該', '必須', '需要', '想要', '希望',
+            '覺得', '認為', '知道', '看到', '聽到', '想到', '說到',
+            '還是', '就是', '只是', '就是', '還是', '就是', '只是',
+            '沒有', '不會', '不能', '不要', '不用', '不是', '不會',
+            '一個', '兩個', '三個', '幾個', '很多', '一些', '一點',
+            '真的', '確實', '當然', '其實', '實際', '基本', '主要',
+            '現在', '以前', '之前', '以後', '之後', '目前', '當時',
+            '今天', '昨天', '明天', '今年', '去年', '明年',
+            '這樣', '那樣', '如此', '這麼', '那麼', '非常', '特別',
+            '比較', '相對', '絕對', '完全', '幾乎', '差不多', '大概',
+            '因為', '所以', '如果', '雖然', '但是', '然而', '不過',
+            '首先', '其次', '最後', '總之', '因此', '所以', '然後',
+            '而且', '另外', '或者', '以及', '還有', '並且', '同時'
+        }
+        return stopwords
+    
+    def analyze_legislator(self, legislator_name: str) -> Dict[str, Any]:
+        """分析單個立委的數據"""
+        try:
+            # 檢查數據文件是否存在
+            data_file = f"crawler/processed/final_data/{legislator_name}_使用者分析.json"
+            if not os.path.exists(data_file):
+                logger.warning(f"⚠️ 找不到數據文件: {data_file}")
+                return None
+            
+            # 讀取數據
+            with open(data_file, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+            
+            if not data:
+                logger.warning(f"⚠️ {legislator_name} 數據為空")
+                return None
+            
+            # 生成文字雲
+            wordcloud = self._generate_wordcloud(data)
+            
+            # 生成時間序列統計
+            time_series_stats = self._generate_time_series_stats(data)
+            
+            # 生成情緒分析
+            emotion_analysis = self._generate_emotion_analysis(data)
+            
+            # 生成總統計
+            total_stats = self._get_total_stats(data)
+            
+            # 準備用戶數據
+            users_data = self._prepare_users_data(data)
+            
+            # 組合分析結果
+            analysis_result = {
+                'legislator_name': legislator_name,
+                'wordcloud': wordcloud,  # 確保字段名正確
+                'time_series_stats': time_series_stats,
+                'emotion_analysis': emotion_analysis,
+                'total_stats': total_stats,
+                'users': users_data,
+                'analysis_date': datetime.now().isoformat()
+            }
+            
+            logger.info(f"✅ {legislator_name} 分析完成")
+            return analysis_result
+            
+        except Exception as e:
+            logger.error(f"❌ 分析 {legislator_name} 失敗: {e}")
+            return None
+    
+    def _prepare_users_data(self, data: List[Dict]) -> List[Dict]:
+        """準備用戶數據"""
+        users_data = []
+        
+        for item in data:
+            if isinstance(item, dict):
+                user_data = {
+                    'user_id': item.get('使用者', ''),
+                    'emotion_label': item.get('情感標籤', 'NEUTRAL'),
+                    'emotion': item.get('情緒', 'neutral'),
+                    'comment_count': 1,
+                    'content': item.get('整合留言內容', ''),
+                    'platform': self._extract_platform_from_content(item.get('整合留言內容', ''))
+                }
+                users_data.append(user_data)
+        
+        return users_data
+    
+    def _extract_platform_from_content(self, content: str) -> str:
+        """從內容中提取平台信息"""
+        content_lower = content.lower()
+        
+        # 根據新的final_data格式提取平台
+        if '平台：youtube' in content_lower or '平台：yt' in content_lower:
+            return 'YouTube'
+        elif '平台：ptt' in content_lower:
+            return 'PTT'
+        elif '平台：threads' in content_lower:
+            return 'Threads'
+        elif '平台：facebook' in content_lower or '平台：fb' in content_lower:
+            return 'Facebook'
+        elif '平台：twitter' in content_lower or '平台：x' in content_lower:
+            return 'Twitter'
+        elif '平台：instagram' in content_lower or '平台：ig' in content_lower:
+            return 'Instagram'
+        
+        # 備用方案：根據內容特徵判斷平台
+        if any(keyword in content_lower for keyword in ['@newsebc', '@中天新聞', '@中視新聞', '@華視新聞', '@三立新聞', '@tvbs', '@民視新聞']):
+            return 'YouTube'
+        elif any(keyword in content_lower for keyword in ['ptt', '批踢踢', '八卦版', '政黑版']):
+            return 'PTT'
+        elif any(keyword in content_lower for keyword in ['threads', 'thread']):
+            return 'Threads'
+        elif any(keyword in content_lower for keyword in ['facebook', 'fb', '臉書']):
+            return 'Facebook'
+        elif any(keyword in content_lower for keyword in ['twitter', 'x', '推特']):
+            return 'Twitter'
+        elif any(keyword in content_lower for keyword in ['instagram', 'ig']):
+            return 'Instagram'
+        elif any(keyword in content_lower for keyword in ['youtube', 'yt', '@']):
+            # 檢查是否有YouTube特徵
+            if '@' in content and any(keyword in content for keyword in ['新聞', '直播', '精華', '全程']):
+                return 'YouTube'
+            else:
+                return 'PTT'  # 默認PTT而不是Unknown
+        else:
+            return 'PTT'  # 默認PTT而不是Unknown
+    
+    def _generate_wordcloud(self, data: Dict) -> List[Dict[str, Any]]:
+        """生成文字雲 - 使用 jieba 詞性標註進行更準確的詞彙過濾"""
+        all_text = ""
+        
+        # 處理列表格式的數據
+        if isinstance(data, list):
+            for item in data:
+                if isinstance(item, dict):
+                    # 提取留言內容
+                    content = item.get('整合留言內容', '') or item.get('留言內容', '') or item.get('content', '')
+                    if content:
+                        # 解析留言內容格式
+                        extracted_text = self._extract_text_from_content(content)
+                        all_text += extracted_text + " "
+        # 處理字典格式的數據（原有邏輯）
+        elif isinstance(data, dict) and 'users' in data:
+            for user in data['users']:
+                if 'comments' in user:
+                    for comment in user['comments']:
+                        if 'content' in comment:
+                            all_text += comment['content'] + " "
+        
+        if not all_text.strip():
+            return []
+        
+        # 使用 jieba 詞性標註進行分詞
+        import jieba.posseg as pseg
+        words = pseg.cut(all_text)
+        word_freq = Counter()
+        
+        # 統計詞頻，使用詞性標註進行更精確的過濾
+        for word, flag in words:
+            word = word.strip()
+            
+            # 使用詞性標註進行過濾
+            if self._is_valid_word_for_wordcloud(word, flag):
+                word_freq[word] += 1
+        
+        # 獲取前50個關鍵詞
+        top_words = word_freq.most_common(50)
+        
+        return [
+            {
+                'text': word,
+                'weight': freq
+            }
+            for word, freq in top_words
+        ]
+    
+    def _is_valid_word_for_wordcloud(self, word: str, flag: str) -> bool:
+        """使用詞性標註判斷詞彙是否適合用於文字雲"""
+        # 基本長度檢查
+        if len(word) < 2:
+            return False
+        
+        # 排除純數字
+        if word.isdigit():
+            return False
+        
+        # 排除單個英文字母
+        if len(word) == 1 and word.isalpha():
+            return False
+        
+        # 排除停用詞
+        if word in self.stopwords:
+            return False
+        
+        # 使用詞性標註進行過濾
+        # 保留的詞性：
+        # n: 名詞, nr: 人名, ns: 地名, nt: 機構名, nz: 其他專名
+        # v: 動詞, vd: 副動詞, vn: 名動詞
+        # a: 形容詞, ad: 副形詞, an: 名形詞
+        # d: 副詞
+        # 排除的詞性：
+        # u: 助詞, p: 介詞, c: 連詞, e: 嘆詞, y: 語氣詞
+        # r: 代詞, m: 數詞, q: 量詞, w: 標點符號
+        
+        valid_flags = {'n', 'nr', 'ns', 'nt', 'nz', 'v', 'vd', 'vn', 'a', 'ad', 'an', 'd'}
+        exclude_flags = {'u', 'p', 'c', 'e', 'y', 'r', 'm', 'q', 'w'}
+        
+        # 檢查詞性
+        if flag in exclude_flags:
+            return False
+        
+        # 如果是名詞、動詞、形容詞等，進一步檢查
+        if flag in valid_flags:
+            # 排除一些常見的無意義詞彙
+            meaningless_words = {
+                '不要', '自己', '出來', '這個', '那個', '這些', '那些',
+                '什麼', '怎麼', '為什麼', '哪裡', '什麼時候', '誰', '哪個',
+                '可以', '可能', '應該', '必須', '需要', '想要', '希望',
+                '覺得', '認為', '知道', '看到', '聽到', '想到', '說到',
+                '還是', '就是', '只是', '沒有', '不會', '不能', '不用', '不是',
+                '一個', '兩個', '三個', '幾個', '很多', '一些', '一點',
+                '真的', '確實', '當然', '其實', '實際', '基本', '主要',
+                '現在', '以前', '之前', '以後', '之後', '目前', '當時',
+                '今天', '昨天', '明天', '今年', '去年', '明年',
+                '這樣', '那樣', '如此', '這麼', '那麼', '非常', '特別',
+                '比較', '相對', '絕對', '完全', '幾乎', '差不多', '大概',
+                '因為', '所以', '如果', '雖然', '但是', '然而', '不過',
+                '首先', '其次', '最後', '總之', '因此', '所以', '然後',
+                '而且', '另外', '或者', '以及', '還有', '並且', '同時'
+            }
+            
+            if word in meaningless_words:
+                return False
+            
+            return True
+        
+        return False
+    
+    def _extract_text_from_content(self, content: str) -> str:
+        """從留言內容中提取實際文本"""
+        if not content:
+            return ""
+        
+        # 如果內容包含"留言內容："，提取後面的實際文本
+        if "留言內容：" in content:
+            parts = content.split("留言內容：")
+            if len(parts) > 1:
+                # 取最後一個"留言內容："後面的內容
+                actual_content = parts[-1].strip()
+                # 移除可能的平台、標題等標記
+                lines = actual_content.split('\n')
+                text_lines = []
+                for line in lines:
+                    line = line.strip()
+                    if line and not line.startswith('平台：') and not line.startswith('標題：'):
+                        text_lines.append(line)
+                return ' '.join(text_lines)
+        
+        # 如果沒有"留言內容："標記，直接返回內容
+        return content
+    
+    def _is_meaningless_word(self, word: str) -> bool:
+        """檢查是否為無意義詞彙"""
+        meaningless_words = {
+            '不要', '自己', '出來', '這個', '那個', '這些', '那些',
+            '什麼', '怎麼', '為什麼', '哪裡', '什麼時候', '誰', '哪個',
+            '可以', '可能', '應該', '必須', '需要', '想要', '希望',
+            '覺得', '認為', '知道', '看到', '聽到', '想到', '說到',
+            '還是', '就是', '只是', '沒有', '不會', '不能', '不用', '不是',
+            '一個', '兩個', '三個', '幾個', '很多', '一些', '一點',
+            '真的', '確實', '當然', '其實', '實際', '基本', '主要',
+            '現在', '以前', '之前', '以後', '之後', '目前', '當時',
+            '今天', '昨天', '明天', '今年', '去年', '明年',
+            '這樣', '那樣', '如此', '這麼', '那麼', '非常', '特別',
+            '比較', '相對', '絕對', '完全', '幾乎', '差不多', '大概',
+            '因為', '所以', '如果', '雖然', '但是', '然而', '不過',
+            '首先', '其次', '最後', '總之', '因此', '所以', '然後',
+            '而且', '另外', '或者', '以及', '還有', '並且', '同時'
+        }
+        return word in meaningless_words
+    
+    def _generate_time_series_stats(self, data: Dict) -> Dict[str, Any]:
+        """生成時間序列統計 - 最近7天一天一個統計點、最近兩個禮拜兩天一個統計點等"""
+        try:
+            if not self._check_date_info(data):
+                logger.warning("⚠️ 數據中缺少日期信息，無法生成時間序列統計")
+                return {}
+            
+            # 獲取所有日期
+            all_dates = []
+            for item in data:
+                if isinstance(item, dict):
+                    # 優先使用日期字段
+                    date_str = item.get('日期', '')
+                    if date_str:
+                        try:
+                            date_obj = datetime.strptime(date_str, '%Y-%m-%d')
+                            all_dates.append(date_obj)
+                        except ValueError:
+                            continue
+                    else:
+                        # 從內容中提取日期
+                        content = item.get('整合留言內容', '')
+                        date_obj = self._extract_date_from_content(content)
+                        if date_obj:
+                            all_dates.append(date_obj)
+            
+            if not all_dates:
+                logger.warning("⚠️ 無法解析日期，跳過時間序列統計")
+                return {}
+            
+            # 排序日期
+            all_dates.sort()
+            start_date = min(all_dates)
+            end_date = max(all_dates)
+            
+            # 定義統計時間段 - 對應前端需求
+            time_periods = {
+                'recent_7_days': {
+                    'days': 7,
+                    'interval': 1,  # 一天一個統計點
+                    'description': '最近7天 (一天一個統計點)'
+                },
+                'recent_14_days': {
+                    'days': 14,
+                    'interval': 2,  # 兩天一個統計點
+                    'description': '最近2週 (兩天一個統計點)'
+                },
+                'recent_30_days': {
+                    'days': 30,
+                    'interval': 3,  # 三天一個統計點
+                    'description': '最近1個月 (三天一個統計點)'
+                },
+                'recent_90_days': {
+                    'days': 90,
+                    'interval': 7,  # 一週一個統計點
+                    'description': '最近3個月 (一週一個統計點)'
+                },
+                'recent_180_days': {
+                    'days': 180,
+                    'interval': 14,  # 兩週一個統計點
+                    'description': '最近6個月 (兩週一個統計點)'
+                },
+                'recent_365_days': {
+                    'days': 365,
+                    'interval': 30,  # 一個月一個統計點
+                    'description': '最近1年 (一個月一個統計點)'
+                }
+            }
+            
+            stats = {}
+            current_date = datetime.now()
+            
+            for period_name, period_config in time_periods.items():
+                period_stats = self._calculate_period_stats(
+                    data, current_date, period_config['days'], period_config['interval']
+                )
+                stats[period_name] = {
+                    'description': period_config['description'],
+                    'data': period_stats,
+                    'total_points': len(period_stats),
+                    'total_comments': sum(point.get('comment_count', 0) for point in period_stats)
+                }
+            
+            # 添加總體統計
+            stats['overall'] = {
+                'start_date': start_date.strftime('%Y-%m-%d'),
+                'end_date': end_date.strftime('%Y-%m-%d'),
+                'total_days': (end_date - start_date).days + 1,
+                'total_comments': len(data)
+            }
+            
+            logger.info(f"✅ 時間序列統計生成完成: {len(stats)} 個時間段")
+            return stats
+            
+        except Exception as e:
+            logger.error(f"❌ 生成時間序列統計失敗: {e}")
+            return {}
+    
+    def _calculate_period_stats(self, data: Dict, current_date: datetime, days: int, interval: int) -> List[Dict]:
+        """計算特定時間段的統計數據"""
+        try:
+            # 修正：使用昨天作為基準點，因為每天凌晨抓取前一天資料
+            yesterday = datetime.now() - timedelta(days=1)
+            
+            # 對於最近7天、14天、30天，使用昨天作為基準點
+            if days <= 30:  # 對於最近7天、14天、30天，使用昨天作為基準
+                period_start = yesterday - timedelta(days=days-1)  # 從昨天往前推days-1天
+                period_end = yesterday  # 到昨天為止
+            else:  # 對於更長的時間段，使用數據中的日期範圍
+                period_start = current_date - timedelta(days=days)
+                period_end = current_date
+            
+            # 按間隔生成統計點
+            stats_points = []
+            current_point = period_start
+            
+            while current_point <= period_end:
+                # 計算當前統計點的結束日期
+                if interval == 1:
+                    point_end = current_point
+                else:
+                    point_end = current_point + timedelta(days=interval - 1)
+                
+                # 統計這個時間段內的評論
+                point_comments = []
+                for item in data:
+                    if isinstance(item, dict):
+                        # 優先使用日期字段
+                        date_str = item.get('日期', '')
+                        comment_date = None
+                        
+                        if date_str:
+                            try:
+                                comment_date = datetime.strptime(date_str, '%Y-%m-%d')
+                            except ValueError:
+                                continue
+                        else:
+                            # 從內容中提取日期
+                            content = item.get('整合留言內容', '')
+                            comment_date = self._extract_date_from_content(content)
+                        
+                        if comment_date and current_point <= comment_date <= point_end:
+                            point_comments.append(item)
+                
+                # 計算情感統計
+                positive_count = sum(1 for comment in point_comments 
+                                   if comment.get('情感標籤', '').upper() == 'POSITIVE')
+                negative_count = sum(1 for comment in point_comments 
+                                   if comment.get('情感標籤', '').upper() == 'NEGATIVE')
+                neutral_count = sum(1 for comment in point_comments 
+                                  if comment.get('情感標籤', '').upper() == 'NEUTRAL')
+                
+                # 計算平台統計
+                platform_stats = {}
+                for comment in point_comments:
+                    platform = self._extract_platform_from_content(comment.get('整合留言內容', ''))
+                    platform_stats[platform] = platform_stats.get(platform, 0) + 1
+                
+                # 生成統計點
+                stats_point = {
+                    'date': current_point.strftime('%Y-%m-%d'),
+                    'comment_count': len(point_comments),
+                    'positive_count': positive_count,
+                    'negative_count': negative_count,
+                    'neutral_count': neutral_count,
+                    'platform_stats': platform_stats,
+                    'sentiment_ratio': {
+                        'positive': positive_count / len(point_comments) if point_comments else 0,
+                        'negative': negative_count / len(point_comments) if point_comments else 0,
+                        'neutral': neutral_count / len(point_comments) if point_comments else 0
+                    }
+                }
+                
+                stats_points.append(stats_point)
+                
+                # 移動到下一個統計點
+                current_point += timedelta(days=interval)
+            
+            return stats_points
+            
+        except Exception as e:
+            logger.error(f"❌ 計算時間段統計失敗: {e}")
+            return []
+    
+    def _check_date_info(self, data: Dict) -> bool:
+        """檢查數據中是否有日期信息"""
+        try:
+            for item in data:
+                if isinstance(item, dict):
+                    # 檢查是否有日期字段
+                    if '日期' in item:
+                        return True
+                    # 檢查標題中是否有日期信息
+                    content = item.get('整合留言內容', '')
+                    if self._extract_date_from_content(content):
+                        return True
+            return False
+        except Exception as e:
+            logger.error(f"❌ 檢查日期信息失敗: {e}")
+            return False
+    
+    def _extract_date_from_content(self, content: str) -> Optional[datetime]:
+        """從內容中提取日期信息"""
+        try:
+            if not content:
+                return None
+                
+            # 尋找標題中的日期格式
+            # 1. 匹配 YYYY.MM.DD 格式 (如 2025.07.01)
+            date_pattern1 = r'(\d{4})\.(\d{1,2})\.(\d{1,2})'
+            match1 = re.search(date_pattern1, content)
+            if match1:
+                year, month, day = match1.groups()
+                return datetime(int(year), int(month), int(day))
+            
+            # 2. 匹配 YYYY-MM-DD 格式
+            date_pattern2 = r'(\d{4})-(\d{1,2})-(\d{1,2})'
+            match2 = re.search(date_pattern2, content)
+            if match2:
+                year, month, day = match2.groups()
+                return datetime(int(year), int(month), int(day))
+            
+            # 3. 匹配 YYYY/MM/DD 格式
+            date_pattern3 = r'(\d{4})/(\d{1,2})/(\d{1,2})'
+            match3 = re.search(date_pattern3, content)
+            if match3:
+                year, month, day = match3.groups()
+                return datetime(int(year), int(month), int(day))
+            
+            # 4. 匹配 MM/DD/YYYY 格式
+            date_pattern4 = r'(\d{1,2})/(\d{1,2})/(\d{4})'
+            match4 = re.search(date_pattern4, content)
+            if match4:
+                month, day, year = match4.groups()
+                return datetime(int(year), int(month), int(day))
+            
+            # 5. 匹配中文日期格式 (如 2025年7月1日)
+            date_pattern5 = r'(\d{4})年(\d{1,2})月(\d{1,2})日?'
+            match5 = re.search(date_pattern5, content)
+            if match5:
+                year, month, day = match5.groups()
+                return datetime(int(year), int(month), int(day))
+            
+            # 6. 匹配簡化中文日期格式 (如 7月1日)
+            current_year = datetime.now().year
+            date_pattern6 = r'(\d{1,2})月(\d{1,2})日?'
+            match6 = re.search(date_pattern6, content)
+            if match6:
+                month, day = match6.groups()
+                return datetime(current_year, int(month), int(day))
+            
+            return None
+        except Exception as e:
+            logger.error(f"❌ 提取日期失敗: {e}")
+            return None
+    
+    def _get_total_stats(self, data: Dict) -> Dict[str, Any]:
+        """獲取總統計數據（當沒有日期信息時使用）"""
+        try:
+            total_comments = len(data)
+            positive_count = sum(1 for item in data if isinstance(item, dict) and item.get('情感標籤', '').upper() == 'POSITIVE')
+            negative_count = sum(1 for item in data if isinstance(item, dict) and item.get('情感標籤', '').upper() == 'NEGATIVE')
+            neutral_count = sum(1 for item in data if isinstance(item, dict) and item.get('情感標籤', '').upper() == 'NEUTRAL')
+            
+            # 計算最近7天的評論數 - 使用昨天作為基準點
+            recent_7_days_count = 0
+            yesterday = datetime.now() - timedelta(days=1)
+            seven_days_ago = yesterday - timedelta(days=6)  # 從昨天往前推6天
+            
+            for item in data:
+                if isinstance(item, dict):
+                    # 優先使用日期字段
+                    date_str = item.get('日期', '')
+                    comment_date = None
+                    
+                    if date_str:
+                        try:
+                            comment_date = datetime.strptime(date_str, '%Y-%m-%d')
+                        except ValueError:
+                            continue
+                    else:
+                        # 從內容中提取日期
+                        content = item.get('整合留言內容', '')
+                        comment_date = self._extract_date_from_content(content)
+                    
+                    if comment_date and seven_days_ago <= comment_date <= yesterday:
+                        recent_7_days_count += 1
+            
+            stats = {
+                'total_comments': total_comments,
+                'positive': positive_count,
+                'negative': negative_count,
+                'neutral': neutral_count,
+                'recent_7_days': recent_7_days_count,
+                'emotion_ratio': {
+                    'positive': positive_count / total_comments if total_comments > 0 else 0,
+                    'negative': negative_count / total_comments if total_comments > 0 else 0,
+                    'neutral': neutral_count / total_comments if total_comments > 0 else 0
+                }
+            }
+            
+            return stats
+            
+        except Exception as e:
+            logger.error(f"❌ 計算總統計失敗: {e}")
+            return {
+                'total_comments': 0,
+                'positive': 0,
+                'negative': 0,
+                'neutral': 0,
+                'recent_7_days': 0,
+                'emotion_ratio': {'positive': 0, 'negative': 0, 'neutral': 0}
+            }
+    
+    def _get_date_range_stats(self, data: Dict, start_date: datetime, end_date: datetime) -> Dict[str, Any]:
+        """獲取指定日期範圍的統計"""
+        stats = {
+            'total_comments': 0,
+            'positive': 0, 'negative': 0, 'neutral': 0,
+            'emotion_ratio': {},
+            'platforms': defaultdict(int)
+        }
+        
+        # 處理列表格式的數據
+        if isinstance(data, list):
+            for item in data:
+                if isinstance(item, dict):
+                    # 嘗試獲取日期
+                    date_str = item.get('日期', '') or item.get('date', '') or item.get('時間', '')
+                    if date_str:
+                        try:
+                            # 嘗試解析日期
+                            if 'T' in date_str:
+                                comment_date = datetime.fromisoformat(date_str.replace('Z', '+00:00'))
+                            else:
+                                # 嘗試其他日期格式
+                                comment_date = datetime.strptime(date_str, '%Y-%m-%d')
+                            
+                            if start_date <= comment_date <= end_date:
+                                stats['total_comments'] += 1
+                                
+                                # 情感分析
+                                emotion_label = item.get('情感標籤', '').upper()
+                                if emotion_label in ['POSITIVE', '正面', '積極']:
+                                    stats['positive'] += 1
+                                elif emotion_label in ['NEGATIVE', '負面', '消極']:
+                                    stats['negative'] += 1
+                                else:
+                                    content = item.get('整合留言內容', '') or item.get('留言內容', '') or item.get('content', '')
+                                    if content:
+                                        extracted_text = self._extract_text_from_content(content)
+                                        if extracted_text.strip():
+                                            emotion = self._analyze_emotion(extracted_text)
+                                            stats[emotion] += 1
+                                        else:
+                                            stats['neutral'] += 1
+                                    else:
+                                        stats['neutral'] += 1
+                                
+                                # 平台統計
+                                platform = item.get('平台', '') or item.get('platform', 'unknown')
+                                stats['platforms'][platform] += 1
+                                
+                        except Exception as e:
+                            logger.warning(f"日期解析失敗: {e}")
+                    else:
+                        # 如果沒有日期，仍然統計
+                        stats['total_comments'] += 1
+                        emotion_label = item.get('情感標籤', '').upper()
+                        if emotion_label in ['POSITIVE', '正面', '積極']:
+                            stats['positive'] += 1
+                        elif emotion_label in ['NEGATIVE', '負面', '消極']:
+                            stats['negative'] += 1
+                        else:
+                            content = item.get('整合留言內容', '') or item.get('留言內容', '') or item.get('content', '')
+                            if content:
+                                extracted_text = self._extract_text_from_content(content)
+                                if extracted_text.strip():
+                                    emotion = self._analyze_emotion(extracted_text)
+                                    stats[emotion] += 1
+                                else:
+                                    stats['neutral'] += 1
+                            else:
+                                stats['neutral'] += 1
+                        
+                        platform = item.get('平台', '') or item.get('platform', 'unknown')
+                        stats['platforms'][platform] += 1
+        
+        # 處理字典格式的數據（原有邏輯）
+        elif isinstance(data, dict) and 'users' in data:
+            for user in data['users']:
+                if 'comments' in user:
+                    for comment in user['comments']:
+                        if 'content' in comment and 'date' in comment:
+                            try:
+                                comment_date = datetime.fromisoformat(comment['date'].replace('Z', '+00:00'))
+                                if start_date <= comment_date <= end_date:
+                                    stats['total_comments'] += 1
+                                    
+                                    emotion = self._analyze_emotion(comment['content'])
+                                    stats[emotion] += 1
+                                    
+                                    platform = comment.get('platform', 'unknown')
+                                    stats['platforms'][platform] += 1
+                                    
+                            except Exception as e:
+                                logger.warning(f"日期解析失敗: {e}")
+        
+        # 計算情感比例
+        total = stats['total_comments']
+        if total > 0:
+            stats['emotion_ratio'] = {
+                'positive': round(stats['positive'] / total * 100, 2),
+                'negative': round(stats['negative'] / total * 100, 2),
+                'neutral': round(stats['neutral'] / total * 100, 2)
+            }
+        
+        stats['platforms'] = dict(stats['platforms'])
+        return stats
+    
+    def _generate_emotion_analysis(self, data: Dict) -> Dict[str, Any]:
+        """生成情感分析"""
+        emotion_stats = {'positive': 0, 'negative': 0, 'neutral': 0}
+        
+        # 處理列表格式的數據
+        if isinstance(data, list):
+            for item in data:
+                if isinstance(item, dict):
+                    # 檢查是否有預設的情感標籤
+                    emotion_label = item.get('情感標籤', '').upper()
+                    if emotion_label in ['POSITIVE', '正面', '積極']:
+                        emotion_stats['positive'] += 1
+                    elif emotion_label in ['NEGATIVE', '負面', '消極']:
+                        emotion_stats['negative'] += 1
+                    else:
+                        # 如果沒有預設標籤，分析文本內容
+                        content = item.get('整合留言內容', '') or item.get('留言內容', '') or item.get('content', '')
+                        if content:
+                            extracted_text = self._extract_text_from_content(content)
+                            if extracted_text.strip():
+                                emotion = self._analyze_emotion(extracted_text)
+                                emotion_stats[emotion] += 1
+                            else:
+                                emotion_stats['neutral'] += 1
+                        else:
+                            emotion_stats['neutral'] += 1
+        # 處理字典格式的數據（原有邏輯）
+        elif isinstance(data, dict) and 'users' in data:
+            for user in data['users']:
+                if 'comments' in user:
+                    for comment in user['comments']:
+                        if 'content' in comment:
+                            emotion = self._analyze_emotion(comment['content'])
+                            emotion_stats[emotion] += 1
+        
+        total = sum(emotion_stats.values())
+        if total > 0:
+            emotion_ratio = {
+                'positive': round(emotion_stats['positive'] / total * 100, 2),
+                'negative': round(emotion_stats['negative'] / total * 100, 2),
+                'neutral': round(emotion_stats['neutral'] / total * 100, 2)
+            }
+        else:
+            emotion_ratio = {'positive': 0, 'negative': 0, 'neutral': 0}
+        
+        return {
+            'stats': emotion_stats,
+            'ratio': emotion_ratio
+        }
+    
+    def _analyze_emotion(self, text: str) -> str:
+        """分析文本情感"""
+        positive_count = sum(1 for word in self.positive_words['joy'] + self.positive_words['trust'] + self.positive_words['anticipation'] if word in text)
+        negative_count = sum(1 for word in self.negative_words['anger'] + self.negative_words['sadness'] + self.negative_words['fear'] + self.negative_words['disgust'] + self.negative_words['surprise'] if word in text)
+        neutral_count = sum(1 for word in self.political_stopwords['網路用語'] + self.political_stopwords['表情符號'] if word in text)
+        
+        if positive_count > negative_count and positive_count > neutral_count:
+            return 'positive'
+        elif negative_count > positive_count and negative_count > neutral_count:
+            return 'negative'
+        else:
+            return 'neutral'
+    
+    def update_mongodb(self, analysis_result: Dict[str, Any]) -> bool:
+        """更新MongoDB - 先本地後遠端"""
+        try:
+            from pymongo import MongoClient
+            from config import get_mongo_config
+            
+            # 獲取MongoDB配置
+            try:
+                mongo_config = get_mongo_config()
+                mongodb_uri = mongo_config['MONGODB_URI']
+                database_name = mongo_config['MONGODB_DBNAME']
+                mongo_options = mongo_config['MONGODB_OPTIONS']
+            except Exception as e:
+                logger.warning(f"❌ 無法獲取MongoDB配置: {e}")
+                return False
+            
+            if not mongodb_uri:
+                logger.warning("❌ 未設置MongoDB URI，跳過數據庫更新")
+                return False
+            
+            # 1. 先更新本地MongoDB
+            local_success = self._update_local_mongodb(analysis_result)
+            
+            # 2. 再更新遠端Atlas（如果配置有效）
+            atlas_success = False
+            if 'mongodb+srv://' in mongodb_uri and '<db_password>' not in mongodb_uri:
+                atlas_success = self._update_atlas_mongodb(analysis_result, mongodb_uri, database_name, mongo_options)
+            
+            return local_success or atlas_success
+                
+        except Exception as e:
+            logger.error(f"❌ MongoDB更新失敗: {e}")
+            return False
+    
+    def _update_local_mongodb(self, analysis_result: Dict[str, Any]) -> bool:
+        """更新本地MongoDB"""
+        try:
+            from pymongo import MongoClient
+            
+            # 本地MongoDB連接
+            client = MongoClient('mongodb://localhost:27017')
+            db = client['legislator_recall']
+            
+            # 1. 更新 crawler_data collection
+            crawler_collection = db.crawler_data
+            self._update_crawler_data(crawler_collection, analysis_result)
+            
+            # 2. 更新 legislators collection
+            legislators_collection = db.legislators
+            self._update_legislators_data(legislators_collection, analysis_result)
+            
+            client.close()
+            logger.info(f"✅ {analysis_result['legislator_name']} 本地MongoDB更新完成")
+            return True
+                
+        except Exception as e:
+            logger.warning(f"⚠️ 本地MongoDB更新失敗: {e}")
+            return False
+    
+    def _update_atlas_mongodb(self, analysis_result: Dict[str, Any], uri: str, db_name: str, options: dict) -> bool:
+        """更新遠端Atlas MongoDB"""
+        try:
+            from pymongo import MongoClient
+            
+            # 連接Atlas
+            client = MongoClient(uri, **options)
+            db = client[db_name]
+            
+            # 1. 不更新 crawler_data collection 怕容量爆掉 
+            #crawler_collection = db.crawler_data
+            #self._update_crawler_data(crawler_collection, analysis_result)
+            
+            # 2. 更新 legislators collection
+            legislators_collection = db.legislators
+            self._update_legislators_data(legislators_collection, analysis_result)
+            
+            client.close()
+            logger.info(f"✅ {analysis_result['legislator_name']} Atlas MongoDB更新完成")
+            return True
+                
+        except Exception as e:
+            logger.warning(f"⚠️ Atlas MongoDB更新失敗: {e}")
+            return False
+    
+    def _update_crawler_data(self, collection, analysis_result: Dict[str, Any]):
+        """更新 crawler_data collection - 增量更新用戶分析數據"""
+        try:
+            legislator_name = analysis_result['legislator_name']
+            
+            # 獲取現有用戶列表
+            existing_users = set()
+            cursor = collection.find(
+                {'legislator_name': legislator_name},
+                {'user': 1}
+            )
+            for doc in cursor:
+                existing_users.add(doc.get('user', ''))
+            
+            # 準備新用戶數據
+            new_users = []
+            users_data = analysis_result.get('users', [])
+            
+            # 確保users_data是列表格式
+            if isinstance(users_data, list):
+                for user_data in users_data:
+                    if isinstance(user_data, dict):
+                        user_id = user_data.get('user_id', '')
+                        if user_id and user_id not in existing_users:
+                            # 從用戶數據中提取平台信息
+                            platform = self._extract_platform_from_user_data(user_data)
+                            
+                            # 準備用戶記錄
+                            user_record = {
+                                'legislator_name': legislator_name,
+                                'user': user_id,
+                                'emotion_label': user_data.get('emotion_label', 'NEUTRAL'),
+                                'emotion': user_data.get('emotion', 'neutral'),
+                                'platform': platform,
+                                'comment_count': user_data.get('comment_count', 1),
+                                'content': user_data.get('content', ''),
+                                'analysis_date': datetime.now(),
+                                'data_source': 'simple_wordcloud_analysis'
+                            }
+                            new_users.append(user_record)
+            
+            # 批量插入新用戶
+            if new_users:
+                collection.insert_many(new_users)
+                logger.info(f"✅ crawler_data增量更新: 新增 {len(new_users)} 條用戶記錄")
+            else:
+                logger.info(f"✅ crawler_data: 無新用戶數據需要更新")
+                
+        except Exception as e:
+            logger.error(f"❌ 更新 crawler_data 失敗: {e}")
+            raise
+    
+    def _extract_platform_from_user_data(self, user_data: Dict[str, Any]) -> str:
+        """從用戶數據中提取平台信息"""
+        try:
+            # 從內容中提取平台信息
+            content = user_data.get('content', '')
+            
+            # 檢查新的final_data格式中的平台標識
+            if '平台：PTT' in content or '平台：ptt' in content:
+                return 'PTT'
+            elif '平台：YouTube' in content or '平台：youtube' in content or '平台：yt' in content:
+                return 'YouTube'
+            elif '平台：Threads' in content or '平台：threads' in content:
+                return 'Threads'
+            elif '平台：Facebook' in content or '平台：facebook' in content or '平台：fb' in content:
+                return 'Facebook'
+            elif '平台：Twitter' in content or '平台：twitter' in content or '平台：x' in content:
+                return 'Twitter'
+            elif '平台：Instagram' in content or '平台：instagram' in content or '平台：ig' in content:
+                return 'Instagram'
+            else:
+                # 如果無法從內容判斷，嘗試從其他字段判斷
+                if 'platform' in user_data:
+                    return user_data['platform']
+                elif 'source' in user_data:
+                    return user_data['source']
+                else:
+                    # 最後的備用方案：根據數據結構推測
+                    return 'PTT'  # 默認PTT而不是Unknown
+                    
+        except Exception as e:
+            logger.error(f"❌ 提取平台信息失敗: {e}")
+            return 'PTT'  # 默認PTT而不是Unknown
+    
+    def _update_legislators_data(self, collection, analysis_result: Dict[str, Any]):
+        """更新 legislators collection - 使用 upsert"""
+        try:
+            legislator_name = analysis_result['legislator_name']
+            
+            # 準備更新數據
+            update_data = {
+                'legislator_name': legislator_name,
+                'wordcloud_data': analysis_result.get('wordcloud', []),
+                'time_series_stats': analysis_result.get('time_series_stats', {}),
+                'emotion_analysis': analysis_result.get('emotion_analysis', {}),
+                'total_stats': analysis_result.get('total_stats', {}),
+                'last_updated': datetime.now(),
+                'analysis_date': datetime.now()
+            }
+            
+            # 計算罷免支持/反對數據
+            support_count, oppose_count = self._calculate_recall_support(analysis_result)
+            update_data['recall_support'] = support_count
+            update_data['recall_oppose'] = oppose_count
+            
+            # 使用 upsert 操作
+            result = collection.update_one(
+                {'legislator_name': legislator_name},
+                {'$set': update_data},
+                upsert=True
+            )
+            
+            if result.upserted_id:
+                logger.info(f"✅ legislators新增: {legislator_name}")
+            else:
+                logger.info(f"✅ legislators更新: {legislator_name}")
+            
+            # 記錄統計信息
+            total_comments = analysis_result.get('total_stats', {}).get('total_comments', 0)
+            recent_7_days = analysis_result.get('total_stats', {}).get('recent_7_days', 0)
+            logger.info(f"📊 支持{support_count}人，反對{oppose_count}人")
+            logger.info(f"📊 總評論數: {total_comments}, 最近7天: {recent_7_days} 條評論")
+            
+        except Exception as e:
+            logger.error(f"❌ 更新 legislators 數據失敗: {e}")
+            raise
+    
+    def _calculate_recall_support(self, analysis_result: Dict[str, Any]) -> tuple:
+        """從final數據中讀取罷免支持度（已由Gemini計算好）"""
+        try:
+            legislator_name = analysis_result['legislator_name']
+            data_file = f"crawler/processed/final_data/{legislator_name}_使用者分析.json"
+            
+            if not os.path.exists(data_file):
+                return 0, 0
+            
+            # 讀取用戶分析數據
+            with open(data_file, 'r', encoding='utf-8') as f:
+                user_data = json.load(f)
+            
+            support_count = 0
+            oppose_count = 0
+            
+            # 直接使用Gemini已經分析好的情感標籤
+            for item in user_data:
+                if isinstance(item, dict):
+                    emotion_label = item.get('情感標籤', '').upper()
+                    if emotion_label == 'POSITIVE':
+                        support_count += 1
+                    elif emotion_label == 'NEGATIVE':
+                        oppose_count += 1
+            
+            return support_count, oppose_count
+            
+        except Exception as e:
+            logger.error(f"❌ 讀取罷免支持度失敗: {e}")
+            return 0, 0
+    
+    def get_legislators_with_gaps(self) -> List[str]:
+        """從data_gap_analysis.json獲取需要重新抓取的立委"""
+        gap_file = Path("data_gap_analysis.json")
+        if not gap_file.exists():
+            logger.warning("❌ data_gap_analysis.json 不存在")
+            return []
+        
+        try:
+            with open(gap_file, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+            
+            legislators_with_gaps = []
+            for legislator_name, legislator_data in data['legislators'].items():
+                if legislator_data['summary']['needs_rerun']:
+                    legislators_with_gaps.append(legislator_name)
+            
+            logger.info(f"📊 找到 {len(legislators_with_gaps)} 位需要重新抓取的立委")
+            return legislators_with_gaps
+            
+        except Exception as e:
+            logger.error(f"❌ 讀取data_gap_analysis.json失敗: {e}")
+            return []
+    
+    def analyze_all_legislators(self, legislators: List[str] = None) -> Dict[str, Any]:
+        """分析所有立委數據"""
+        if not legislators:
+            # 自動檢測有數據的立委
+            legislators = []
+            for file_path in self.final_data_dir.glob("*_使用者分析.json"):
+                legislator_name = file_path.stem.replace("_使用者分析", "")
+                legislators.append(legislator_name)
+        
+        logger.info(f"開始分析 {len(legislators)} 位立委的數據...")
+        
+        results = {}
+        success_count = 0
+        
+        for legislator in legislators:
+            try:
+                analysis_result = self.analyze_legislator(legislator)
+                if analysis_result:
+                    # 更新MongoDB
+                    self.update_mongodb(analysis_result)
+                    results[legislator] = analysis_result
+                    success_count += 1
+                else:
+                    logger.warning(f"⚠️ {legislator} 分析結果為空")
+                    
+            except Exception as e:
+                logger.error(f"❌ {legislator} 分析失敗: {e}")
+        
+        logger.info(f"🎉 分析完成: 成功 {success_count}/{len(legislators)} 位立委")
+        return results
+
+def main():
+    """主函數"""
+    analyzer = MongoUpdateAnalyzer()
+    
+    # 獲取需要重新抓取的立委
+    legislators_with_gaps = analyzer.get_legislators_with_gaps()
+    
+    if legislators_with_gaps:
+        logger.info(f"🔍 分析有數據差距的立委: {legislators_with_gaps}")
+        results = analyzer.analyze_all_legislators(legislators_with_gaps)
+    else:
+        logger.info("📊 分析所有立委數據")
+        results = analyzer.analyze_all_legislators()
+    
+    # 生成摘要報告
+    summary = {
+        'total_legislators': len(results),
+        'analysis_date': datetime.now().isoformat(),
+        'success_count': len(results),
+        'legislators': list(results.keys())
+    }
+    
+    # 保存摘要
+    summary_file = analyzer.analysis_dir / "分析摘要.json"
+    with open(summary_file, 'w', encoding='utf-8') as f:
+        json.dump(summary, f, ensure_ascii=False, indent=2)
+    
+    logger.info(f"🎉 文字雲分析完成！共分析 {len(results)} 位立委")
+    logger.info(f"📊 分析結果保存在: {analyzer.analysis_dir}")
+    
+    return results
+
+if __name__ == "__main__":
+    main() 
