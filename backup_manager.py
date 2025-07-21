@@ -12,31 +12,37 @@ class BackupManager:
     """
     
     def __init__(self, base_dir: str = "backend"):
-        self.base_dir = Path(base_dir)
+        # 確定當前工作目錄
+        current_dir = Path.cwd()
         
-        # 修正路徑：當在backend目錄下執行時，crawler目錄在當前目錄下
-        if (self.base_dir / "crawler").exists():
+        # 檢查是否在backend目錄下執行
+        if (current_dir / "crawler").exists():
+            # 在backend目錄下執行
+            self.base_dir = current_dir
+            self.crawler_dir = current_dir / "crawler"
+            self.backup_dir = current_dir / "backups"
+            self.original_temp_dir = current_dir / "temp"
+        else:
+            # 在專案根目錄下執行
+            self.base_dir = Path(base_dir)
             self.crawler_dir = self.base_dir / "crawler"
             self.backup_dir = self.base_dir / "backups"
-        else:
-            # 如果在backend目錄下執行，crawler目錄在當前目錄
-            self.crawler_dir = Path("crawler")
-            self.backup_dir = Path("backups")  # 修正：直接使用當前目錄下的backups
+            self.original_temp_dir = self.base_dir / "temp"
         
         # 備份目錄結構
         self.history_dir = self.backup_dir / "CRAWLER_HISTORY"
         self.data_history_dir = self.history_dir / "data_history"
         self.href_history_dir = self.history_dir / "href_history"
         self.processed_history_dir = self.history_dir / "processed_history"
-        self.temp_history_dir = self.history_dir / "temp_history"  # 新增temp備份
+        self.temp_history_dir = self.history_dir / "temp_history"
         
         # 原始資料目錄
         self.original_data_dir = self.crawler_dir / "data"
         self.original_href_dir = self.crawler_dir / "href"
         self.original_processed_dir = self.crawler_dir / "processed"
-        self.original_temp_dir = Path("temp")  # 修正：直接使用當前目錄下的temp
         
         print(f"🔍 備份管理器初始化:")
+        print(f"  - 當前目錄: {current_dir}")
         print(f"  - 基礎目錄: {self.base_dir}")
         print(f"  - 爬蟲目錄: {self.crawler_dir}")
         print(f"  - 資料目錄: {self.original_data_dir}")
@@ -146,7 +152,7 @@ class BackupManager:
     
     def backup_existing_data(self, legislator_name: str) -> Dict[str, str]:
         """
-        備份現有資料到歷史記錄
+        備份現有資料到歷史記錄，並刪除原檔案
         
         Args:
             legislator_name: 立委姓名
@@ -186,6 +192,10 @@ class BackupManager:
             legislator_name, 
             timestamp_filename
         )
+        
+        # 5. 備份完成後，刪除原檔案
+        print(f"🧹 備份完成，開始清理原檔案...")
+        self.clear_existing_data(legislator_name)
         
         print(f"✅ 備份完成！備份檔案：{backup_paths}")
         return backup_paths
