@@ -528,13 +528,32 @@ class MongoUpdateAnalyzer:
                         if comment_date and current_point <= comment_date <= point_end:
                             point_comments.append(item)
                 
-                # 計算情感統計
-                positive_count = sum(1 for comment in point_comments 
-                                   if comment.get('情感標籤', '').upper() == 'POSITIVE')
-                negative_count = sum(1 for comment in point_comments 
-                                   if comment.get('情感標籤', '').upper() == 'NEGATIVE')
-                neutral_count = sum(1 for comment in point_comments 
-                                  if comment.get('情感標籤', '').upper() == 'NEUTRAL')
+                # 計算八大情緒統計
+                emotion_counts = {
+                    'joy': 0,
+                    'trust': 0,
+                    'anticipation': 0,
+                    'sadness': 0,
+                    'surprise': 0,
+                    'disgust': 0,
+                    'fear': 0,
+                    'anger': 0,
+                    'neutral': 0
+                }
+                
+                for comment in point_comments:
+                    emotion_value = comment.get('情緒', '').lower()
+                    if emotion_value in emotion_counts:
+                        emotion_counts[emotion_value] += 1
+                    else:
+                        # 如果沒有情緒值，根據情感標籤推斷
+                        sentiment_label = comment.get('情感標籤', '').upper()
+                        if sentiment_label in ['POSITIVE', '正面', '積極']:
+                            emotion_counts['joy'] += 1
+                        elif sentiment_label in ['NEGATIVE', '負面', '消極']:
+                            emotion_counts['sadness'] += 1
+                        else:
+                            emotion_counts['neutral'] += 1
                 
                 # 計算平台統計
                 platform_stats = {}
@@ -546,14 +565,11 @@ class MongoUpdateAnalyzer:
                 stats_point = {
                     'date': current_point.strftime('%Y-%m-%d'),
                     'comment_count': len(point_comments),
-                    'positive_count': positive_count,
-                    'negative_count': negative_count,
-                    'neutral_count': neutral_count,
+                    'emotion_counts': emotion_counts,
                     'platform_stats': platform_stats,
-                    'sentiment_ratio': {
-                        'positive': positive_count / len(point_comments) if point_comments else 0,
-                        'negative': negative_count / len(point_comments) if point_comments else 0,
-                        'neutral': neutral_count / len(point_comments) if point_comments else 0
+                    'emotion_ratio': {
+                        emotion: count / len(point_comments) if point_comments else 0
+                        for emotion, count in emotion_counts.items()
                     }
                 }
                 
@@ -641,12 +657,37 @@ class MongoUpdateAnalyzer:
             return None
     
     def _get_total_stats(self, data: Dict) -> Dict[str, Any]:
-        """獲取總統計數據（當沒有日期信息時使用）"""
+        """獲取總統計數據（當沒有日期信息時使用）- 使用八大情緒分類"""
         try:
             total_comments = len(data)
-            positive_count = sum(1 for item in data if isinstance(item, dict) and item.get('情感標籤', '').upper() == 'POSITIVE')
-            negative_count = sum(1 for item in data if isinstance(item, dict) and item.get('情感標籤', '').upper() == 'NEGATIVE')
-            neutral_count = sum(1 for item in data if isinstance(item, dict) and item.get('情感標籤', '').upper() == 'NEUTRAL')
+            
+            # 八大情緒統計
+            emotion_counts = {
+                'joy': 0,
+                'trust': 0,
+                'anticipation': 0,
+                'sadness': 0,
+                'surprise': 0,
+                'disgust': 0,
+                'fear': 0,
+                'anger': 0,
+                'neutral': 0
+            }
+            
+            for item in data:
+                if isinstance(item, dict):
+                    emotion_value = item.get('情緒', '').lower()
+                    if emotion_value in emotion_counts:
+                        emotion_counts[emotion_value] += 1
+                    else:
+                        # 如果沒有情緒值，根據情感標籤推斷
+                        sentiment_label = item.get('情感標籤', '').upper()
+                        if sentiment_label in ['POSITIVE', '正面', '積極']:
+                            emotion_counts['joy'] += 1
+                        elif sentiment_label in ['NEGATIVE', '負面', '消極']:
+                            emotion_counts['sadness'] += 1
+                        else:
+                            emotion_counts['neutral'] += 1
             
             # 計算最近7天的評論數 - 使用昨天作為基準點
             recent_7_days_count = 0
@@ -674,14 +715,11 @@ class MongoUpdateAnalyzer:
             
             stats = {
                 'total_comments': total_comments,
-                'positive': positive_count,
-                'negative': negative_count,
-                'neutral': neutral_count,
+                'emotion_counts': emotion_counts,
                 'recent_7_days': recent_7_days_count,
                 'emotion_ratio': {
-                    'positive': positive_count / total_comments if total_comments > 0 else 0,
-                    'negative': negative_count / total_comments if total_comments > 0 else 0,
-                    'neutral': neutral_count / total_comments if total_comments > 0 else 0
+                    emotion: count / total_comments if total_comments > 0 else 0
+                    for emotion, count in emotion_counts.items()
                 }
             }
             
@@ -691,18 +729,35 @@ class MongoUpdateAnalyzer:
             logger.error(f"❌ 計算總統計失敗: {e}")
             return {
                 'total_comments': 0,
-                'positive': 0,
-                'negative': 0,
-                'neutral': 0,
+                'emotion_counts': {
+                    'joy': 0, 'trust': 0, 'anticipation': 0, 'sadness': 0,
+                    'surprise': 0, 'disgust': 0, 'fear': 0, 'anger': 0, 'neutral': 0
+                },
                 'recent_7_days': 0,
-                'emotion_ratio': {'positive': 0, 'negative': 0, 'neutral': 0}
+                'emotion_ratio': {
+                    'joy': 0, 'trust': 0, 'anticipation': 0, 'sadness': 0,
+                    'surprise': 0, 'disgust': 0, 'fear': 0, 'anger': 0, 'neutral': 0
+                }
             }
     
     def _get_date_range_stats(self, data: Dict, start_date: datetime, end_date: datetime) -> Dict[str, Any]:
-        """獲取指定日期範圍的統計"""
+        """獲取指定日期範圍的統計 - 使用八大情緒分類"""
+        # 八大情緒統計
+        emotion_counts = {
+            'joy': 0,
+            'trust': 0,
+            'anticipation': 0,
+            'sadness': 0,
+            'surprise': 0,
+            'disgust': 0,
+            'fear': 0,
+            'anger': 0,
+            'neutral': 0
+        }
+        
         stats = {
             'total_comments': 0,
-            'positive': 0, 'negative': 0, 'neutral': 0,
+            'emotion_counts': emotion_counts,
             'emotion_ratio': {},
             'platforms': defaultdict(int)
         }
@@ -725,23 +780,29 @@ class MongoUpdateAnalyzer:
                             if start_date <= comment_date <= end_date:
                                 stats['total_comments'] += 1
                                 
-                                # 情感分析
-                                emotion_label = item.get('情感標籤', '').upper()
-                                if emotion_label in ['POSITIVE', '正面', '積極']:
-                                    stats['positive'] += 1
-                                elif emotion_label in ['NEGATIVE', '負面', '消極']:
-                                    stats['negative'] += 1
+                                # 八大情緒分析
+                                emotion_value = item.get('情緒', '').lower()
+                                if emotion_value in emotion_counts:
+                                    emotion_counts[emotion_value] += 1
                                 else:
-                                    content = item.get('整合留言內容', '') or item.get('留言內容', '') or item.get('content', '')
-                                    if content:
-                                        extracted_text = self._extract_text_from_content(content)
-                                        if extracted_text.strip():
-                                            emotion = self._analyze_emotion(extracted_text)
-                                            stats[emotion] += 1
-                                        else:
-                                            stats['neutral'] += 1
+                                    # 如果沒有情緒值，根據情感標籤推斷
+                                    emotion_label = item.get('情感標籤', '').upper()
+                                    if emotion_label in ['POSITIVE', '正面', '積極']:
+                                        emotion_counts['joy'] += 1
+                                    elif emotion_label in ['NEGATIVE', '負面', '消極']:
+                                        emotion_counts['sadness'] += 1
                                     else:
-                                        stats['neutral'] += 1
+                                        # 分析文本內容
+                                        content = item.get('整合留言內容', '') or item.get('留言內容', '') or item.get('content', '')
+                                        if content:
+                                            extracted_text = self._extract_text_from_content(content)
+                                            if extracted_text.strip():
+                                                emotion = self._analyze_emotion(extracted_text)
+                                                emotion_counts[emotion] += 1
+                                            else:
+                                                emotion_counts['neutral'] += 1
+                                        else:
+                                            emotion_counts['neutral'] += 1
                                 
                                 # 平台統計
                                 platform = item.get('平台', '') or item.get('platform', 'unknown')
@@ -752,22 +813,26 @@ class MongoUpdateAnalyzer:
                     else:
                         # 如果沒有日期，仍然統計
                         stats['total_comments'] += 1
-                        emotion_label = item.get('情感標籤', '').upper()
-                        if emotion_label in ['POSITIVE', '正面', '積極']:
-                            stats['positive'] += 1
-                        elif emotion_label in ['NEGATIVE', '負面', '消極']:
-                            stats['negative'] += 1
+                        emotion_value = item.get('情緒', '').lower()
+                        if emotion_value in emotion_counts:
+                            emotion_counts[emotion_value] += 1
                         else:
-                            content = item.get('整合留言內容', '') or item.get('留言內容', '') or item.get('content', '')
-                            if content:
-                                extracted_text = self._extract_text_from_content(content)
-                                if extracted_text.strip():
-                                    emotion = self._analyze_emotion(extracted_text)
-                                    stats[emotion] += 1
-                                else:
-                                    stats['neutral'] += 1
+                            emotion_label = item.get('情感標籤', '').upper()
+                            if emotion_label in ['POSITIVE', '正面', '積極']:
+                                emotion_counts['joy'] += 1
+                            elif emotion_label in ['NEGATIVE', '負面', '消極']:
+                                emotion_counts['sadness'] += 1
                             else:
-                                stats['neutral'] += 1
+                                content = item.get('整合留言內容', '') or item.get('留言內容', '') or item.get('content', '')
+                                if content:
+                                    extracted_text = self._extract_text_from_content(content)
+                                    if extracted_text.strip():
+                                        emotion = self._analyze_emotion(extracted_text)
+                                        emotion_counts[emotion] += 1
+                                    else:
+                                        emotion_counts['neutral'] += 1
+                                else:
+                                    emotion_counts['neutral'] += 1
                         
                         platform = item.get('平台', '') or item.get('platform', 'unknown')
                         stats['platforms'][platform] += 1
@@ -784,7 +849,7 @@ class MongoUpdateAnalyzer:
                                     stats['total_comments'] += 1
                                     
                                     emotion = self._analyze_emotion(comment['content'])
-                                    stats[emotion] += 1
+                                    emotion_counts[emotion] += 1
                                     
                                     platform = comment.get('platform', 'unknown')
                                     stats['platforms'][platform] += 1
@@ -792,21 +857,32 @@ class MongoUpdateAnalyzer:
                             except Exception as e:
                                 logger.warning(f"日期解析失敗: {e}")
         
-        # 計算情感比例
+        # 計算情緒比例
         total = stats['total_comments']
         if total > 0:
             stats['emotion_ratio'] = {
-                'positive': round(stats['positive'] / total * 100, 2),
-                'negative': round(stats['negative'] / total * 100, 2),
-                'neutral': round(stats['neutral'] / total * 100, 2)
+                emotion: round(count / total * 100, 2)
+                for emotion, count in emotion_counts.items()
             }
+        else:
+            stats['emotion_ratio'] = {emotion: 0 for emotion in emotion_counts.keys()}
         
-        stats['platforms'] = dict(stats['platforms'])
         return stats
     
     def _generate_emotion_analysis(self, data: Dict) -> Dict[str, Any]:
-        """生成情感分析"""
-        emotion_stats = {'positive': 0, 'negative': 0, 'neutral': 0}
+        """生成情感分析 - 使用八大情緒分類"""
+        # 八大情緒統計
+        emotion_stats = {
+            'joy': 0,
+            'trust': 0,
+            'anticipation': 0,
+            'sadness': 0,
+            'surprise': 0,
+            'disgust': 0,
+            'fear': 0,
+            'anger': 0,
+            'neutral': 0
+        }
         
         # 處理列表格式的數據
         if isinstance(data, list):
@@ -814,10 +890,17 @@ class MongoUpdateAnalyzer:
                 if isinstance(item, dict):
                     # 檢查是否有預設的情感標籤
                     emotion_label = item.get('情感標籤', '').upper()
-                    if emotion_label in ['POSITIVE', '正面', '積極']:
-                        emotion_stats['positive'] += 1
+                    emotion_value = item.get('情緒', '').lower()
+                    
+                    # 優先使用已分析的情緒結果
+                    if emotion_value in emotion_stats:
+                        emotion_stats[emotion_value] += 1
+                    elif emotion_label in ['POSITIVE', '正面', '積極']:
+                        # 正面情緒預設為joy
+                        emotion_stats['joy'] += 1
                     elif emotion_label in ['NEGATIVE', '負面', '消極']:
-                        emotion_stats['negative'] += 1
+                        # 負面情緒預設為sadness
+                        emotion_stats['sadness'] += 1
                     else:
                         # 如果沒有預設標籤，分析文本內容
                         content = item.get('整合留言內容', '') or item.get('留言內容', '') or item.get('content', '')
@@ -842,12 +925,11 @@ class MongoUpdateAnalyzer:
         total = sum(emotion_stats.values())
         if total > 0:
             emotion_ratio = {
-                'positive': round(emotion_stats['positive'] / total * 100, 2),
-                'negative': round(emotion_stats['negative'] / total * 100, 2),
-                'neutral': round(emotion_stats['neutral'] / total * 100, 2)
+                emotion: round(count / total * 100, 2)
+                for emotion, count in emotion_stats.items()
             }
         else:
-            emotion_ratio = {'positive': 0, 'negative': 0, 'neutral': 0}
+            emotion_ratio = {emotion: 0 for emotion in emotion_stats.keys()}
         
         return {
             'stats': emotion_stats,
@@ -855,17 +937,44 @@ class MongoUpdateAnalyzer:
         }
     
     def _analyze_emotion(self, text: str) -> str:
-        """分析文本情感"""
-        positive_count = sum(1 for word in self.positive_words['joy'] + self.positive_words['trust'] + self.positive_words['anticipation'] if word in text)
-        negative_count = sum(1 for word in self.negative_words['anger'] + self.negative_words['sadness'] + self.negative_words['fear'] + self.negative_words['disgust'] + self.negative_words['surprise'] if word in text)
-        neutral_count = sum(1 for word in self.political_stopwords['網路用語'] + self.political_stopwords['表情符號'] if word in text)
-        
-        if positive_count > negative_count and positive_count > neutral_count:
-            return 'positive'
-        elif negative_count > positive_count and negative_count > neutral_count:
-            return 'negative'
-        else:
+        """分析文本情緒 - 使用八大情緒分類"""
+        if not text:
             return 'neutral'
+        
+        # 八大情緒關鍵詞匹配
+        emotion_scores = {
+            'joy': 0,
+            'trust': 0, 
+            'anticipation': 0,
+            'sadness': 0,
+            'surprise': 0,
+            'disgust': 0,
+            'fear': 0,
+            'anger': 0
+        }
+        
+        # 計算各情緒分數
+        for emotion, keywords in self.positive_words.items():
+            for keyword in keywords:
+                if keyword in text:
+                    emotion_scores[emotion] += 1
+        
+        for emotion, keywords in self.negative_words.items():
+            for keyword in keywords:
+                if keyword in text:
+                    emotion_scores[emotion] += 1
+        
+        # 找出最高分數的情緒
+        max_score = max(emotion_scores.values())
+        if max_score == 0:
+            return 'neutral'
+        
+        # 返回最高分數的情緒
+        for emotion, score in emotion_scores.items():
+            if score == max_score:
+                return emotion
+        
+        return 'neutral'
     
     def update_mongodb(self, analysis_result: Dict[str, Any]) -> bool:
         """更新MongoDB - 先本地後遠端"""

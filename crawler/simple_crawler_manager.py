@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
 簡化爬蟲管理器
@@ -49,7 +49,7 @@ class SimpleCrawlerManager:
         # 🚀 优化配置 - 降低并发避免资源竞争
         self.max_url_workers = 4  # URL收集執行緒數 8→4 (减少资源竞争)
         self.max_webdriver_instances = 8  # WebDriver實例數 16→8 (减少浏览器实例)
-        self.max_ptt_threads = 3  # PTT執行緒數 - 保守
+        self.max_ptt_threads = 8  # PTT執行緒數 
         self.max_youtube_threads = 4  # YouTube執行緒數 12→4 (分批处理)
         self.legislator_batch_size = 3  # 🔥 新增：每批处理的立委数量
         self.max_retries = 3  # 最大重試次數
@@ -277,6 +277,10 @@ class SimpleCrawlerManager:
                 if platform == 'youtube':
                     # YouTube使用专门的超速处理
                     continue
+                elif platform == 'ptt':
+                    # PTT用 self.max_ptt_threads
+                    future = executor.submit(self._crawl_data_no_timeout, legislator, platform, self.max_ptt_threads)
+                    future_to_task[future] = (legislator, platform)
                 else:
                     future = executor.submit(self._crawl_data_no_timeout, legislator, platform, 1)
                     future_to_task[future] = (legislator, platform)
