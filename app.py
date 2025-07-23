@@ -41,19 +41,20 @@ app = Flask(__name__)
 config_class = get_config()
 app.config.from_object(config_class)
 
-
+# 修復CORS配置 - 允許所有來源
 CORS(app,
-     origins=[
-         "http://localhost:4200",
-         "http://localhost:4201",
-         "https://legislative-recall-frontend.netlify.app"
-     ],
+     origins=["*"],  # 允許所有來源
      methods=['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-     allow_headers=['Content-Type', 'Authorization'],
-     supports_credentials=True)
+     allow_headers=['Content-Type', 'Authorization', 'Accept', 'Origin', 'X-Requested-With'],
+     supports_credentials=False)  # 改為False避免credentials問題
 
-
-
+# 添加CORS預檢請求處理
+@app.after_request
+def after_request(response):
+    response.headers.add('Access-Control-Allow-Origin', '*')
+    response.headers.add('Access-Control-Allow-Headers', 'Content-Type,Authorization')
+    response.headers.add('Access-Control-Allow-Methods', 'GET,PUT,POST,DELETE,OPTIONS')
+    return response
 
 app.register_blueprint(legislator_app, url_prefix='/api/legislators')
 
@@ -80,8 +81,5 @@ def health_check():
 def health():
     return jsonify({"status": "healthy"})
 
-
-
-
 if __name__ == '__main__':
-    app.run(debug=app.config['DEBUG'], port=5001)
+    app.run(debug=True, port=5001)

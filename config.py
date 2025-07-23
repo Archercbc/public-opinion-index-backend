@@ -132,6 +132,11 @@ def get_config():
     # 顯示當前使用的配置模式
     print(f"使用配置模式: {config}")
     
+    # 開發環境強制使用本地MongoDB
+    if config == 'development':
+        print("🔧 開發環境：強制使用本地MongoDB")
+        return DevelopmentConfig
+    
     # 檢查Atlas URI是否有效（不是模板）
     atlas_uri = os.environ.get('MONGODB_ATLAS_URI') or os.environ.get('MONGODB_URI', '')
     
