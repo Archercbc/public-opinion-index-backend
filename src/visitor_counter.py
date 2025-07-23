@@ -55,7 +55,6 @@ def ensure_visitor_counter_initialized():
                 'date': today,
                 'page': 'daily_visitors',
                 'count': 0,
-                'visitors': [],
                 'created_at': datetime.now()
             })
             logger.info(f'已初始化今日({today})訪客記錄')
@@ -69,8 +68,8 @@ def ensure_visitor_counter_initialized():
 def _record_visit(page=None, user_agent=None, ip=None):
     """
     記錄一次網站訪問
-    - 總訪問：每次進入頁面/刷新網頁都 +1
-    - 今日訪客：每天歸0重新計算，同一用戶在當天內多次訪問只計算一次
+    - 總訪問：每次進入頁面/刷新網頁都 +1 (不過濾相同用戶)
+    - 今日訪客：每天歸0重新計算，每次訪問都 +1 (不過濾相同用戶)
     
     參數:
         page: 訪問的頁面路徑 (僅用於日誌)
@@ -94,11 +93,8 @@ def _record_visit(page=None, user_agent=None, ip=None):
             upsert=True
         )
         
-        # 2. 今日訪客數：同一用戶在當天內多次訪問只計算一次
-        # 使用 IP 作為用戶標識 (簡化版，也可以結合 user_agent)
-        user_identifier = f"{ip}_{user_agent}" if user_agent else ip
-        
-        # 檢查今天是否已記錄此用戶
+        # 2. 今日訪客數：每天歸0重新計算，每次訪問都 +1 (不過濾相同用戶)
+        # 檢查今天是否已有訪客記錄
         today_doc = visits_col.find_one({'date': today, 'page': 'daily_visitors'})
         
         if not today_doc:
@@ -107,26 +103,16 @@ def _record_visit(page=None, user_agent=None, ip=None):
                 'date': today,
                 'page': 'daily_visitors',
                 'count': 1,
-                'visitors': [user_identifier],  # 存儲今日訪客列表
                 'created_at': datetime.now()
             })
             today_visitors = 1
         else:
-            # 檢查用戶是否已在今日訪客列表中
-            existing_visitors = today_doc.get('visitors', [])
-            if user_identifier not in existing_visitors:
-                # 新訪客，增加計數並添加到列表
-                visits_col.update_one(
-                    {'date': today, 'page': 'daily_visitors'},
-                    {
-                        '$inc': {'count': 1},
-                        '$push': {'visitors': user_identifier}
-                    }
-                )
-                today_visitors = today_doc.get('count', 0) + 1
-            else:
-                # 已存在的訪客，不增加計數
-                today_visitors = today_doc.get('count', 0)
+            # 每次訪問都增加計數
+            visits_col.update_one(
+                {'date': today, 'page': 'daily_visitors'},
+                {'$inc': {'count': 1}}
+            )
+            today_visitors = today_doc.get('count', 0) + 1
         
         # 獲取總訪問數
         total_stats = visits_col.find_one({'page': 'total'})

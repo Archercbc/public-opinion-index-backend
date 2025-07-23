@@ -364,11 +364,11 @@ def scroll_to_bottom(driver):
     
     # 🚨 新增：強制超時機制，防止卡住
     scroll_start_time = time.time()
-    max_scroll_time = 180  # 最多滾動3分鐘
-    max_scroll_attempts = 20  # 最多滾動20次
+    max_scroll_time = 60  # 最多滾動1分鐘
+    max_scroll_attempts = 10  # 最多滾動10次
     scroll_attempts = 0
     
-    print("�� 超速滾動模式：大幅減少等待時間，極速處理")
+    print("🔥 超速滾動模式：大幅減少等待時間，極速處理")
     print(f"⏰ 滾動超時設置: 最多{max_scroll_time}秒或{max_scroll_attempts}次滾動")
     
     while True:
@@ -385,7 +385,7 @@ def scroll_to_bottom(driver):
         try:
             driver.execute_script("window.scrollBy(0, 1200);")  # 🔥 超级优化：800→1200 (+50%)
             scroll_attempts += 1
-            time.sleep(0.3)  # 🔥 超级优化：0.8→0.3 (-62.5%)
+            time.sleep(0.2)  # 🔥 超级优化：0.3→0.2 (-33%)
             
             comments = driver.find_elements(By.XPATH, '//*[@id="contents"]/ytd-comment-thread-renderer')
             current_comment_count = len(comments)
@@ -428,7 +428,7 @@ def click_buttons(driver):
     Returns:
         None
     """
-    wait = WebDriverWait(driver, 10)  # 🔥 超级优化：15→10 (-33%)
+    wait = WebDriverWait(driver, 8)  # 🔥 超级优化：10→8 (-20%)
     actions = ActionChains(driver)
     last_height = 0
     initial_buttons, _ = get_buttons(driver)
@@ -437,14 +437,14 @@ def click_buttons(driver):
     max_retries = 1  # 🔥 超级优化：2→1 (-50%)
     
     # 🔥 超级优化：大幅减少循环计数器
-    max_loops = 15  # 🔥 超级优化：30→15 (-50%)
+    max_loops = 8  # 🔥 超级优化：15→8 (-47%)
     loop_count = 0
     
     # 🚨 新增：強制超時機制
     click_start_time = time.time()
-    max_click_time = 300  # 最多點擊5分鐘
+    max_click_time = 120  # 最多點擊2分鐘
     
-    print(f"🔥 超速模式：最多處理{max_loops}個循環，目標點擊{min(total_buttons, 10)}個按鈕")
+    print(f"🔥 超速模式：最多處理{max_loops}個循環，目標點擊{min(total_buttons, 5)}個按鈕")
     print(f"⏰ 點擊超時設置: 最多{max_click_time}秒")
     
     while loop_count < max_loops:
@@ -462,7 +462,7 @@ def click_buttons(driver):
                 break
 
             # 🔥 超级优化：限制点击按钮数量
-            if clicked_buttons >= 30:  # 🔥 超级优化：20→10 (-50%)
+            if clicked_buttons >= 15:  # 🔥 超级优化：30→15 (-50%)
                 print(f"已點擊{clicked_buttons}個按鈕，達到限制，停止處理")
                 break
 
@@ -487,7 +487,7 @@ def click_buttons(driver):
                 break
             
             # 🔥 超级优化：如果已经点击了足够的按钮，也可以退出
-            if clicked_buttons >= min(total_buttons, 8):  # 🔥 超级优化：15→8 (-47%)
+            if clicked_buttons >= min(total_buttons, 5):  # 🔥 超级优化：8→5 (-37%)
                 print(f"已點擊足夠按鈕（{clicked_buttons}個）")
                 break
             
@@ -1061,7 +1061,7 @@ def crawl_youtube_comments_with_pool(name, webdriver_pool, last_crawled_time=Non
     """
     # 🚨 新增：整體超時機制
     overall_start_time = time.time()
-    max_overall_time = 7200  # 最多處理2小時，確保能處理大量影片
+    max_overall_time = 1800 # 最多處理30分鐘，避免卡住太久
     
     print(f"🚀 開始使用WebDriver池爬取 {name} 的YouTube評論...")
     print(f"⏰ 整體超時設置: 最多{max_overall_time}秒（{max_overall_time//60}分鐘）")
@@ -1099,7 +1099,7 @@ def crawl_youtube_comments_with_pool(name, webdriver_pool, last_crawled_time=Non
         """爬取單個影片的評論"""
         # 🚨 檢查單個影片處理超時
         video_start_time = time.time()
-        max_video_time = 900  # 單個影片最多20分鐘，確保能充分處理每個影片
+        max_video_time = 300  # 單個影片最多5分鐘，避免卡住
         
         # 🚨 檢查整體超時
         if time.time() - overall_start_time > max_overall_time:
@@ -1120,7 +1120,7 @@ def crawl_youtube_comments_with_pool(name, webdriver_pool, last_crawled_time=Non
 
                 # 導航到影片頁面
                 driver.get(url)
-                time.sleep(5)  # 等待頁面加載
+                time.sleep(3)  # 減少等待時間：5→3秒
 
                 # 🚨 再次檢查超時
                 if time.time() - overall_start_time > max_overall_time:
@@ -1165,8 +1165,8 @@ def crawl_youtube_comments_with_pool(name, webdriver_pool, last_crawled_time=Non
                     comment_threads = driver.find_elements(By.XPATH, '//*[@id="contents"]/ytd-comment-thread-renderer')
                     print(f"📊 找到 {len(comment_threads)} 個評論線程")
                     
-                    # 🚨 限制評論處理數量，避免卡太久
-                    max_comments_to_process = min(100, len(comment_threads))  # 最多處理100個評論
+                    # 🚨 處理所有評論，不限制數量
+                    max_comments_to_process = len(comment_threads)  # 處理所有評論
                     
                     for i, thread in enumerate(comment_threads[:max_comments_to_process]):
                         # 🚨 處理每個評論時也檢查超時
@@ -1246,7 +1246,7 @@ def crawl_youtube_comments_with_pool(name, webdriver_pool, last_crawled_time=Non
 
         # 🚨 使用更小的超時設置
         batch_start_time = time.time()
-        max_batch_time = 1800  # 每批最多30分鐘，給予充足處理時間
+        max_batch_time = 7200  # 每批最多30分鐘，給予充足處理時間
         
         with ThreadPoolExecutor(max_workers=max_threads) as executor:
             future_to_video = {

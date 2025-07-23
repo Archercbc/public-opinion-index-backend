@@ -45,6 +45,7 @@ app.config.from_object(config_class)
 CORS(app,
      origins=[
          "http://localhost:4200",
+         "http://localhost:4201",
          "https://legislative-recall-frontend.netlify.app"
      ],
      methods=['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],

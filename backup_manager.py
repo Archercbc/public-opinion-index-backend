@@ -78,7 +78,7 @@ class BackupManager:
         legislators = self._get_all_legislators()
         
         if not legislators:
-            print("⚠️ 未找到任何立委資料")
+            print("✅ 未找到任何立委資料，跳過備份步驟")
             return
         
         print(f"📋 找到 {len(legislators)} 位立委，開始備份...")
@@ -96,58 +96,51 @@ class BackupManager:
         """獲取所有立委列表"""
         legislators = set()
         
-        print(f"🔍 開始搜尋立委資料...")
+        print(f"🔍 快速檢查是否有現有資料...")
+        
+        # 快速檢查是否有任何數據
+        has_data = False
         
         # 從data目錄獲取
         if self.original_data_dir.exists():
-            print(f"  📁 檢查data目錄: {self.original_data_dir}")
             for platform_dir in self.original_data_dir.iterdir():
                 if platform_dir.is_dir():
-                    print(f"    📂 檢查平台目錄: {platform_dir.name}")
                     json_files = list(platform_dir.glob("*.json"))
-                    print(f"      找到 {len(json_files)} 個JSON檔案")
-                    for json_file in json_files:
-                        legislator_name = json_file.stem
-                        legislators.add(legislator_name)
-                        print(f"      ✅ 找到立委: {legislator_name}")
-        else:
-            print(f"  ❌ data目錄不存在: {self.original_data_dir}")
+                    if json_files:
+                        has_data = True
+                        for json_file in json_files:
+                            legislator_name = json_file.stem
+                            legislators.add(legislator_name)
         
         # 從href目錄獲取
         if self.original_href_dir.exists():
-            print(f"  📁 檢查href目錄: {self.original_href_dir}")
             for platform_dir in self.original_href_dir.iterdir():
                 if platform_dir.is_dir():
-                    print(f"    📂 檢查平台目錄: {platform_dir.name}")
                     json_files = list(platform_dir.glob("*.json"))
-                    print(f"      找到 {len(json_files)} 個JSON檔案")
-                    for json_file in json_files:
-                        legislator_name = json_file.stem
-                        legislators.add(legislator_name)
-                        print(f"      ✅ 找到立委: {legislator_name}")
-        else:
-            print(f"  ❌ href目錄不存在: {self.original_href_dir}")
+                    if json_files:
+                        has_data = True
+                        for json_file in json_files:
+                            legislator_name = json_file.stem
+                            legislators.add(legislator_name)
         
         # 從processed目錄獲取
         if self.original_processed_dir.exists():
-            print(f"  📁 檢查processed目錄: {self.original_processed_dir}")
             for subdir in ["alldata", "user_data", "final_data"]:
                 subdir_path = self.original_processed_dir / subdir
                 if subdir_path.exists():
-                    print(f"    📂 檢查子目錄: {subdir}")
                     json_files = list(subdir_path.glob("*.json"))
-                    print(f"      找到 {len(json_files)} 個JSON檔案")
-                    for json_file in json_files:
-                        legislator_name = json_file.stem
-                        legislators.add(legislator_name)
-                        print(f"      ✅ 找到立委: {legislator_name}")
-                else:
-                    print(f"    ❌ 子目錄不存在: {subdir_path}")
-        else:
-            print(f"  ❌ processed目錄不存在: {self.original_processed_dir}")
+                    if json_files:
+                        has_data = True
+                        for json_file in json_files:
+                            legislator_name = json_file.stem
+                            legislators.add(legislator_name)
+        
+        if not has_data:
+            print("✅ 未發現任何現有資料，無需備份")
+            return []
         
         legislators_list = list(legislators)
-        print(f"🎯 總共找到 {len(legislators_list)} 位立委: {legislators_list}")
+        print(f"🎯 找到 {len(legislators_list)} 位立委資料需要備份: {legislators_list}")
         return legislators_list
     
     def backup_existing_data(self, legislator_name: str) -> Dict[str, str]:

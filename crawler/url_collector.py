@@ -109,14 +109,19 @@ def collect_threads_urls(legislator: str, days: int) -> int:
     """收集Threads URL"""
     try:
         logger.info(f"🧵 Threads URL收集: {legislator}")
-        
-        # Threads暂时使用完整爬虫（因为没有独立的URL收集函数）
-        result = crawl_threads_all_in_one(legislator, headless=True)
-        url_count = result if result else 0
-        
+        cutoff_date = None
+        if days > 0:
+            cutoff_date = (datetime.now() - timedelta(days=days)).strftime('%Y-%m-%d')
+            logger.info(f"📅 Threads URL收集: {legislator}, 截止日期: {cutoff_date}")
+        # Threads使用完整爬蟲，傳遞 cutoff_date 給 last_crawled_time
+        result = crawl_threads_all_in_one(legislator, headless=True, last_crawled_time=cutoff_date)
+        url_count = 0
+        if isinstance(result, dict):
+            url_count = result.get('url_count', 0)
+        elif isinstance(result, int):
+            url_count = result
         logger.info(f"✅ Threads URL收集完成: {legislator}, 收集到 {url_count} 个URL")
         return url_count
-        
     except Exception as e:
         logger.error(f"❌ Threads URL收集失败: {legislator} - {e}")
         return 0

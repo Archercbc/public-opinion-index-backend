@@ -49,7 +49,7 @@ def build_prompt(combined_content, user_name, person_name, positive_party, negat
    - 是否支持罷免{person_name}（{positive_party}立委）NEGATIVE？
    - 或是反對罷免（即支持{person_name}或批評{negative_party}）POSITIVE？
 
-2. 該使用者留言情緒（Emotion）：從以下八種中選擇最接近的情緒以下是判斷時些微加分原則假如用戶偏向支持罷免則情緒請往負面情緒為優先反之用戶反對罷免情緒則是正面情緒為優先。
+2. 該使用者留言情緒（Emotion）：從以下八種中選擇最接近的情緒以下是判斷時些微加分原則:假如用戶偏向支持罷免則情緒請往負面情緒為優先反之用戶反對罷免情緒則是正面情緒為優先。
 3. 最後說明評判的原因
 
 【立場分類規則】
