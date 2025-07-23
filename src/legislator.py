@@ -483,18 +483,181 @@ def get_legislators():
 @legislator_app.route('/<identifier>', methods=['GET'])
 def get_legislator_detail(identifier):
         legislators_col = db['legislators']
+        print(f"🔍 查詢立委: {identifier}")
+        print(f"📊 數據庫名稱: {db.name}")
+        print(f"📊 集合名稱: {legislators_col.name}")
+        
+        # 獲取時間範圍參數
+        time_range = request.args.get('time_range', '7')  # 預設7天
+        print(f"⏰ 請求時間範圍: {time_range}天")
+        
         legislator_data = None
         # 首先嘗試以姓名查詢 (最常見的查詢方式)
         legislator_data = legislators_col.find_one({'name': identifier})
         if legislator_data:
-            # 確保返回的欄位名稱使用 word_cloud，但從 文字雲 欄位獲取數據
-            if '文字雲' in legislator_data and legislator_data['文字雲']:
-                legislator_data['word_cloud'] = legislator_data['文字雲']
+            print(f"✅ 找到立委數據，ID: {legislator_data.get('_id')}")
+            
+            # 確保返回所有模擬的數據字段
+            # 檢查並添加模擬的統計數據字段
+            if 'wordcloud_data' in legislator_data:
+                # 保持原有的wordcloud_data字段
+                pass
+            elif 'word_cloud' in legislator_data:
+                # 如果只有word_cloud字段，複製為wordcloud_data
+                legislator_data['wordcloud_data'] = legislator_data['word_cloud']
+            
+            # 根據時間範圍選擇對應的time_series_stats
+            if 'time_series_stats' in legislator_data:
+                time_series_stats = legislator_data['time_series_stats']
+                
+                # 根據時間範圍選擇對應的數據
+                selected_stats = None
+                if time_range == '7' and 'recent_7_days' in time_series_stats:
+                    selected_stats = time_series_stats['recent_7_days']
+                    print(f"📊 使用7天時間序列數據")
+                elif time_range == '14' and 'recent_14_days' in time_series_stats:
+                    selected_stats = time_series_stats['recent_14_days']
+                    print(f"📊 使用14天時間序列數據")
+                elif time_range == '30' and 'recent_30_days' in time_series_stats:
+                    selected_stats = time_series_stats['recent_30_days']
+                    print(f"📊 使用30天時間序列數據")
+                elif time_range == '90' and 'recent_90_days' in time_series_stats:
+                    selected_stats = time_series_stats['recent_90_days']
+                    print(f"📊 使用90天時間序列數據")
+                elif time_range == '180' and 'recent_180_days' in time_series_stats:
+                    selected_stats = time_series_stats['recent_180_days']
+                    print(f"📊 使用180天時間序列數據")
+                elif time_range == '365' and 'recent_365_days' in time_series_stats:
+                    selected_stats = time_series_stats['recent_365_days']
+                    print(f"📊 使用365天時間序列數據")
+                elif time_range == 'all':
+                    # 對於 'all'，使用最長的時間範圍，如果沒有則使用365天
+                    if 'recent_365_days' in time_series_stats:
+                        selected_stats = time_series_stats['recent_365_days']
+                        print(f"📊 使用全部時間範圍數據 (365天)")
+                    elif 'recent_180_days' in time_series_stats:
+                        selected_stats = time_series_stats['recent_180_days']
+                        print(f"📊 使用全部時間範圍數據 (180天)")
+                    elif 'recent_90_days' in time_series_stats:
+                        selected_stats = time_series_stats['recent_90_days']
+                        print(f"📊 使用全部時間範圍數據 (90天)")
+                    else:
+                        selected_stats = time_series_stats.get('recent_7_days', {})
+                        print(f"📊 使用全部時間範圍數據 (預設7天)")
+                else:
+                    # 如果沒有找到對應的時間範圍，使用預設的7天數據
+                    selected_stats = time_series_stats.get('recent_7_days', {})
+                    print(f"⚠️ 未找到{time_range}天的數據，使用預設7天數據")
+                
+                # 將選中的時間序列數據添加到返回結果中
+                legislator_data['selected_time_series'] = selected_stats
+                
+                # 根據選中的時間範圍數據更新圓餅圖數據
+                if selected_stats and 'stats_points' in selected_stats:
+                    # 計算該時間範圍內的總情感分析數據
+                    total_support = 0
+                    total_oppose = 0
+                    
+                    for point in selected_stats['stats_points']:
+                        if 'emotion_counts' in point:
+                            emotion_counts = point['emotion_counts']
+                            # 負面情緒：sadness, anger, fear, disgust = 支持罷免
+                            support_count = (emotion_counts.get('sadness', 0) + 
+                                          emotion_counts.get('anger', 0) + 
+                                          emotion_counts.get('fear', 0) + 
+                                          emotion_counts.get('disgust', 0))
+                            # 正面情緒：joy, trust, anticipation = 反對罷免
+                            oppose_count = (emotion_counts.get('joy', 0) + 
+                                          emotion_counts.get('trust', 0) + 
+                                          emotion_counts.get('anticipation', 0))
+                            
+                            total_support += support_count
+                            total_oppose += oppose_count
+                    
+                    # 更新圓餅圖數據
+                    legislator_data['recall_support'] = total_support
+                    legislator_data['recall_oppose'] = total_oppose
+                    print(f"📈 更新圓餅圖數據: 支持={total_support}, 反對={total_oppose}")
+                
+                # 轉換為前端需要的格式
+                if selected_stats and 'stats_points' in selected_stats:
+                    stats_points = selected_stats['stats_points']
+                    labels = []
+                    support_data = []
+                    oppose_data = []
+                    
+                    for point in stats_points:
+                        if 'date' in point:
+                            # 格式化日期為 MM/DD 格式
+                            try:
+                                date_obj = datetime.strptime(point['date'], '%Y-%m-%d')
+                                labels.append(date_obj.strftime('%m/%d'))
+                            except:
+                                labels.append(point['date'])
+                        
+                        # 從emotion_counts中提取支持/反對數據
+                        if 'emotion_counts' in point:
+                            emotion_counts = point['emotion_counts']
+                            # 負面情緒：sadness, anger, fear, disgust = 支持罷免
+                            support_count = (emotion_counts.get('sadness', 0) + 
+                                          emotion_counts.get('anger', 0) + 
+                                          emotion_counts.get('fear', 0) + 
+                                          emotion_counts.get('disgust', 0))
+                            # 正面情緒：joy, trust, anticipation = 反對罷免
+                            oppose_count = (emotion_counts.get('joy', 0) + 
+                                          emotion_counts.get('trust', 0) + 
+                                          emotion_counts.get('anticipation', 0))
+                        else:
+                            support_count = 0
+                            oppose_count = 0
+                        
+                        support_data.append(support_count)
+                        oppose_data.append(oppose_count)
+                    
+                    # 創建Chart.js格式的時間序列數據
+                    legislator_data['time_series_chart'] = {
+                        "labels": labels,
+                        "datasets": [
+                            {
+                                "label": "支持罷免",
+                                "data": support_data,
+                                "borderColor": "#f87171",
+                                "backgroundColor": "rgba(248, 113, 113, 0.1)",
+                                "tension": 0.3,
+                                "fill": True
+                            },
+                            {
+                                "label": "反對罷免",
+                                "data": oppose_data,
+                                "borderColor": "#4f8cff",
+                                "backgroundColor": "rgba(79, 140, 255, 0.1)",
+                                "tension": 0.3,
+                                "fill": True
+                            }
+                        ]
+                    }
+            
+            # 確保返回所有模擬的統計數據
+            # 這些字段應該已經由模擬腳本添加
+            expected_fields = [
+                'wordcloud_data', 'time_series_stats', 'emotion_analysis', 
+                'total_stats', 'recall_support', 'recall_oppose',
+                'last_updated', 'analysis_date'
+            ]
+            
+            # 檢查哪些字段存在
+            existing_fields = [field for field in expected_fields if field in legislator_data]
+            print(f"立委 {identifier} 的數據字段: {existing_fields}")
+            print(f"立委 {identifier} 的所有字段: {list(legislator_data.keys())}")
+            print(f"wordcloud_data 存在: {'wordcloud_data' in legislator_data}")
+            print(f"time_series_stats 存在: {'time_series_stats' in legislator_data}")
+            print(f"emotion_analysis 存在: {'emotion_analysis' in legislator_data}")
                 
             # 調用 serialize_legislator_data 進行序列化
             serialized_data = serialize_legislator_data(legislator_data)
             return jsonify(serialized_data)
         else:
+            print(f"❌ 未找到立委: {identifier}")
             return jsonify({"error": f"Legislator not found with identifier: {identifier}"}), 404
 
 
