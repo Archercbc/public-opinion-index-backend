@@ -12,7 +12,7 @@ from config import get_config
 import logging
 from datetime import datetime
 from src.visitor_counter import visitor_counter_bp  # 導入訪問計數器藍圖
-from src.web_ai_assistant import web_ai_bp  # 導入AI助手藍圖
+from src.ai_chat_assistant import ai_chat_bp  # 導入新的AI聊天助手藍圖
 
 # 設定爬蟲排程的日誌
 logging.basicConfig(level=logging.INFO)
@@ -48,21 +48,21 @@ CORS(app,
      allow_headers=['Content-Type', 'Authorization', 'Accept', 'Origin', 'X-Requested-With'],
      supports_credentials=False)  # 改為False避免credentials問題
 
-# 添加CORS預檢請求處理
-@app.after_request
-def after_request(response):
-    response.headers.add('Access-Control-Allow-Origin', '*')
-    response.headers.add('Access-Control-Allow-Headers', 'Content-Type,Authorization')
-    response.headers.add('Access-Control-Allow-Methods', 'GET,PUT,POST,DELETE,OPTIONS')
-    return response
+# 移除重複的CORS標頭設置，flask_cors已經處理了
+# @app.after_request
+# def after_request(response):
+#     response.headers.add('Access-Control-Allow-Origin', '*')
+#     response.headers.add('Access-Control-Allow-Headers', 'Content-Type,Authorization')
+#     response.headers.add('Access-Control-Allow-Methods', 'GET,PUT,POST,DELETE,OPTIONS')
+#     return response
 
 app.register_blueprint(legislator_app, url_prefix='/api/legislators')
 
 # 註冊訪問統計藍圖
 app.register_blueprint(visitor_counter_bp, url_prefix='/api/visitor')
 
-# 註冊AI助手藍圖
-app.register_blueprint(web_ai_bp)
+# 註冊AI聊天助手藍圖
+app.register_blueprint(ai_chat_bp)
 
 @app.route('/')
 def health_check():
@@ -73,7 +73,9 @@ def health_check():
             "legislators": "/api/legislators",
             "legislator_detail": "/api/legislators/<name>",
             "recall_list": "/api/legislators/recall",
-            "visitor_count": "/api/visitor_counter/count"
+            "visitor_count": "/api/visitor_counter/count",
+            "ai_chat": "/api/ai/chat",
+            "ai_explain_word": "/api/ai/explain-word"
         }
     })
 
