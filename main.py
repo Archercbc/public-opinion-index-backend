@@ -103,6 +103,7 @@ def parse_arguments():
   python main.py --days 400 --platforms ptt,youtube  # 400天PTT+YouTube資料 (YouTube已加速)
   python main.py --skip-url-collection               # 跳過URL收集，只抓數據和處理
   python main.py --process-only                      # 跳過所有爬蟲，只做數據處理
+  python main.py --generate-final-data               # 只生成final_data，不重新進行Gemini分析
   python main.py --update-mongo-only                 # 只進行MongoDB更新 (包含最近7天一天一個統計點等)
   python main.py --backup-only                       # 只進行數據備份，跳過爬蟲和處理
   python main.py --no-backup                         # 不進行數據備份
@@ -122,6 +123,9 @@ def parse_arguments():
 
     parser.add_argument('--process-only', action='store_true',
                         help='跳過爬蟲階段，自動處理所有平台數據 (統整→合併→用戶統整→Gemini分析→MongoDB存儲)')
+
+    parser.add_argument('--generate-final-data', action='store_true',
+                        help='只生成final_data，不重新進行Gemini分析 (使用現有的gemini_format.json文件)')
 
     parser.add_argument('--skip-url-collection', action='store_true',
                         help='跳過URL收集階段，直接進行數據抓取和後續處理 (適用於URL已收集完成的情況)')
@@ -290,6 +294,60 @@ def main():
                 logger.error(f"詳細錯誤: {traceback.format_exc()}")
                 input("按 Enter 鍵退出...")
             return 1
+
+        # 處理 --generate-final-data 模式
+        if args.generate_final_data:
+            logger.info("🔄 --generate-final-data 模式啟動...")
+            try:
+                from crawler.gemini_emo_user import merge_temp_results
+                
+                # 獲取要處理的立委
+                if args.legislators:
+                    legislators = args.legislators
+                    logger.info(f"📊 指定生成final_data的立委: {legislators}")
+                else:
+                    # 自動檢測有gemini_format.json文件的立委
+                    import os
+                    user_data_dir = "crawler/processed/user_data"
+                    legislators = []
+                    if os.path.exists(user_data_dir):
+                        for file in os.listdir(user_data_dir):
+                            if file.endswith('_gemini_format.json'):
+                                name = file.replace('_gemini_format.json', '')
+                                legislators.append(name)
+                    
+                    if not legislators:
+                        logger.error("❌ 沒有找到任何gemini_format.json文件")
+                        input("按 Enter 鍵退出...")
+                        return 1
+                    
+                    logger.info(f"📊 自動檢測到 {len(legislators)} 位立委需要生成final_data")
+                
+                # 為每個立委生成final_data
+                success_count = 0
+                for legislator in legislators:
+                    try:
+                        logger.info(f"🔄 正在生成 {legislator} 的final_data...")
+                        merge_temp_results(legislator)
+                        success_count += 1
+                        logger.info(f"✅ {legislator} final_data生成完成")
+                    except Exception as e:
+                        logger.error(f"❌ 生成 {legislator} final_data失敗: {e}")
+                
+                logger.info(f"✅ final_data生成完成！成功處理 {success_count}/{len(legislators)} 位立委")
+                input("按 Enter 鍵退出...")
+                return 0
+                
+            except ImportError as e:
+                logger.error(f"❌ 導入gemini_emo_user模組失敗: {e}")
+                input("按 Enter 鍵退出...")
+                return 1
+            except Exception as e:
+                logger.error(f"❌ final_data生成失敗: {e}")
+                import traceback
+                logger.error(f"詳細錯誤: {traceback.format_exc()}")
+                input("按 Enter 鍵退出...")
+                return 1
 
         # 獲取參數
         start_date, end_date = get_date_range(args)
