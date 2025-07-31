@@ -72,10 +72,25 @@ def health_check():
         "endpoints": {
             "legislators": "/api/legislators",
             "legislator_detail": "/api/legislators/<name>",
+            "legislator_unified_data": "/api/legislators/<name>/data",
             "recall_list": "/api/legislators/recall",
             "visitor_count": "/api/visitor_counter/count",
             "ai_chat": "/api/ai/chat",
             "ai_explain_word": "/api/ai/explain-word"
+        },
+        "unified_api_docs": {
+            "endpoint": "/api/legislators/<name>/data",
+            "description": "統一的立委數據API，支持時間篩選和數據類型選擇",
+            "parameters": {
+                "days": "天數 (預設365天)",
+                "start_date": "開始日期 (可選，與days互斥)",
+                "end_date": "結束日期 (可選，與start_date配合使用)",
+                "include_pie_chart": "是否包含圓餅圖數據 (預設true)",
+                "include_time_series": "是否包含時間序列數據 (預設true)",
+                "include_word_cloud": "是否包含詞雲數據 (預設true)",
+                "include_emotion": "是否包含情緒分析數據 (預設true)"
+            },
+            "example": "/api/legislators/洪孟楷/data?days=30&include_pie_chart=true"
         }
     })
 

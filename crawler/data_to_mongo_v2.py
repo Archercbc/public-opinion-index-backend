@@ -444,6 +444,10 @@ class DataToMongo:
                             '標題': '',
                             '留言內容': comment,
                             '日期': analysis_item.get('latest_date', ''),
+                            'source': '',
+                            'stance': analysis_item.get('stance', ''),  # 用戶立場
+                            'last_updated': datetime.now(),
+                            'data_source': 'gemini_analysis'
                         }
                     else:
                         # 如果是字典，使用原有邏輯
@@ -455,11 +459,11 @@ class DataToMongo:
                             '標題': comment.get('標題', ''),
                             '留言內容': comment.get('留言內容', ''),
                             '日期': comment.get('日期', ''),
-                        'source': comment.get('source', ''),
-                        'stance': analysis_item.get('stance', ''),  # 用戶立場
-                        'last_updated': datetime.now(),
-                        'data_source': 'gemini_analysis'
-                    }
+                            'source': comment.get('source', ''),
+                            'stance': analysis_item.get('stance', ''),  # 用戶立場
+                            'last_updated': datetime.now(),
+                            'data_source': 'gemini_analysis'
+                        }
 
                     # 檢查是否已存在相同的記錄
                     if isinstance(comment, str):

@@ -11,6 +11,8 @@ import logging
 import argparse
 from datetime import datetime, timedelta
 from typing import List, Optional
+from concurrent.futures import ThreadPoolExecutor, as_completed
+import threading
 
 # 添加項目根目錄到 Python 路徑
 current_dir = os.path.dirname(os.path.abspath(__file__))
@@ -21,23 +23,15 @@ if project_root not in sys.path:
 from crawler.simple_crawler_manager import SimpleCrawlerManager
 from backup_manager import BackupManager
 
-#,'臺中市議員黃仁'會抓城黃仁勳'牛煦庭'一直卡住,
-# 立委列表 '劉建國', '歐陽立委',  '蔡適應', '賴士葆',
- # '黃國書', '黃建豪', '楊瓊瓔', '萬美玲','葉元之', '廖先翔',
-#'賴惠員', '鄭正鈐', '魯明哲', '顏寬恒', '羅廷瑋', '羅明才', '羅智強', '謝衣鳳','高虹安',
-#'丁學忠',
-#'王鴻薇', '江啟臣', '呂玉玲', '李彥秀',   OK
- #'林思銘', '林德福', '邱若華','邱鎮軍', '洪孟楷',
+
 ALL_LEGISLATORS = [
-     '徐巧芯', '徐欣瑩', '馬文君', 
+    "洪孟楷", "葉元之", "張智倫", "林德福", "羅明才", "廖先翔", "王鴻薇", "李彥秀", "羅智強", 
+    "徐巧芯", "賴士葆", "林沛祥", "牛煦庭", "涂權吉", "魯明哲", "萬美玲", "呂玉玲", "邱若華", "鄭正鈐", "徐欣瑩", 
+    "林思銘", "陳超明", "邱鎮軍", "顏寬恒", 
+    "楊瓊瓔", "廖偉翔", "黃健豪", "羅廷瑋", "江啟臣", "馬文君", "游顥", "謝衣鳳", "丁學忠", "傅崐萁", "黃建賓"
  ]
 
-# '邱鎮軍', '洪孟楷', '徐巧芯', '徐欣瑩', '馬文君', 
-# 
 
-# '張其祿',
-# '張嘉郡', '梁文傑', '莊瑞雄', '陳玉珍', '陳建仁', '陳昭姿', '陳椒華', 
-# '陳學聖', '曾銘宗', '游毓蘭','蔡培慧', '廖偉翔'
 
 
 def setup_logging():
@@ -224,6 +218,79 @@ def reset_youtube_data(legislators):
                 except Exception as e:
                     print(f"⚠️ 刪除 {legislator} 用戶數據失敗: {e}")
 
+def update_legislator_parallel(legislator_name: str) -> tuple:
+    """
+    並行更新單個立委的數據
+    
+    Args:
+        legislator_name: 立委姓名
+        
+    Returns:
+        tuple: (legislator_name, success, result)
+    """
+    try:
+        # 每個執行緒創建自己的 MongoDB 連接
+        from local_mongo_updater import LocalMongoUpdater
+        updater = LocalMongoUpdater()
+        
+        result = updater.update_legislator_data(legislator_name)
+        
+        # 關閉連接
+        updater.close()
+        
+        return (legislator_name, True, result)
+        
+    except Exception as e:
+        import traceback
+        error_msg = f"更新 {legislator_name} 時出錯: {e}\n詳細錯誤: {traceback.format_exc()}"
+        return (legislator_name, False, {'error': error_msg})
+
+def update_legislators_parallel(target_legislators: List[str], max_workers: int = 4) -> dict:
+    """
+    並行更新多個立委的數據
+    
+    Args:
+        target_legislators: 要更新的立委列表
+        max_workers: 最大並行執行緒數 (預設4個，一次處理4個立委)
+        
+    Returns:
+        dict: 更新結果統計
+    """
+    success_count = 0
+    failed_legislators = []
+    results = {}
+    
+    print(f"🚀 開始並行更新 {len(target_legislators)} 位立委 (最大並行數: {max_workers})")
+    print(f"📊 一次處理 {max_workers} 個立委數據，而不是多執行緒處理文字雲")
+    
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        # 提交所有任務
+        future_to_legislator = {
+            executor.submit(update_legislator_parallel, legislator): legislator 
+            for legislator in target_legislators
+        }
+        
+        # 處理完成的任務
+        for future in as_completed(future_to_legislator):
+            legislator_name, success, result = future.result()
+            
+            if success and result.get('success'):
+                success_count += 1
+                print(f"✅ {legislator_name} 更新完成")
+            else:
+                failed_legislators.append(legislator_name)
+                error_msg = result.get('error', '未知錯誤') if isinstance(result, dict) else str(result)
+                print(f"❌ {legislator_name} 更新失敗: {error_msg}")
+            
+            results[legislator_name] = result
+    
+    return {
+        'success_count': success_count,
+        'failed_count': len(failed_legislators),
+        'failed_legislators': failed_legislators,
+        'results': results
+    }
+
 def main():
     """簡化主程式 - 只執行爬蟲和數據處理"""
     # 設置日誌
@@ -246,38 +313,101 @@ def main():
         if args.update_mongo_only:
             logger.info("🔄 --update-mongo-only 模式啟動...")
             try:
-                from simple_wordcloud_analyzer import MongoUpdateAnalyzer
-                analyzer = MongoUpdateAnalyzer()
+                import os
                 
-                # 獲取要分析的立委
+                # 獲取要處理的立委
                 if args.legislators:
-                    legislators = args.legislators
-                    logger.info(f"📊 指定更新立委: {legislators}")
-                    results = analyzer.analyze_all_legislators(legislators)
+                    target_legislators = args.legislators
+                    logger.info(f"📊 指定更新立委: {target_legislators}")
                 else:
-                    # 分析所有有數據的立委
-                    logger.info("📊 更新所有立委數據")
-                    results = analyzer.analyze_all_legislators()
+                    # 自動檢測有final_data文件的立委
+                    final_data_dir = os.path.join(current_dir, "crawler", "processed", "final_data")
+                    target_legislators = []
+                    if os.path.exists(final_data_dir):
+                        for file in os.listdir(final_data_dir):
+                            if file.endswith('_使用者分析.json'):
+                                name = file.replace('_使用者分析.json', '')
+                                target_legislators.append(name)
+                    
+                    if not target_legislators:
+                        logger.error(f"❌ 沒有找到任何final_data文件，檢查路徑: {final_data_dir}")
+                        input("按 Enter 鍵退出...")
+                        return 1
+                    
+                    logger.info(f"📊 自動檢測到 {len(target_legislators)} 位立委需要更新")
                 
-                if results:
-                    logger.info(f"✅ MongoDB更新完成: 成功更新 {len(results)} 位立委")
-                    logger.info("🎉 所有MongoDB更新完成！")
+                # 1. 先更新本地MongoDB (並行處理，一次4個立委)
+                logger.info("🔄 開始並行更新本地MongoDB...")
+                
+                # 使用優化後的MongoDB更新器
+                from local_mongo_updater import LocalMongoUpdater
+                mongo_updater = LocalMongoUpdater()
+                
+                # 使用並行處理更新所有立委
+                update_result = update_legislators_parallel(target_legislators, max_workers=4)
+                
+                success_count = update_result['success_count']
+                failed_legislators = update_result['failed_legislators']
+                
+                logger.info(f"✅ 本地MongoDB優化並行更新完成！成功更新 {success_count}/{len(target_legislators)} 位立委")
+                
+                if failed_legislators:
+                    logger.warning(f"⚠️ 以下立委更新失敗: {failed_legislators}")
+                
+                # 關閉連接
+                mongo_updater.close()
+                
+                # 2. 同步差異部分到Atlas
+                logger.info("🔄 開始同步差異部分到Atlas...")
+                
+                # 使用優化後的MongoDB更新器
+                from local_mongo_updater import LocalMongoUpdater
+                mongo_updater = LocalMongoUpdater()
+                
+                if mongo_updater.atlas_connected:
+                    # 只同步成功更新的立委
+                    successful_legislators = [leg for leg in target_legislators if leg not in failed_legislators]
+                    
+                    if successful_legislators:
+                        sync_result = mongo_updater.sync_to_atlas(successful_legislators)
+                        if sync_result['success']:
+                            logger.info(f"✅ Atlas同步完成！同步了 {sync_result['synced_count']}/{sync_result['total_count']} 位立委")
+                            if sync_result['failed_count'] > 0:
+                                logger.warning(f"⚠️ {sync_result['failed_count']} 位立委同步失敗")
+                        else:
+                            logger.error(f"❌ Atlas同步失敗: {sync_result.get('error', '未知錯誤')}")
+                    else:
+                        logger.warning("⚠️ 沒有成功更新的立委，跳過Atlas同步")
                 else:
-                    logger.warning("⚠️ MongoDB更新未產生結果")
+                    logger.info("⏭️ 跳過Atlas同步（未連接或未配置）")
+                
+                # 關閉連接
+                mongo_updater.close()
+                
+                # 3. 關閉連接
+                # 在優化MongoDB更新器中已經處理了關閉連接
+                
+                # 4. 顯示最終結果
+                if failed_legislators:
+                    logger.warning(f"⚠️ 以下立委更新失敗: {failed_legislators}")
+                
+                logger.info(f"🎉 MongoDB更新流程完成！")
+                logger.info(f"   本地更新: {success_count}/{len(target_legislators)} 成功")
+                # 在優化MongoDB更新器中已經處理了Atlas同步的顯示
                 
                 input("按 Enter 鍵退出...")
                 return 0
-                
+
             except ImportError as e:
-                logger.error(f"❌ 導入文字雲分析器失敗: {e}")
+                logger.error(f"❌ 導入本地MongoDB更新器失敗: {e}")
                 input("按 Enter 鍵退出...")
                 return 1
             except Exception as e:
-                logger.error(f"❌ 文字雲分析失敗: {e}")
+                logger.error(f"❌ MongoDB更新失敗: {e}")
                 import traceback
                 logger.error(f"詳細錯誤: {traceback.format_exc()}")
                 input("按 Enter 鍵退出...")
-            return 1
+                return 1
         
         # 處理 --backup-only 模式
         if args.backup_only:
@@ -359,7 +489,7 @@ def main():
             if legislators_with_data:
                 legislators = legislators_with_data  # 只處理有數據的立委
                 platforms = ['ptt', 'youtube']  # 處理所有平台，PTT優先
-                logger.info(f"🔄 --process-only 模式：自動檢測到 {len(legislators)} 位有數據的立委")
+                logger.info(f"📋 --process-only 模式：自動檢測到 {len(legislators)} 位有數據的立委")
                 logger.info(f"📋 有數據的立委: {legislators}")
             else:
                 logger.warning("⚠️ 未檢測到任何立委數據，將處理所有立委")
@@ -502,3 +632,4 @@ def main():
 if __name__ == "__main__":
     import sys
     sys.exit(main())
+
