@@ -13,6 +13,9 @@ from pathlib import Path
 import jieba
 import re
 
+# 導入增強詞雲處理器
+from crawler.enhanced_wordcloud_processor import EnhancedWordCloudProcessor
+
 # 設置日誌
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
@@ -32,8 +35,8 @@ class MongoUpdateAnalyzer:
         self.analysis_dir = self.base_dir / "processed" / "analysis"
         self.analysis_dir.mkdir(exist_ok=True)
         
-        # 加載停用詞
-        self.stopwords = self._load_stopwords()
+        # 初始化增強詞雲處理器
+        self.wordcloud_processor = EnhancedWordCloudProcessor()
         
         # 情感分析關鍵詞
         self.positive_words = {
@@ -95,6 +98,16 @@ class MongoUpdateAnalyzer:
             '連結', '網址', '來源', '出處', '引用',
             '更新', '編輯', '修改', '刪除', '發布', '上傳',
             
+            # 新聞媒體相關停用詞
+            '標題', '留言', '內容', '錯票', '快訊', '新聞', '報導', '記者', '編輯', '主編', '總編', '社長', '總裁', 'CEO',
+            '董事長', '總經理', '副總', '經理', '主管', '領導', '幹部', '官員', '議員', '立委',
+            '市長', '縣長', '總統', '副總統', '院長', '部長', '局長', '處長', '科長',
+            '主任', '副主任', '助理', '秘書', '顧問', '委員', '代表', '發言人', '新聞官', '公關',
+            '幕僚', '智囊', '參謀', '軍師', '謀士', '策士', '謀略家', '戰略家', '戰術家', '兵法家',
+            '軍事家', '將領', '統帥', '指揮官', '司令', '將軍', '元帥', '統帥', '領袖', '領導人',
+            '領導者', '領袖', '首領', '首長', '首腦', '頭目', '頭頭', '老大', '大哥', '大姐',
+            '前輩', '長輩', '前輩', '老師', '教授', '學者', '專家', '大師', '宗師', '泰斗',
+            
             # 政治相關
             '立委', '議員', '市長', '縣長', '總統', '院長', '部長', '局長',
             '政府', '政治', '政策', '選舉', '投票', '民調', '支持', '反對',
@@ -145,19 +158,19 @@ class MongoUpdateAnalyzer:
                 return None
             
             # 生成文字雲
-            wordcloud = self._generate_wordcloud_from_comments(data)
+            wordcloud = self._generate_wordcloud(data)
             
             # 生成情感統計
-            sentiment_stats = self._generate_sentiment_stats(data)
+            sentiment_stats = self._generate_emotion_analysis(data)
             
             # 生成時間序列統計
-            time_series_stats = self._generate_time_series_from_comments(data)
+            time_series_stats = self._generate_time_series_stats(data)
             
             # 生成情緒分析
-            emotion_analysis = self._generate_emotion_analysis_from_comments(data)
+            emotion_analysis = self._generate_emotion_analysis(data)
             
             # 生成總統計
-            total_stats = self._get_total_stats_from_comments(data)
+            total_stats = self._get_total_stats(data)
             
             # 組合分析結果
             analysis_result = {
@@ -235,7 +248,7 @@ class MongoUpdateAnalyzer:
             return 'PTT'  # 默認PTT而不是Unknown
     
     def _generate_wordcloud(self, data: Dict) -> List[Dict[str, Any]]:
-        """生成文字雲 - 使用 jieba 詞性標註進行更準確的詞彙過濾"""
+        """生成文字雲 - 使用增強詞雲處理器"""
         all_text = ""
         
         # 處理列表格式的數據
@@ -259,29 +272,8 @@ class MongoUpdateAnalyzer:
         if not all_text.strip():
             return []
         
-        # 使用 jieba 詞性標註進行分詞
-        import jieba.posseg as pseg
-        words = pseg.cut(all_text)
-        word_freq = Counter()
-        
-        # 統計詞頻，使用詞性標註進行更精確的過濾
-        for word, flag in words:
-            word = word.strip()
-            
-            # 使用詞性標註進行過濾
-            if self._is_valid_word_for_wordcloud(word, flag):
-                word_freq[word] += 1
-        
-        # 獲取前50個關鍵詞
-        top_words = word_freq.most_common(50)
-        
-        return [
-            {
-                'text': word,
-                'weight': freq
-            }
-            for word, freq in top_words
-        ]
+        # 使用增強詞雲處理器生成詞雲
+        return self.wordcloud_processor.extract_keywords(all_text, max_words=50)
     
     def _is_valid_word_for_wordcloud(self, word: str, flag: str) -> bool:
         """使用詞性標註判斷詞彙是否適合用於文字雲"""

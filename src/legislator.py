@@ -1478,50 +1478,52 @@ def get_legislator_unified_data(identifier):
                 
                 # 處理詞雲數據
                 if include_word_cloud:
-                    # 重新生成文字雲數據，而不是使用預存儲的數據
-                    try:
-                        # 獲取該立委的crawler數據
-                        crawler_data = get_crawler_data_optimized(identifier, limit=1000)
-                        
-                        if crawler_data:
-                            # 收集所有文本內容
-                            all_text = ""
-                            for data in crawler_data:
-                                content = data.get('留言內容', '')
-                                if content and len(content.strip()) > 5:
-                                    all_text += content + " "
+                    # 優先使用MongoDB中預存的詞雲數據
+                    if 'wordcloud_data' in legislator_data and legislator_data['wordcloud_data']:
+                        result["word_cloud"] = legislator_data['wordcloud_data']
+                        print(f"✅ 使用預存詞雲數據: {len(legislator_data['wordcloud_data'])} 個關鍵詞")
+                    elif 'word_cloud' in legislator_data and legislator_data['word_cloud']:
+                        result["word_cloud"] = legislator_data['word_cloud']
+                        print(f"✅ 使用預存詞雲數據: {len(legislator_data['word_cloud'])} 個關鍵詞")
+                    else:
+                        # 如果沒有預存數據，嘗試重新生成
+                        try:
+                            # 獲取該立委的crawler數據
+                            crawler_data = get_crawler_data_optimized(identifier, limit=1000)
                             
-                            if all_text.strip():
-                                # 使用改進的關鍵詞提取函數
-                                keywords = extract_meaningful_keywords(all_text, min_count=2)
+                            if crawler_data:
+                                # 收集所有文本內容
+                                all_text = ""
+                                for data in crawler_data:
+                                    content = data.get('留言內容', '')
+                                    if content and len(content.strip()) > 5:
+                                        all_text += content + " "
                                 
-                                # 轉換為文字雲格式
-                                wordcloud_data = [
-                                    {
-                                        "text": word,
-                                        "weight": count
-                                    }
-                                    for word, count in keywords
-                                    if count >= 2  # 至少出現2次
-                                ]
-                                
-                                result["word_cloud"] = wordcloud_data
-                                print(f"✅ 重新生成文字雲數據: {len(wordcloud_data)} 個關鍵詞")
+                                if all_text.strip():
+                                    # 使用改進的關鍵詞提取函數
+                                    keywords = extract_meaningful_keywords(all_text, min_count=2)
+                                    
+                                    # 轉換為文字雲格式
+                                    wordcloud_data = [
+                                        {
+                                            "text": word,
+                                            "weight": count
+                                        }
+                                        for word, count in keywords
+                                        if count >= 2  # 至少出現2次
+                                    ]
+                                    
+                                    result["word_cloud"] = wordcloud_data
+                                    print(f"✅ 重新生成文字雲數據: {len(wordcloud_data)} 個關鍵詞")
+                                else:
+                                    print("⚠️ 沒有有效的文本內容用於生成文字雲")
+                                    result["word_cloud"] = []
                             else:
-                                print("⚠️ 沒有有效的文本內容用於生成文字雲")
+                                print("⚠️ 沒有crawler數據用於生成文字雲")
                                 result["word_cloud"] = []
-                        else:
-                            print("⚠️ 沒有crawler數據用於生成文字雲")
-                            result["word_cloud"] = []
-                            
-                    except Exception as e:
-                        print(f"❌ 生成文字雲數據時出錯: {e}")
-                        # 如果重新生成失敗，嘗試使用預存儲的數據
-                        if 'wordcloud_data' in legislator_data:
-                            result["word_cloud"] = legislator_data['wordcloud_data']
-                        elif 'word_cloud' in legislator_data:
-                            result["word_cloud"] = legislator_data['word_cloud']
-                        else:
+                                
+                        except Exception as e:
+                            print(f"❌ 生成文字雲數據時出錯: {e}")
                             result["word_cloud"] = []
                 
                 # 處理情緒分析數據
