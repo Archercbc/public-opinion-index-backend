@@ -40,7 +40,6 @@ def get_legislator_base_info():
                 "person_url": person_url,
                 "constituency": "N/A", # 初始化
                 "party": "N/A",      # 初始化
-                "education": [],      # 初始化
             })
 
         return legislator_list

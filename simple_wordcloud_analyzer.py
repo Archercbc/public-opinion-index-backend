@@ -139,29 +139,33 @@ class MongoUpdateAnalyzer:
                 logger.warning(f"⚠️ {legislator_name} 數據為空")
                 return None
             
+            # 檢查數據格式 - final_data是列表格式
+            if not isinstance(data, list):
+                logger.warning(f"⚠️ {legislator_name} 數據格式不是列表")
+                return None
+            
             # 生成文字雲
-            wordcloud = self._generate_wordcloud(data)
+            wordcloud = self._generate_wordcloud_from_comments(data)
+            
+            # 生成情感統計
+            sentiment_stats = self._generate_sentiment_stats(data)
             
             # 生成時間序列統計
-            time_series_stats = self._generate_time_series_stats(data)
+            time_series_stats = self._generate_time_series_from_comments(data)
             
             # 生成情緒分析
-            emotion_analysis = self._generate_emotion_analysis(data)
+            emotion_analysis = self._generate_emotion_analysis_from_comments(data)
             
             # 生成總統計
-            total_stats = self._get_total_stats(data)
-            
-            # 準備用戶數據
-            users_data = self._prepare_users_data(data)
+            total_stats = self._get_total_stats_from_comments(data)
             
             # 組合分析結果
             analysis_result = {
                 'legislator_name': legislator_name,
-                'wordcloud': wordcloud,  # 確保字段名正確
+                'wordcloud': wordcloud,
                 'time_series_stats': time_series_stats,
                 'emotion_analysis': emotion_analysis,
                 'total_stats': total_stats,
-                'users': users_data,
                 'analysis_date': datetime.now().isoformat()
             }
             
@@ -501,88 +505,98 @@ class MongoUpdateAnalyzer:
             current_point = period_start
             
             while current_point <= period_end:
-                # 計算當前統計點的結束日期
-                if interval == 1:
-                    point_end = current_point
-                else:
-                    point_end = current_point + timedelta(days=interval - 1)
+                # 計算該時間點的統計數據
+                point_stats = self._calculate_point_stats(data, current_point, interval)
                 
-                # 統計這個時間段內的評論
-                point_comments = []
-                for item in data:
-                    if isinstance(item, dict):
-                        # 優先使用日期字段
-                        date_str = item.get('日期', '')
-                        comment_date = None
-                        
-                        if date_str:
-                            try:
-                                comment_date = datetime.strptime(date_str, '%Y-%m-%d')
-                            except ValueError:
-                                continue
-                        else:
-                            # 從內容中提取日期
-                            content = item.get('整合留言內容', '')
-                            comment_date = self._extract_date_from_content(content)
-                        
-                        if comment_date and current_point <= comment_date <= point_end:
-                            point_comments.append(item)
+                if point_stats:
+                    stats_points.append({
+                        'date': current_point.strftime('%Y-%m-%d'),
+                        'emotion_counts': point_stats['emotion_counts'],
+                        'emotion_ratio': point_stats['emotion_ratio'],
+                        'platform_stats': point_stats['platform_stats'],
+                        'comment_count': point_stats['comment_count']
+                    })
                 
-                # 計算八大情緒統計
-                emotion_counts = {
-                    'joy': 0,
-                    'trust': 0,
-                    'anticipation': 0,
-                    'sadness': 0,
-                    'surprise': 0,
-                    'disgust': 0,
-                    'fear': 0,
-                    'anger': 0,
-                    'neutral': 0
-                }
-                
-                for comment in point_comments:
-                    emotion_value = comment.get('情緒', '').lower()
-                    if emotion_value in emotion_counts:
-                        emotion_counts[emotion_value] += 1
-                    else:
-                        # 如果沒有情緒值，根據情感標籤推斷
-                        sentiment_label = comment.get('情感標籤', '').upper()
-                        if sentiment_label in ['POSITIVE', '正面', '積極']:
-                            emotion_counts['joy'] += 1
-                        elif sentiment_label in ['NEGATIVE', '負面', '消極']:
-                            emotion_counts['sadness'] += 1
-                        else:
-                            emotion_counts['neutral'] += 1
-                
-                # 計算平台統計
-                platform_stats = {}
-                for comment in point_comments:
-                    platform = self._extract_platform_from_content(comment.get('整合留言內容', ''))
-                    platform_stats[platform] = platform_stats.get(platform, 0) + 1
-                
-                # 生成統計點
-                stats_point = {
-                    'date': current_point.strftime('%Y-%m-%d'),
-                    'comment_count': len(point_comments),
-                    'emotion_counts': emotion_counts,
-                    'platform_stats': platform_stats,
-                    'emotion_ratio': {
-                        emotion: count / len(point_comments) if point_comments else 0
-                        for emotion, count in emotion_counts.items()
-                    }
-                }
-                
-                stats_points.append(stats_point)
-                
-                # 移動到下一個統計點
+                # 移動到下一個時間點
                 current_point += timedelta(days=interval)
+            
+            # 按日期排序
+            stats_points.sort(key=lambda x: x['date'])
             
             return stats_points
             
         except Exception as e:
             logger.error(f"❌ 計算時間段統計失敗: {e}")
             return []
+    
+    def _calculate_point_stats(self, data: Dict, point_date: datetime, interval: int) -> Dict:
+        """計算單個時間點的統計數據"""
+        try:
+            # 計算時間範圍
+            start_date = point_date
+            end_date = point_date + timedelta(days=interval)
+                
+            # 初始化統計
+            emotion_counts = {
+                'joy': 0, 'anger': 0, 'sadness': 0, 'fear': 0,
+                'surprise': 0, 'disgust': 0, 'trust': 0, 'anticipation': 0, 'neutral': 0
+                }
+            platform_stats = {}
+            comment_count = 0
+            
+            # 統計該時間範圍內的數據
+            for item in data:
+                if isinstance(item, dict):
+                    # 檢查日期
+                    item_date = self._get_item_date(item)
+                    if item_date and start_date <= item_date < end_date:
+                        comment_count += 1
+                        
+                        # 統計情緒
+                        emotion = item.get('情緒', '').lower()
+                        if emotion in emotion_counts:
+                            emotion_counts[emotion] += 1
+                        else:
+                            emotion_counts['neutral'] += 1
+                
+                        # 統計平台
+                        platform = item.get('平台', 'Unknown')
+                    platform_stats[platform] = platform_stats.get(platform, 0) + 1
+                
+            # 計算情緒比例
+            total_emotions = sum(emotion_counts.values())
+            emotion_ratio = {}
+            if total_emotions > 0:
+                for emotion, count in emotion_counts.items():
+                    emotion_ratio[emotion] = count / total_emotions
+            
+            return {
+                    'emotion_counts': emotion_counts,
+                'emotion_ratio': emotion_ratio,
+                    'platform_stats': platform_stats,
+                'comment_count': comment_count
+            }
+            
+        except Exception as e:
+            logger.error(f"❌ 計算時間點統計失敗: {e}")
+            return {}
+    
+    def _get_item_date(self, item: Dict) -> Optional[datetime]:
+        """從數據項中提取日期"""
+        try:
+            # 優先使用日期字段
+            date_str = item.get('日期', '')
+            if date_str:
+                return datetime.strptime(date_str, '%Y-%m-%d')
+                
+            # 從時間字段提取
+            time_str = item.get('時間', '')
+            if time_str:
+                return self._parse_time(time_str)
+            
+            return None
+        except Exception:
+            return None
     
     def _check_date_info(self, data: Dict) -> bool:
         """檢查數據中是否有日期信息"""

@@ -217,14 +217,9 @@ def update_mongodb_legislators(recall_data_list):
                     # **注意：這裡不再包含 '網站原始狀態' 欄位**
                     recall_data_update_fields = {
                         "recall_data.行政區": record.get('行政區'),
-                        "recall_data.姓名": record.get('姓名'),   # 保持與網頁抓取的一致性
                         "recall_data.目前收件": record.get('目前收件'),
                         "recall_data.罷免門檻": record.get('罷免門檻'),
                         "recall_data.罷免目標": record.get('罷免目標'),
-                        "recall_data.進度": record.get('進度'),
-                        "recall_data.已進行天數": record.get('已進行天數'),
-                        "recall_data.總天數": record.get('總天數'),
-                        "recall_data.狀態": record.get('status') # 我們的判斷狀態
                     }
                     
                     # 使用 $unset 移除舊的 '網站原始狀態' 欄位，以防它之前存在
