@@ -17,10 +17,14 @@ from datetime import datetime, timedelta
 from collections import defaultdict, Counter
 from pymongo import MongoClient
 from typing import Dict, List, Any, Optional
+import logging
 
 # 添加路徑
 current_dir = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(current_dir)
+
+# 設置日誌
+logger = logging.getLogger(__name__)
 
 class LocalMongoUpdater:
     """本地MongoDB更新器 - 優化版"""
@@ -45,15 +49,15 @@ class LocalMongoUpdater:
                 self.atlas_crawler_data = self.atlas_db.crawler_data
                 self.atlas_legislators = self.atlas_db.legislators
                 self.atlas_connected = True
-                print("✅ Atlas MongoDB連接成功")
+                logger.info("✅ Atlas MongoDB連接成功")
             except Exception as e:
-                print(f"⚠️ Atlas MongoDB連接失敗: {e}")
+                logger.warning(f"⚠️ Atlas MongoDB連接失敗: {e}")
                 self.atlas_connected = False
         else:
-            print("⚠️ 未設置MONGODB_ATLAS_URI，跳過Atlas更新")
+            logger.warning("⚠️ 未設置MONGODB_ATLAS_URI，跳過Atlas更新")
             self.atlas_connected = False
         
-        print("✅ 本地MongoDB連接成功")
+        logger.info("✅ 本地MongoDB連接成功")
         
         # 初始化優化功能
         self._initialize_optimization()
@@ -69,7 +73,7 @@ class LocalMongoUpdater:
         # 初始化jieba
         self._initialize_jieba()
         
-        print("✅ 優化功能初始化完成")
+        logger.info("✅ 優化功能初始化完成")
     
     def _load_stopwords(self) -> set:
         """載入停用詞"""
@@ -84,9 +88,9 @@ class LocalMongoUpdater:
                         line = line.strip()
                         if line and not line.startswith('#'):
                             stopwords.add(line)
-                print(f"✅ 從文件載入 {len(stopwords)} 個停用詞")
+                logger.info(f"✅ 從文件載入 {len(stopwords)} 個停用詞")
             except Exception as e:
-                print(f"⚠️ 載入停用詞文件失敗: {e}")
+                logger.warning(f"⚠️ 載入停用詞文件失敗: {e}")
         
         return stopwords
     
@@ -107,9 +111,9 @@ class LocalMongoUpdater:
                             if len(parts) >= 1:
                                 name = parts[0]
                                 person_names.add(name)
-                print(f"✅ 從文件載入 {len(person_names)} 個人名")
+                logger.info(f"✅ 從文件載入 {len(person_names)} 個人名")
             except Exception as e:
-                print(f"⚠️ 載入人名文件失敗: {e}")
+                logger.warning(f"⚠️ 載入人名文件失敗: {e}")
         
         return person_names
     
@@ -212,7 +216,7 @@ class LocalMongoUpdater:
             Dict: 更新結果
         """
         try:
-            print(f"🔄 正在更新 {legislator_name} 的數據...")
+            logger.info(f"🔄 正在更新 {legislator_name} 的數據...")
             
             # 1. 從final_data讀取分析結果
             final_data_file = os.path.join(current_dir, "crawler", "processed", "final_data", f"{legislator_name}_使用者分析.json")
@@ -246,8 +250,8 @@ class LocalMongoUpdater:
             }
             
         except Exception as e:
-            print(f"❌ 更新 {legislator_name} 時出錯: {e}")
-            print(traceback.format_exc())
+            logger.error(f"❌ 更新 {legislator_name} 時出錯: {e}")
+            logger.error(traceback.format_exc())
             return {'success': False, 'error': str(e)}
     
     def _update_crawler_data(self, legislator_name: str, analysis_data: List[Dict]) -> Dict[str, Any]:
@@ -372,7 +376,7 @@ class LocalMongoUpdater:
             if not data:
                 return {'success': False, 'error': '沒有crawler_data'}
             
-            print(f"📊 處理 {len(data)} 筆原始數據")
+            logger.info(f"📊 處理 {len(data)} 筆原始數據")
             
             # 步驟2: 按日期分組統計情感標籤
             date_stats = defaultdict(lambda: {'support': 0, 'oppose': 0, 'neutral': 0, 'total': 0})
@@ -396,23 +400,23 @@ class LocalMongoUpdater:
                 date_stats[date]['total'] += 1
             
             if missing_date_count > 0:
-                print(f"⚠️ 發現 {missing_date_count} 條記錄缺少日期字段，已使用默認日期")
+                logger.warning(f"⚠️ 發現 {missing_date_count} 條記錄缺少日期字段，已使用默認日期")
             
-            print(f"📅 統計了 {len(date_stats)} 個日期")
+            logger.info(f"📅 統計了 {len(date_stats)} 個日期")
             
             # 驗證數據完整性
             total_in_date_stats = sum(stats['total'] for stats in date_stats.values())
-            print(f"📊 日期統計中的總記錄數: {total_in_date_stats}")
-            print(f"📊 原始數據總記錄數: {len(data)}")
+            logger.info(f"📊 日期統計中的總記錄數: {total_in_date_stats}")
+            logger.info(f"📊 原始數據總記錄數: {len(data)}")
             
             if total_in_date_stats != len(data):
-                print(f"⚠️ 數據不匹配！日期統計: {total_in_date_stats}, 原始數據: {len(data)}")
+                logger.warning(f"⚠️ 數據不匹配！日期統計: {total_in_date_stats}, 原始數據: {len(data)}")
                 # 強制修正：將缺失的數據分配到今天
                 missing_count = len(data) - total_in_date_stats
                 if missing_count > 0:
                     today = datetime.now().strftime('%Y-%m-%d')
                     date_stats[today]['total'] += missing_count
-                    print(f"📝 將 {missing_count} 條缺失數據分配到今天: {today}")
+                    logger.info(f"📝 將 {missing_count} 條缺失數據分配到今天: {today}")
             
             # 步驟3: 生成時間序列統計（累積和非累積格式）
             def generate_enhanced_stats(date_stats):
@@ -429,10 +433,10 @@ class LocalMongoUpdater:
                 sorted_dates = sorted(date_stats.keys())
                 
                 if not sorted_dates:
-                    print("⚠️ 沒有日期數據")
+                    logger.warning("⚠️ 沒有日期數據")
                     return {}
                 
-                print(f"📅 開始建立時間序列，共 {len(sorted_dates)} 個日期")
+                logger.info(f"📅 開始建立時間序列，共 {len(sorted_dates)} 個日期")
                 
                 # 建立每日數據（非累積）
                 daily_series = []
@@ -466,7 +470,7 @@ class LocalMongoUpdater:
                         'total': total_support + total_oppose + total_neutral
                     })
                 
-                print(f"📈 時間序列建立完成，總計: 支持={total_support}, 反對={total_oppose}, 中性={total_neutral}")
+                logger.info(f"📈 時間序列建立完成，總計: 支持={total_support}, 反對={total_oppose}, 中性={total_neutral}")
                 
                 # 定義時間範圍和對應的點數
                 periods_config = {
@@ -488,7 +492,7 @@ class LocalMongoUpdater:
                     end_date = datetime.now()
                     start_date = end_date - timedelta(days=days-1)  # 包含今天
                     
-                    print(f"📊 {days}天統計，日期範圍: {start_date.strftime('%Y-%m-%d')} 到 {end_date.strftime('%Y-%m-%d')}")
+                    logger.info(f"📊 {days}天統計，日期範圍: {start_date.strftime('%Y-%m-%d')} 到 {end_date.strftime('%Y-%m-%d')}")
                     
                     # 篩選最近N天的數據
                     recent_daily = []
@@ -506,7 +510,7 @@ class LocalMongoUpdater:
                         if start_date <= point_date <= end_date:
                             recent_cumulative.append(cumulative_point)
                     
-                    print(f"📊 篩選到 {len(recent_daily)} 個每日數據點，{len(recent_cumulative)} 個累積數據點")
+                    logger.info(f"📊 篩選到 {len(recent_daily)} 個每日數據點，{len(recent_cumulative)} 個累積數據點")
                     
                     # 生成累積統計點（用於時間圖）
                     cumulative_stats_points = []
@@ -585,7 +589,7 @@ class LocalMongoUpdater:
             # 使用增強的邏輯生成統計
             time_series_stats = generate_enhanced_stats(date_stats)
             
-            print(f"📊 生成 {len(time_series_stats)} 個時間範圍統計")
+            logger.info(f"📊 生成 {len(time_series_stats)} 個時間範圍統計")
             
             # 步驟4: 生成總體情感統計
             sentiment_stats = {'support': 0, 'oppose': 0, 'neutral': 0}
@@ -605,14 +609,14 @@ class LocalMongoUpdater:
                 if emotion:
                     emotion_stats[emotion] = emotion_stats.get(emotion, 0) + 1
             
-            print(f"📈 總體統計: 支持={sentiment_stats['support']}, 反對={sentiment_stats['oppose']}, 中性={sentiment_stats['neutral']}")
+            logger.info(f"📈 總體統計: 支持={sentiment_stats['support']}, 反對={sentiment_stats['oppose']}, 中性={sentiment_stats['neutral']}")
             
             # 驗證統計結果
             total_sentiment = sentiment_stats['support'] + sentiment_stats['oppose'] + sentiment_stats['neutral']
-            print(f"📊 情感統計總計: {total_sentiment}, 原始數據總計: {len(data)}")
+            logger.info(f"📊 情感統計總計: {total_sentiment}, 原始數據總計: {len(data)}")
             
             if total_sentiment != len(data):
-                print(f"⚠️ 情感統計與原始數據不匹配！")
+                logger.warning(f"⚠️ 情感統計與原始數據不匹配！")
                 # 重新計算，確保所有數據都被統計
                 sentiment_stats = {'support': 0, 'oppose': 0, 'neutral': 0}
                 for record in data:
@@ -623,10 +627,10 @@ class LocalMongoUpdater:
                         sentiment_stats['oppose'] += 1
                     else:
                         sentiment_stats['neutral'] += 1
-                print(f"📈 重新計算後: 支持={sentiment_stats['support']}, 反對={sentiment_stats['oppose']}, 中性={sentiment_stats['neutral']}")
+                logger.info(f"📈 重新計算後: 支持={sentiment_stats['support']}, 反對={sentiment_stats['oppose']}, 中性={sentiment_stats['neutral']}")
             
             # 步驟5: 生成文字雲（使用優化方法）
-            print("☁️ 開始生成優化文字雲...")
+            logger.info("☁️ 開始生成優化文字雲...")
             
             # 收集所有留言內容
             all_comments = []
@@ -638,7 +642,7 @@ class LocalMongoUpdater:
             # 使用優化方法生成文字雲
             wordcloud_data = self._generate_wordcloud_optimized(all_comments)
             
-            print(f"☁️ 生成 {len(wordcloud_data)} 個優化文字雲關鍵詞")
+            logger.info(f"☁️ 生成 {len(wordcloud_data)} 個優化文字雲關鍵詞")
             
             # 步驟6: 組合最終輸出數據
             stats_data = {
@@ -656,7 +660,7 @@ class LocalMongoUpdater:
                 'analysis_date': datetime.now()
             }
             
-            print(f"✅ {legislator_name} 統計數據生成完成")
+            logger.info(f"✅ {legislator_name} 統計數據生成完成")
             return {'success': True, 'data': stats_data}
             
         except Exception as e:
@@ -713,7 +717,7 @@ class LocalMongoUpdater:
                     # 獲取本地數據
                     local_data = self.local_legislators.find_one({'name': legislator_name})
                     if not local_data:
-                        print(f"⚠️ 本地沒有 {legislator_name} 的數據")
+                        logger.warning(f"⚠️ 本地沒有 {legislator_name} 的數據")
                         continue
                     
                     # 強制更新Atlas（不檢查差異）
@@ -727,11 +731,11 @@ class LocalMongoUpdater:
                         {'$set': local_data_copy},
                         upsert=True
                     )
-                    print(f"✅ {legislator_name} 已同步到Atlas")
+                    logger.info(f"✅ {legislator_name} 已同步到Atlas")
                     synced_count += 1
                         
                 except Exception as e:
-                    print(f"❌ 同步 {legislator_name} 失敗: {e}")
+                    logger.error(f"❌ 同步 {legislator_name} 失敗: {e}")
                     failed_count += 1
             
             return {
@@ -747,7 +751,7 @@ class LocalMongoUpdater:
     def _has_differences(self, local_data: Dict, atlas_data: Optional[Dict]) -> bool:
         """比較本地和Atlas數據是否有差異"""
         if not atlas_data:
-            print(f"    - Atlas沒有數據，需要同步")
+            logger.warning(f"    - Atlas沒有數據，需要同步")
             return True
         
         differences_found = []
@@ -759,9 +763,9 @@ class LocalMongoUpdater:
         atlas_oppose = atlas_data.get('recall_oppose', 0)
         
         if local_support != atlas_support or local_oppose != atlas_oppose:
-            print(f"    - recall 數據差異:")
-            print(f"      本地 support: {local_support}, oppose: {local_oppose}")
-            print(f"      Atlas support: {atlas_support}, oppose: {atlas_oppose}")
+            logger.warning(f"    - recall 數據差異:")
+            logger.warning(f"      本地 support: {local_support}, oppose: {local_oppose}")
+            logger.warning(f"      Atlas support: {atlas_support}, oppose: {atlas_oppose}")
             differences_found.append('recall_data')
         
         # 2. 比較 time_series_stats
@@ -769,13 +773,13 @@ class LocalMongoUpdater:
         atlas_time_series = atlas_data.get('time_series_stats', {})
         
         if local_time_series != atlas_time_series:
-            print(f"    - time_series_stats 差異:")
+            logger.warning(f"    - time_series_stats 差異:")
             # 比較每個時間範圍的總評論數
             for period in ['recent_7_days', 'recent_14_days', 'recent_30_days', 'recent_90_days', 'recent_180_days', 'recent_365_days']:
                 local_total = local_time_series.get(period, {}).get('total_comments', 0)
                 atlas_total = atlas_time_series.get(period, {}).get('total_comments', 0)
                 if local_total != atlas_total:
-                    print(f"      {period}: 本地={local_total}, Atlas={atlas_total}")
+                    logger.warning(f"      {period}: 本地={local_total}, Atlas={atlas_total}")
             differences_found.append('time_series_stats')
         
         # 3. 比較 total_stats
@@ -783,9 +787,9 @@ class LocalMongoUpdater:
         atlas_total = atlas_data.get('total_stats', {})
         
         if local_total != atlas_total:
-            print(f"    - total_stats 差異:")
-            print(f"      本地: {local_total}")
-            print(f"      Atlas: {atlas_total}")
+            logger.warning(f"    - total_stats 差異:")
+            logger.warning(f"      本地: {local_total}")
+            logger.warning(f"      Atlas: {atlas_total}")
             differences_found.append('total_stats')
         
         # 4. 比較 wordcloud_data
@@ -793,12 +797,12 @@ class LocalMongoUpdater:
         atlas_wordcloud = atlas_data.get('wordcloud_data', [])
         
         if local_wordcloud != atlas_wordcloud:
-            print(f"    - wordcloud_data 差異:")
-            print(f"      本地詞數: {len(local_wordcloud)}")
-            print(f"      Atlas詞數: {len(atlas_wordcloud)}")
+            logger.warning(f"    - wordcloud_data 差異:")
+            logger.warning(f"      本地詞數: {len(local_wordcloud)}")
+            logger.warning(f"      Atlas詞數: {len(atlas_wordcloud)}")
             if len(local_wordcloud) > 0 and len(atlas_wordcloud) > 0:
-                print(f"      本地前3詞: {local_wordcloud[:3]}")
-                print(f"      Atlas前3詞: {atlas_wordcloud[:3]}")
+                logger.warning(f"      本地前3詞: {local_wordcloud[:3]}")
+                logger.warning(f"      Atlas前3詞: {atlas_wordcloud[:3]}")
             differences_found.append('wordcloud_data')
         
         # 5. 比較 emotion_analysis
@@ -806,9 +810,9 @@ class LocalMongoUpdater:
         atlas_emotion = atlas_data.get('emotion_analysis', {})
         
         if local_emotion != atlas_emotion:
-            print(f"    - emotion_analysis 差異:")
-            print(f"      本地: {local_emotion}")
-            print(f"      Atlas: {atlas_emotion}")
+            logger.warning(f"    - emotion_analysis 差異:")
+            logger.warning(f"      本地: {local_emotion}")
+            logger.warning(f"      Atlas: {atlas_emotion}")
             differences_found.append('emotion_analysis')
         
         # 6. 比較時間戳（更寬鬆的比較）
@@ -826,16 +830,16 @@ class LocalMongoUpdater:
                 if isinstance(local_updated, datetime) and isinstance(atlas_updated, datetime):
                     time_diff = local_updated - atlas_updated
                     if time_diff.total_seconds() > 3600:  # 1小時
-                        print(f"    - 時間戳差異: 本地比Atlas新 {time_diff}")
+                        logger.warning(f"    - 時間戳差異: 本地比Atlas新 {time_diff}")
                         differences_found.append('last_updated')
             except Exception as e:
-                print(f"    - 時間戳比較失敗: {e}")
+                logger.warning(f"    - 時間戳比較失敗: {e}")
         
         if differences_found:
-            print(f"    - 發現差異字段: {', '.join(differences_found)}")
+            logger.warning(f"    - 發現差異字段: {', '.join(differences_found)}")
             return True
         else:
-            print(f"    - 所有字段都相同")
+            logger.info(f"    - 所有字段都相同")
             return False
     
     def close(self):

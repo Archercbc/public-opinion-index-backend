@@ -54,19 +54,19 @@ def validate_setup():
 
         if os.getenv('GEMINI_API_KEY'):
             has_api_key = True
-            print("✅ 使用環境變數中的GEMINI_API_KEY")
+            logger.info("✅ 使用環境變數中的GEMINI_API_KEY")
         elif os.path.exists('api.json'):
             try:
                 with open('api.json', 'r', encoding='utf-8') as f:
                     api_data = json.load(f)
                     if api_data.get('api_keys') and len(api_data['api_keys']) > 0:
                         has_api_key = True
-                        print(f"✅ 使用api.json中的API keys ({len(api_data['api_keys'])}個)")
+                        logger.info(f"✅ 使用api.json中的API keys ({len(api_data['api_keys'])}個)")
             except Exception as e:
-                print(f"⚠️ 讀取api.json失敗: {e}")
+                logger.warning(f"⚠️ 讀取api.json失敗: {e}")
 
         if not has_api_key:
-            print("❌ 缺少GEMINI_API_KEY，請設置環境變數或配置api.json")
+            logger.error("❌ 缺少GEMINI_API_KEY，請設置環境變數或配置api.json")
             return False
             
         # 檢查必要目錄
@@ -76,12 +76,12 @@ def validate_setup():
         for dir_path in required_dirs:
             if not os.path.exists(dir_path):
                 os.makedirs(dir_path, exist_ok=True)
-                print(f"📁 創建目錄: {dir_path}")
+                logger.info(f"📁 創建目錄: {dir_path}")
         
         return True
         
     except Exception as e:
-        print(f"❌ 驗證失敗: {e}")
+        logger.error(f"❌ 驗證失敗: {e}")
         return False
 
 def parse_arguments():
@@ -101,6 +101,7 @@ def parse_arguments():
   python main.py --update-mongo-only                 # 只進行MongoDB更新 (包含最近7天一天一個統計點等)
   python main.py --backup-only                       # 只進行數據備份，跳過爬蟲和處理
   python main.py --no-backup                         # 不進行數據備份
+  python main.py --update-mongo-only --max-workers 8 # 使用8個執行緒並行更新MongoDB
         """
     )
     
@@ -138,6 +139,9 @@ def parse_arguments():
 
     parser.add_argument('--no-backup', action='store_true',
                         help='不進行數據備份')
+
+    parser.add_argument('--max-workers', type=int, default=4,
+                        help='並行處理的最大執行緒數 (預設: 4，適用於MongoDB更新)')
 
     return parser.parse_args()
 
@@ -183,27 +187,27 @@ def reset_youtube_data(legislators):
         if os.path.exists(youtube_href_file):
             try:
                 os.remove(youtube_href_file)
-                print(f"🗑️ 已刪除 {legislator} 的YouTube URL檔案")
+                logger.info(f"🗑️ 已刪除 {legislator} 的YouTube URL檔案")
             except Exception as e:
-                print(f"⚠️ 刪除 {legislator} URL檔案失敗: {e}")
+                logger.warning(f"⚠️ 刪除 {legislator} URL檔案失敗: {e}")
         
         # 清理YouTube評論數據檔案
         youtube_data_file = f"crawler/data/youtube/{legislator}.json"
         if os.path.exists(youtube_data_file):
             try:
                 os.remove(youtube_data_file)
-                print(f"🗑️ 已刪除 {legislator} 的YouTube評論數據")
+                logger.info(f"🗑️ 已刪除 {legislator} 的YouTube評論數據")
             except Exception as e:
-                print(f"⚠️ 刪除 {legislator} 評論數據失敗: {e}")
+                logger.warning(f"⚠️ 刪除 {legislator} 評論數據失敗: {e}")
         
         # 清理已處理的數據
         alldata_file = f"crawler/processed/alldata/{legislator}.json"
         if os.path.exists(alldata_file):
             try:
                 os.remove(alldata_file)
-                print(f"🗑️ 已刪除 {legislator} 的整合數據")
+                logger.info(f"🗑️ 已刪除 {legislator} 的整合數據")
             except Exception as e:
-                print(f"⚠️ 刪除 {legislator} 整合數據失敗: {e}")
+                logger.warning(f"⚠️ 刪除 {legislator} 整合數據失敗: {e}")
                 
         # 清理用戶數據
         user_files = [
@@ -214,9 +218,9 @@ def reset_youtube_data(legislators):
             if os.path.exists(user_file):
                 try:
                     os.remove(user_file)
-                    print(f"🗑️ 已刪除 {legislator} 的用戶數據檔案")
+                    logger.info(f"🗑️ 已刪除 {legislator} 的用戶數據檔案")
                 except Exception as e:
-                    print(f"⚠️ 刪除 {legislator} 用戶數據失敗: {e}")
+                    logger.warning(f"⚠️ 刪除 {legislator} 用戶數據失敗: {e}")
 
 def update_legislator_parallel(legislator_name: str) -> tuple:
     """
@@ -259,9 +263,14 @@ def update_legislators_parallel(target_legislators: List[str], max_workers: int 
     success_count = 0
     failed_legislators = []
     results = {}
+    total_legislators = len(target_legislators)
     
-    print(f"🚀 開始並行更新 {len(target_legislators)} 位立委 (最大並行數: {max_workers})")
-    print(f"📊 一次處理 {max_workers} 個立委數據，而不是多執行緒處理文字雲")
+    logger.info(f"🚀 開始並行更新 {total_legislators} 位立委 (最大並行數: {max_workers})")
+    logger.info(f"📊 使用 {max_workers} 個執行緒同時處理立委數據")
+    logger.info(f"⏱️  預計處理時間: 約 {total_legislators // max_workers + 1} 批次")
+    logger.info("-" * 60)
+    
+    start_time = datetime.now()
     
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
         # 提交所有任務
@@ -271,29 +280,64 @@ def update_legislators_parallel(target_legislators: List[str], max_workers: int 
         }
         
         # 處理完成的任務
+        completed_count = 0
         for future in as_completed(future_to_legislator):
             legislator_name, success, result = future.result()
+            completed_count += 1
+            
+            # 計算進度
+            progress = (completed_count / total_legislators) * 100
+            elapsed_time = datetime.now() - start_time
             
             if success and result.get('success'):
                 success_count += 1
-                print(f"✅ {legislator_name} 更新完成")
+                logger.info(f"✅ [{completed_count:2d}/{total_legislators}] {legislator_name:<10} 更新完成 ({progress:.1f}%)")
             else:
                 failed_legislators.append(legislator_name)
                 error_msg = result.get('error', '未知錯誤') if isinstance(result, dict) else str(result)
-                print(f"❌ {legislator_name} 更新失敗: {error_msg}")
+                logger.error(f"❌ [{completed_count:2d}/{total_legislators}] {legislator_name:<10} 更新失敗 ({progress:.1f}%)")
+                logger.error(f"   錯誤: {error_msg[:100]}{'...' if len(error_msg) > 100 else ''}")
             
             results[legislator_name] = result
+            
+            # 每10個或最後一個顯示進度統計
+            if completed_count % 10 == 0 or completed_count == total_legislators:
+                avg_time_per_leg = elapsed_time / completed_count if completed_count > 0 else timedelta(0)
+                remaining_leg = total_legislators - completed_count
+                estimated_remaining = avg_time_per_leg * remaining_leg
+                logger.info(f"📈 進度統計: {completed_count}/{total_legislators} ({progress:.1f}%) | "
+                      f"成功: {success_count} | 失敗: {len(failed_legislators)} | "
+                      f"平均時間: {avg_time_per_leg.total_seconds():.1f}秒/立委 | "
+                      f"預計剩餘: {estimated_remaining.total_seconds():.0f}秒")
+    
+    # 最終統計
+    total_time = datetime.now() - start_time
+    logger.info("-" * 60)
+    logger.info(f"🎉 並行更新完成！")
+    logger.info(f"📊 最終統計:")
+    logger.info(f"   總立委數: {total_legislators}")
+    logger.info(f"   成功更新: {success_count}")
+    logger.info(f"   更新失敗: {len(failed_legislators)}")
+    logger.info(f"   成功率: {(success_count/total_legislators)*100:.1f}%")
+    logger.info(f"   總耗時: {total_time.total_seconds():.1f}秒")
+    logger.info(f"   平均耗時: {total_time.total_seconds()/total_legislators:.1f}秒/立委")
+    
+    if failed_legislators:
+        logger.warning(f"❌ 失敗的立委: {', '.join(failed_legislators)}")
     
     return {
         'success_count': success_count,
         'failed_count': len(failed_legislators),
         'failed_legislators': failed_legislators,
-        'results': results
+        'results': results,
+        'total_time': total_time.total_seconds(),
+        'avg_time_per_leg': total_time.total_seconds() / total_legislators if total_legislators > 0 else 0
     }
 
 def main():
     """簡化主程式 - 只執行爬蟲和數據處理"""
     # 設置日誌
+    global logger
     logger = setup_logging()
     logger.info("=== 立委罷免數據爬蟲系統啟動 ===")
     
@@ -344,7 +388,7 @@ def main():
                 mongo_updater = LocalMongoUpdater()
                 
                 # 使用並行處理更新所有立委
-                update_result = update_legislators_parallel(target_legislators, max_workers=4)
+                update_result = update_legislators_parallel(target_legislators, max_workers=args.max_workers)
                 
                 success_count = update_result['success_count']
                 failed_legislators = update_result['failed_legislators']

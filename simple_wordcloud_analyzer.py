@@ -1279,37 +1279,146 @@ class MongoUpdateAnalyzer:
         logger.info(f"🎉 分析完成: 成功 {success_count}/{len(legislators)} 位立委")
         return results
 
-def main():
-    """主函數"""
-    analyzer = MongoUpdateAnalyzer()
+def analyze_all_legislators_parallel(legislators: List[str] = None, max_workers: int = 4) -> Dict[str, Any]:
+    """
+    並行分析所有立委數據
     
-    # 獲取需要重新抓取的立委
-    legislators_with_gaps = analyzer.get_legislators_with_gaps()
+    Args:
+        legislators: 立委列表，如果為None則自動檢測
+        max_workers: 最大並行執行緒數
+        
+    Returns:
+        分析結果統計
+    """
+    from concurrent.futures import ThreadPoolExecutor, as_completed
     
-    if legislators_with_gaps:
-        logger.info(f"🔍 分析有數據差距的立委: {legislators_with_gaps}")
-        results = analyzer.analyze_all_legislators(legislators_with_gaps)
-    else:
-        logger.info("📊 分析所有立委數據")
-        results = analyzer.analyze_all_legislators()
+    # 獲取立委列表
+    if legislators is None:
+        final_data_dir = Path("crawler/processed/final_data")
+        legislators = []
+        if final_data_dir.exists():
+            for file in final_data_dir.glob("*_使用者分析.json"):
+                name = file.name.replace('_使用者分析.json', '')
+                legislators.append(name)
     
-    # 生成摘要報告
-    summary = {
-        'total_legislators': len(results),
-        'analysis_date': datetime.now().isoformat(),
-        'success_count': len(results),
-        'legislators': list(results.keys())
+    if not legislators:
+        logger.error("❌ 沒有找到任何final_data文件")
+        return {}
+    
+    logger.info(f"🚀 開始並行分析 {len(legislators)} 位立委...")
+    logger.info(f"📊 使用並行處理，最大並行數: {max_workers}")
+    
+    success_count = 0
+    failed_legislators = []
+    results = {}
+    
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        # 提交所有任務
+        future_to_legislator = {
+            executor.submit(analyze_single_legislator_parallel, legislator): legislator 
+            for legislator in legislators
+        }
+        
+        # 處理完成的任務
+        for future in as_completed(future_to_legislator):
+            legislator_name, success, result = future.result()
+            
+            if success:
+                success_count += 1
+                logger.info(f"✅ {legislator_name} 分析完成")
+            else:
+                failed_legislators.append(legislator_name)
+                logger.error(f"❌ {legislator_name} 分析失敗: {result}")
+            
+            results[legislator_name] = result
+    
+    # 顯示最終結果
+    logger.info(f"🎉 完成！成功分析 {success_count}/{len(legislators)} 位立委")
+    
+    if failed_legislators:
+        logger.warning(f"⚠️ 以下立委分析失敗: {failed_legislators}")
+    
+    return {
+        'success_count': success_count,
+        'failed_count': len(failed_legislators),
+        'failed_legislators': failed_legislators,
+        'results': results
     }
+
+def analyze_single_legislator_parallel(legislator_name: str) -> tuple:
+    """
+    並行分析單個立委數據
     
-    # 保存摘要
-    summary_file = analyzer.analysis_dir / "分析摘要.json"
-    with open(summary_file, 'w', encoding='utf-8') as f:
-        json.dump(summary, f, ensure_ascii=False, indent=2)
+    Args:
+        legislator_name: 立委姓名
+        
+    Returns:
+        tuple: (legislator_name, success, result)
+    """
+    try:
+        # 創建分析器實例
+        analyzer = MongoUpdateAnalyzer()
+        
+        # 分析立委數據
+        result = analyzer.analyze_legislator(legislator_name)
+        
+        if result and result.get('success'):
+            return (legislator_name, True, "分析成功")
+        else:
+            error_msg = result.get('error', '未知錯誤') if isinstance(result, dict) else str(result)
+            return (legislator_name, False, error_msg)
+        
+    except Exception as e:
+        import traceback
+        error_msg = f"分析 {legislator_name} 時出錯: {e}\n詳細錯誤: {traceback.format_exc()}"
+        return (legislator_name, False, error_msg)
+
+def main():
+    """主函數 - 支援並行處理"""
+    import argparse
     
-    logger.info(f"🎉 文字雲分析完成！共分析 {len(results)} 位立委")
-    logger.info(f"📊 分析結果保存在: {analyzer.analysis_dir}")
+    parser = argparse.ArgumentParser(description='立委數據分析器')
+    parser.add_argument('--parallel', action='store_true', help='使用並行處理')
+    parser.add_argument('--workers', type=int, default=4, help='並行執行緒數')
+    parser.add_argument('--legislators', nargs='+', help='指定立委列表')
+    args = parser.parse_args()
     
-    return results
+    if args.parallel:
+        # 並行處理模式
+        logger.info("=== 並行立委數據分析系統 ===")
+        results = analyze_all_legislators_parallel(
+            legislators=args.legislators,
+            max_workers=args.workers
+        )
+        logger.info(f"🎉 並行分析完成！成功: {results.get('success_count', 0)}")
+    else:
+        # 原有模式
+        logger.info("=== 立委數據分析系統 ===")
+        analyzer = MongoUpdateAnalyzer()
+        
+        if args.legislators:
+            # 分析指定立委
+            for legislator in args.legislators:
+                logger.info(f"🔄 分析立委: {legislator}")
+                result = analyzer.analyze_legislator(legislator)
+                if result and result.get('success'):
+                    logger.info(f"✅ {legislator} 分析完成")
+                else:
+                    logger.error(f"❌ {legislator} 分析失敗")
+        else:
+            # 分析所有立委
+            legislators = analyzer.get_legislators_with_gaps()
+            if legislators:
+                logger.info(f"🔄 開始分析 {len(legislators)} 位立委...")
+                for legislator in legislators:
+                    logger.info(f"🔄 分析立委: {legislator}")
+                    result = analyzer.analyze_legislator(legislator)
+                    if result and result.get('success'):
+                        logger.info(f"✅ {legislator} 分析完成")
+                    else:
+                        logger.error(f"❌ {legislator} 分析失敗")
+            else:
+                logger.info("✅ 所有立委數據都已是最新狀態")
 
 if __name__ == "__main__":
     main() 
