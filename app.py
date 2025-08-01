@@ -16,6 +16,7 @@ from src.ai_chat_assistant import ai_chat_bp  # 導入新的AI聊天助手藍圖
 
 # 設定爬蟲排程的日誌
 logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
 
 # 先載入環境變數
 load_dotenv()
@@ -25,16 +26,16 @@ if 'RENDER' in os.environ or 'IS_RENDER' in os.environ:
     os.environ['IS_RENDER'] = 'true'
     # 在雲端環境中強制使用 production 配置
     os.environ['FLASK_CONFIG'] = 'production'
-    print("🚀 檢測到 Render 環境，強制設置為 production 配置")
+    logger.info("🚀 檢測到 Render 環境，強制設置為 production 配置")
 else:
-    print(f"使用 {os.environ.get('FLASK_CONFIG', 'development')} 配置")
+    logger.info(f"使用 {os.environ.get('FLASK_CONFIG', 'development')} 配置")
 
 # 確保生產環境使用正確的 MongoDB Atlas URI
 if os.environ.get('FLASK_CONFIG') == 'production':
     if not os.environ.get('MONGODB_ATLAS_URI') and not os.environ.get('MONGODB_URI'):
-        print("⚠️ 警告: 生產環境未設置 MONGODB_ATLAS_URI 或 MONGODB_URI 環境變數")
+        logger.warning("⚠️ 警告: 生產環境未設置 MONGODB_ATLAS_URI 或 MONGODB_URI 環境變數")
     else:
-        print("✅ 生產環境 MongoDB Atlas 連接配置正常")
+        logger.info("✅ 生產環境 MongoDB Atlas 連接配置正常")
 
 # 創建 Flask 應用並載入配置
 app = Flask(__name__)

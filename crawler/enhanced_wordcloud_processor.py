@@ -13,10 +13,17 @@ import jieba
 import jieba.posseg as pseg
 from collections import Counter
 from typing import List, Dict, Tuple
+from concurrent.futures import ThreadPoolExecutor, as_completed
+import logging
+from datetime import datetime
 
 # 添加路徑
 current_dir = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(current_dir)
+
+# 設置日誌
+logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
+logger = logging.getLogger(__name__)
 
 class EnhancedWordCloudProcessor:
     """強化文字雲處理器"""
@@ -256,6 +263,27 @@ class EnhancedWordCloudProcessor:
         if count < 2:
             return False
         
+        # 長度檢查 - 更嚴格
+        if len(word) < 2 or len(word) > 5:  # 放寬最大長度
+            return False
+        
+        # 句子檢查 - 過濾包含動詞的長短語
+        sentence_indicators = ['的', '了', '是', '在', '有', '會', '要', '能', '可以', '應該', '必須']
+        if any(indicator in word for indicator in sentence_indicators):
+            return False
+        
+        # 過濾包含標點符號的詞
+        if re.search(r'[，。！？；：「」『』（）【】]', word):
+            return False
+        
+        # 過濾包含數字的詞（除非是年份）
+        if re.search(r'\d', word) and not re.match(r'^20\d{2}$', word):
+            return False
+        
+        # 過濾包含英文的詞（除非是重要縮寫）
+        if re.search(r'[a-zA-Z]', word) and len(word) > 4:
+            return False
+        
         # 避免重複的相似詞
         # 這裡可以添加更複雜的相似詞檢測邏輯
         
@@ -264,6 +292,7 @@ class EnhancedWordCloudProcessor:
             r'^.{1}$',  # 單字
             r'^\d+$',   # 純數字
             r'^[a-zA-Z]{1,2}$',  # 短英文
+            r'.*[的|了|是|在|有|會|要|能|可以|應該|必須].*',  # 包含助詞的詞
         ]
         
         for pattern in meaningless_patterns:
@@ -294,6 +323,122 @@ def process_legislator_wordcloud(legislator_name: str, text_data: List[str]) -> 
     print(f"✅ {legislator_name} 文字雲處理完成，提取 {len(keywords)} 個關鍵詞")
     
     return keywords
+
+# 新增：多執行緒處理所有立委
+def update_single_legislator_wordcloud(legislator_name: str) -> tuple:
+    """更新單個立委的詞雲數據"""
+    try:
+        from pymongo import MongoClient
+        
+        # 連接MongoDB
+        client = MongoClient('mongodb://localhost:27017')
+        db = client['legislator_recall']
+        legislators_collection = db.legislators
+        
+        # 檢查立委數據
+        legislator_data = legislators_collection.find_one({'name': legislator_name})
+        if not legislator_data:
+            return (legislator_name, False, f"找不到 {legislator_name} 的數據")
+        
+        # 讀取final_data文件
+        data_file = f"crawler/processed/final_data/{legislator_name}_使用者分析.json"
+        if not os.path.exists(data_file):
+            return (legislator_name, False, f"找不到數據文件: {data_file}")
+        
+        with open(data_file, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+        
+        if not data or not isinstance(data, list):
+            return (legislator_name, False, f"{legislator_name} 數據格式錯誤")
+        
+        # 提取所有文本內容
+        all_text = ""
+        for item in data:
+            if isinstance(item, dict):
+                content = item.get('整合留言內容', '') or item.get('留言內容', '') or item.get('content', '')
+                if content:
+                    all_text += content + " "
+        
+        if not all_text.strip():
+            return (legislator_name, False, f"{legislator_name} 沒有有效的文本內容")
+        
+        # 使用增強詞雲處理器生成詞雲
+        processor = EnhancedWordCloudProcessor()
+        wordcloud_data = processor.extract_keywords(all_text, max_words=50)
+        
+        if not wordcloud_data:
+            return (legislator_name, False, f"{legislator_name} 詞雲生成失敗")
+        
+        # 更新MongoDB
+        update_data = {
+            'wordcloud_data': wordcloud_data,
+            'last_updated': datetime.now()
+        }
+        
+        result = legislators_collection.update_one(
+            {'name': legislator_name},
+            {'$set': update_data}
+        )
+        
+        if result.modified_count > 0:
+            return (legislator_name, True, f"成功更新 {len(wordcloud_data)} 個關鍵詞")
+        else:
+            return (legislator_name, False, "MongoDB更新失敗")
+            
+    except Exception as e:
+        return (legislator_name, False, f"更新失敗: {e}")
+
+def get_all_legislators_with_data():
+    """獲取所有有final_data文件的立委"""
+    final_data_dir = "crawler/processed/final_data"
+    legislators = []
+    
+    if os.path.exists(final_data_dir):
+        for file in os.listdir(final_data_dir):
+            if file.endswith('_使用者分析.json'):
+                name = file.replace('_使用者分析.json', '')
+                legislators.append(name)
+    
+    return legislators
+
+def update_all_legislators_wordcloud(max_workers: int = 4):
+    """多執行緒更新所有立委的詞雲數據"""
+    # 獲取所有立委
+    legislators = get_all_legislators_with_data()
+    
+    if not legislators:
+        logger.error("❌ 沒有找到任何final_data文件")
+        return
+    
+    logger.info(f"🚀 開始多執行緒更新 {len(legislators)} 位立委的詞雲數據...")
+    logger.info(f"📊 使用並行處理，最大並行數: {max_workers}")
+    
+    success_count = 0
+    failed_legislators = []
+    
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        # 提交所有任務
+        future_to_legislator = {
+            executor.submit(update_single_legislator_wordcloud, legislator): legislator 
+            for legislator in legislators
+        }
+        
+        # 處理完成的任務
+        for future in as_completed(future_to_legislator):
+            legislator_name, success, result = future.result()
+            
+            if success:
+                success_count += 1
+                logger.info(f"✅ {legislator_name}: {result}")
+            else:
+                failed_legislators.append(legislator_name)
+                logger.error(f"❌ {legislator_name}: {result}")
+    
+    # 顯示最終結果
+    logger.info(f"🎉 完成！成功更新 {success_count}/{len(legislators)} 位立委")
+    
+    if failed_legislators:
+        logger.warning(f"⚠️ 以下立委更新失敗: {failed_legislators}")
 
 def main():
     """測試函數"""

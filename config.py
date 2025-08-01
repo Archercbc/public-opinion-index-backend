@@ -130,11 +130,11 @@ def get_config():
     config = os.environ.get('FLASK_CONFIG', 'development').lower()
     
     # 顯示當前使用的配置模式
-    print(f"使用配置模式: {config}")
+    logger.info(f"使用配置模式: {config}")
     
     # 開發環境強制使用本地MongoDB
     if config == 'development':
-        print("🔧 開發環境：強制使用本地MongoDB")
+        logger.info("🔧 開發環境：強制使用本地MongoDB")
         return DevelopmentConfig
     
     # 檢查Atlas URI是否有效（不是模板）
@@ -142,23 +142,23 @@ def get_config():
     
     # 如果沒有設置Atlas URI，使用本地MongoDB
     if not atlas_uri:
-        print("ℹ️ 未設置MongoDB Atlas URI，使用本地MongoDB")
+        logger.info("ℹ️ 未設置MongoDB Atlas URI，使用本地MongoDB")
         return DevelopmentConfig
     
     # 檢查是否包含密碼模板
     if '<db_password>' in atlas_uri or '<password>' in atlas_uri or 'password_placeholder' in atlas_uri:
-        print("⚠️ 檢測到無效的Atlas URI（包含密碼模板），自動切換到本地MongoDB")
-        print("💡 提示：請設置正確的MONGODB_ATLAS_URI環境變數")
+        logger.warning("⚠️ 檢測到無效的Atlas URI（包含密碼模板），自動切換到本地MongoDB")
+        logger.info("💡 提示：請設置正確的MONGODB_ATLAS_URI環境變數")
         return DevelopmentConfig
     
     # 檢查Atlas URI格式是否正確
     if not (atlas_uri.startswith('mongodb+srv://') or atlas_uri.startswith('mongodb://')):
-        print("⚠️ Atlas URI格式不正確，自動切換到本地MongoDB")
+        logger.warning("⚠️ Atlas URI格式不正確，自動切換到本地MongoDB")
         return DevelopmentConfig
     
     # 檢查是否為有效的Atlas URI
     if atlas_uri and 'mongodb+srv://' in atlas_uri and '<db_password>' not in atlas_uri:
-        print("✅ 檢測到有效Atlas URI，使用 Atlas 配置")
+        logger.info("✅ 檢測到有效Atlas URI，使用 Atlas 配置")
         return AtlasConfig
     
     # 判斷是否使用生產環境
@@ -204,16 +204,16 @@ def get_mongo_config():
 
     # 輸出連接信息（僅在開發環境）
     if config.ENV == 'development':
-        print(f"MongoDB 連接: {config.ENV} 環境")
-        print(f"MongoDB URI: {mongodb_uri}")
-        print(f"MongoDB 資料庫: {mongodb_dbname}")
+        logger.info(f"MongoDB 連接: {config.ENV} 環境")
+        logger.info(f"MongoDB URI: {mongodb_uri}")
+        logger.info(f"MongoDB 資料庫: {mongodb_dbname}")
     else:
-        print(f"MongoDB 連接: MongoDB Atlas 雲端環境")
-        print(f"MongoDB 資料庫: {mongodb_dbname}")
+        logger.info(f"MongoDB 連接: MongoDB Atlas 雲端環境")
+        logger.info(f"MongoDB 資料庫: {mongodb_dbname}")
         # 安全考量：不顯示完整 URI
         if mongodb_uri:
             masked_uri = mongodb_uri[:20] + "***" + mongodb_uri[-10:] if len(mongodb_uri) > 30 else "***"
-            print(f"MongoDB URI: {masked_uri}")
+            logger.info(f"MongoDB URI: {masked_uri}")
 
     return {
         'MONGODB_URI': mongodb_uri,
