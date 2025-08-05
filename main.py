@@ -224,7 +224,7 @@ def reset_youtube_data(legislators):
 
 def update_legislator_parallel(legislator_name: str) -> tuple:
     """
-    並行更新單個立委的數據
+    並行更新單個立委的數據 - 優化版
     
     Args:
         legislator_name: 立委姓名
@@ -233,16 +233,18 @@ def update_legislator_parallel(legislator_name: str) -> tuple:
         tuple: (legislator_name, success, result)
     """
     try:
-        # 每個執行緒創建自己的 MongoDB 連接
-        from local_mongo_updater import LocalMongoUpdater
-        updater = LocalMongoUpdater()
+        # 使用優化版的 MongoDB 更新器
+        from optimized_mongo_updater import OptimizedMongoUpdater
         
-        result = updater.update_legislator_data(legislator_name)
+        # 在每個進程中創建獨立的更新器實例
+        updater = OptimizedMongoUpdater(use_connection_pool=True)
         
-        # 關閉連接
-        updater.close()
-        
-        return (legislator_name, True, result)
+        try:
+            result = updater.update_legislator_data(legislator_name)
+            return (legislator_name, True, result)
+        finally:
+            # 確保連接被正確關閉
+            updater.close()
         
     except Exception as e:
         import traceback
@@ -251,11 +253,11 @@ def update_legislator_parallel(legislator_name: str) -> tuple:
 
 def update_legislators_parallel(target_legislators: List[str], max_workers: int = 4) -> dict:
     """
-    並行更新多個立委的數據
+    並行更新多個立委的數據 - 優化版
     
     Args:
         target_legislators: 要更新的立委列表
-        max_workers: 最大並行執行緒數 (預設4個，一次處理4個立委)
+        max_workers: 最大並行進程數 (預設4個，一次處理4個立委)
         
     Returns:
         dict: 更新結果統計
@@ -265,24 +267,19 @@ def update_legislators_parallel(target_legislators: List[str], max_workers: int 
     results = {}
     total_legislators = len(target_legislators)
     
-    logger.info(f"🚀 開始並行更新 {total_legislators} 位立委 (最大並行數: {max_workers})")
-    logger.info(f"📊 使用 {max_workers} 個執行緒同時處理立委數據")
+    logger.info(f"🚀 開始優化並行更新 {total_legislators} 位立委 (最大並行數: {max_workers})")
+    logger.info(f"📊 使用 {max_workers} 個進程同時處理立委數據")
     logger.info(f"⏱️  預計處理時間: 約 {total_legislators // max_workers + 1} 批次")
     logger.info("-" * 60)
     
     start_time = datetime.now()
     
-    with ThreadPoolExecutor(max_workers=max_workers) as executor:
-        # 提交所有任務
-        future_to_legislator = {
-            executor.submit(update_legislator_parallel, legislator): legislator 
-            for legislator in target_legislators
-        }
-        
-        # 處理完成的任務
+    # 使用 multiprocessing.Pool 而不是 ThreadPoolExecutor
+    from multiprocessing import Pool
+    with Pool(processes=max_workers) as pool:
+        # 使用 imap_unordered 提高效率
         completed_count = 0
-        for future in as_completed(future_to_legislator):
-            legislator_name, success, result = future.result()
+        for legislator_name, success, result in pool.imap_unordered(update_legislator_parallel, target_legislators):
             completed_count += 1
             
             # 計算進度
@@ -291,7 +288,8 @@ def update_legislators_parallel(target_legislators: List[str], max_workers: int 
             
             if success and result.get('success'):
                 success_count += 1
-                logger.info(f"✅ [{completed_count:2d}/{total_legislators}] {legislator_name:<10} 更新完成 ({progress:.1f}%)")
+                processing_time = result.get('processing_time', 0)
+                logger.info(f"✅ [{completed_count:2d}/{total_legislators}] {legislator_name:<10} 更新完成 ({progress:.1f}%) - 耗時 {processing_time:.1f}秒")
             else:
                 failed_legislators.append(legislator_name)
                 error_msg = result.get('error', '未知錯誤') if isinstance(result, dict) else str(result)
@@ -313,7 +311,7 @@ def update_legislators_parallel(target_legislators: List[str], max_workers: int 
     # 最終統計
     total_time = datetime.now() - start_time
     logger.info("-" * 60)
-    logger.info(f"🎉 並行更新完成！")
+    logger.info(f"🎉 優化並行更新完成！")
     logger.info(f"📊 最終統計:")
     logger.info(f"   總立委數: {total_legislators}")
     logger.info(f"   成功更新: {success_count}")
@@ -380,14 +378,10 @@ def main():
                     
                     logger.info(f"📊 自動檢測到 {len(target_legislators)} 位立委需要更新")
                 
-                # 1. 先更新本地MongoDB (並行處理，一次4個立委)
-                logger.info("🔄 開始並行更新本地MongoDB...")
+                # 使用優化版並行更新
+                logger.info("🔄 開始優化並行更新本地MongoDB...")
                 
-                # 使用優化後的MongoDB更新器
-                from local_mongo_updater import LocalMongoUpdater
-                mongo_updater = LocalMongoUpdater()
-                
-                # 使用並行處理更新所有立委
+                # 使用優化版的並行處理
                 update_result = update_legislators_parallel(target_legislators, max_workers=args.max_workers)
                 
                 success_count = update_result['success_count']
@@ -398,52 +392,51 @@ def main():
                 if failed_legislators:
                     logger.warning(f"⚠️ 以下立委更新失敗: {failed_legislators}")
                 
-                # 關閉連接
-                mongo_updater.close()
-                
-                # 2. 同步差異部分到Atlas
+                # 2. 同步差異部分到Atlas (使用優化版更新器)
                 logger.info("🔄 開始同步差異部分到Atlas...")
                 
-                # 使用優化後的MongoDB更新器
-                from local_mongo_updater import LocalMongoUpdater
-                mongo_updater = LocalMongoUpdater()
-                
-                if mongo_updater.atlas_connected:
-                    # 只同步成功更新的立委
-                    successful_legislators = [leg for leg in target_legislators if leg not in failed_legislators]
+                try:
+                    from optimized_mongo_updater import OptimizedMongoUpdater
+                    atlas_updater = OptimizedMongoUpdater(use_connection_pool=True)
                     
-                    if successful_legislators:
-                        sync_result = mongo_updater.sync_to_atlas(successful_legislators)
-                        if sync_result['success']:
-                            logger.info(f"✅ Atlas同步完成！同步了 {sync_result['synced_count']}/{sync_result['total_count']} 位立委")
-                            if sync_result['failed_count'] > 0:
-                                logger.warning(f"⚠️ {sync_result['failed_count']} 位立委同步失敗")
+                    if atlas_updater.atlas_connected:
+                        # 只同步成功更新的立委
+                        successful_legislators = [leg for leg in target_legislators if leg not in failed_legislators]
+                        
+                        if successful_legislators:
+                            sync_result = atlas_updater.sync_to_atlas(successful_legislators)
+                            if sync_result['success']:
+                                logger.info(f"✅ Atlas同步完成！同步了 {sync_result['synced_count']}/{sync_result['total_count']} 位立委")
+                                if sync_result['failed_count'] > 0:
+                                    logger.warning(f"⚠️ {sync_result['failed_count']} 位立委同步失敗")
+                            else:
+                                logger.error(f"❌ Atlas同步失敗: {sync_result.get('error', '未知錯誤')}")
                         else:
-                            logger.error(f"❌ Atlas同步失敗: {sync_result.get('error', '未知錯誤')}")
+                            logger.warning("⚠️ 沒有成功更新的立委，跳過Atlas同步")
                     else:
-                        logger.warning("⚠️ 沒有成功更新的立委，跳過Atlas同步")
-                else:
-                    logger.info("⏭️ 跳過Atlas同步（未連接或未配置）")
+                        logger.info("⏭️ 跳過Atlas同步（未連接或未配置）")
+                    
+                    # 關閉連接
+                    atlas_updater.close()
+                    
+                except Exception as e:
+                    logger.error(f"❌ Atlas同步失敗: {e}")
+                    logger.warning("⚠️ 本地更新成功，但Atlas同步失敗")
                 
-                # 關閉連接
-                mongo_updater.close()
-                
-                # 3. 關閉連接
-                # 在優化MongoDB更新器中已經處理了關閉連接
-                
-                # 4. 顯示最終結果
+                # 3. 顯示最終結果
                 if failed_legislators:
                     logger.warning(f"⚠️ 以下立委更新失敗: {failed_legislators}")
                 
                 logger.info(f"🎉 MongoDB更新流程完成！")
                 logger.info(f"   本地更新: {success_count}/{len(target_legislators)} 成功")
-                # 在優化MongoDB更新器中已經處理了Atlas同步的顯示
+                logger.info(f"   總耗時: {update_result['total_time']:.1f}秒")
+                logger.info(f"   平均耗時: {update_result['avg_time_per_leg']:.1f}秒/立委")
                 
                 input("按 Enter 鍵退出...")
                 return 0
 
             except ImportError as e:
-                logger.error(f"❌ 導入本地MongoDB更新器失敗: {e}")
+                logger.error(f"❌ 導入優化版MongoDB更新器失敗: {e}")
                 input("按 Enter 鍵退出...")
                 return 1
             except Exception as e:
