@@ -184,24 +184,16 @@ def ensure_database_indexes(is_server_startup=False):
 
         _indexes_initialized = True
         
-        crawler_col = db['crawler_data']
+
         legislators_col = db['legislators']
 
         # 檢查當前索引
-        crawler_indexes = crawler_col.index_information()
+
         legislators_indexes = legislators_col.index_information()
-        
-        print(f"目前 crawler_data 集合有 {len(crawler_indexes)} 個索引")
+
         print(f"目前 legislators 集合有 {len(legislators_indexes)} 個索引")
         
-        # 處理缺失索引的情況
-        if '_id_' not in crawler_indexes:
-            print("警告: crawler_data 集合缺少基本的 _id 索引，這非常不尋常")
-            try:
-                print("嘗試創建 _id 索引...")
-                crawler_col.create_index([("_id", 1)], background=True)
-            except Exception as id_err:
-                print(f"創建 _id 索引失敗: {id_err}")
+      
                 
         if '_id_' not in legislators_indexes:
             print("警告: legislators 集合缺少基本的 _id 索引，這非常不尋常")
@@ -236,46 +228,8 @@ def ensure_database_indexes(is_server_startup=False):
         except Exception as e:
             print(f"創建 legislators 索引失敗: {e}")
         
-        # 暫停 3 秒，讓服務器有時間恢復資源
-        print("暫停 3 秒，讓服務器有時間處理前面的索引...")
-        time.sleep(3)
-        # 為 crawler_data 集合創建索引 (主要集合)
-        # 按優先級順序逐個創建索引，出錯時繼續嘗試其他索引
-        priority_indexes = [
-            # 1. 名稱+日期複合索引 - 最常用的查詢
-            {"fields": [("name", 1), ("日期", 1)], "name": "name_date_1"},
-            # 2. 日期索引 - 時間範圍查詢
-            {"fields": [("日期", 1)], "name": "date_1"},
-            # 3. 名稱索引
-            {"fields": [("name", 1)], "name": "name_1"},
-            # 4. 名稱+情感標籤複合索引
-            {"fields": [("name", 1), ("情感標籤", 1)], "name": "name_sentiment_1"},
-            # 5. 情感標籤索引
-            {"fields": [("情感標籤", 1)], "name": "sentiment_1"},
-            {"fields": [("日期", 1), ("情感標籤", 1)], "name": "date_sentiment_1"},
-            {"fields": [("日期", 1), ("情緒", 1)], "name": "date_emotion_1"},
-            {"fields": [("情緒", 1)], "name": "emotion_1"},
-        ]
-        for idx, index_info in enumerate(priority_indexes):
-            try:
-                # 檢查索引是否已存在（即使名稱不同）
-                exists = False
-                for existing_idx_name, existing_idx_info in crawler_indexes.items():
-                    existing_fields = [(field, direction) for field, direction in existing_idx_info['key']]
-                    if existing_fields == index_info["fields"]:
-                        print(f"索引 {index_info['name']} 的欄位組合已存在，使用名稱：{existing_idx_name}")
-                        exists = True
-                        break
-                
-                if not exists:
-                    print(f"創建 crawler_data 索引 {idx+1}/{len(priority_indexes)}: {index_info['name']}...")
-                    crawler_col.create_index(index_info["fields"], background=True, name=index_info["name"])
-                # 每創建一個索引後暫停，避免資源緊張
-                time.sleep(2)            
-            except Exception as e:
-                print(f"創建索引 {index_info['name']} 失敗: {e}")
-                # 發生錯誤時繼續嘗試其他索引
-                continue
+
+        
 
         # 索引初始化已在函數開始時設置
         print("✅ 索引初始化標記已設置，不會重複創建索引")
@@ -316,90 +270,37 @@ def get_crawler_data_optimized(identifier, start_date=None, end_date=None, limit
         if db is None:
             print("❌ 數據庫連接不可用")
             return []
-            
-        crawler_col = db['crawler_data']
 
-        # 計時開始
-        start_time = time.time()
-
-        # 構建查詢條件 - 優先精確匹配名稱
-        query = {'name': identifier}
-        test_count = crawler_col.count_documents(query)
+        # 使用現有的 get_crawler_data 函數
+        all_data = get_crawler_data(identifier)
         
-        if test_count == 0:
-            # 嘗試模糊匹配名稱
-            query = {'name': {'$regex': f'^{identifier}$', '$options': 'i'}}
-            test_count = crawler_col.count_documents(query)
-            
-            if test_count == 0:
-                # 嘗試更寬鬆的模糊匹配
-                query = {'name': {'$regex': identifier, '$options': 'i'}}
-                test_count = crawler_col.count_documents(query)
+        if not all_data:
+            return []
 
-        # 添加日期範圍過濾 - 這是查詢瓶頸的關鍵部分
-        if start_date and end_date:
-            query['日期'] = {'$gte': start_date, '$lte': end_date}
-            
-            # 查看過濾後的記錄數
-            filtered_count = crawler_col.count_documents(query)
-              # 只選擇需要的字段，減少數據傳輸和處理時間
-        # 確保包含所有可能的欄位名稱，以便在不同的數據源中正確處理
-        # 根據需求修正，確保所有必要字段都包含在內
-        projection = {
-            '_id': 1,  # 包含_id字段以便追踪
-            '標題': 1, 'title': 1,
-            '留言內容': 1, 'content': 1, 'text': 1, 'comment': 1,
-            '情感標籤': 1, 'sentiment': 1, 'sentiment_label': 1, 'label': 1,
-            '情緒': 1, 'emotion': 1, 'emotions': 1, 'emotion_label': 1,
-            '日期': 1, 'date': 1, 'created_at': 1, 'timestamp': 1,
-            '用戶': 1, 'user': 1, 'username': 1,
-            'source': 1, '來源': 1,
-            'legislator_id': 1, '立委ID': 1,
-            'name': 1, '姓名': 1, '立委': 1
-        }
-
-        # 使用 hint 強制使用複合索引 (如果存在)
-        try:
-            # 執行查詢
-            cursor = crawler_col.find(query, projection)
-            
-            # 添加索引提示 - 如果索引不存在會被忽略
-            if start_date and end_date:
-                cursor = cursor.hint([("name", 1), ("日期", 1)])
+        # 過濾日期範圍
+        filtered_data = []
+        for record in all_data:
+            record_date = record.get('日期', '')
+            if record_date:
+                try:
+                    if start_date and end_date:
+                        if start_date <= record_date <= end_date:
+                            filtered_data.append(record)
+                    else:
+                        filtered_data.append(record)
+                except:
+                    continue
             else:
-                cursor = cursor.hint([("name", 1)])
-                
-            # 添加限制以避免內存問題
-            if limit:
-                cursor = cursor.limit(limit)
-                
-            result = list(cursor)
-            
-            # 計時結束
-            end_time = time.time()
-            duration = end_time - start_time
-            
-            return result
-            
-        except Exception as e:
-            print(f"⚠️ 索引查詢失敗: {e}，嘗試無索引查詢")
-            # 如果索引提示失敗，回退到普通查詢
-            cursor = crawler_col.find(query, projection)
-            if limit:
-                cursor = cursor.limit(limit)
-            
-            result = list(cursor)
-            
-            # 計時結束
-            end_time = time.time()
-            duration = end_time - start_time
-            
-            return result
+                filtered_data.append(record)
+
+        # 應用限制
+        if limit:
+            filtered_data = filtered_data[:limit]
+
+        return filtered_data
 
     except Exception as e:
-        end_time = time.time()
-        duration = end_time - start_time
-        print(f"❌ 查詢爬蟲數據失敗: {e}，耗時 {duration:.2f} 秒")
+        print(f"❌ 查詢爬蟲數據失敗: {e}")
         return []
 
 def serialize_legislator_data(legislator_data):
@@ -824,14 +725,8 @@ def get_legislator_time_series(identifier):
                 "date_range": {"start_date": None, "end_date": None}
             })
 
-        # 簡化處理：只返回基本的時間序列和詞雲
-        crawler_col = db['crawler_data']
-
-        # 查詢全部有效數據進行分析
-        recent_data = list(crawler_col.find({
-            "name": identifier,
-            "日期": {"$exists": True, "$ne": None, "$ne": "", "$type": "string"}
-        }).sort("日期", 1))  # 按日期正序排列
+        # 使用現有的 get_crawler_data 函數
+        recent_data = get_crawler_data(identifier)
 
         # 生成詞雲 - 使用改進的中文分詞
         word_cloud = []
@@ -1214,50 +1109,35 @@ def get_legislator_date_range_data(identifier):
         if db is None:
             return None
 
-        crawler_col = db['crawler_data']
-        # 先檢查數據樣本，了解日期格式 - 只查詢有效日期的記錄
-        sample_docs = list(crawler_col.find({
-            "name": identifier,
-            "日期": {"$exists": True, "$ne": None, "$ne": "", "$type": "string"}
-        }).limit(5))
-        # 使用聚合查詢快速獲取最小和最大日期，只查詢有效的字符串日期
-        pipeline = [
-            {"$match": {
-                "name": identifier,
-                "日期": {"$exists": True, "$ne": None, "$ne": "", "$type": "string"}
-            }},
-            {"$group": {
-                "_id": None,
-                "min_date": {"$min": "$日期"},
-                "max_date": {"$max": "$日期"},
-                "count": {"$sum": 1}
-            }}
-        ]
-
-        result = list(crawler_col.aggregate(pipeline))
-
-        if not result or result[0]['count'] == 0:
+        # 使用現有的 get_crawler_data 函數
+        all_data = get_crawler_data(identifier)
+        
+        if not all_data:
             return None
 
-        data = result[0]
-        start_date = data['min_date']
-        end_date = data['max_date']
-        total_records = data['count']
+        # 收集所有有效日期
+        valid_dates = []
+        for record in all_data:
+            date_str = record.get('日期', '')
+            if date_str and isinstance(date_str, str):
+                try:
+                    # 驗證日期格式
+                    datetime.strptime(date_str, '%Y-%m-%d')
+                    valid_dates.append(date_str)
+                except:
+                    continue
 
-        # 確保日期格式正確
-        if isinstance(start_date, str):
-            start_date_str = start_date
-        else:
-            start_date_str = start_date.strftime('%Y-%m-%d') if start_date else None
+        if not valid_dates:
+            return None
 
-        if isinstance(end_date, str):
-            end_date_str = end_date
-        else:
-            end_date_str = end_date.strftime('%Y-%m-%d') if end_date else None
+        # 計算日期範圍
+        start_date = min(valid_dates)
+        end_date = max(valid_dates)
+        total_records = len(all_data)
 
         return {
-            "start_date": start_date_str,
-            "end_date": end_date_str,
+            "start_date": start_date,
+            "end_date": end_date,
             "total_records": total_records
         }
 
@@ -1292,8 +1172,9 @@ def get_legislator_date_range(identifier):
 def api_check_indexes():
     """API端點：檢查數據庫索引狀態"""
     try:
-        crawler_col = db['crawler_data']
-        index_info = crawler_col.index_information()
+        # 檢查 legislators 集合的索引
+        legislators_col = db['legislators']
+        index_info = legislators_col.index_information()
         
         # 格式化索引信息用於API返回
         formatted_indexes = []
@@ -1390,23 +1271,38 @@ def get_legislator_unified_data(identifier):
             "api_response_time": f"{time.time() - api_start_time:.2f}秒"
         }
         
-        # 映射天數到time_series_stats的鍵名
+        # 映射天數到time_series_stats的鍵名 - 支持新的daily結構
         days_mapping = {
-            '7': 'recent_7_days',
-            '14': 'recent_14_days', 
-            '30': 'recent_30_days',
-            '90': 'recent_90_days',
-            '180': 'recent_180_days',
-            '365': 'recent_365_days'
+            '7': 'recent_7_days_daily',
+            '14': 'recent_14_days_daily', 
+            '30': 'recent_30_days_daily',
+            '90': 'recent_90_days_daily',
+            '180': 'recent_180_days_daily',
+            '365': 'recent_365_days_daily'
         }
         
         # 獲取對應的時間範圍數據
-        time_series_key = days_mapping.get(days, 'recent_365_days')
+        time_series_key = days_mapping.get(days, 'recent_365_days_daily')
         
         # 從time_series_stats中獲取對應的數據
         if 'time_series_stats' in legislator_data:
             time_series_stats = legislator_data['time_series_stats']
-            selected_stats = time_series_stats.get(time_series_key, {})
+            
+            # 優先使用新的daily結構，如果沒有則回退到舊結構
+            selected_stats = time_series_stats.get(time_series_key)
+            if not selected_stats:
+                # 回退到舊的結構
+                fallback_mapping = {
+                    'recent_7_days_daily': 'recent_7_days',
+                    'recent_14_days_daily': 'recent_14_days',
+                    'recent_30_days_daily': 'recent_30_days',
+                    'recent_90_days_daily': 'recent_90_days',
+                    'recent_180_days_daily': 'recent_180_days',
+                    'recent_365_days_daily': 'recent_365_days'
+                }
+                fallback_key = fallback_mapping.get(time_series_key, 'recent_365_days')
+                selected_stats = time_series_stats.get(fallback_key, {})
+                print(f"⚠️ 使用回退結構: {fallback_key}")
             
             if selected_stats:
                 print(f"📊 使用{time_series_key}時間序列數據")
@@ -1414,11 +1310,31 @@ def get_legislator_unified_data(identifier):
                 # 處理時間序列數據
                 if include_time_series and 'stats_points' in selected_stats:
                     stats_points = selected_stats['stats_points']
+                    
+                    # 計算日期範圍
+                    days_int = int(days)
+                    end_date = datetime.now()
+                    start_date = end_date - timedelta(days=days_int)
+                    
+                    # 過濾在日期範圍內的數據點
+                    filtered_points = []
+                    for point in stats_points:
+                        if 'date' in point:
+                            try:
+                                point_date = datetime.strptime(point['date'], '%Y-%m-%d')
+                                if start_date <= point_date <= end_date:
+                                    filtered_points.append(point)
+                            except:
+                                continue
+                    
+                    # 按日期排序
+                    filtered_points.sort(key=lambda x: x.get('date', ''))
+                    
                     labels = []
                     support_data = []
                     oppose_data = []
                     
-                    for point in stats_points:
+                    for point in filtered_points:
                         if 'date' in point:
                             try:
                                 date_obj = datetime.strptime(point['date'], '%Y-%m-%d')
