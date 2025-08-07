@@ -85,9 +85,9 @@ JSON Response:
 """
 
 def analyze_user_comments(model, user_name, combined_content, person_name, positive_party, negative_party, jsonfile, txtfile, max_retries=6):
+    """分析單一使用者的留言內容"""
     prompt = build_prompt(combined_content, user_name, person_name, positive_party, negative_party)
-
-    # 配置安全設置
+    
     safety_settings = [
         {
             "category": "HARM_CATEGORY_HATE_SPEECH",
@@ -107,16 +107,22 @@ def analyze_user_comments(model, user_name, combined_content, person_name, posit
         }
     ]
 
-    # 從combined_content中提取平台信息
-    platform = 'ptt'  # 默認平台
-    if '平台：youtube' in combined_content.lower() or '平台：yt' in combined_content.lower():
-        platform = 'yt'
-    elif '平台：ptt' in combined_content.lower():
-        platform = 'ptt'
-    elif '平台：threads' in combined_content.lower():
-        platform = 'threads'
-    elif '平台：facebook' in combined_content.lower() or '平台：fb' in combined_content.lower():
-        platform = 'fb'
+    # 初始化平台变量
+    platform = 'unknown'
+    
+    # 從留言內容中提取平台信息（格式：平台：xxx）
+    platform_match = re.search(r'平台：([^\n]+)', combined_content)
+    if platform_match:
+        platform = platform_match.group(1).strip()
+        # 標準化平台名稱
+        if platform.lower() in ['youtube', 'yt']:
+            platform = 'yt'
+        elif platform.lower() in ['ptt']:
+            platform = 'ptt'
+        elif platform.lower() in ['threads', 'thread']:
+            platform = 'threads'
+        elif platform.lower() in ['facebook', 'fb']:
+            platform = 'fb'
 
     for attempt in range(max_retries):
         try:
@@ -170,147 +176,109 @@ def analyze_user_comments(model, user_name, combined_content, person_name, posit
     data.append(fail_result)
     with open(jsonfile, 'w', encoding='utf-8') as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
-    with open(txtfile, 'a', encoding='utf-8') as f:
-        f.write(f"=== {time.strftime('%Y-%m-%d %H:%M:%S')} ===\n")
-        f.write(f"使用者: {user_name}\n平台: {platform}\n整合留言: {combined_content}\nResponse: Failed after {max_retries} retries\n\n")
-    return None
+    return fail_result
 
-def process_user_data(input_file, person_name, positive_party, negative_party):
-    """處理使用者分組的JSON資料 - 📌 只使用gemini_format.json格式"""
-    print(f"📖 讀取 {person_name} 的Gemini格式用戶數據...")
+def process_user_data(input_file, person_name, positive_party, negative_party, platform_filter=None):
+    """
+    處理用戶數據文件，進行情感分析
     
-    # 確保使用正確的檔案路徑
-    if not input_file.endswith('_gemini_format.json'):
-        # 如果傳入的不是gemini_format檔案，自動修正
-        input_file = os.path.join(USER_DATA_DIR, f"{person_name}_gemini_format.json")
+    Args:
+        input_file: 輸入文件路徑
+        person_name: 立委姓名
+        positive_party: 正面政黨
+        negative_party: 負面政黨
+        platform_filter: 平台過濾器，如果指定則只處理該平台的數據
+    """
+    try:
+        with open(input_file, 'r', encoding='utf-8') as f:
+            user_data = json.load(f)
+    except Exception as e:
+        print(f"❌ 讀取文件失敗: {input_file} - {e}")
+        return False
     
-    if not os.path.exists(input_file):
-        print(f"❌ 找不到檔案: {input_file}")
-        return {}
+    print(f"📊 開始處理 {person_name} 的用戶數據...")
     
-    # 讀取JSON檔案
-    with open(input_file, "r", encoding="utf-8") as f:
-        data = json.load(f)
-
-    # 用來儲存每位使用者的整合留言字串
-    user_combined_messages = {}
-
-    # 遍歷所有留言者 - 新格式：以用戶ID為鍵的字典
-    for user, user_data_object in data.items():
-        combined_text = ""
-        # 新的結構是 user_data_object 是一個包含 'comments' 鍵的字典
-        if isinstance(user_data_object, dict) and 'comments' in user_data_object:
-            messages = user_data_object.get('comments', [])
-            if isinstance(messages, list):
-                for msg in messages:
-                    if isinstance(msg, dict):
-                        title = msg.get('標題', '')
-                        content = msg.get('留言內容', '')
-                        source = msg.get('來源', '')
-                        
-                        # 修正平台識別邏輯
-                        platform = ''
-                        source_title = ''
-                        
-                        # 檢查來源字段的內容
-                        if source:
-                            source_lower = source.lower()
-                            # 如果來源是明確的平台名稱
-                            if source_lower in ['youtube', 'yt']:
-                                platform = 'yt'
-                                source_title = title if title else source
-                            elif source_lower in ['ptt', '批踢踢']:
-                                platform = 'ptt'
-                                source_title = title if title else source
-                            elif source_lower in ['threads', 'thread']:
-                                platform = 'threads'
-                                source_title = title if title else source
-                            elif source_lower in ['facebook', 'fb', '臉書']:
-                                platform = 'fb'
-                                source_title = title if title else source
-                            else:
-                                # 如果來源不是平台名稱，則從標題或內容判斷平台
-                                # 如果標題和內容都為空，則從來源判斷
-                                if not title and not content:
-                                    # 從來源內容判斷平台
-                                    if any(keyword in source_lower for keyword in ['@newsebc', '@中天新聞', '@中視新聞', '@華視新聞', '@三立新聞', '@tvbs', '@民視新聞', '@cts', '@ctstw', '民視新聞', '三立', '華視新聞', '中天新聞', 'tvbs']):
-                                        platform = 'yt'
-                                        source_title = source
-                                    elif any(keyword in source_lower for keyword in ['ptt', '批踢踢', '八卦版', '政黑版', '[新聞]', '[問卦]']):
-                                        platform = 'ptt'
-                                        source_title = source
-                                    elif any(keyword in source_lower for keyword in ['threads', 'thread']):
-                                        platform = 'threads'
-                                        source_title = source
-                                    elif any(keyword in source_lower for keyword in ['facebook', 'fb', '臉書']):
-                                        platform = 'fb'
-                                        source_title = source
-                                    elif '@' in source:
-                                        # 如果有@符號，通常是YouTube
-                                        platform = 'yt'
-                                        source_title = source
-                                    else:
-                                        # 默認判斷為PTT
-                                        platform = 'ptt'
-                                        source_title = source
-                                else:
-                                    # 有標題或內容時，從標題和內容判斷
-                                    title_content = (title + ' ' + content).lower()
-                                    if any(keyword in title_content for keyword in ['@newsebc', '@中天新聞', '@中視新聞', '@華視新聞', '@三立新聞', '@tvbs', '@民視新聞']):
-                                        platform = 'yt'
-                                        source_title = source
-                                    elif any(keyword in title_content for keyword in ['ptt', '批踢踢', '八卦版', '政黑版', '[新聞]', '[問卦]']):
-                                        platform = 'ptt'
-                                        source_title = source
-                                    elif any(keyword in title_content for keyword in ['threads', 'thread']):
-                                        platform = 'threads'
-                                        source_title = source
-                                    elif any(keyword in title_content for keyword in ['facebook', 'fb', '臉書']):
-                                        platform = 'fb'
-                                        source_title = source
-                                    elif '@' in source or '@' in title:
-                                        # 如果有@符號，通常是YouTube
-                                        platform = 'yt'
-                                        source_title = source
-                                    else:
-                                        # 默認判斷為PTT
-                                        platform = 'ptt'
-                                        source_title = source
-                        else:
-                            # 如果沒有來源信息，從標題判斷
-                            title_lower = title.lower()
-                            if any(keyword in title_lower for keyword in ['@newsebc', '@中天新聞', '@中視新聞', '@華視新聞', '@三立新聞', '@tvbs', '@民視新聞']):
-                                platform = 'yt'
-                                source_title = title
-                            elif any(keyword in title_lower for keyword in ['ptt', '批踢踢', '[新聞]', '[問卦]']):
-                                platform = 'ptt'
-                                source_title = title
-                            elif any(keyword in title_lower for keyword in ['threads', 'thread']):
-                                platform = 'threads'
-                                source_title = title
-                            elif any(keyword in title_lower for keyword in ['facebook', 'fb', '臉書']):
-                                platform = 'fb'
-                                source_title = title
-                            elif '@' in title:
-                                platform = 'yt'
-                                source_title = title
-                            else:
-                                # 默認判斷為PTT
-                                platform = 'ptt'
-                                source_title = title
-                        
-                        # 確保平台不為空
-                        if not platform:
-                            platform = 'ptt'  # 最後的備用方案
-                        
-                        # 修復：將平台信息作為獨立欄位，不混在留言內容裡
-                        # 只保留標題和留言內容，平台信息會在後續處理中作為獨立欄位
-                        combined_text += f"標題：{title}\n留言內容：{content}\n\n"
+    # 過濾用戶數據
+    filtered_users = {}
+    total_users = len(user_data)
+    filtered_count = 0
+    
+    for user_name, user_info in user_data.items():
+        comments = user_info.get('comments', [])
         
-        user_combined_messages[user] = combined_text.strip()
-
-    print(f"✅ {person_name}: 處理了 {len(user_combined_messages)} 位用戶的數據")
-    return user_combined_messages
+        # 如果指定了平台過濾器，只保留該平台的評論
+        if platform_filter:
+            filtered_comments = []
+            for comment in comments:
+                if comment.get('source') == platform_filter:
+                    filtered_comments.append(comment)
+            
+            if filtered_comments:
+                filtered_users[user_name] = {
+                    'comments': filtered_comments,
+                    'latest_date': user_info.get('latest_date', ''),
+                    'comment_count': len(filtered_comments)
+                }
+                filtered_count += 1
+        else:
+            # 不過濾，保留所有數據
+            filtered_users[user_name] = user_info
+            filtered_count += 1
+    
+    if platform_filter:
+        print(f"🔍 平台過濾: 只處理 {platform_filter} 平台數據")
+        print(f"📊 總用戶數: {total_users}, 過濾後用戶數: {filtered_count}")
+    
+    if not filtered_users:
+        print(f"⚠️  沒有找到符合條件的用戶數據")
+        return False
+    
+    # 繼續原有的處理邏輯
+    results = {}
+    processed_count = 0
+    
+    for user_name, user_info in filtered_users.items():
+        comments = user_info.get('comments', [])
+        if not comments:
+            continue
+        
+        # 合併所有留言內容
+        combined_content = ""
+        for comment in comments:
+            title = comment.get('標題', '')
+            content = comment.get('留言內容', '')
+            if title:
+                combined_content += f"標題: {title}\n"
+            if content:
+                combined_content += f"內容: {content}\n"
+            combined_content += "---\n"
+        
+        if not combined_content.strip():
+            continue
+        
+        # 分析用戶留言
+        try:
+            result = analyze_user_comments(
+                None,  # model will be set in batch processing
+                user_name, 
+                combined_content, 
+                person_name, 
+                positive_party, 
+                negative_party,
+                None,  # jsonfile
+                None   # txtfile
+            )
+            
+            if result:
+                results[user_name] = result
+                processed_count += 1
+                
+        except Exception as e:
+            print(f"❌ 分析用戶 {user_name} 失敗: {e}")
+            continue
+    
+    print(f"✅ 處理完成: {processed_count}/{len(filtered_users)} 位用戶")
+    return results
 
 def run_batch(batch_index, batch_data, api_key, person_name, positive_party, negative_party):
     safe_name = person_name.replace(" ", "_")
@@ -438,10 +406,18 @@ def merge_temp_results(person_name):
                         # 為每個結果添加日期信息
                         for result in batch_data:
                             user_id = result.get('使用者', '')
+                            
+                            # 添加日期信息
                             if user_id in user_dates:
                                 result['日期'] = user_dates[user_id]
                             else:
                                 result['日期'] = ''  # 如果沒有日期信息，設為空字串
+                            
+                            # 平台信息已經在分析結果中，不需要額外處理
+                            # 確保平台字段存在
+                            if '平台' not in result:
+                                result['平台'] = 'yt'  # 默認平台
+                        
                         all_results.extend(batch_data)
                         print(f"📄 讀取 {fname}: {len(batch_data)} 筆資料")
                 except Exception as e:
@@ -459,6 +435,16 @@ def merge_temp_results(person_name):
         with open(output_file, 'w', encoding='utf-8') as f:
             json.dump(all_results, f, ensure_ascii=False, indent=2)
         print(f"✅ 合併完成：{output_file}（共 {len(all_results)} 位使用者）")
+        
+        # 统计平台分布
+        platform_stats = {}
+        for result in all_results:
+            platform = result.get('平台', 'ptt')
+            platform_stats[platform] = platform_stats.get(platform, 0) + 1
+        
+        print("📊 平台分布统计：")
+        for platform, count in platform_stats.items():
+            print(f"  {platform}: {count} 位使用者")
     else:
         print(f"⚠️ 沒有找到任何分析結果: {temp_dir}")
 
@@ -685,7 +671,7 @@ def main():
 
     print("\n✅ 所有任務完成，結果存於 data/")
 
-def analyze_legislators_emotions(legislators=None, batch_size=500, quiet=False, incremental=True):
+def analyze_legislators_emotions(legislators=None, batch_size=500, quiet=False, incremental=True, platform_filter=None):
     """
     分析多位立委的情感資料（支持增量分析）
     📌 只使用 gemini_format.json 作為輸入
@@ -695,6 +681,7 @@ def analyze_legislators_emotions(legislators=None, batch_size=500, quiet=False, 
         batch_size: 批次大小
         quiet: 是否安靜模式
         incremental: 是否增量分析（只分析新用戶和有新留言的舊用戶）
+        platform_filter: 平台過濾器，如果指定則只處理該平台的數據（如'ptt'）
     """
     if not legislators:
         # 如果沒有指定立委，從 user_data 目錄讀取所有立委
@@ -707,7 +694,8 @@ def analyze_legislators_emotions(legislators=None, batch_size=500, quiet=False, 
 
     if not quiet:
         mode_text = "增量分析" if incremental else "完整分析"
-        print(f"🤖 開始{mode_text} {len(legislators)} 位立委的情感資料...")
+        platform_text = f"（僅{platform_filter}平台）" if platform_filter else "（全平台）"
+        print(f"🤖 開始{mode_text} {len(legislators)} 位立委的情感資料{platform_text}...")
         print("📌 使用 gemini_format.json 作為唯一輸入來源")
 
     # 建立任務列表
@@ -729,7 +717,8 @@ def analyze_legislators_emotions(legislators=None, batch_size=500, quiet=False, 
                 "person": legislator,
                 "positive_party": "國民黨",  # 可根據實際情況調整
                 "negative_party": "民進黨",
-                "incremental": incremental
+                "incremental": incremental,
+                "platform_filter": platform_filter
             })
         elif not quiet:
             print(f"⚠️ 警告: {input_path} 不存在，跳過")
@@ -754,13 +743,15 @@ def analyze_legislators_emotions(legislators=None, batch_size=500, quiet=False, 
         input_path = task["input_path"]
         positive_party = task["positive_party"]
         negative_party = task["negative_party"]
+        platform_filter = task.get("platform_filter")
         
         if not quiet:
-            print(f"\n📊 處理 {person_name}...")
+            platform_text = f"（{platform_filter}平台）" if platform_filter else ""
+            print(f"\n📊 處理 {person_name}{platform_text}...")
         
         try:
             # 📌 使用優化的 process_user_data 處理 gemini_format.json
-            user_combined_messages = process_user_data(input_path, person_name, positive_party, negative_party)
+            user_combined_messages = process_user_data(input_path, person_name, positive_party, negative_party, platform_filter)
             
             if not user_combined_messages:
                 print(f"⚠️ {person_name} 沒有用戶數據，跳過")
@@ -850,38 +841,10 @@ def analyze_legislators_emotions_incremental(legislators=None, batch_size=500, q
         print("所有立委都已有分析結果，跳過分析階段")
 
 if __name__ == "__main__":
-    # 測試修正後的平台識別邏輯
-    print("🧪 測試修正後的平台識別邏輯...")
+    # 運行完整的情感分析流程
+    print("🚀 開始重新生成final_data...")
     
-    # 測試一個立委的數據
-    test_legislator = "丁學忠"
-    input_path = os.path.join(USER_DATA_DIR, f"{test_legislator}_gemini_format.json")
+    # 使用analyze_legislators_emotions函數重新生成所有立委的數據
+    analyze_legislators_emotions(batch_size=500, quiet=False, incremental=False)
     
-    if os.path.exists(input_path):
-        print(f"✅ 找到測試數據: {input_path}")
-        try:
-            user_data = process_user_data(input_path, test_legislator, "國民黨", "民進黨")
-            print(f"✅ 成功處理 {len(user_data)} 位用戶數據")
-            
-            # 檢查前幾個用戶的平台識別結果
-            for i, (user, content) in enumerate(list(user_data.items())[:3]):
-                print(f"\n👤 用戶 {i+1}: {user}")
-                print(f"📱 平台識別結果:")
-                lines = content.split('\n')
-                for line in lines:
-                    if line.startswith('標題：'):
-                        print(f"   {line}")
-                    elif line.startswith('留言內容：'):
-                        print(f"   {line}")
-                        # 調試信息：檢查來源是否包含YouTube關鍵詞
-                        source_content = line.replace('留言內容：', '')
-                        if any(keyword in source_content.lower() for keyword in ['民視新聞', '三立', '華視新聞', '@cts', '@ctstw']):
-                            print(f"   🔍 調試：來源包含YouTube關鍵詞")
-                    elif line.startswith('平台：'):
-                        print(f"   {line}")
-                        break
-        except Exception as e:
-            print(f"❌ 測試失敗: {e}")
-    else:
-        print(f"❌ 測試數據不存在: {input_path}")
-        print("💡 請先運行數據處理流程生成gemini_format.json文件")
+    print("✅ 重新生成完成！")

@@ -44,7 +44,10 @@ app.config.from_object(config_class)
 
 # 修復CORS配置 - 允許所有來源
 CORS(app,
-     origins=["*"],  # 允許所有來源
+     origins=[
+         "*",  # 允許所有來源（開發環境）
+         "https://public-opinion-index.netlify.app",  # 正式環境前端
+     ],
      methods=['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
      allow_headers=['Content-Type', 'Authorization', 'Accept', 'Origin', 'X-Requested-With'],
      supports_credentials=False)  # 改為False避免credentials問題

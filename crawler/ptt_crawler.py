@@ -33,7 +33,6 @@ def setup_driver(headless=True, retries=3, thread_id=None):
     options.add_argument("--disable-gpu")
     options.add_argument("--disable-extensions")
     options.add_argument("--disable-images")  # 加速載入
-    options.add_argument("--disable-javascript")  # PTT不需要JS
     options.add_argument("--disable-plugins")
     options.add_argument("--disable-background-timer-throttling")
     options.add_argument("--disable-backgrounding-occluded-windows")
@@ -42,11 +41,41 @@ def setup_driver(headless=True, retries=3, thread_id=None):
     # 記憶體和效能優化
     options.add_argument("--memory-pressure-off")
     options.add_argument("--max_old_space_size=4096")
-    
-    # 避免崩潰的關鍵設定
     options.add_argument("--disable-features=VizDisplayCompositor")
     options.add_argument("--disable-features=TranslateUI")
     options.add_argument("--disable-ipc-flooding-protection")
+    
+    # 新增：解決超時問題的關鍵設定
+    options.add_argument("--disable-web-security")
+    options.add_argument("--disable-features=site-per-process")
+    options.add_argument("--disable-site-isolation-trials")
+    options.add_argument("--disable-features=VizDisplayCompositor")
+    options.add_argument("--disable-features=TranslateUI")
+    options.add_argument("--disable-features=BlinkGenPropertyTrees")
+    options.add_argument("--disable-features=SkiaRenderer")
+    options.add_argument("--disable-features=UseChromeOSDirectVideoDecoder")
+    options.add_argument("--disable-features=VaapiVideoDecoder")
+    options.add_argument("--disable-features=VaapiVideoEncoder")
+    options.add_argument("--disable-features=VaapiVideoDecode")
+    options.add_argument("--disable-features=VaapiVideoEncode")
+    
+    # 新增：解決渲染器問題
+    options.add_argument("--disable-renderer-backgrounding")
+    options.add_argument("--disable-background-timer-throttling")
+    options.add_argument("--disable-backgrounding-occluded-windows")
+    options.add_argument("--disable-renderer-backgrounding")
+    options.add_argument("--disable-background-timer-throttling")
+    options.add_argument("--disable-backgrounding-occluded-windows")
+    
+    # 新增：記憶體管理
+    options.add_argument("--memory-pressure-off")
+    options.add_argument("--max_old_space_size=2048")  # 減少記憶體使用
+    options.add_argument("--js-flags=--max-old-space-size=2048")
+    
+    # 新增：網路設定
+    options.add_argument("--disable-web-security")
+    options.add_argument("--allow-running-insecure-content")
+    options.add_argument("--disable-features=VizDisplayCompositor")
     
     # 視窗設定
     if not headless:
@@ -56,10 +85,23 @@ def setup_driver(headless=True, retries=3, thread_id=None):
     # 使用穩定的User-Agent
     options.add_argument("--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
     
+    # 新增：實驗性設定
+    options.add_experimental_option("excludeSwitches", ["enable-automation"])
+    options.add_experimental_option('useAutomationExtension', False)
+    options.add_experimental_option("prefs", {
+        "profile.default_content_setting_values.notifications": 2,
+        "profile.default_content_settings.popups": 0,
+        "profile.managed_default_content_settings.images": 2,
+        "profile.default_content_setting_values.media_stream": 2,
+    })
+    
     try:
         service = Service(ChromeDriverManager().install())
         driver = webdriver.Chrome(service=service, options=options)
-        driver.set_page_load_timeout(30)
+        
+        # 增加超時設定
+        driver.set_page_load_timeout(60)  # 增加到60秒
+        driver.implicitly_wait(10)  # 隱式等待10秒
         
         if not headless:
             driver.maximize_window()
@@ -68,12 +110,16 @@ def setup_driver(headless=True, retries=3, thread_id=None):
         return driver
     except Exception as e:
         print(f"❌ PTT瀏覽器初始化失敗: {e}")
+        if retries > 0:
+            print(f"重試初始化瀏覽器 ({retries} 次剩餘)")
+            time.sleep(2)
+            return setup_driver(headless, retries - 1, thread_id)
         raise
 
 def handle_age_verification(driver):
     try:
         print("等待 45 秒後點選年齡確認按鈕...")
-        time.sleep(15)  # 先等待 45 秒
+        time.sleep(15)  # 先等待 15 秒
         
         # 先嘗試檢查頁面是否有年齡確認按鈕
         try:
@@ -87,43 +133,77 @@ def handle_age_verification(driver):
         except Exception as check_e:
             print(f"檢查頁面年齡確認內容時發生錯誤: {check_e}")
         
-        # 嘗試使用 XPath 定位按鈕
-        try:
-            xpath_button = driver.find_element(By.XPATH, "/html/body/div[2]/form/div[1]/button")
-            print("使用文字內容 XPath 找到年齡確認按鈕")
-            xpath_button.click()
-            print("已點選年齡確認按鈕 (文字內容 XPath)")
-            return True
-        except Exception as e1:
-            print(f"使用文字內容 XPath 定位年齡確認按鈕失敗: {e1}")
+        # 嘗試多種定位方式
+        age_verification_methods = [
+            # 方法1: 使用 XPath 定位按鈕
+            lambda: driver.find_element(By.XPATH, "/html/body/div[2]/form/div[1]/button"),
+            # 方法2: 使用文字內容定位
+            lambda: driver.find_element(By.XPATH, "//button[contains(text(), '我同意')]"),
+            # 方法3: 使用文字內容定位 (英文)
+            lambda: driver.find_element(By.XPATH, "//button[contains(text(), '18')]"),
+            # 方法4: 使用 CSS 選擇器
+            lambda: driver.find_element(By.CSS_SELECTOR, "button[type='submit']"),
+            # 方法5: 使用更寬鬆的 XPath
+            lambda: driver.find_element(By.XPATH, "//button[contains(@class, 'btn')]"),
+            # 方法6: 使用任何按鈕
+            lambda: driver.find_element(By.TAG_NAME, "button"),
+        ]
         
-        # 嘗試使用一般 XPath 定位按鈕
-        try:
-            xpath_button = driver.find_element(By.XPATH, "/html/body/div[2]/form/div[1]/button")
-            print("使用 XPath 找到年齡確認按鈕")
-            xpath_button.click()
-            print("已點選年齡確認按鈕 (XPath)")
-            return True
-        except Exception as e2:
-            print(f"使用 XPath 定位年齡確認按鈕失敗: {e2}")
+        for i, method in enumerate(age_verification_methods, 1):
+            try:
+                button = method()
+                print(f"使用方法 {i} 找到年齡確認按鈕")
+                button.click()
+                print(f"已點選年齡確認按鈕 (方法 {i})")
+                time.sleep(2)  # 等待點擊生效
+                return True
+            except Exception as e:
+                print(f"方法 {i} 失敗: {e}")
+                continue
         
-        # 嘗試使用 CSS 選擇器作為備用方法
+        # 如果所有方法都失敗，嘗試使用 JavaScript 點擊
         try:
-            print("嘗試使用 CSS 選擇器定位年齡確認按鈕...")
-            button = WebDriverWait(driver, 10).until(
-                EC.presence_of_element_located((By.CSS_SELECTOR, "body > div.bbs-screen.bbs-content.center.clear > form > div:nth-child(2) > button"))
-            )
-            print("使用 CSS 選擇器找到年齡確認按鈕")
-            button.click()
-            print("已點選年齡確認按鈕 (CSS)")
+            driver.execute_script("""
+                var buttons = document.querySelectorAll('button');
+                for (var i = 0; i < buttons.length; i++) {
+                    var btn = buttons[i];
+                    if (btn.textContent.includes('我同意') || btn.textContent.includes('18')) {
+                        btn.click();
+                        return true;
+                    }
+                }
+                return false;
+            """)
+            print("使用 JavaScript 點擊年齡確認按鈕")
+            time.sleep(2)
             return True
-        except Exception as e3:
-            print(f"使用 CSS 選擇器定位年齡確認按鈕失敗: {e3}")
-            print("所有方法皆無法找到年齡確認按鈕")
-            return False
+        except Exception as js_e:
+            print(f"JavaScript 點擊失敗: {js_e}")
+        
+        # 如果還是失敗，嘗試重新載入頁面
+        try:
+            print("年齡確認失敗，嘗試重新載入頁面...")
+            driver.refresh()
+            time.sleep(10)
             
-    except (TimeoutException, Exception) as e:
-        print(f"處理年齡確認時發生錯誤: {e}")
+            # 再次嘗試點擊
+            for i, method in enumerate(age_verification_methods[:3], 1):  # 只嘗試前3種方法
+                try:
+                    button = method()
+                    button.click()
+                    print(f"重新載入後使用方法 {i} 成功點擊")
+                    time.sleep(2)
+                    return True
+                except Exception as e:
+                    continue
+        except Exception as refresh_e:
+            print(f"重新載入頁面失敗: {refresh_e}")
+        
+        print("所有年齡確認方法都失敗，但繼續執行")
+        return False
+        
+    except Exception as e:
+        print(f"年齡確認處理時發生錯誤: {e}")
         return False
 
 def search_article(driver, input_name):
@@ -373,194 +453,232 @@ def read_urls_from_json(json_filename):
     return unique_urls
 
 def scrape_ptt_comments_with_title(driver, url):
-    driver.get(url)
-    print(f"開啟文章頁面 {url}，等待 60 秒...")
-    time.sleep(1.5)  # 增加等待時間為 60 秒
+    max_retries = 3
+    retry_count = 0
     
-    # 處理年齡確認並檢查是否成功
-    age_verified = handle_age_verification(driver)
-    if not age_verified:
-        print(f"警告: 年齡確認處理失敗，嘗試繼續爬取 {url}")
-        # 再等待 30 秒，給網頁更多載入時間
-        time.sleep(1.5)
-        print("額外等待 30 秒後繼續")
-        # 即使年齡確認失敗，也嘗試繼續爬取
-    else:
-        print(f"年齡確認處理成功，繼續爬取 {url}")
-        # 成功後再等待 10 秒確保頁面完全載入
-        time.sleep(1)
-    
-    data_list = []
-    
-    # 從 URL 中提取 PTT 文章的唯一識別碼
-    ptt_post_id = None
-    url_match = re.search(r'M\.(\d+)\.A\.([A-Za-z0-9]+)\.html', url)
-    if url_match:
-        ptt_post_id = f"{url_match.group(1)}.{url_match.group(2)}"
-    
-    try:
-        # 1. 首先嘗試從文章資訊中獲取年份和發文日期
-        meta_elements = driver.find_elements(By.CSS_SELECTOR, ".article-meta-value")
-        title = None
-        post_year = None
-        post_date = None
-        author = None
-        
-        for i, meta_element in enumerate(meta_elements):
-            text = meta_element.text
-            # 找作者 (通常在第一個 meta-value)
-            if i == 0:
-                author = text
-                
-            # 找標題 (通常在第二個 meta-value)
-            if i == 1 or any(tag in text for tag in ['[問卦]', '新聞', '討論', '爆卦']):
-                title = text
+    while retry_count < max_retries:
+        try:
+            # 清除瀏覽器狀態
+            try:
+                driver.execute_script("window.localStorage.clear();")
+                driver.execute_script("window.sessionStorage.clear();")
+                driver.delete_all_cookies()
+            except Exception as clear_e:
+                print(f"清除瀏覽器狀態失敗: {clear_e}")
             
-            # 找發文時間 (通常在第四個 meta-value)
-            if i == 3:  # 第四個元素通常是時間
-                # 嘗試從完整日期中提取年份和月份
-                full_date_match = re.search(r'(\w{3})\s+(\d+)\s+(\d+):(\d+):(\d+)\s+(\d{4})', text)
-                if full_date_match:
-                    post_year = int(full_date_match.group(6))
-                    # 將月份名稱轉換為數字 (例如：Jun -> 6)
-                    month_name = full_date_match.group(1)
-                    month_map = {'Jan': 1, 'Feb': 2, 'Mar': 3, 'Apr': 4, 'May': 5, 'Jun': 6, 
-                                'Jul': 7, 'Aug': 8, 'Sep': 9, 'Oct': 10, 'Nov': 11, 'Dec': 12}
-                    post_month = month_map.get(month_name, 0)
-                    post_day = int(full_date_match.group(2))
-                    post_hour = int(full_date_match.group(3))
-                    post_minute = int(full_date_match.group(4))
-                    post_second = int(full_date_match.group(5))
-                    
-                    try:
-                        post_date = datetime(post_year, post_month, post_day, post_hour, post_minute, post_second)
-                    except ValueError:
-                        # 日期無效，使用當前日期
-                        post_date = datetime.now()
-                else:
-                    # 如果沒有完整日期，嘗試只提取年份
-                    year_match = re.search(r'\b\d{4}\b', text)
-                    if year_match:
-                        post_year = int(year_match.group())
-        
-        # 取得當前日期用於驗證
-        current_date = datetime.now()
-        current_year = current_date.year
-        
-        # 如果找不到年份，使用當前年份
-        if not post_year:
-            post_year = current_year
+            # 載入頁面
+            driver.get(url)
+            print(f"開啟文章頁面 {url}，等待 60 秒...")
+            time.sleep(3)  # 等待頁面載入
             
-        # 如果找不到貼文日期，設為當年1月1日
-        if not post_date:
-            post_date = datetime(post_year, 1, 1)
-        
-        # 3. 處理推文 - 移除發信站過濾邏輯
-        push_elements = driver.find_elements(By.CSS_SELECTOR, ".push")
-        for push_element in push_elements:
-            user_elements = push_element.find_elements(By.CSS_SELECTOR, ".f3.hl.push-userid")
-            context_elements = push_element.find_elements(By.CSS_SELECTOR, ".f3.push-content")
-            time_elements = push_element.find_elements(By.CSS_SELECTOR, ".push-ipdatetime")
-            tag_elements = push_element.find_elements(By.CSS_SELECTOR, ".hl.push-tag")
+            # 處理年齡確認並檢查是否成功
+            age_verified = handle_age_verification(driver)
+            if not age_verified:
+                print(f"警告: 年齡確認處理失敗，嘗試繼續爬取 {url}")
+                time.sleep(3)
+                print("額外等待 3 秒後繼續")
+            else:
+                print(f"年齡確認處理成功，繼續爬取 {url}")
+                time.sleep(2)
             
-            for tag_element, user_element, context_element, time_element in zip(
-                tag_elements, user_elements, context_elements, time_elements
-            ):
-                tag_text = tag_element.text
-                user_text = user_element.text
-                content_text = context_element.text
-                time_text = time_element.text
+            data_list = []
+            
+            # 從 URL 中提取 PTT 文章的唯一識別碼
+            ptt_post_id = None
+            url_match = re.search(r'M\.(\d+)\.A\.([A-Za-z0-9]+)\.html', url)
+            if url_match:
+                ptt_post_id = f"{url_match.group(1)}.{url_match.group(2)}"
+            
+            # 使用 WebDriverWait 等待頁面元素載入
+            wait = WebDriverWait(driver, 30)
+            
+            try:
+                # 1. 首先嘗試從文章資訊中獲取年份和發文日期
+                meta_elements = wait.until(
+                    EC.presence_of_all_elements_located((By.CSS_SELECTOR, ".article-meta-value"))
+                )
                 
-                # 4. 解析日期 - 格式通常是 "IP 月/日 時:分"
-                date_match = re.search(r'(\d{1,2})/(\d{1,2})', time_text)
-                time_match = re.search(r'(\d{1,2}):(\d{1,2})', time_text)
+                title = None
+                post_year = None
+                post_date = None
+                author = None
                 
-                comment_date = None
-                comment_timestamp = None
-                if date_match:
-                    month, day = int(date_match.group(1)), int(date_match.group(2))
+                for i, meta_element in enumerate(meta_elements):
+                    text = meta_element.text
+                    # 找作者 (通常在第一個 meta-value)
+                    if i == 0:
+                        author = text
+                        
+                    # 找標題 (通常在第二個 meta-value)
+                    if i == 1 or any(tag in text for tag in ['[問卦]', '新聞', '討論', '爆卦']):
+                        title = text
                     
-                    # 直接過濾掉月份大於貼文時間的留言
-                    if post_date and month > post_date.month:
-                        print(f"跳過月份大於貼文時間的留言: {month}/{day}, 用戶: {user_text}, 貼文月份: {post_date.month}")
-                        continue
-                    
-                    # 檢查日期是否合法
-                    try:
-                        # 先假設使用文章發布年份
-                        hour, minute = 0, 0
-                        if time_match:
-                            hour = int(time_match.group(1))
-                            minute = int(time_match.group(2))
+                    # 找發文時間 (通常在第四個 meta-value)
+                    if i == 3:  # 第四個元素通常是時間
+                        # 嘗試從完整日期中提取年份和月份
+                        full_date_match = re.search(r'(\w{3})\s+(\d+)\s+(\d+):(\d+):(\d+)\s+(\d{4})', text)
+                        if full_date_match:
+                            post_year = int(full_date_match.group(6))
+                            # 將月份名稱轉換為數字 (例如：Jun -> 6)
+                            month_name = full_date_match.group(1)
+                            month_map = {'Jan': 1, 'Feb': 2, 'Mar': 3, 'Apr': 4, 'May': 5, 'Jun': 6, 
+                                        'Jul': 7, 'Aug': 8, 'Sep': 9, 'Oct': 10, 'Nov': 11, 'Dec': 12}
+                            post_month = month_map.get(month_name, 0)
+                            post_day = int(full_date_match.group(2))
+                            post_hour = int(full_date_match.group(3))
+                            post_minute = int(full_date_match.group(4))
+                            post_second = int(full_date_match.group(5))
                             
-                        proposed_date = datetime(post_year, month, day, hour, minute)
+                            try:
+                                post_date = datetime(post_year, post_month, post_day, post_hour, post_minute, post_second)
+                            except ValueError:
+                                # 日期無效，使用當前日期
+                                post_date = datetime.now()
+                        else:
+                            # 如果沒有完整日期，嘗試只提取年份
+                            year_match = re.search(r'\b\d{4}\b', text)
+                            if year_match:
+                                post_year = int(year_match.group())
+                
+                # 取得當前日期用於驗證
+                current_date = datetime.now()
+                current_year = current_date.year
+                
+                # 如果找不到年份，使用當前年份
+                if not post_year:
+                    post_year = current_year
+                    
+                # 如果找不到貼文日期，設為當年1月1日
+                if not post_date:
+                    post_date = datetime(post_year, 1, 1)
+                
+                # 3. 處理推文 - 使用 WebDriverWait 等待推文元素
+                push_elements = wait.until(
+                    EC.presence_of_all_elements_located((By.CSS_SELECTOR, ".push"))
+                )
+                
+                for push_element in push_elements:
+                    try:
+                        user_elements = push_element.find_elements(By.CSS_SELECTOR, ".f3.hl.push-userid")
+                        context_elements = push_element.find_elements(By.CSS_SELECTOR, ".f3.push-content")
+                        time_elements = push_element.find_elements(By.CSS_SELECTOR, ".push-ipdatetime")
+                        tag_elements = push_element.find_elements(By.CSS_SELECTOR, ".hl.push-tag")
                         
-                        # 處理年份邊界問題
-                        # 如果月份是12月且當前月份是1月，可能是去年的推文
-                        if month == 12 and current_date.month == 1:
-                            proposed_date = datetime(post_year-1, month, day, hour, minute)
-                        # 如果月份是1月且當前月份是12月，可能是明年的推文
-                        elif month == 1 and current_date.month == 12:
-                            proposed_date = datetime(post_year+1, month, day, hour, minute)
-                        
-                        # 檢查日期是否在未來
-                        if proposed_date > current_date:
-                            # 日期在未來，直接跳過
-                            print(f"跳過未來日期留言: {month}/{day}, 用戶: {user_text}")
-                            continue
-                        
-                        comment_date = proposed_date
-                        comment_timestamp = comment_date.timestamp()
-                        date = f"{proposed_date.year}/{month:02d}/{day:02d} {hour:02d}:{minute:02d}"
-                    except ValueError:
-                        # 無效日期（如2月30日），跳過
-                        print(f"跳過無效日期留言: {month}/{day}, 用戶: {user_text}")
+                        for tag_element, user_element, context_element, time_element in zip(
+                            tag_elements, user_elements, context_elements, time_elements
+                        ):
+                            tag_text = tag_element.text
+                            user_text = user_element.text
+                            content_text = context_element.text
+                            time_text = time_element.text
+                            
+                            # 4. 解析日期 - 格式通常是 "IP 月/日 時:分"
+                            date_match = re.search(r'(\d{1,2})/(\d{1,2})', time_text)
+                            time_match = re.search(r'(\d{1,2}):(\d{1,2})', time_text)
+                            
+                            comment_date = None
+                            comment_timestamp = None
+                            if date_match:
+                                month, day = int(date_match.group(1)), int(date_match.group(2))
+                                
+                                # 直接過濾掉月份大於貼文時間的留言
+                                if post_date and month > post_date.month:
+                                    print(f"跳過月份大於貼文時間的留言: {month}/{day}, 用戶: {user_text}, 貼文月份: {post_date.month}")
+                                    continue
+                                
+                                # 檢查日期是否合法
+                                try:
+                                    # 先假設使用文章發布年份
+                                    hour, minute = 0, 0
+                                    if time_match:
+                                        hour = int(time_match.group(1))
+                                        minute = int(time_match.group(2))
+                                        
+                                    proposed_date = datetime(post_year, month, day, hour, minute)
+                                    
+                                    # 處理年份邊界問題
+                                    # 如果月份是12月且當前月份是1月，可能是去年的推文
+                                    if month == 12 and current_date.month == 1:
+                                        proposed_date = datetime(post_year - 1, month, day, hour, minute)
+                                    
+                                    # 如果月份是1月且當前月份是12月，可能是明年的推文
+                                    elif month == 1 and current_date.month == 12:
+                                        proposed_date = datetime(post_year + 1, month, day, hour, minute)
+                                    
+                                    # 檢查日期是否合理
+                                    if proposed_date <= current_date:
+                                        comment_date = proposed_date
+                                        comment_timestamp = proposed_date.timestamp()
+                                    
+                                except ValueError as date_error:
+                                    print(f"日期解析錯誤: {date_error}")
+                                    continue
+                            
+                            # 建立資料結構
+                            comment_data = {
+                                "platform": "PTT",
+                                "post_id": ptt_post_id,
+                                "post_title": title,
+                                "post_author": author,
+                                "post_date": post_date.isoformat() if post_date else None,
+                                "post_timestamp": post_date.timestamp() if post_date else None,
+                                "comment_author": user_text,
+                                "comment_content": content_text,
+                                "comment_tag": tag_text,
+                                "comment_date": comment_date.isoformat() if comment_date else None,
+                                "comment_timestamp": comment_timestamp,
+                                "url": url,
+                                "crawl_time": datetime.now().isoformat()
+                            }
+                            
+                            data_list.append(comment_data)
+                    except Exception as push_e:
+                        print(f"處理推文時發生錯誤: {push_e}")
                         continue
+                
+                # 如果成功獲取資料，返回結果
+                if data_list:
+                    print(f"成功抓取 {len(data_list)} 條留言")
+                    return data_list
                 else:
-                    # 無法解析日期，使用空字串
-                    date = ""
-                
-                # 5. 提取IP地址
-                ip_address = time_text.split()[0] if time_text.split() else ""
-                
-                # 6. 生成留言的唯一 ID
-                comment_id = None
-                if ptt_post_id and user_text and comment_date:
-                    # 以 "文章ID-用戶-留言時間" 為留言唯一識別碼
-                    comment_id = f"{ptt_post_id}-{user_text}-{comment_date.strftime('%Y%m%d%H%M')}"
-                
-                # 7. 添加到數據列表
-                if tag_text == "→ " and data_list:
-                    data_list[-1].setdefault("回覆", []).append({
-                        "用戶": user_text,
-                        "留言": content_text,
-                        "日期": date,
-                        "IP地址": ip_address,
-                        "ptt_comment_id": comment_id,
-                        "timestamp": comment_timestamp
-                    })
+                    print("未找到任何留言資料")
+                    return []
+                    
+            except TimeoutException as timeout_e:
+                print(f"頁面載入超時: {timeout_e}")
+                retry_count += 1
+                if retry_count < max_retries:
+                    print(f"重試第 {retry_count} 次...")
+                    time.sleep(5)
+                    continue
                 else:
-                    data_list.append({
-                        "標籤": tag_text,
-                        "用戶": user_text,
-                        "標題": title,
-                        "留言": content_text,
-                        "日期": date,
-                        "IP地址": ip_address,
-                        "ptt_post_id": ptt_post_id,
-                        "ptt_comment_id": comment_id,
-                        "timestamp": comment_timestamp,
-                        "post_date": post_date.strftime("%Y-%m-%d %H:%M:%S") if post_date else None,
-                        "author": author,
-                        "url": url,
-                        "回覆": []
-                    })
-        return data_list
-    except Exception as e:
-        print(f"抓取留言時發生錯誤: {e}")
-        traceback.print_exc()
-        return []
+                    print("達到最大重試次數，放棄此URL")
+                    return []
+                    
+            except Exception as e:
+                print(f"抓取留言時發生錯誤: {e}")
+                retry_count += 1
+                if retry_count < max_retries:
+                    print(f"重試第 {retry_count} 次...")
+                    time.sleep(5)
+                    continue
+                else:
+                    print("達到最大重試次數，放棄此URL")
+                    return []
+                    
+        except Exception as outer_e:
+            print(f"處理URL時發生錯誤: {outer_e}")
+            retry_count += 1
+            if retry_count < max_retries:
+                print(f"重試第 {retry_count} 次...")
+                time.sleep(5)
+                continue
+            else:
+                print("達到最大重試次數，放棄此URL")
+                return []
     
+    return []
+
 # 全域變數和鎖定以保證線程安全
 url_queue = queue.Queue()
 processed_urls = set()
@@ -587,7 +705,7 @@ def worker_function(worker_id):
         except Exception as e:
             retry_count += 1
             print(f"工作執行緒 {worker_id} 啟動瀏覽器失敗 (嘗試 {retry_count}/{max_retries}): {e}")
-            time.sleep(3 )  # 隨著重試次數增加等待時間
+            time.sleep(3)  # 隨著重試次數增加等待時間
     
     # 如果無法建立瀏覽器驅動，退出執行緒
     if thread_driver is None:
@@ -597,6 +715,7 @@ def worker_function(worker_id):
     count = 0
     urls_processed = 0
     start_time = time.time()
+    last_restart_time = time.time()
     
     try:
         while True:
@@ -624,18 +743,42 @@ def worker_function(worker_id):
             try:
                 print(f"工作執行緒 {worker_id} 正在處理 URL: {url}")
                 
-                # 每處理10個URL或每30分鐘重啟瀏覽器一次，防止記憶體洩漏
+                # 每處理5個URL或每15分鐘重啟瀏覽器一次，防止記憶體洩漏
                 urls_processed += 1
                 current_time = time.time()
-                if urls_processed % 10 == 0 or (current_time - start_time) > 1800:  # 30分鐘 = 1800秒
+                
+                # 檢查是否需要重啟瀏覽器
+                should_restart = (
+                    urls_processed % 5 == 0 or  # 每5個URL
+                    (current_time - last_restart_time) > 900 or  # 每15分鐘
+                    (current_time - start_time) > 1800  # 總時間超過30分鐘
+                )
+                
+                if should_restart:
                     try:
                         print(f"工作執行緒 {worker_id} 已處理 {urls_processed} 個URL，重啟瀏覽器...")
                         if thread_driver:
-                            thread_driver.quit()
+                            try:
+                                thread_driver.quit()
+                            except Exception as quit_e:
+                                print(f"關閉瀏覽器時發生錯誤: {quit_e}")
+                        
+                        # 重新建立瀏覽器
                         thread_driver = setup_driver(headless=True, thread_id=worker_id)
-                        start_time = time.time()  # 重置計時器
+                        last_restart_time = time.time()
+                        urls_processed = 0  # 重置計數器
+                        print(f"工作執行緒 {worker_id} 瀏覽器重啟成功")
                     except Exception as restart_e:
                         print(f"工作執行緒 {worker_id} 重啟瀏覽器失敗: {restart_e}")
+                        # 如果重啟失敗，嘗試重新建立
+                        try:
+                            thread_driver = setup_driver(headless=True, thread_id=worker_id)
+                            last_restart_time = time.time()
+                            urls_processed = 0
+                        except Exception as init_e:
+                            print(f"工作執行緒 {worker_id} 重新建立瀏覽器失敗: {init_e}")
+                            url_queue.task_done()
+                            continue
                 
                 # 如果重啟後瀏覽器為空，重試建立
                 if thread_driver is None:
@@ -666,15 +809,14 @@ def worker_function(worker_id):
                     except Exception as scrape_e:
                         print(f"工作執行緒 {worker_id} 處理URL第 {attempt+1} 次失敗: {scrape_e}")
                         if attempt < url_retries - 1:
-                            time.sleep(1.5)  # 增加重試間隔時間為 60 秒
+                            time.sleep(3)  # 增加重試間隔時間
                             try:
                                 # 嘗試重新載入頁面
                                 thread_driver.get("about:blank")
-                                print("加載空白頁，等待 60 秒...")
-                                time.sleep(1.5)  # 增加等待時間為 60 秒
-                            except:
-                                pass
-                                pass
+                                print("加載空白頁，等待 3 秒...")
+                                time.sleep(3)
+                            except Exception as blank_e:
+                                print(f"載入空白頁失敗: {blank_e}")
                 
                 if data:
                     with data_lock:
@@ -683,9 +825,10 @@ def worker_function(worker_id):
                     print(f"工作執行緒 {worker_id} 已處理 {count} 個 URL")
                 
                 # 添加隨機延遲，避免請求過於頻繁
-                delay_time = random.uniform(1, 5)  # 增加延遲時間為 30-60 秒
+                delay_time = random.uniform(2, 8)  # 增加延遲時間為 2-8 秒
                 print(f"工作執行緒 {worker_id} 處理完一個 URL，等待 {delay_time:.1f} 秒...")
-                time.sleep(delay_time)  # 增加延遲時間，避免PTT反爬蟲機制
+                time.sleep(delay_time)
+                
             except Exception as e:
                 print(f"工作執行緒 {worker_id} 處理 URL 時發生錯誤: {e}")
                 traceback.print_exc()
@@ -698,22 +841,11 @@ def worker_function(worker_id):
     finally:
         # 確保關閉瀏覽器
         if thread_driver:
-            print(f"工作執行緒 {worker_id} 關閉瀏覽器")
             try:
                 thread_driver.quit()
-            except Exception as close_e:
-                print(f"工作執行緒 {worker_id} 關閉瀏覽器時出錯: {close_e}")
-                # 如果正常關閉失敗，嘗試強制結束進程
-                try:
-                    import psutil
-                    import os
-                    current_process = psutil.Process(os.getpid())
-                    children = current_process.children(recursive=True)
-                    for child in children:
-                        if "chromedriver" in child.name().lower() or "chrome" in child.name().lower():
-                            child.terminate()
-                except:
-                    pass
+                print(f"工作執行緒 {worker_id} 瀏覽器已關閉")
+            except Exception as quit_e:
+                print(f"工作執行緒 {worker_id} 關閉瀏覽器時發生錯誤: {quit_e}")
 
 def scrape_and_save_ptt_data(urls, search_term, output_dir=None, num_threads=4, existing_data=None):
     """
@@ -902,7 +1034,23 @@ def crawl_ptt(name, num_threads=5, last_crawled_time=None, headless=True):
     
     # 建立主瀏覽器實例
     print(f"為 '{name}' 爬蟲建立主瀏覽器 (headless={headless})")
-    main_driver = setup_driver(headless=headless)
+    main_driver = None
+    main_retry_count = 0
+    max_main_retries = 3
+    
+    while main_driver is None and main_retry_count < max_main_retries:
+        try:
+            main_driver = setup_driver(headless=headless)
+            print(f"成功建立主瀏覽器 (headless={headless})")
+        except Exception as e:
+            main_retry_count += 1
+            print(f"建立主瀏覽器失敗 (嘗試 {main_retry_count}/{max_main_retries}): {e}")
+            time.sleep(5)
+    
+    if main_driver is None:
+        print("無法建立主瀏覽器，退出爬蟲")
+        return url_json_file, data_json_file
+    
     try:
         if not search_article(main_driver, name):
             return url_json_file, data_json_file
@@ -936,7 +1084,7 @@ def crawl_ptt(name, num_threads=5, last_crawled_time=None, headless=True):
             print(f"需要檢查 {len(urls_to_check)} 個URL的發布時間，建立日期檢查瀏覽器")
             
             # 使用分批處理來減少瀏覽器實例的生命週期
-            batch_size = 10  # 減少每批處理的URL數量，從20減為10
+            batch_size = 5  # 進一步減少每批處理的URL數量
             total_batches = (len(urls_to_check) + batch_size - 1) // batch_size  # 向上取整
             
             for batch_idx in range(total_batches):
@@ -958,7 +1106,7 @@ def crawl_ptt(name, num_threads=5, last_crawled_time=None, headless=True):
                     except Exception as e:
                         retry_count += 1
                         print(f"建立日期檢查瀏覽器失敗 (嘗試 {retry_count}/{max_retries}): {e}")
-                        time.sleep(3 )
+                        time.sleep(5)
                 
                 if date_check_driver is None:
                     print(f"無法為批次 {batch_idx+1} 建立瀏覽器，跳過此批URL")
@@ -969,15 +1117,15 @@ def crawl_ptt(name, num_threads=5, last_crawled_time=None, headless=True):
                 
                 try:
                     # 設置頁面載入超時
-                    date_check_driver.set_page_load_timeout(20)
+                    date_check_driver.set_page_load_timeout(30)  # 減少超時時間
                     
                     # 處理此批次的URL
                     for url_index, (url, post_id) in enumerate(current_batch):
                         try:
                             print(f"檢查URL {url_index+1}/{len(current_batch)}: {url}")
                             
-                            # 每檢查10個URL，清除一次瀏覽器狀態
-                            if url_index > 0 and url_index % 10 == 0:
+                            # 每檢查5個URL，清除一次瀏覽器狀態
+                            if url_index > 0 and url_index % 5 == 0:
                                 try:
                                     date_check_driver.execute_script("window.localStorage.clear();")
                                     date_check_driver.execute_script("window.sessionStorage.clear();")
@@ -990,8 +1138,8 @@ def crawl_ptt(name, num_threads=5, last_crawled_time=None, headless=True):
                             for load_attempt in range(3):
                                 try:
                                     date_check_driver.get(url)
-                                    print(f"檢查日期頁面載入 {url}，等待 60 秒...")
-                                    time.sleep(1)  # 增加等待時間為 60 秒
+                                    print(f"檢查日期頁面載入 {url}，等待 3 秒...")
+                                    time.sleep(3)  # 等待頁面載入
                                     
                                     # 處理年齡確認
                                     age_verified = handle_age_verification(date_check_driver)
@@ -1000,22 +1148,34 @@ def crawl_ptt(name, num_threads=5, last_crawled_time=None, headless=True):
                                     else:
                                         print(f"日期檢查時年齡確認處理成功，繼續檢查 {url}")
                                     
-                                    # 等待文章元素出現
-                                    WebDriverWait(date_check_driver, 60).until(  # 增加等待時間至 60 秒
+                                    # 等待文章元素出現，使用較短的超時時間
+                                    WebDriverWait(date_check_driver, 15).until(  # 減少等待時間
                                         EC.presence_of_element_located((By.CLASS_NAME, "article-metaline"))
                                     )
                                     load_success = True
                                     break
+                                except TimeoutException as timeout_e:
+                                    if load_attempt < 2:
+                                        print(f"頁面載入超時，重試第 {load_attempt+2} 次: {timeout_e}")
+                                        time.sleep(3)
+                                        try:
+                                            date_check_driver.get("about:blank")  # 加載空白頁，重置狀態
+                                            print("加載空白頁，等待 3 秒...")
+                                            time.sleep(3)
+                                        except Exception as blank_e:
+                                            print(f"載入空白頁失敗: {blank_e}")
+                                    else:
+                                        print(f"無法載入頁面 {url}: {timeout_e}")
                                 except Exception as load_e:
                                     if load_attempt < 2:
                                         print(f"載入頁面失敗，重試第 {load_attempt+2} 次: {load_e}")
-                                        time.sleep(1)  # 增加等待時間為 60 秒
+                                        time.sleep(3)
                                         try:
-                                            date_check_driver.get("about:blank")  # 加載空白頁，重置狀態
-                                            print("加載空白頁，等待 60 秒...")
-                                            time.sleep(1)  # 增加等待時間為 60 秒
-                                        except:
-                                            pass
+                                            date_check_driver.get("about:blank")
+                                            print("加載空白頁，等待 3 秒...")
+                                            time.sleep(3)
+                                        except Exception as blank_e:
+                                            print(f"載入空白頁失敗: {blank_e}")
                                     else:
                                         print(f"無法載入頁面 {url}: {load_e}")
                             
@@ -1026,47 +1186,52 @@ def crawl_ptt(name, num_threads=5, last_crawled_time=None, headless=True):
                                 continue
                             
                             # 獲取文章發布時間
-                            date_elements = date_check_driver.find_elements(By.CSS_SELECTOR, ".article-metaline")
-                            post_time = None
-                            
-                            for element in date_elements:
-                                tag = element.find_element(By.CSS_SELECTOR, ".article-meta-tag")
-                                if tag.text == "時間":
-                                    value = element.find_element(By.CSS_SELECTOR, ".article-meta-value")
-                                    post_time_str = value.text
+                            try:
+                                date_elements = date_check_driver.find_elements(By.CSS_SELECTOR, ".article-metaline")
+                                post_time = None
+                                
+                                for element in date_elements:
                                     try:
-                                        # 解析 PTT 時間格式 (如: Sat Jul 1 00:00:00 2023)
-                                        post_time = datetime.strptime(post_time_str, "%a %b %d %H:%M:%S %Y")
-                                        break
-                                    except ValueError:
-                                        try:
-                                            # 嘗試更寬鬆的格式解析
-                                            post_time = parse_ptt_time(post_time_str)
-                                        except:
-                                            post_time = None
-                            
-                            if post_time:
-                                post_timestamp = post_time.timestamp()
-                                # 判斷文章是否在篩選日期之後
-                                if post_timestamp >= last_timestamp:
-                                    print(f"URL {url} 發布於 {post_time.strftime('%Y-%m-%d')}，符合篩選條件")
-                                    filtered_urls.append(url)
+                                        tag = element.find_element(By.CSS_SELECTOR, ".article-meta-tag")
+                                        if tag.text == "時間":
+                                            value = element.find_element(By.CSS_SELECTOR, ".article-meta-value")
+                                            post_time_str = value.text
+                                            try:
+                                                # 解析 PTT 時間格式 (如: Sat Jul 1 00:00:00 2023)
+                                                post_time = datetime.strptime(post_time_str, "%a %b %d %H:%M:%S %Y")
+                                                break
+                                            except ValueError:
+                                                try:
+                                                    # 嘗試更寬鬆的格式解析
+                                                    post_time = parse_ptt_time(post_time_str)
+                                                except:
+                                                    post_time = None
+                                    except Exception as element_e:
+                                        print(f"處理日期元素時發生錯誤: {element_e}")
+                                        continue
+                                
+                                if post_time:
+                                    post_timestamp = post_time.timestamp()
+                                    # 判斷文章是否在篩選日期之後
+                                    if post_timestamp >= last_timestamp:
+                                        print(f"URL {url} 發布於 {post_time.strftime('%Y-%m-%d')}，符合篩選條件")
+                                        filtered_urls.append(url)
+                                    else:
+                                        print(f"URL {url} 發布於 {post_time.strftime('%Y-%m-%d')}，早於篩選日期，跳過")
                                 else:
-                                    print(f"URL {url} 發布於 {post_time.strftime('%Y-%m-%d')}，早於篩選日期，跳過")
-                            else:
-                                # 如果無法獲取時間，默認處理此URL
-                                print(f"無法獲取 URL {url} 的發布時間，將預設處理")
+                                    print(f"無法解析 URL {url} 的發布時間，預設處理")
+                                    filtered_urls.append(url)
+                                    
+                            except Exception as date_e:
+                                print(f"檢查 URL {url} 日期時發生錯誤: {date_e}")
+                                # 如果無法檢查日期，預設處理此URL
                                 filtered_urls.append(url)
-                            
-                            # 添加適當延遲，避免請求過於頻繁
-                            delay_time = random.uniform(1, 5)  # 增加延遲時間為 30-60 秒
-                            print(f"URL 處理完成，等待 {delay_time:.1f} 秒...")
-                            time.sleep(delay_time)  # 增加延遲時間，避免觸發反爬蟲
-                            
-                        except Exception as e:
-                            print(f"檢查 URL {url} 時出錯: {e}")
-                            # 如果出錯，也預設處理此URL
+                                
+                        except Exception as url_e:
+                            print(f"處理 URL {url} 時發生錯誤: {url_e}")
+                            # 如果處理失敗，預設處理此URL
                             filtered_urls.append(url)
+                            continue
                 
                 finally:
                     # 完成此批次後，關閉瀏覽器

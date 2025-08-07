@@ -280,35 +280,26 @@ def process_ptt_data(data, filename):
     if isinstance(data, list):
         for item in data:
             if isinstance(item, dict):
-                # 主留言
+                # 根据实际的PTT数据格式处理
                 comment = {
-                    "用戶": item.get('用戶', ''),
-                    "標題": item.get('標題', ''),
-                    "留言內容": item.get('留言', ''),  # PTT 使用 '留言' 欄位
-                    "日期": item.get('日期', ''),
+                    "用戶": item.get('comment_author', ''),
+                    "標題": item.get('post_title', ''),
+                    "留言內容": item.get('comment_content', ''),
+                    "日期": item.get('comment_date', ''),
                     "platform": "ptt",
                     "url": item.get('url', ''),
-                    "推噓": item.get('標籤', ''),  # PTT 使用 '標籤' 表示推噓
-                    "IP地址": item.get('IP地址', '')
+                    "推噓": item.get('comment_tag', ''),  # PTT 使用 'comment_tag' 表示推噓
+                    "IP地址": "",
+                    "post_author": item.get('post_author', ''),
+                    "post_id": item.get('post_id', ''),
+                    "post_date": item.get('post_date', ''),
+                    "post_timestamp": item.get('post_timestamp', ''),
+                    "comment_timestamp": item.get('comment_timestamp', ''),
+                    "crawl_time": item.get('crawl_time', '')
                 }
-                if comment["留言內容"]:
+                # 确保有留言内容才添加
+                if comment["留言內容"] and comment["用戶"]:
                     comments.append(comment)
-                
-                # 處理回覆留言
-                if '回覆' in item and isinstance(item['回覆'], list):
-                    for reply in item['回覆']:
-                        reply_comment = {
-                            "用戶": reply.get('用戶', ''),
-                            "標題": item.get('標題', ''),  # 使用主留言的標題
-                            "留言內容": reply.get('留言', ''),
-                            "日期": reply.get('日期', ''),
-                            "platform": "ptt",
-                            "url": item.get('url', ''),
-                            "推噓": "回覆",
-                            "IP地址": reply.get('IP地址', '')
-                        }
-                        if reply_comment["留言內容"]:
-                            comments.append(reply_comment)
     
     return comments
 
@@ -1081,7 +1072,7 @@ def create_user_format_for_gemini(legislators=None):
                     comment_data = None
 
                     # 根據不同平台提取數據
-                    if item.get('source') == 'youtube':
+                    if item.get('platform') == 'youtube':
                         # YouTube評論 - 使用'用戶'字段作為user_id
                         if '用戶' in item:
                             user_id = item['用戶']
@@ -1093,7 +1084,7 @@ def create_user_format_for_gemini(legislators=None):
                                 "日期": item.get('日期', ''),
                                 "source": "youtube"
                             }
-                    elif item.get('source') == 'ptt':
+                    elif item.get('platform') == 'ptt':
                         # PTT留言 - 使用'用戶'字段作為user_id
                         if '用戶' in item:
                             user_id = item['用戶']
@@ -1105,7 +1096,7 @@ def create_user_format_for_gemini(legislators=None):
                                 "日期": item.get('日期', ''),
                                 "source": "ptt"
                             }
-                    elif item.get('source') == 'threads':
+                    elif item.get('platform') == 'threads':
                         # Threads留言
                         if '用戶' in item:
                             user_id = item['用戶']
