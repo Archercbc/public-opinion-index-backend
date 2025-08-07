@@ -84,27 +84,35 @@ class LegislatorStatsUpdater:
         self.logger = logging.getLogger(__name__)
         
     def update_legislator_stats(self, legislator_name: str, force_recalculate: bool = False) -> bool:
-        """更新單一立委統計"""
+        """更新單一立委統計 - 支援新的用戶合併結構"""
         try:
-            # 獲取立委的所有留言資料
-            comments_cursor = self.crawler_data_collection.find({
+            print(f"📊 開始更新 {legislator_name} 的統計數據...")
+            
+            # 獲取立委的所有用戶資料（新結構：每個用戶一筆記錄）
+            users_cursor = self.crawler_data_collection.find({
                 'legislator_name': legislator_name
             })
             
-            comments_data = list(comments_cursor)
+            users_data = list(users_cursor)
             
-            if not comments_data:
-                self.logger.warning(f"找不到 {legislator_name} 的資料")
+            if not users_data:
+                print(f"⚠️ 找不到 {legislator_name} 的資料")
                 return False
-                
-            # 計算統計
-            stats = self.calculator.calculate_basic_stats(comments_data)
+            
+            # 計算統計數據
+            stats = self._calculate_comprehensive_stats(users_data, legislator_name)
             
             # 更新到 legislators collection
             update_doc = {
                 'legislator_name': legislator_name,
-                'stats': stats,
-                'last_updated': datetime.now()
+                'last_updated': datetime.now(),
+                'total_comments': stats['total_comments'],
+                'total_users': stats['total_users'],
+                'date_range': stats['date_range'],
+                'platform_distribution': stats['platform_distribution'],
+                'sentiment_distribution': stats['sentiment_distribution'],
+                'emotion_distribution': stats['emotion_distribution'],
+                'time_periods': stats['time_periods']
             }
             
             result = self.legislators_collection.update_one(
@@ -113,12 +121,152 @@ class LegislatorStatsUpdater:
                 upsert=True
             )
             
-            self.logger.info(f"✅ {legislator_name} 統計更新成功: {stats['total_comments']} 筆留言")
+            print(f"✅ {legislator_name} 統計更新成功:")
+            print(f"   📝 總留言數: {stats['total_comments']}")
+            print(f"   👥 總用戶數: {stats['total_users']}")
+            print(f"   📅 資料時間範圍: {stats['date_range']['start']} ~ {stats['date_range']['end']}")
+            print(f"   📱 平台分佈: {stats['platform_distribution']}")
+            
             return True
             
         except Exception as e:
-            self.logger.error(f"❌ {legislator_name} 統計更新失敗: {e}")
+            print(f"❌ {legislator_name} 統計更新失敗: {e}")
+            import traceback
+            print(traceback.format_exc())
             return False
+    
+    def _calculate_comprehensive_stats(self, users_data: List[Dict], legislator_name: str) -> Dict:
+        """計算完整的統計數據"""
+        
+        # 基本統計
+        total_users = len(users_data)
+        total_comments = sum(user.get('total_comments', 0) for user in users_data)
+        
+        # 平台分佈統計
+        platform_distribution = defaultdict(int)
+        for user in users_data:
+            platforms = user.get('platforms', {})
+            for platform, count in platforms.items():
+                platform_distribution[platform] += count
+        
+        # 情感分佈統計
+        sentiment_distribution = defaultdict(int)
+        for user in users_data:
+            sentiment_summary = user.get('sentiment_summary', {})
+            sentiment_dist = sentiment_summary.get('distribution', {})
+            for sentiment, count in sentiment_dist.items():
+                sentiment_distribution[sentiment] += count
+        
+        # 情緒分佈統計
+        emotion_distribution = defaultdict(int)
+        for user in users_data:
+            emotion_summary = user.get('emotion_summary', {})
+            emotion_dist = emotion_summary.get('distribution', {})
+            for emotion, count in emotion_dist.items():
+                emotion_distribution[emotion] += count
+        
+        # 時間範圍統計
+        all_dates = []
+        for user in users_data:
+            latest_time = user.get('latest_comment_time', '')
+            if latest_time:
+                try:
+                    if isinstance(latest_time, str):
+                        date_obj = datetime.strptime(latest_time[:10], '%Y-%m-%d')
+                    else:
+                        date_obj = latest_time
+                    all_dates.append(date_obj)
+                except:
+                    pass
+        
+        if all_dates:
+            start_date = min(all_dates)
+            end_date = max(all_dates)
+        else:
+            start_date = datetime.now()
+            end_date = datetime.now()
+        
+        # 時間週期統計
+        time_periods = self._calculate_time_periods(users_data)
+        
+        return {
+            'total_comments': total_comments,
+            'total_users': total_users,
+            'date_range': {
+                'start': start_date.strftime('%Y-%m-%d'),
+                'end': end_date.strftime('%Y-%m-%d')
+            },
+            'platform_distribution': dict(platform_distribution),
+            'sentiment_distribution': dict(sentiment_distribution),
+            'emotion_distribution': dict(emotion_distribution),
+            'time_periods': time_periods
+        }
+    
+    def _calculate_time_periods(self, users_data: List[Dict]) -> Dict:
+        """計算不同時間週期的統計"""
+        now = datetime.now()
+        periods = {
+            '1w': {'start': now - timedelta(days=7)},
+            '2w': {'start': now - timedelta(days=14)},
+            '1m': {'start': now - timedelta(days=30)},
+            '3m': {'start': now - timedelta(days=90)},
+            '6m': {'start': now - timedelta(days=180)},
+            '1y': {'start': now - timedelta(days=365)}
+        }
+        
+        results = {}
+        
+        for period_name, period_info in periods.items():
+            period_start = period_info['start']
+            
+            # 統計該時間週期內的數據
+            period_users = 0
+            period_comments = 0
+            period_platforms = defaultdict(int)
+            period_sentiments = defaultdict(int)
+            period_emotions = defaultdict(int)
+            
+            for user in users_data:
+                latest_time = user.get('latest_comment_time', '')
+                if latest_time:
+                    try:
+                        if isinstance(latest_time, str):
+                            user_date = datetime.strptime(latest_time[:10], '%Y-%m-%d')
+                        else:
+                            user_date = latest_time
+                        
+                        if user_date >= period_start:
+                            period_users += 1
+                            period_comments += user.get('total_comments', 0)
+                            
+                            # 平台分佈
+                            platforms = user.get('platforms', {})
+                            for platform, count in platforms.items():
+                                period_platforms[platform] += count
+                            
+                            # 情感分佈
+                            sentiment_summary = user.get('sentiment_summary', {})
+                            sentiment_dist = sentiment_summary.get('distribution', {})
+                            for sentiment, count in sentiment_dist.items():
+                                period_sentiments[sentiment] += count
+                            
+                            # 情緒分佈
+                            emotion_summary = user.get('emotion_summary', {})
+                            emotion_dist = emotion_summary.get('distribution', {})
+                            for emotion, count in emotion_dist.items():
+                                period_emotions[emotion] += count
+                    except:
+                        pass
+            
+            results[period_name] = {
+                'total_comments': period_comments,
+                'total_users': period_users,
+                'platform_distribution': dict(period_platforms),
+                'sentiment_distribution': dict(period_sentiments),
+                'emotion_distribution': dict(period_emotions)
+            }
+        
+        return results
     
     def update_all_legislators_stats(self, force_recalculate: bool = False) -> Dict[str, bool]:
         """更新所有立委統計"""

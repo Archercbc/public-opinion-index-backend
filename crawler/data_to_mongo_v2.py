@@ -235,6 +235,7 @@ class DataToMongo:
     def get_crawler_data(self, politician_name=None, user_name=None):
         """
         從 MongoDB 獲取爬蟲資料
+        支援舊的資料結構（name, user_name）和新的資料結構（legislator_name, user_name）
         
         Args:
             politician_name: 立委姓名 (可選)
@@ -244,14 +245,18 @@ class DataToMongo:
             list: 符合條件的資料
         """
         try:
-            if not self.crawler_data:
+            if self.crawler_data is None:
                 return []
             
             query = {}
             if politician_name:
-                query['留言立委'] = politician_name
+                # 支援舊的 'name' 欄位和新的 'legislator_name' 欄位
+                query['$or'] = [
+                    {'legislator_name': politician_name},
+                    {'name': politician_name}
+                ]
             if user_name:
-                query['用戶名'] = user_name
+                query['user_name'] = user_name
             
             return list(self.crawler_data.find(query))
             
@@ -374,6 +379,7 @@ class DataToMongo:
     def _process_legislator_data(self, politician_name, is_incremental=True):
         """
         處理立委的資料並存儲到 MongoDB
+        實現用戶合併：同一用戶在同一平台的資料合併為一筆記錄
         
         Args:
             politician_name: 立委姓名
@@ -404,11 +410,12 @@ class DataToMongo:
             with open(user_data_file, 'r', encoding='utf-8') as f:
                 user_data = json.load(f)
             
-            # 處理每個用戶的資料 - 新格式：以用戶ID為鍵的字典
+            # 處理每個用戶的資料 - 實現用戶合併邏輯
             processed_count = 0
+            updated_count = 0
             collection = self.db.crawler_data
 
-            # 檢查 analysis_data 的格式
+            # 檢查 analysis_data 的格式並標準化
             if isinstance(analysis_data, list):
                 # 如果是列表格式，轉換為字典格式
                 analysis_dict = {}
@@ -419,84 +426,124 @@ class DataToMongo:
                             'comments': [item.get('整合留言內容', '')],
                             'sentiment': item.get('情感標籤', 'Unknown'),
                             'emotion': item.get('情緒', 'Unknown'),
-                            'latest_date': datetime.now().strftime('%Y-%m-%d')
+                            'latest_date': datetime.now().strftime('%Y-%m-%d'),
+                            'platform': item.get('平台', 'unknown')
                         }
                 analysis_data = analysis_dict
 
-            # analysis_data 現在是 {user_id: {comments: [...], latest_date: "...", stance: "..."}} 格式
+            # 處理每個用戶的資料
             for user_name, analysis_item in analysis_data.items():
                 if not user_name or not isinstance(analysis_item, dict):
                     continue
 
                 # 獲取用戶的完整資料
                 user_comments = analysis_item.get('comments', [])
+                platform = analysis_item.get('platform', 'unknown')
+                sentiment = analysis_item.get('sentiment', 'Unknown')
+                emotion = analysis_item.get('emotion', 'Unknown')
+                stance = analysis_item.get('stance', '')
 
-                # 處理每個評論，創建單獨的文檔
-                for comment in user_comments:
-                    # 檢查評論格式
-                    if isinstance(comment, str):
-                        # 如果是字符串，創建基本文檔
-                        document = {
-                            'name': politician_name,  # 立委姓名
-                            'user_name': user_name,   # 用戶名
-                            '情感標籤': analysis_item.get('sentiment', ''),
-                            '情緒': analysis_item.get('emotion', ''),
-                            '標題': '',
-                            '留言內容': comment,
-                            '日期': analysis_item.get('latest_date', ''),
-                            'source': '',
-                            'stance': analysis_item.get('stance', ''),  # 用戶立場
-                            'last_updated': datetime.now(),
-                            'data_source': 'gemini_analysis'
+                # 檢查是否已存在該用戶在該平台的記錄
+                existing_doc = collection.find_one({
+                    'legislator_name': politician_name,
+                    'user_name': user_name,
+                    'platform': platform
+                })
+
+                # 準備用戶統計資料
+                total_comments = len(user_comments)
+                latest_comment_time = analysis_item.get('latest_date', datetime.now().strftime('%Y-%m-%d'))
+                
+                # 計算平台分佈
+                platform_distribution = {platform: total_comments}
+                
+                # 計算情感分佈
+                sentiment_distribution = {sentiment: total_comments}
+                
+                # 計算情緒分佈
+                emotion_distribution = {emotion: total_comments}
+
+                # 準備完整的用戶文檔
+                user_document = {
+                    'legislator_name': politician_name,
+                    'user_name': user_name,
+                    'platform': platform,
+                    'latest_comment_time': latest_comment_time,
+                    'total_comments': total_comments,
+                    'platforms': platform_distribution,
+                    'sentiment_summary': {
+                        'sentiment': sentiment,
+                        'distribution': sentiment_distribution
+                    },
+                    'emotion_summary': {
+                        'emotion': emotion,
+                        'distribution': emotion_distribution
+                    },
+                    'stance': stance,
+                    'crawler_data': user_comments,  # 保存所有評論內容
+                    'last_updated': datetime.now(),
+                    'data_source': 'gemini_analysis'
+                }
+
+                if existing_doc:
+                    if is_incremental:
+                        # 增量更新：合併現有資料
+                        existing_comments = existing_doc.get('crawler_data', [])
+                        existing_total = existing_doc.get('total_comments', 0)
+                        
+                        # 合併評論（避免重複）
+                        all_comments = existing_comments + user_comments
+                        unique_comments = list(set(all_comments))  # 去重
+                        
+                        # 更新統計
+                        updated_total = len(unique_comments)
+                        updated_platform_dist = existing_doc.get('platforms', {})
+                        updated_platform_dist[platform] = updated_platform_dist.get(platform, 0) + total_comments
+                        
+                        # 更新情感和情緒分佈
+                        updated_sentiment_dist = existing_doc.get('sentiment_summary', {}).get('distribution', {})
+                        updated_sentiment_dist[sentiment] = updated_sentiment_dist.get(sentiment, 0) + total_comments
+                        
+                        updated_emotion_dist = existing_doc.get('emotion_summary', {}).get('distribution', {})
+                        updated_emotion_dist[emotion] = updated_emotion_dist.get(emotion, 0) + total_comments
+                        
+                        # 更新文檔
+                        update_doc = {
+                            'total_comments': updated_total,
+                            'platforms': updated_platform_dist,
+                            'sentiment_summary.distribution': updated_sentiment_dist,
+                            'emotion_summary.distribution': updated_emotion_dist,
+                            'crawler_data': unique_comments,
+                            'last_updated': datetime.now()
                         }
-                    else:
-                        # 如果是字典，使用原有邏輯
-                        document = {
-                            'name': politician_name,  # 立委姓名
-                            'user_name': user_name,   # 用戶名
-                            '情感標籤': comment.get('情感標籤', ''),
-                            '情緒': comment.get('情緒', ''),
-                            '標題': comment.get('標題', ''),
-                            '留言內容': comment.get('留言內容', ''),
-                            '日期': comment.get('日期', ''),
-                            'source': comment.get('source', ''),
-                            'stance': analysis_item.get('stance', ''),  # 用戶立場
-                            'last_updated': datetime.now(),
-                            'data_source': 'gemini_analysis'
-                        }
-
-                    # 檢查是否已存在相同的記錄
-                    if isinstance(comment, str):
-                        comment_content = comment
-                        comment_source = ''
-                    else:
-                        comment_content = comment.get('留言內容', '')
-                        comment_source = comment.get('source', '')
-
-                    existing_doc = collection.find_one({
-                        'name': politician_name,
-                        'user_name': user_name,
-                        '留言內容': comment_content,
-                        'source': comment_source
-                    })
-
-                    if existing_doc and not is_incremental:
-                        # 如果不是增量更新且記錄已存在，跳過
-                        continue
-                    elif existing_doc and is_incremental:
-                        # 增量更新：更新現有記錄
+                        
                         collection.update_one(
                             {'_id': existing_doc['_id']},
-                            {'$set': document}
+                            {'$set': update_doc}
                         )
-                        processed_count += 1
+                        updated_count += 1
+                        print(f"  🔄 更新用戶 {user_name} ({platform}): {existing_total} → {updated_total} 評論")
                     else:
-                        # 插入新記錄
-                        collection.insert_one(document)
-                        processed_count += 1
+                        # 完整重建：替換現有資料
+                        collection.replace_one(
+                            {'_id': existing_doc['_id']},
+                            user_document
+                        )
+                        updated_count += 1
+                        print(f"  🔄 重建用戶 {user_name} ({platform}): {total_comments} 評論")
+                else:
+                    # 插入新記錄
+                    collection.insert_one(user_document)
+                    processed_count += 1
+                    print(f"  ➕ 新增用戶 {user_name} ({platform}): {total_comments} 評論")
             
-            print(f"✅ {politician_name}: 處理了 {processed_count} 個評論記錄")
-            return {'success': True, 'processed_count': processed_count}
+            print(f"✅ {politician_name}: 新增 {processed_count} 個用戶記錄，更新 {updated_count} 個現有記錄")
+            return {
+                'success': True, 
+                'processed_count': processed_count,
+                'updated_count': updated_count,
+                'total_users': processed_count + updated_count
+            }
             
         except Exception as e:
             print(f"❌ 處理 {politician_name} 資料時出錯: {e}")
