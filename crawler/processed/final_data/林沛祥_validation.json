@@ -1,0 +1,24 @@
+{
+  "legislator_name": "林沛祥",
+  "validated_at": "2025-08-12T23:42:59.717125",
+  "checks": {
+    "user_data": {
+      "exists": true,
+      "file_size": 71,
+      "user_count": 3,
+      "is_valid_json": true
+    },
+    "final_analysis": {
+      "exists": true,
+      "file_size": 447336,
+      "analysis_count": 983,
+      "is_valid_json": true
+    },
+    "statistics": {
+      "exists": true,
+      "file_size": 480,
+      "is_valid_json": true
+    }
+  },
+  "overall_status": "complete"
+}

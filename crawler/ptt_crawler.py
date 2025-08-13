@@ -263,9 +263,9 @@ def extract_links(driver, search_term):
         
         new_urls = [url for url in href_list if url not in existing_url_strings]
         
-        # 使用append方式寫入新URL，並添加post_time字段
+        # 使用append方式寫入新URL，並添加post_time和status字段
         if new_urls:
-            # 將URL轉換為包含post_time的格式
+            # 將URL轉換為包含post_time和status的格式
             new_url_entries = []
             for url in new_urls:
                 # 從URL中提取時間戳並轉換為日期
@@ -278,8 +278,9 @@ def extract_links(driver, search_term):
 
                 new_url_entries.append({
                     'url': url,
-                    'post_time': post_date,  # 新增：用於快速篩選的標準化時間
-                    'added_time': datetime.now().strftime('%Y-%m-%d')
+                    'post_time': post_date,  # 用於快速篩選的標準化時間
+                    'added_time': datetime.now().strftime('%Y-%m-%d'),
+                    'status': ''  # 🆕 新增：狀態字段，空字符串表示未完成
                 })
 
             # 直接寫入新格式的數據
@@ -289,16 +290,22 @@ def extract_links(driver, search_term):
             except:
                 existing_data = []
 
-            # 確保現有數據也有post_time字段
+            # 確保現有數據也有post_time和status字段
             for item in existing_data:
-                if isinstance(item, dict) and 'post_time' not in item:
-                    url = item.get('url', '')
-                    url_match = re.search(r'M\.(\d+)\.A\.([A-Za-z0-9]+)\.html', url)
-                    if url_match:
-                        timestamp = int(url_match.group(1))
-                        item['post_time'] = datetime.fromtimestamp(timestamp).strftime('%Y-%m-%d')
-                    else:
-                        item['post_time'] = datetime.now().strftime('%Y-%m-%d')
+                if isinstance(item, dict):
+                    # 添加post_time字段（如果不存在）
+                    if 'post_time' not in item:
+                        url = item.get('url', '')
+                        url_match = re.search(r'M\.(\d+)\.A\.([A-Za-z0-9]+)\.html', url)
+                        if url_match:
+                            timestamp = int(url_match.group(1))
+                            item['post_time'] = datetime.fromtimestamp(timestamp).strftime('%Y-%m-%d')
+                        else:
+                            item['post_time'] = datetime.now().strftime('%Y-%m-%d')
+                    
+                    # 🆕 添加status字段（如果不存在）
+                    if 'status' not in item:
+                        item['status'] = ''  # 默認為空字符串（未完成）
 
             # 添加新數據
             existing_data.extend(new_url_entries)
@@ -307,7 +314,7 @@ def extract_links(driver, search_term):
             from json_utils import write_json_file
             write_json_file(json_filename, existing_data)
 
-            print(f"🔄 PTT: 當前頁面新增 {len(new_urls)} 個連結（已添加post_time字段）")
+            print(f"🔄 PTT: 當前頁面新增 {len(new_urls)} 個連結（已添加status字段）")
         
         # 重新讀取總數統計
         all_data = read_json_file(json_filename, [])
@@ -1321,6 +1328,18 @@ def crawl_ptt_with_pool(name, webdriver_pool, last_crawled_time=None, max_thread
             
             print(f"✅ 找到 {len(all_urls)} 個文章URL")
             
+            # 🆕 獲取待處理的URL（status為空字符串的URL）
+            pending_urls = get_pending_urls(name)
+            if not pending_urls:
+                print("✅ 所有URL都已處理完成，無需重新爬取")
+                return url_json_file, data_json_file
+            
+            print(f"📊 URL統計: 總計 {len(all_urls)} 個，待處理 {len(pending_urls)} 個")
+            
+            # 顯示URL統計信息
+            stats = get_url_stats(name)
+            print(f"📈 URL狀態: 總計 {stats['total']} 個，已完成 {stats['completed']} 個，待處理 {stats['pending']} 個")
+            
     except Exception as e:
         print(f"❌ 搜尋文章時出錯: {e}")
         return None, None
@@ -1349,7 +1368,10 @@ def crawl_ptt_with_pool(name, webdriver_pool, last_crawled_time=None, max_thread
             if post_id not in processed_post_ids:
                 urls_to_process.append(url)
     
-    # 日期篩選
+    # 🆕 使用待處理的URL，而不是基於post_id的過濾
+    urls_to_process = pending_urls  # 直接使用待處理的URL
+    
+    # 日期篩選（如果指定了last_crawled_time）
     if last_crawled_time and urls_to_process:
         print(f"🗓️  執行日期篩選...")
         filtered_urls = []
@@ -1437,12 +1459,18 @@ def crawl_ptt_with_pool(name, webdriver_pool, last_crawled_time=None, max_thread
                 comments = scrape_ptt_comments_with_title(article_driver, url)
                 if comments:
                     print(f"✅ 文章爬取完成，收集到 {len(comments)} 條留言")
+                    # 🆕 更新URL狀態為completed
+                    update_url_status(target_name, url, "completed")
                     return comments
                 else:
                     print(f"⚠️  文章無留言: {url}")
+                    # 🆕 即使沒有留言，也標記為completed
+                    update_url_status(target_name, url, "completed")
                     return []
         except Exception as e:
             print(f"❌ 爬取文章時出錯: {e}")
+            # 🆕 即使出錯，也標記為completed（避免重複處理）
+            update_url_status(target_name, url, "completed")
             return []
     
     # 使用線程池並行處理
@@ -1571,6 +1599,133 @@ def parse_ptt_time(time_str):
     
     # 如果所有嘗試都失敗，拋出異常
     raise ValueError(f"無法解析時間字符串: {time_str}")
+
+def update_url_status(legislator: str, url: str, status: str = "completed"):
+    """
+    更新PTT URL的狀態
+    
+    Args:
+        legislator: 立委姓名
+        url: 要更新的URL
+        status: 狀態 ("completed" 或空字符串)
+    """
+    try:
+        current_dir = os.path.dirname(os.path.abspath(__file__))
+        href_dir = os.path.join(current_dir, "href", "ptt")
+        json_filename = os.path.join(href_dir, f"{legislator}.json")
+        
+        if not os.path.exists(json_filename):
+            print(f"⚠️ URL文件不存在: {json_filename}")
+            return False
+        
+        # 讀取現有數據
+        with open(json_filename, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+        
+        # 查找並更新對應的URL狀態
+        updated = False
+        for item in data:
+            if isinstance(item, dict) and item.get('url') == url:
+                item['status'] = status
+                updated = True
+                break
+        
+        if updated:
+            # 寫回文件
+            with open(json_filename, 'w', encoding='utf-8') as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+            print(f"✅ 已更新URL狀態: {url} -> {status}")
+            return True
+        else:
+            print(f"⚠️ 未找到URL: {url}")
+            return False
+            
+    except Exception as e:
+        print(f"❌ 更新URL狀態失敗: {e}")
+        return False
+
+def get_pending_urls(legislator: str) -> list:
+    """
+    獲取待處理的URL（status為空字符串的URL）
+    
+    Args:
+        legislator: 立委姓名
+        
+    Returns:
+        待處理的URL列表
+    """
+    try:
+        current_dir = os.path.dirname(os.path.abspath(__file__))
+        href_dir = os.path.join(current_dir, "href", "ptt")
+        json_filename = os.path.join(href_dir, f"{legislator}.json")
+        
+        if not os.path.exists(json_filename):
+            print(f"⚠️ URL文件不存在: {json_filename}")
+            return []
+        
+        # 讀取數據
+        with open(json_filename, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+        
+        # 篩選status為空字符串的URL
+        pending_urls = []
+        for item in data:
+            if isinstance(item, dict):
+                url = item.get('url', '')
+                status = item.get('status', '')
+                if status == '':  # 空字符串表示待處理
+                    pending_urls.append(url)
+        
+        print(f"📊 找到 {len(pending_urls)} 個待處理的URL")
+        return pending_urls
+        
+    except Exception as e:
+        print(f"❌ 獲取待處理URL失敗: {e}")
+        return []
+
+def get_url_stats(legislator: str) -> dict:
+    """
+    獲取URL統計信息
+    
+    Args:
+        legislator: 立委姓名
+        
+    Returns:
+        統計信息字典
+    """
+    try:
+        current_dir = os.path.dirname(os.path.abspath(__file__))
+        href_dir = os.path.join(current_dir, "href", "ptt")
+        json_filename = os.path.join(href_dir, f"{legislator}.json")
+        
+        if not os.path.exists(json_filename):
+            return {'total': 0, 'completed': 0, 'pending': 0}
+        
+        # 讀取數據
+        with open(json_filename, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+        
+        total = len(data)
+        completed = 0
+        pending = 0
+        
+        for item in data:
+            if isinstance(item, dict):
+                status = item.get('status', '')
+                if status == 'completed':
+                    completed += 1
+                elif status == '':
+                    pending += 1
+        
+        return {
+            'total': total,
+            'completed': completed,
+            'pending': pending
+        }
+        
+    except Exception as e:
+        print(f"❌ 獲取URL統計失敗: {e}")
+        return {'total': 0, 'completed': 0, 'pending': 0}
 
 if __name__ == "__main__":
     # 使用headless模式執行爬蟲

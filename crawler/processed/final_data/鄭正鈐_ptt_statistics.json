@@ -1,0 +1,20 @@
+{
+  "legislator_name": "鄭正鈐_ptt",
+  "total_users": 1011,
+  "success_count": 1011,
+  "success_rate": 100.0,
+  "platform_distribution": {
+    "ptt": 1011
+  },
+  "label_distribution": {
+    "POSITIVE": 518,
+    "NEGATIVE": 493
+  },
+  "emotion_distribution": {
+    "anger": 261,
+    "trust": 249,
+    "disgust": 246,
+    "joy": 255
+  },
+  "generated_at": "2025-08-12T23:43:01.257993"
+}

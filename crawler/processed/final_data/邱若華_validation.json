@@ -1,0 +1,24 @@
+{
+  "legislator_name": "邱若華",
+  "validated_at": "2025-08-12T23:43:01.232993",
+  "checks": {
+    "user_data": {
+      "exists": true,
+      "file_size": 47091,
+      "user_count": 122,
+      "is_valid_json": true
+    },
+    "final_analysis": {
+      "exists": true,
+      "file_size": 90022,
+      "analysis_count": 244,
+      "is_valid_json": true
+    },
+    "statistics": {
+      "exists": true,
+      "file_size": 496,
+      "is_valid_json": true
+    }
+  },
+  "overall_status": "complete"
+}

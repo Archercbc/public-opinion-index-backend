@@ -1,0 +1,38 @@
+{
+  "legislator_name": "廖先翔_ptt",
+  "merged_at": "2025-08-12T23:42:59.295794",
+  "data_sources": {
+    "final_analysis": {
+      "file": ".\\crawler\\processed\\final_data\\廖先翔_ptt_使用者分析.json",
+      "count": 6461,
+      "loaded_at": "2025-08-12T23:42:59.314799"
+    },
+    "statistics": {
+      "file": ".\\crawler\\processed\\final_data\\廖先翔_ptt_statistics.json",
+      "loaded_at": "2025-08-12T23:42:59.315800"
+    }
+  },
+  "summary": {
+    "analyzed_users": 6461,
+    "statistics": {
+      "legislator_name": "廖先翔_ptt",
+      "total_users": 6461,
+      "success_count": 6461,
+      "success_rate": 100.0,
+      "platform_distribution": {
+        "ptt": 6461
+      },
+      "label_distribution": {
+        "POSITIVE": 3292,
+        "NEGATIVE": 3169
+      },
+      "emotion_distribution": {
+        "joy": 1655,
+        "trust": 1638,
+        "disgust": 1591,
+        "anger": 1577
+      },
+      "generated_at": "2025-08-12T23:42:59.293485"
+    }
+  }
+}

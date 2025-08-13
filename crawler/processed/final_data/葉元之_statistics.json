@@ -1,0 +1,24 @@
+{
+  "legislator_name": "葉元之",
+  "total_users": 5684,
+  "success_count": 5684,
+  "success_rate": 100.0,
+  "platform_distribution": {
+    "youtube": 5684
+  },
+  "label_distribution": {
+    "POSITIVE": 4196,
+    "NEGATIVE": 1488
+  },
+  "emotion_distribution": {
+    "joy": 1034,
+    "trust": 2006,
+    "anger": 1375,
+    "sadness": 345,
+    "surprise": 73,
+    "disgust": 724,
+    "anticipation": 86,
+    "fear": 41
+  },
+  "generated_at": "2025-08-12T23:43:00.895251"
+}

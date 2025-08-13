@@ -1,0 +1,22 @@
+{
+  "legislator_name": "羅廷瑋_ptt",
+  "validated_at": "2025-08-12T23:43:00.020264",
+  "checks": {
+    "user_data": {
+      "exists": false,
+      "error": "File not found"
+    },
+    "final_analysis": {
+      "exists": true,
+      "file_size": 745634,
+      "analysis_count": 1691,
+      "is_valid_json": true
+    },
+    "statistics": {
+      "exists": true,
+      "file_size": 406,
+      "is_valid_json": true
+    }
+  },
+  "overall_status": "partial"
+}

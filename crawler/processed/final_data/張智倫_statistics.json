@@ -1,0 +1,24 @@
+{
+  "legislator_name": "張智倫",
+  "total_users": 533,
+  "success_count": 533,
+  "success_rate": 100.0,
+  "platform_distribution": {
+    "ptt": 533
+  },
+  "label_distribution": {
+    "POSITIVE": 173,
+    "NEGATIVE": 360
+  },
+  "emotion_distribution": {
+    "trust": 86,
+    "disgust": 105,
+    "sadness": 28,
+    "anger": 249,
+    "joy": 43,
+    "fear": 4,
+    "surprise": 10,
+    "anticipation": 8
+  },
+  "generated_at": "2025-08-12T23:42:59.397499"
+}

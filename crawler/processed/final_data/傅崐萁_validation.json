@@ -1,0 +1,24 @@
+{
+  "legislator_name": "傅崐萁",
+  "validated_at": "2025-08-12T23:42:58.965410",
+  "checks": {
+    "user_data": {
+      "exists": true,
+      "file_size": 71,
+      "user_count": 3,
+      "is_valid_json": true
+    },
+    "final_analysis": {
+      "exists": true,
+      "file_size": 647105,
+      "analysis_count": 1177,
+      "is_valid_json": true
+    },
+    "statistics": {
+      "exists": true,
+      "file_size": 526,
+      "is_valid_json": true
+    }
+  },
+  "overall_status": "complete"
+}

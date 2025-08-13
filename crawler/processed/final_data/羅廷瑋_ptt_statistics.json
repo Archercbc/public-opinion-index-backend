@@ -1,0 +1,20 @@
+{
+  "legislator_name": "羅廷瑋_ptt",
+  "total_users": 1691,
+  "success_count": 1691,
+  "success_rate": 100.0,
+  "platform_distribution": {
+    "ptt": 1691
+  },
+  "label_distribution": {
+    "POSITIVE": 869,
+    "NEGATIVE": 822
+  },
+  "emotion_distribution": {
+    "joy": 427,
+    "trust": 441,
+    "anger": 406,
+    "disgust": 417
+  },
+  "generated_at": "2025-08-12T23:43:00.011508"
+}

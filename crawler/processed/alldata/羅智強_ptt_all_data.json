@@ -1,0 +1,38 @@
+{
+  "legislator_name": "羅智強_ptt",
+  "merged_at": "2025-08-12T23:43:00.364943",
+  "data_sources": {
+    "final_analysis": {
+      "file": ".\\crawler\\processed\\final_data\\羅智強_ptt_使用者分析.json",
+      "count": 782,
+      "loaded_at": "2025-08-12T23:43:00.367202"
+    },
+    "statistics": {
+      "file": ".\\crawler\\processed\\final_data\\羅智強_ptt_statistics.json",
+      "loaded_at": "2025-08-12T23:43:00.367202"
+    }
+  },
+  "summary": {
+    "analyzed_users": 782,
+    "statistics": {
+      "legislator_name": "羅智強_ptt",
+      "total_users": 782,
+      "success_count": 782,
+      "success_rate": 100.0,
+      "platform_distribution": {
+        "ptt": 782
+      },
+      "label_distribution": {
+        "NEGATIVE": 475,
+        "POSITIVE": 307
+      },
+      "emotion_distribution": {
+        "joy": 151,
+        "disgust": 252,
+        "trust": 132,
+        "anger": 247
+      },
+      "generated_at": "2025-08-12T23:43:00.362289"
+    }
+  }
+}

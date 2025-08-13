@@ -1,0 +1,22 @@
+{
+  "legislator_name": "顏寬恒_ptt",
+  "validated_at": "2025-08-12T23:43:01.327476",
+  "checks": {
+    "user_data": {
+      "exists": false,
+      "error": "File not found"
+    },
+    "final_analysis": {
+      "exists": true,
+      "file_size": 1012144,
+      "analysis_count": 2203,
+      "is_valid_json": true
+    },
+    "statistics": {
+      "exists": true,
+      "file_size": 408,
+      "is_valid_json": true
+    }
+  },
+  "overall_status": "partial"
+}

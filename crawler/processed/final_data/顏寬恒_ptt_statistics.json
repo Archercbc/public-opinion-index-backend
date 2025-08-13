@@ -1,0 +1,20 @@
+{
+  "legislator_name": "顏寬恒_ptt",
+  "total_users": 2203,
+  "success_count": 2203,
+  "success_rate": 100.0,
+  "platform_distribution": {
+    "ptt": 2203
+  },
+  "label_distribution": {
+    "POSITIVE": 1093,
+    "NEGATIVE": 1110
+  },
+  "emotion_distribution": {
+    "anger": 568,
+    "joy": 525,
+    "disgust": 552,
+    "trust": 558
+  },
+  "generated_at": "2025-08-12T23:43:01.317474"
+}
