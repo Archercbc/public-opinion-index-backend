@@ -1,0 +1,22 @@
+{
+  "legislator_name": "劉建國",
+  "total_users": 17,
+  "success_count": 17,
+  "success_rate": 100.0,
+  "platform_distribution": {
+    "ptt": 17
+  },
+  "label_distribution": {
+    "NEGATIVE": 14,
+    "POSITIVE": 3
+  },
+  "emotion_distribution": {
+    "anger": 8,
+    "disgust": 4,
+    "joy": 2,
+    "surprise": 1,
+    "sadness": 1,
+    "anticipation": 1
+  },
+  "generated_at": "2025-08-12T23:42:58.988409"
+}

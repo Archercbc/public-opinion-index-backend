@@ -1,0 +1,24 @@
+{
+  "legislator_name": "徐巧芯",
+  "validated_at": "2025-08-12T23:42:59.567618",
+  "checks": {
+    "user_data": {
+      "exists": true,
+      "file_size": 2803618,
+      "user_count": 6237,
+      "is_valid_json": true
+    },
+    "final_analysis": {
+      "exists": true,
+      "file_size": 2727122,
+      "analysis_count": 5914,
+      "is_valid_json": true
+    },
+    "statistics": {
+      "exists": true,
+      "file_size": 496,
+      "is_valid_json": true
+    }
+  },
+  "overall_status": "complete"
+}

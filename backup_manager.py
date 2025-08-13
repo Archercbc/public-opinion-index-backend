@@ -205,6 +205,11 @@ class BackupManager:
                 legislator_file = platform_dir / f"{legislator_name}.json"
                 
                 if legislator_file.exists():
+                    # 🆕 PTT URL文件不需要备份，保持累积
+                    if platform_name == "ptt" and source_dir.name == "href":
+                        print(f"  📁 跳过PTT URL备份: {platform_name}/{legislator_name}.json (持续累积)")
+                        continue
+                    
                     # 創建備份檔案路徑
                     backup_file = target_dir / f"{platform_name}_{timestamp_filename}"
                     
@@ -310,13 +315,20 @@ class BackupManager:
         """清理平台資料"""
         for platform_dir in source_dir.iterdir():
             if platform_dir.is_dir():
+                platform_name = platform_dir.name
                 legislator_file = platform_dir / f"{legislator_name}.json"
+                
                 if legislator_file.exists():
+                    # 🆕 PTT URL文件不需要清理，保持累积
+                    if platform_name == "ptt" and source_dir.name == "href":
+                        print(f"  📁 保留PTT URL文件: {platform_name}/{legislator_name}.json (持续累积)")
+                        continue
+                    
                     try:
                         legislator_file.unlink()
-                        print(f"  🗑️ 刪除 {platform_dir.name}/{legislator_name}.json")
+                        print(f"  🗑️ 刪除 {platform_name}/{legislator_name}.json")
                     except Exception as e:
-                        print(f"  ❌ 刪除 {platform_dir.name}/{legislator_name}.json 失敗: {e}")
+                        print(f"  ❌ 刪除 {platform_name}/{legislator_name}.json 失敗: {e}")
     
     def _clear_processed_data(self, legislator_name: str):
         """清理處理後的資料"""

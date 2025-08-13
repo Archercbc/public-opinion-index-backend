@@ -1,0 +1,38 @@
+{
+  "legislator_name": "賴士葆_ptt",
+  "merged_at": "2025-08-12T23:43:01.174957",
+  "data_sources": {
+    "final_analysis": {
+      "file": ".\\crawler\\processed\\final_data\\賴士葆_ptt_使用者分析.json",
+      "count": 1265,
+      "loaded_at": "2025-08-12T23:43:01.178956"
+    },
+    "statistics": {
+      "file": ".\\crawler\\processed\\final_data\\賴士葆_ptt_statistics.json",
+      "loaded_at": "2025-08-12T23:43:01.179956"
+    }
+  },
+  "summary": {
+    "analyzed_users": 1265,
+    "statistics": {
+      "legislator_name": "賴士葆_ptt",
+      "total_users": 1265,
+      "success_count": 1265,
+      "success_rate": 100.0,
+      "platform_distribution": {
+        "ptt": 1265
+      },
+      "label_distribution": {
+        "NEGATIVE": 726,
+        "POSITIVE": 539
+      },
+      "emotion_distribution": {
+        "trust": 292,
+        "anger": 390,
+        "disgust": 355,
+        "joy": 228
+      },
+      "generated_at": "2025-08-12T23:43:01.173956"
+    }
+  }
+}

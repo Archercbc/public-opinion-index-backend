@@ -1,0 +1,22 @@
+{
+  "legislator_name": "廖先翔_ptt",
+  "validated_at": "2025-08-12T23:42:59.318802",
+  "checks": {
+    "user_data": {
+      "exists": false,
+      "error": "File not found"
+    },
+    "final_analysis": {
+      "exists": true,
+      "file_size": 3742882,
+      "analysis_count": 6461,
+      "is_valid_json": true
+    },
+    "statistics": {
+      "exists": true,
+      "file_size": 412,
+      "is_valid_json": true
+    }
+  },
+  "overall_status": "partial"
+}

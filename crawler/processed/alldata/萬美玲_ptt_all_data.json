@@ -1,0 +1,38 @@
+{
+  "legislator_name": "萬美玲_ptt",
+  "merged_at": "2025-08-12T23:43:00.510007",
+  "data_sources": {
+    "final_analysis": {
+      "file": ".\\crawler\\processed\\final_data\\萬美玲_ptt_使用者分析.json",
+      "count": 196,
+      "loaded_at": "2025-08-12T23:43:00.511005"
+    },
+    "statistics": {
+      "file": ".\\crawler\\processed\\final_data\\萬美玲_ptt_statistics.json",
+      "loaded_at": "2025-08-12T23:43:00.511005"
+    }
+  },
+  "summary": {
+    "analyzed_users": 196,
+    "statistics": {
+      "legislator_name": "萬美玲_ptt",
+      "total_users": 196,
+      "success_count": 196,
+      "success_rate": 100.0,
+      "platform_distribution": {
+        "ptt": 196
+      },
+      "label_distribution": {
+        "NEGATIVE": 96,
+        "POSITIVE": 100
+      },
+      "emotion_distribution": {
+        "anger": 61,
+        "disgust": 46,
+        "joy": 36,
+        "trust": 53
+      },
+      "generated_at": "2025-08-12T23:43:00.509006"
+    }
+  }
+}

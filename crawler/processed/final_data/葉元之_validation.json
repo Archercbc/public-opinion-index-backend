@@ -1,0 +1,24 @@
+{
+  "legislator_name": "葉元之",
+  "validated_at": "2025-08-12T23:43:01.009516",
+  "checks": {
+    "user_data": {
+      "exists": true,
+      "file_size": 7971791,
+      "user_count": 12846,
+      "is_valid_json": true
+    },
+    "final_analysis": {
+      "exists": true,
+      "file_size": 2685308,
+      "analysis_count": 5684,
+      "is_valid_json": true
+    },
+    "statistics": {
+      "exists": true,
+      "file_size": 495,
+      "is_valid_json": true
+    }
+  },
+  "overall_status": "complete"
+}

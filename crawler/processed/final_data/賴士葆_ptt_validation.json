@@ -1,0 +1,22 @@
+{
+  "legislator_name": "賴士葆_ptt",
+  "validated_at": "2025-08-12T23:43:01.180956",
+  "checks": {
+    "user_data": {
+      "exists": false,
+      "error": "File not found"
+    },
+    "final_analysis": {
+      "exists": true,
+      "file_size": 514050,
+      "analysis_count": 1265,
+      "is_valid_json": true
+    },
+    "statistics": {
+      "exists": true,
+      "file_size": 406,
+      "is_valid_json": true
+    }
+  },
+  "overall_status": "partial"
+}

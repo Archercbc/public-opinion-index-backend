@@ -21,22 +21,6 @@ current_dir = os.path.dirname(os.path.abspath(__file__))
 if current_dir not in sys.path:
     sys.path.append(current_dir)
 
-try:
-    from analyze_data import analyze_time_range_data, debug_data_sentiment_match
-    from process_data_chunk import process_data_chunk
-except ImportError as e:
-    print(f"導入模塊失敗: {e}")
-    # 為了防止程序崩潰，定義臨時函數
-    def analyze_time_range_data(crawler_data, start_date=None, end_date=None):
-        print("❌ 未能導入 analyze_time_range_data 函數")
-        return {}
-        
-    def debug_data_sentiment_match(*args, **kwargs):
-        print("❌ 未能導入 debug_data_sentiment_match 函數")
-        
-    def process_data_chunk(*args, **kwargs):
-        print("❌ 未能導入 process_data_chunk 函數")
-        return {}
 
 # 創建一個 Flask 藍圖，命名為 'legislator_app'
 legislator_app = Blueprint('legislator_app', __name__)

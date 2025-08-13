@@ -64,7 +64,7 @@ class WebDriverPool:
         except Exception as e:
             print(f"⚠️  進程清理時出錯: {e}")
     
-    def _create_driver(self):
+    def _create_driver(self, proxy=None):
         """創建新的 WebDriver 實例 - 加強穩定性配置"""
         try:
             # 設定 Chrome 選項
@@ -76,6 +76,11 @@ class WebDriverPool:
                 print("使用headless模式")
             else:
                 print("使用非headless模式 (可見瀏覽器)")
+            
+            # 🚨 新增：代理支持
+            if proxy:
+                chrome_options.add_argument(f'--proxy-server={proxy}')
+                print(f"🌐 使用代理: {proxy}")
             
             # 🔇 强化静音设置 - 确保完全静音
             chrome_options.add_argument("--mute-audio")              # 静音所有音频
@@ -163,13 +168,17 @@ class WebDriverPool:
             raise
     
     @contextmanager
-    def get_driver(self):
+    def get_driver(self, proxy=None, thread_id=None):
         """
-        獲取 WebDriver 實例 (上下文管理器)
+        獲取 WebDriver 實例 (上下文管理器) - 增强代理轮换功能
         
         使用方式:
             with pool.get_driver() as driver:
                 driver.get("https://example.com")
+                
+        参数:
+            proxy: 代理地址，如果提供则使用该代理
+            thread_id: 线程ID，用于代理轮换
         """
         driver = None
         try:
@@ -184,7 +193,29 @@ class WebDriverPool:
                     print(f"🔍 當前活躍驅動數: {current_active}/{self.max_instances}")
 
                     if current_active < self.max_instances:
-                        driver = self._create_driver()
+                        # 🚨 增强：如果指定了线程ID，尝试获取新的代理
+                        if thread_id is not None:
+                            try:
+                                # 导入代理管理器
+                                import sys
+                                import os
+                                sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
+                                from proxy_manager import get_proxy_for_selenium, check_proxy_health
+                                
+                                # 检查代理池健康状态
+                                if check_proxy_health():
+                                    new_proxy = get_proxy_for_selenium()
+                                    if new_proxy:
+                                        proxy = new_proxy
+                                        print(f"🌐 线程 {thread_id} 使用新代理: {proxy}")
+                                    else:
+                                        print(f"⚠️ 线程 {thread_id} 无法获取新代理，使用默认设置")
+                                else:
+                                    print(f"⚠️ 线程 {thread_id} 代理池不健康，使用默认设置")
+                            except Exception as e:
+                                print(f"⚠️ 线程 {thread_id} 代理获取失败: {e}")
+                        
+                        driver = self._create_driver(proxy)
                         print(f"🆕 創建新 WebDriver，總數: {current_active + 1}/{self.max_instances}")
                     else:
                         # 等待可用實例，適當延長等待時間以支持更長的處理時間
@@ -198,12 +229,12 @@ class WebDriverPool:
                                     driver.quit()
                                 except:
                                     pass
-                                driver = self._create_driver()
+                                driver = self._create_driver(proxy)
                         except Empty:
                             # 如果等待超時，強制清理並重新創建
                             print("⚠️ 等待超時，強制清理WebDriver池...")
                             self._force_cleanup()
-                            driver = self._create_driver()
+                            driver = self._create_driver(proxy)
             
             # 記錄活躍驅動
             with self.lock:

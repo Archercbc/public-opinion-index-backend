@@ -1,0 +1,24 @@
+{
+  "legislator_name": "賴士葆",
+  "total_users": 1261,
+  "success_count": 1261,
+  "success_rate": 100.0,
+  "platform_distribution": {
+    "ptt": 1261
+  },
+  "label_distribution": {
+    "NEGATIVE": 752,
+    "POSITIVE": 509
+  },
+  "emotion_distribution": {
+    "anger": 637,
+    "disgust": 252,
+    "trust": 126,
+    "fear": 19,
+    "joy": 142,
+    "surprise": 7,
+    "sadness": 52,
+    "anticipation": 26
+  },
+  "generated_at": "2025-08-12T23:43:01.212954"
+}

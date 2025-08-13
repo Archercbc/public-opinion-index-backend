@@ -1,0 +1,24 @@
+{
+  "legislator_name": "魯明哲",
+  "total_users": 919,
+  "success_count": 919,
+  "success_rate": 100.0,
+  "platform_distribution": {
+    "ptt": 919
+  },
+  "label_distribution": {
+    "POSITIVE": 241,
+    "NEGATIVE": 678
+  },
+  "emotion_distribution": {
+    "trust": 101,
+    "joy": 75,
+    "anger": 520,
+    "sadness": 35,
+    "disgust": 142,
+    "surprise": 11,
+    "anticipation": 28,
+    "fear": 7
+  },
+  "generated_at": "2025-08-12T23:43:01.384692"
+}

@@ -1,0 +1,25 @@
+{
+  "legislator_name": "邱若華",
+  "total_users": 244,
+  "success_count": 244,
+  "success_rate": 100.0,
+  "platform_distribution": {
+    "ptt": 122,
+    "unknown": 122
+  },
+  "label_distribution": {
+    "POSITIVE": 109,
+    "NEGATIVE": 135
+  },
+  "emotion_distribution": {
+    "disgust": 10,
+    "joy": 62,
+    "anger": 54,
+    "trust": 100,
+    "anticipation": 6,
+    "sadness": 5,
+    "surprise": 5,
+    "fear": 2
+  },
+  "generated_at": "2025-08-12T23:43:01.228994"
+}

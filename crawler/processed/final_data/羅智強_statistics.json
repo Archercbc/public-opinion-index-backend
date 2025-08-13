@@ -1,0 +1,24 @@
+{
+  "legislator_name": "羅智強",
+  "total_users": 3654,
+  "success_count": 3654,
+  "success_rate": 100.0,
+  "platform_distribution": {
+    "youtube": 3654
+  },
+  "label_distribution": {
+    "POSITIVE": 2013,
+    "NEGATIVE": 1641
+  },
+  "emotion_distribution": {
+    "trust": 676,
+    "joy": 378,
+    "anger": 1645,
+    "disgust": 606,
+    "sadness": 196,
+    "anticipation": 84,
+    "surprise": 35,
+    "fear": 34
+  },
+  "generated_at": "2025-08-12T23:43:00.441241"
+}

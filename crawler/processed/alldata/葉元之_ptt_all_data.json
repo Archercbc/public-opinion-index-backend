@@ -1,0 +1,38 @@
+{
+  "legislator_name": "葉元之_ptt",
+  "merged_at": "2025-08-12T23:43:00.738214",
+  "data_sources": {
+    "final_analysis": {
+      "file": ".\\crawler\\processed\\final_data\\葉元之_ptt_使用者分析.json",
+      "count": 7162,
+      "loaded_at": "2025-08-12T23:43:00.761982"
+    },
+    "statistics": {
+      "file": ".\\crawler\\processed\\final_data\\葉元之_ptt_statistics.json",
+      "loaded_at": "2025-08-12T23:43:00.762984"
+    }
+  },
+  "summary": {
+    "analyzed_users": 7162,
+    "statistics": {
+      "legislator_name": "葉元之_ptt",
+      "total_users": 7162,
+      "success_count": 7162,
+      "success_rate": 100.0,
+      "platform_distribution": {
+        "ptt": 7162
+      },
+      "label_distribution": {
+        "POSITIVE": 3417,
+        "NEGATIVE": 3745
+      },
+      "emotion_distribution": {
+        "trust": 1698,
+        "anger": 1899,
+        "disgust": 1862,
+        "joy": 1703
+      },
+      "generated_at": "2025-08-12T23:43:00.736202"
+    }
+  }
+}

@@ -1,0 +1,38 @@
+{
+  "legislator_name": "羅明才_ptt",
+  "merged_at": "2025-08-12T23:43:00.247289",
+  "data_sources": {
+    "final_analysis": {
+      "file": ".\\crawler\\processed\\final_data\\羅明才_ptt_使用者分析.json",
+      "count": 8200,
+      "loaded_at": "2025-08-12T23:43:00.271288"
+    },
+    "statistics": {
+      "file": ".\\crawler\\processed\\final_data\\羅明才_ptt_statistics.json",
+      "loaded_at": "2025-08-12T23:43:00.272288"
+    }
+  },
+  "summary": {
+    "analyzed_users": 8200,
+    "statistics": {
+      "legislator_name": "羅明才_ptt",
+      "total_users": 8200,
+      "success_count": 8200,
+      "success_rate": 100.0,
+      "platform_distribution": {
+        "ptt": 8200
+      },
+      "label_distribution": {
+        "POSITIVE": 4267,
+        "NEGATIVE": 3933
+      },
+      "emotion_distribution": {
+        "trust": 2077,
+        "disgust": 1978,
+        "anger": 1992,
+        "joy": 2153
+      },
+      "generated_at": "2025-08-12T23:43:00.243288"
+    }
+  }
+}

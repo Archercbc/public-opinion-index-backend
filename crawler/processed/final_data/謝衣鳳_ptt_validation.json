@@ -1,0 +1,22 @@
+{
+  "legislator_name": "謝衣鳳_ptt",
+  "validated_at": "2025-08-12T23:43:01.142950",
+  "checks": {
+    "user_data": {
+      "exists": false,
+      "error": "File not found"
+    },
+    "final_analysis": {
+      "exists": true,
+      "file_size": 347835,
+      "analysis_count": 830,
+      "is_valid_json": true
+    },
+    "statistics": {
+      "exists": true,
+      "file_size": 403,
+      "is_valid_json": true
+    }
+  },
+  "overall_status": "partial"
+}

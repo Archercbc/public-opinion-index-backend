@@ -1,0 +1,38 @@
+{
+  "legislator_name": "魯明哲_ptt",
+  "merged_at": "2025-08-12T23:43:01.358476",
+  "data_sources": {
+    "final_analysis": {
+      "file": ".\\crawler\\processed\\final_data\\魯明哲_ptt_使用者分析.json",
+      "count": 759,
+      "loaded_at": "2025-08-12T23:43:01.359476"
+    },
+    "statistics": {
+      "file": ".\\crawler\\processed\\final_data\\魯明哲_ptt_statistics.json",
+      "loaded_at": "2025-08-12T23:43:01.360475"
+    }
+  },
+  "summary": {
+    "analyzed_users": 759,
+    "statistics": {
+      "legislator_name": "魯明哲_ptt",
+      "total_users": 759,
+      "success_count": 759,
+      "success_rate": 100.0,
+      "platform_distribution": {
+        "ptt": 759
+      },
+      "label_distribution": {
+        "NEGATIVE": 450,
+        "POSITIVE": 309
+      },
+      "emotion_distribution": {
+        "anger": 242,
+        "joy": 135,
+        "trust": 162,
+        "disgust": 220
+      },
+      "generated_at": "2025-08-12T23:43:01.356475"
+    }
+  }
+}

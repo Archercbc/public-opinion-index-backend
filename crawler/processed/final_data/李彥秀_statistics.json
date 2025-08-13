@@ -1,0 +1,24 @@
+{
+  "legislator_name": "李彥秀",
+  "total_users": 1239,
+  "success_count": 1239,
+  "success_rate": 100.0,
+  "platform_distribution": {
+    "ptt": 1239
+  },
+  "label_distribution": {
+    "POSITIVE": 496,
+    "NEGATIVE": 743
+  },
+  "emotion_distribution": {
+    "trust": 215,
+    "joy": 114,
+    "anger": 616,
+    "disgust": 155,
+    "sadness": 78,
+    "fear": 15,
+    "anticipation": 36,
+    "surprise": 10
+  },
+  "generated_at": "2025-08-12T23:42:59.663125"
+}

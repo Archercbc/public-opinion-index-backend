@@ -1,0 +1,22 @@
+{
+  "legislator_name": "羅明才_ptt",
+  "validated_at": "2025-08-12T23:43:00.275288",
+  "checks": {
+    "user_data": {
+      "exists": false,
+      "error": "File not found"
+    },
+    "final_analysis": {
+      "exists": true,
+      "file_size": 5110436,
+      "analysis_count": 8200,
+      "is_valid_json": true
+    },
+    "statistics": {
+      "exists": true,
+      "file_size": 412,
+      "is_valid_json": true
+    }
+  },
+  "overall_status": "partial"
+}
