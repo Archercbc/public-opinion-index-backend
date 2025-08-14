@@ -185,7 +185,7 @@ class ProxyManager:
                     
             # 更新代理池
             if working_proxies:
-            self.working_proxies.extend(working_proxies)
+                self.working_proxies.extend(working_proxies)
                 logger.info(f"✅ 代理池更新完成，新增 {len(working_proxies)} 个可用代理")
             else:
                 logger.warning("⚠️ 没有获取到可用代理")
@@ -245,7 +245,7 @@ class ProxyManager:
                 # 如果可用代理太少，尝试更新
                 if len(self.working_proxies) < self.min_proxy_count:
                     logger.info("可用代理不足，尝试更新代理池...")
-            self.update_proxy_pool(force=True)
+                    self.update_proxy_pool(force=True)
     
     def get_proxy_stats(self) -> Dict[str, int]:
         """获取代理统计信息"""

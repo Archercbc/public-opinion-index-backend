@@ -1,0 +1,12 @@
+{
+  "丁學忠": {
+    "total_users": 21572,
+    "need_rerun_count": 0,
+    "sentiment_distribution": {
+      "NEGATIVE": 9167,
+      "POSITIVE": 12403,
+      "Unknown": 2
+    },
+    "last_updated": "2025-08-14 03:23:51.487800"
+  }
+}
