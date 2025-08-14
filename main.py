@@ -24,7 +24,6 @@ try:
     from crawler.simple_crawler_manager import SimpleCrawlerManager
     from backup_manager import BackupManager
     from data_integrator import integrate_legislator_data
-    from gemini_analyzer import analyze_legislators_emotions
     from final_processor import process_all_legislators_final_data
     from smart_processor import update_mongodb_crawler_data_smart, update_sentiment_labels_from_gemini, generate_legislators_statistics
 except ImportError as e:
@@ -248,14 +247,11 @@ class IntelligentSocialMediaAnalyzer:
         logger.info(f"  - 只分析：need_reRun=true的用戶")
         
         try:
-            success = analyze_legislators_emotions(
-                legislators=legislators,
-                batch_size=batch_size,
-                quiet=False,
-                incremental=True,
-                base_dir=self.base_dir,
-                only_need_rerun=True  # 只分析需要重新運行的用戶
-            )
+            # 使用GeminiAnalyzer直接分析MongoDB中的need_reRun記錄
+            from gemini_analyzer import GeminiAnalyzer
+            
+            analyzer = GeminiAnalyzer(self.base_dir)
+            success = analyzer.analyze_mongodb_records(legislators, batch_size)
             
             if success:
                 logger.info(f"✅ 第四階段完成：Gemini分析成功！")
@@ -361,7 +357,7 @@ class IntelligentSocialMediaAnalyzer:
                 self.backup_manager.reset_youtube_data()
             
             # 執行備份
-            backup_result = self.backup_manager.backup_all_data()
+            backup_result = self.backup_manager.backup_all_legislators()
             
             if backup_result:
                 logger.info(f"✅ 備份管理完成！")
@@ -477,14 +473,16 @@ def parse_arguments():
   爬蟲數據 → all_data → gemini_format → MongoDB智能更新 → Gemini分析 → 情感標籤更新 → 統計
 
 範例用法：
-  python main_new.py --days 30                           # 完整智能流程（30天）
-  python main_new.py --platforms ptt youtube             # 指定平台順序
-  python main_new.py --legislators 高虹安 牛煦庭          # 指定立委
-  python main_new.py --no-proxy                          # 不使用代理
-  python main_new.py --skip-url-collection               # 跳過URL收集
-  python main_new.py --no-backup                         # 跳過備份
-  python main_new.py --reset-youtube-data                # 重置YouTube數據
-  python main_new.py --status                            # 顯示系統狀態
+  python main.py --days 30                           # 完整智能流程（30天）
+  python main.py --platforms ptt youtube             # 指定平台順序
+  python main.py --legislators 高虹安 牛煦庭          # 指定立委
+  python main.py --no-proxy                          # 不使用代理
+  python main.py --skip-url-collection               # 跳過URL收集
+  python main.py --gemini-only                       # 只執行Gemini分析
+  python main.py --backup-only                       # 只執行備份
+  python main.py --no-backup                         # 跳過備份
+  python main.py --reset-youtube-data                # 重置YouTube數據
+  python main.py --status                            # 顯示系統狀態
         """
     )
     
@@ -512,6 +510,10 @@ def parse_arguments():
     # 其他參數
     parser.add_argument('--skip-url-collection', action='store_true',
                        help='跳過URL收集，只抓數據和處理')
+    parser.add_argument('--gemini-only', action='store_true',
+                       help='只執行Gemini分析，跳過爬蟲和數據整合')
+    parser.add_argument('--backup-only', action='store_true',
+                       help='只執行備份，跳過其他所有步驟')
     parser.add_argument('--base-dir', default='backend',
                        help='基礎目錄（預設：backend）')
     parser.add_argument('--status', action='store_true',
@@ -539,28 +541,53 @@ def main():
             input("按 Enter 鍵退出...")
             return 1
         
-        # 執行智能完整流程
-        success = analyzer.run_intelligent_pipeline(
-            days=args.days,
-            platforms=args.platforms,
-            legislators=args.legislators,
-            use_proxy=not args.no_proxy,
-            skip_url_collection=args.skip_url_collection,
-            no_backup=args.no_backup,
-            reset_youtube=args.reset_youtube_data
-        )
-        
-        if success:
-            logger.info("✅ 智能完整流程執行成功！")
-            logger.info("🎯 新架構優勢：")
-            logger.info("  - 模組化設計，易於維護")
-            logger.info("  - 智能流程，邏輯清晰")
-            logger.info("  - need_reRun邏輯，避免重複分析")
-            logger.info("  - 增量更新，節省資源")
-            return 0
+        # 檢查是否只執行備份
+        if args.backup_only:
+            logger.info("💾 只執行備份模式...")
+            success = analyzer.run_backup_management(no_backup=False, reset_youtube=False)
+            if success:
+                logger.info("✅ 備份完成！")
+                return 0
+            else:
+                logger.error("❌ 備份失敗！")
+                return 1
+        # 檢查是否只執行Gemini分析
+        elif args.gemini_only:
+            logger.info("🧠 只執行Gemini分析模式...")
+            success = analyzer.run_gemini_analysis_stage(legislators=args.legislators)
+            if success:
+                logger.info("✅ Gemini分析完成！")
+                # 生成統計（情感標籤已在分析過程中更新）
+                logger.info("📊 生成統計數據...")
+                generate_legislators_statistics(args.legislators, args.base_dir)
+                logger.info("✅ 所有Gemini相關任務完成！")
+                return 0
+            else:
+                logger.error("❌ Gemini分析失敗！")
+                return 1
         else:
-            logger.error("❌ 智能完整流程執行失敗！")
-            return 1
+            # 執行智能完整流程
+            success = analyzer.run_intelligent_pipeline(
+                days=args.days,
+                platforms=args.platforms,
+                legislators=args.legislators,
+                use_proxy=not args.no_proxy,
+                skip_url_collection=args.skip_url_collection,
+                no_backup=args.no_backup,
+                reset_youtube=args.reset_youtube_data
+            )
+            
+            if success:
+                logger.info("✅ 智能完整流程執行成功！")
+                logger.info("🎯 新架構優勢：")
+                logger.info("  - 模組化設計，易於維護")
+                logger.info("  - 智能流程，邏輯清晰")
+                logger.info("  - need_reRun邏輯，避免重複分析")
+                logger.info("  - 增量更新，節省資源")
+                return 0
+            else:
+                logger.error("❌ 智能完整流程執行失敗！")
+                return 1
             
     except KeyboardInterrupt:
         logger.info("⏹️ 用戶中斷操作")

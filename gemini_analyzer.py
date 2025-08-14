@@ -122,7 +122,7 @@ class GeminiAnalyzer:
    - 是否支持罷免{person_name}（{positive_party}立委）NEGATIVE？
    - 或是反對罷免（即支持{person_name}或批評{negative_party}）POSITIVE？
 
-2. 該使用者留言情緒（Emotion）：從以下八種中選擇最接近的情緒以下是判斷時些微加分原則:假如用戶偏向支持罷免則情緒請往負面情緒為優先反之用戶反對罷免情緒則是正面情緒為優先。
+2. 該使用者留言情緒（Emotion）：從以下八種中選擇最接近的情緒。判斷原則：假如用戶偏向支持罷免則情緒請往負面情緒為優先，反之用戶反對罷免情緒則是正面情緒為優先。
 3. 最後說明評判的原因
 
 【立場分類規則】
@@ -153,15 +153,13 @@ class GeminiAnalyzer:
 - anticipation: 期待、快點、拭目以待、等著瞧、有感覺
 - sadness: 可憐、難過、失望、痛心、心碎、悲傷
 
-請務必以以下 JSON Schema 格式回傳：
+請務必以以下 JSON Schema 格式回傳，不要包含任何其他文字：
 {{
   "Label": "POSITIVE" | "NEGATIVE",
   "Emotion": "joy" | "trust" | "anticipation" | "sadness" | "surprise" | "disgust" | "fear" | "anger"
 }}
 
-JSON Response:
 整合留言內容：{combined_content}
-說明評判的原因:
 """
     
     def analyze_user_comments(self, model, user_name: str, combined_content: str, 
@@ -755,25 +753,49 @@ JSON Response:
             if response and response.text:
                 # 解析JSON響應
                 try:
-                    # 提取JSON部分
-                    json_match = re.search(r'\{.*\}', response.text, re.DOTALL)
-                    if json_match:
-                        json_str = json_match.group()
-                        result = json.loads(json_str)
-                        
-                        # 驗證結果格式
+                    # 嘗試多種方式提取JSON
+                    json_str = None
+                    
+                    # 方法1：直接嘗試解析整個響應
+                    try:
+                        result = json.loads(response.text.strip())
                         if 'Label' in result and 'Emotion' in result:
                             logger.debug(f"  ✅ 分析成功: {user_name} - {result.get('Label')} - {result.get('Emotion')}")
                             return result
-                        else:
-                            logger.warning(f"  ⚠️ 分析結果格式不完整: {user_name} - 缺少必要字段")
-                            return None
-                    else:
-                        logger.warning(f"  ⚠️ 無法從響應中提取JSON: {user_name}")
-                        return None
+                    except:
+                        pass
+                    
+                    # 方法2：使用正則表達式提取JSON部分
+                    json_match = re.search(r'\{[^{}]*"Label"[^{}]*"Emotion"[^{}]*\}', response.text, re.DOTALL)
+                    if json_match:
+                        json_str = json_match.group()
+                        try:
+                            result = json.loads(json_str)
+                            if 'Label' in result and 'Emotion' in result:
+                                logger.debug(f"  ✅ 分析成功: {user_name} - {result.get('Label')} - {result.get('Emotion')}")
+                                return result
+                        except:
+                            pass
+                    
+                    # 方法3：更寬鬆的正則表達式
+                    json_match = re.search(r'\{.*?"Label".*?"Emotion".*?\}', response.text, re.DOTALL)
+                    if json_match:
+                        json_str = json_match.group()
+                        try:
+                            result = json.loads(json_str)
+                            if 'Label' in result and 'Emotion' in result:
+                                logger.debug(f"  ✅ 分析成功: {user_name} - {result.get('Label')} - {result.get('Emotion')}")
+                                return result
+                        except:
+                            pass
+                    
+                    # 如果所有方法都失敗，記錄詳細信息
+                    logger.warning(f"  ⚠️ 無法解析JSON響應: {user_name}")
+                    logger.debug(f"  📝 原始響應: {response.text[:200]}...")
+                    return None
                         
-                except json.JSONDecodeError as e:
-                    logger.warning(f"  ⚠️ JSON解析失敗: {user_name} - {e}")
+                except Exception as e:
+                    logger.warning(f"  ⚠️ JSON解析異常: {user_name} - {e}")
                     return None
             else:
                 logger.warning(f"  ⚠️ API響應為空: {user_name}")
