@@ -1,4 +1,124 @@
 {
+  "林思銘": {
+    "total_users": 9576,
+    "need_rerun_count": 0,
+    "sentiment_distribution": {
+      "POSITIVE": 4976,
+      "NEGATIVE": 4600
+    },
+    "last_updated": "2025-08-16 14:18:53.235812"
+  },
+  "陳超明": {
+    "total_users": 1214,
+    "need_rerun_count": 0,
+    "sentiment_distribution": {
+      "NEGATIVE": 654,
+      "POSITIVE": 560
+    },
+    "last_updated": "2025-08-16 14:18:53.239814"
+  },
+  "邱鎮軍": {
+    "total_users": 6417,
+    "need_rerun_count": 0,
+    "sentiment_distribution": {
+      "POSITIVE": 2056,
+      "NEGATIVE": 4361
+    },
+    "last_updated": "2025-08-16 14:18:53.249810"
+  },
+  "顏寬恒": {
+    "total_users": 10882,
+    "need_rerun_count": 0,
+    "sentiment_distribution": {
+      "NEGATIVE": 1885,
+      "POSITIVE": 1627,
+      "Unknown": 7370
+    },
+    "last_updated": "2025-08-16 14:18:53.265140"
+  },
+  "高虹安": {
+    "total_users": 116184,
+    "need_rerun_count": 0,
+    "sentiment_distribution": {
+      "NEGATIVE": 2390,
+      "POSITIVE": 2156,
+      "Unknown": 111638
+    },
+    "last_updated": "2025-08-16 14:18:53.989778"
+  },
+  "楊瓊瓔": {
+    "total_users": 3326,
+    "need_rerun_count": 0,
+    "sentiment_distribution": {
+      "NEGATIVE": 2207,
+      "POSITIVE": 1119
+    },
+    "last_updated": "2025-08-16 14:18:54.008781"
+  },
+  "廖偉翔": {
+    "total_users": 9276,
+    "need_rerun_count": 0,
+    "sentiment_distribution": {
+      "Failed": 2,
+      "NEGATIVE": 5505,
+      "POSITIVE": 3769
+    },
+    "last_updated": "2025-08-16 14:18:54.026777"
+  },
+  "黃建豪": {
+    "total_users": 653,
+    "need_rerun_count": 0,
+    "sentiment_distribution": {
+      "Unknown": 653
+    },
+    "last_updated": "2025-08-16 14:18:54.030778"
+  },
+  "羅廷瑋": {
+    "total_users": 13800,
+    "need_rerun_count": 0,
+    "sentiment_distribution": {
+      "NEGATIVE": 9879,
+      "POSITIVE": 3921
+    },
+    "last_updated": "2025-08-16 14:18:54.051779"
+  },
+  "江啟臣": {
+    "total_users": 7719,
+    "need_rerun_count": 0,
+    "sentiment_distribution": {
+      "NEGATIVE": 3980,
+      "POSITIVE": 3739
+    },
+    "last_updated": "2025-08-16 14:18:54.066777"
+  },
+  "馬文君": {
+    "total_users": 1672,
+    "need_rerun_count": 0,
+    "sentiment_distribution": {
+      "NEGATIVE": 943,
+      "POSITIVE": 729
+    },
+    "last_updated": "2025-08-16 14:18:54.072778"
+  },
+  "游顥": {
+    "total_users": 7577,
+    "need_rerun_count": 0,
+    "sentiment_distribution": {
+      "NEGATIVE": 946,
+      "POSITIVE": 6629,
+      "Unknown": 2
+    },
+    "last_updated": "2025-08-16 14:18:54.088776"
+  },
+  "謝衣鳳": {
+    "total_users": 5757,
+    "need_rerun_count": 0,
+    "sentiment_distribution": {
+      "NEGATIVE": 3639,
+      "POSITIVE": 2118
+    },
+    "last_updated": "2025-08-16 14:18:54.099776"
+  },
   "丁學忠": {
     "total_users": 21572,
     "need_rerun_count": 0,
@@ -7,6 +127,210 @@
       "POSITIVE": 12403,
       "Unknown": 2
     },
-    "last_updated": "2025-08-14 03:23:51.487800"
+    "last_updated": "2025-08-16 14:18:54.136775"
+  },
+  "傅崐萁": {
+    "total_users": 24439,
+    "need_rerun_count": 0,
+    "sentiment_distribution": {
+      "NEGATIVE": 9942,
+      "POSITIVE": 14497
+    },
+    "last_updated": "2025-08-16 14:18:54.179817"
+  },
+  "黃建賓": {
+    "total_users": 12101,
+    "need_rerun_count": 0,
+    "sentiment_distribution": {
+      "NEGATIVE": 1382,
+      "POSITIVE": 10719
+    },
+    "last_updated": "2025-08-16 14:18:54.198323"
+  },
+  "洪孟楷": {
+    "total_users": 42477,
+    "need_rerun_count": 0,
+    "sentiment_distribution": {
+      "NEGATIVE": 12948,
+      "POSITIVE": 29527,
+      "Unknown": 2
+    },
+    "last_updated": "2025-08-16 14:18:54.458208"
+  },
+  "葉元之": {
+    "total_users": 37807,
+    "need_rerun_count": 0,
+    "sentiment_distribution": {
+      "NEGATIVE": 15960,
+      "POSITIVE": 21847
+    },
+    "last_updated": "2025-08-16 14:18:54.653080"
+  },
+  "張智倫": {
+    "total_users": 13829,
+    "need_rerun_count": 0,
+    "sentiment_distribution": {
+      "NEGATIVE": 3216,
+      "POSITIVE": 10613
+    },
+    "last_updated": "2025-08-16 14:18:54.729233"
+  },
+  "林德福": {
+    "total_users": 10207,
+    "need_rerun_count": 0,
+    "sentiment_distribution": {
+      "NEGATIVE": 4360,
+      "POSITIVE": 5847
+    },
+    "last_updated": "2025-08-16 14:18:54.775647"
+  },
+  "羅明才": {
+    "total_users": 16390,
+    "need_rerun_count": 0,
+    "sentiment_distribution": {
+      "NEGATIVE": 8323,
+      "POSITIVE": 8065,
+      "Unknown": 2
+    },
+    "last_updated": "2025-08-16 14:18:54.809649"
+  },
+  "廖先翔": {
+    "total_users": 21910,
+    "need_rerun_count": 0,
+    "sentiment_distribution": {
+      "NEGATIVE": 12337,
+      "POSITIVE": 9573
+    },
+    "last_updated": "2025-08-16 14:18:54.854646"
+  },
+  "王鴻薇": {
+    "total_users": 38724,
+    "need_rerun_count": 0,
+    "sentiment_distribution": {
+      "Failed": 1,
+      "NEGATIVE": 17995,
+      "POSITIVE": 20728
+    },
+    "last_updated": "2025-08-16 14:18:54.903648"
+  },
+  "李彥秀": {
+    "total_users": 33769,
+    "need_rerun_count": 0,
+    "sentiment_distribution": {
+      "NEGATIVE": 12472,
+      "POSITIVE": 21297
+    },
+    "last_updated": "2025-08-16 14:18:54.950627"
+  },
+  "羅智強": {
+    "total_users": 19188,
+    "need_rerun_count": 0,
+    "sentiment_distribution": {
+      "NEGATIVE": 8181,
+      "POSITIVE": 11007
+    },
+    "last_updated": "2025-08-16 14:18:54.980699"
+  },
+  "徐巧芯": {
+    "total_users": 45263,
+    "need_rerun_count": 0,
+    "sentiment_distribution": {
+      "NEGATIVE": 24001,
+      "Unknown": 2,
+      "POSITIVE": 21258,
+      "Failed": 2
+    },
+    "last_updated": "2025-08-16 14:18:55.055466"
+  },
+  "賴士葆": {
+    "total_users": 29007,
+    "need_rerun_count": 0,
+    "sentiment_distribution": {
+      "POSITIVE": 15389,
+      "NEGATIVE": 13618
+    },
+    "last_updated": "2025-08-16 14:18:55.093444"
+  },
+  "林沛祥": {
+    "total_users": 25875,
+    "need_rerun_count": 0,
+    "sentiment_distribution": {
+      "POSITIVE": 17732,
+      "NEGATIVE": 8143
+    },
+    "last_updated": "2025-08-16 14:18:55.129523"
+  },
+  "牛煦庭": {
+    "total_users": 27288,
+    "need_rerun_count": 0,
+    "sentiment_distribution": {
+      "POSITIVE": 18889,
+      "NEGATIVE": 8399
+    },
+    "last_updated": "2025-08-16 14:18:55.170328"
+  },
+  "涂權吉": {
+    "total_users": 2641,
+    "need_rerun_count": 0,
+    "sentiment_distribution": {
+      "POSITIVE": 1563,
+      "NEGATIVE": 1078
+    },
+    "last_updated": "2025-08-16 14:18:55.176387"
+  },
+  "魯明哲": {
+    "total_users": 4988,
+    "need_rerun_count": 0,
+    "sentiment_distribution": {
+      "NEGATIVE": 1763,
+      "POSITIVE": 3225
+    },
+    "last_updated": "2025-08-16 14:18:55.187916"
+  },
+  "萬美玲": {
+    "total_users": 13073,
+    "need_rerun_count": 0,
+    "sentiment_distribution": {
+      "Unknown": 2,
+      "POSITIVE": 10457,
+      "NEGATIVE": 2614
+    },
+    "last_updated": "2025-08-16 14:18:55.213535"
+  },
+  "呂玉玲": {
+    "total_users": 5310,
+    "need_rerun_count": 0,
+    "sentiment_distribution": {
+      "POSITIVE": 3455,
+      "NEGATIVE": 1855
+    },
+    "last_updated": "2025-08-16 14:18:55.224744"
+  },
+  "邱若華": {
+    "total_users": 2972,
+    "need_rerun_count": 0,
+    "sentiment_distribution": {
+      "NEGATIVE": 825,
+      "POSITIVE": 2147
+    },
+    "last_updated": "2025-08-16 14:18:55.231743"
+  },
+  "鄭正鈐": {
+    "total_users": 14454,
+    "need_rerun_count": 0,
+    "sentiment_distribution": {
+      "NEGATIVE": 9288,
+      "POSITIVE": 5166
+    },
+    "last_updated": "2025-08-16 14:18:55.252349"
+  },
+  "徐欣瑩": {
+    "total_users": 18443,
+    "need_rerun_count": 0,
+    "sentiment_distribution": {
+      "NEGATIVE": 7288,
+      "POSITIVE": 11155
+    },
+    "last_updated": "2025-08-16 14:18:55.276347"
   }
 }

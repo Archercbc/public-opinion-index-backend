@@ -11,7 +11,7 @@ class BackupManager:
     備份管理器：負責在抓取前備份現有資料到歷史記錄
     """
     
-    def __init__(self, base_dir: str = "backend"):
+    def __init__(self, base_dir: str = "."):
         # 確定當前工作目錄
         current_dir = Path.cwd()
         

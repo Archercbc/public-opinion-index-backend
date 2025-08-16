@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 class SmartDataProcessor:
     """智能數據處理器"""
     
-    def __init__(self, base_dir: str = "backend"):
+    def __init__(self, base_dir: str = "."):
         self.base_dir = base_dir
         self.mongo_client = None
         self.db = None
@@ -65,7 +65,7 @@ class SmartDataProcessor:
             logger.error(f"❌ MongoDB連接失敗: {e}")
             self.mongo_client = None
     
-    def update_mongodb_crawler_data_smart(self, legislators: List[str] = None, base_dir: str = "backend") -> bool:
+    def update_mongodb_crawler_data_smart(self, legislators: List[str] = None, base_dir: str = ".") -> bool:
         """
         智能更新MongoDB crawler_data
         
@@ -434,7 +434,7 @@ class SmartDataProcessor:
             
         except Exception as e:
             logger.error(f"❌ 遠端統計更新失敗: {e}")
-    
+       
     def load_legislators(self) -> List[str]:
         """載入立委配置 - 返回完整的立委名稱列表"""
         return [
@@ -492,7 +492,7 @@ class SmartDataProcessor:
             logger.info("🔌 MongoDB連接已關閉")
 
 # 導出函數
-def update_mongodb_crawler_data_smart(legislators: List[str] = None, base_dir: str = "backend") -> bool:
+def update_mongodb_crawler_data_smart(legislators: List[str] = None, base_dir: str = ".") -> bool:
     """智能更新MongoDB crawler_data"""
     processor = SmartDataProcessor(base_dir)
     try:
@@ -500,7 +500,7 @@ def update_mongodb_crawler_data_smart(legislators: List[str] = None, base_dir: s
     finally:
         processor.close()
 
-def update_sentiment_labels_from_gemini(legislators: List[str] = None, base_dir: str = "backend") -> bool:
+def update_sentiment_labels_from_gemini(legislators: List[str] = None, base_dir: str = ".") -> bool:
     """從Gemini分析結果更新情感標籤"""
     processor = SmartDataProcessor(base_dir)
     try:
@@ -508,10 +508,10 @@ def update_sentiment_labels_from_gemini(legislators: List[str] = None, base_dir:
     finally:
         processor.close()
 
-def generate_legislators_statistics(legislators: List[str] = None, base_dir: str = "backend") -> bool:
+def generate_legislators_statistics(legislators: List[str] = None, base_dir: str = ".") -> bool:
     """生成立委統計報告"""
     processor = SmartDataProcessor(base_dir)
     try:
         return processor.generate_legislators_statistics(legislators)
     finally:
-        processor.close() 
+        processor.close()

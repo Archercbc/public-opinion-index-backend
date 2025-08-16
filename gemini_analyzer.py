@@ -11,7 +11,8 @@ import os
 import re
 import time
 import logging
-from concurrent.futures import ThreadPoolExecutor
+import threading
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from itertools import cycle
 import google.generativeai as genai
 from typing import Dict, List, Any
@@ -26,7 +27,7 @@ logger = logging.getLogger(__name__)
 class GeminiAnalyzer:
     """Gemini情感分析器"""
     
-    def __init__(self, base_dir="backend"):
+    def __init__(self, base_dir="."):
         self.base_dir = base_dir
         self.api_keys = self.load_api_keys()
         self.temp_dir = os.path.join(base_dir, "temp")
@@ -37,6 +38,18 @@ class GeminiAnalyzer:
         self.db = None
         self.crawler_data_collection = None
         
+        # 並行處理配置
+        self.max_workers = min(len(self.api_keys),3)  # 限制最大並行數為3，避免配額限制
+        self.batch_size = 100 
+        
+        # 進度統計 - 使用線程安全的計數器
+        self.progress_lock = threading.Lock()
+        self.total_processed = 0
+        self.total_failed = 0
+        
+        # 立委數據隔離鎖 - 防止數據混淆
+        self.legislator_locks = {}
+        
         # 確保目錄存在
         os.makedirs(self.temp_dir, exist_ok=True)
         os.makedirs(self.final_data_dir, exist_ok=True)
@@ -44,10 +57,21 @@ class GeminiAnalyzer:
         # 初始化MongoDB連接
         self.init_mongodb()
         
-        logger.info(f"🧠 Gemini分析器初始化完成")
+        logger.info(f"🧠 Gemini 2.0 Flash 安全並行分析器初始化完成")
         logger.info(f"  - 載入 {len(self.api_keys)} 個API keys")
+        logger.info(f"  - 最大並行數: {self.max_workers}")
+        logger.info(f"  - 批次大小: {self.batch_size}")
+        logger.info(f"  - 數據隔離: 啟用")
         logger.info(f"  - 臨時目錄: {self.temp_dir}")
         logger.info(f"  - 最終數據目錄: {self.final_data_dir}")
+    
+    def get_legislator_lock(self, legislator: str) -> threading.Lock:
+        """獲取立委專用的鎖，確保數據隔離"""
+        if legislator not in self.legislator_locks:
+            with self.progress_lock:
+                if legislator not in self.legislator_locks:
+                    self.legislator_locks[legislator] = threading.Lock()
+        return self.legislator_locks[legislator]
     
     def init_mongodb(self):
         """初始化MongoDB連接"""
@@ -108,6 +132,12 @@ class GeminiAnalyzer:
             logger.error(f"❌ 加載API keys失敗: {e}")
             return []
     
+    def get_next_api_key(self, batch_idx: int, record_idx: int) -> str:
+        """智能分配 API Key，避免連續使用同一個"""
+        # 使用批次索引和記錄索引來分配
+        key_index = (batch_idx * 100 + record_idx) % len(self.api_keys)
+        return self.api_keys[key_index]
+    
     def build_prompt(self, combined_content: str, user_name: str, person_name: str, 
                      positive_party: str, negative_party: str) -> str:
         """構建Gemini分析提示詞"""
@@ -164,7 +194,7 @@ class GeminiAnalyzer:
     
     def analyze_user_comments(self, model, user_name: str, combined_content: str, 
                              person_name: str, positive_party: str, negative_party: str,
-                             output_path: str, log_path: str, max_retries: int = 6) -> Dict[str, Any]:
+                             output_path: str, log_path: str, max_retries: int = 2) -> Dict[str, Any]:
         """分析單一使用者的留言內容"""
         prompt = self.build_prompt(combined_content, user_name, person_name, positive_party, negative_party)
         
@@ -288,9 +318,9 @@ class GeminiAnalyzer:
         output_path = os.path.join(temp_dir, f'batch_{batch_index}.json')
         log_path = os.path.join(temp_dir, f'log_{batch_index}.txt')
 
-        # 配置Gemini API
+        # 配置Gemini 2.0 Flash API
         genai.configure(api_key=api_key)
-        model = genai.GenerativeModel('gemini-1.5-flash')
+        model = genai.GenerativeModel('gemini-2.5-flash')
         logger.info(f"[{person_name}][Batch {batch_index}] 開始處理，共 {len(batch_data)} 位使用者")
 
         # 🚀 並行處理批次內的所有用戶
@@ -547,8 +577,8 @@ class GeminiAnalyzer:
                 try:
                     logger.info(f"🔄 分析立委 {legislator} 的 {len(legislator_records)} 條記錄...")
                     
-                    # 分析該立委的所有記錄
-                    if self.analyze_legislator_records(legislator, legislator_records):
+                    # 分析該立委的所有記錄 - 使用新的並行處理方法
+                    if self.analyze_legislator_records_parallel_safe(legislator, legislator_records):
                         success_count += 1
                         logger.info(f"✅ {legislator} 分析完成")
                     else:
@@ -570,9 +600,147 @@ class GeminiAnalyzer:
             logger.error(f"❌ MongoDB記錄分析失敗: {e}")
             return False
     
+    def analyze_legislator_records_parallel_safe(self, legislator: str, records: List[Dict]) -> bool:
+        """
+        安全並行分析指定立委的記錄 - 確保數據隔離
+        
+        Args:
+            legislator: 立委姓名
+            records: 該立委的記錄列表
+            
+        Returns:
+            bool: 分析是否成功
+        """
+        try:
+            logger.info(f"  🔒 開始安全並行分析立委 {legislator} 的 {len(records)} 條記錄...")
+            
+            # 獲取立委的政黨信息
+            party_info = self.get_legislator_party_info(legislator)
+            
+            # 計算批次數
+            total_batches = (len(records) + self.batch_size - 1) // self.batch_size
+            
+            logger.info(f"  📊 安全並行處理配置:")
+            logger.info(f"    - 立委姓名: {legislator}")
+            logger.info(f"    - 總記錄數: {len(records)}")
+            logger.info(f"    - 批次大小: {self.batch_size}")
+            logger.info(f"    - 總批次數: {total_batches}")
+            logger.info(f"    - 並行數: {self.max_workers}")
+            logger.info(f"    - 數據隔離: 啟用")
+            
+            # 將記錄分批 - 確保每個批次都包含立委信息
+            batches = []
+            for i in range(0, len(records), self.batch_size):
+                batch = records[i:i + self.batch_size]
+                # 為每個批次添加立委信息，防止混淆
+                batch_with_legislator = {
+                    'legislator': legislator,
+                    'batch_index': len(batches) + 1,
+                    'total_batches': total_batches,
+                    'records': batch
+                }
+                batches.append(batch_with_legislator)
+            
+            # 使用線程池進行並行處理
+            user_analysis = {}
+            batch_processed = 0
+            batch_failed = 0
+            
+            with ThreadPoolExecutor(max_workers=self.max_workers) as executor:
+                # 提交所有批次任務
+                future_to_batch = {}
+                for batch_idx, batch_info in enumerate(batches):
+                    future = executor.submit(
+                        self._process_batch_safe, 
+                        batch_info,
+                        party_info
+                    )
+                    future_to_batch[future] = batch_idx
+                
+                # 收集結果
+                for future in as_completed(future_to_batch):
+                    batch_idx = future_to_batch[future]
+                    try:
+                        batch_result = future.result()
+                        if batch_result:
+                            # 合併批次結果
+                            user_analysis.update(batch_result['users'])
+                            batch_processed += batch_result['processed']
+                            batch_failed += batch_result['failed']
+                            
+                            # 更新全局進度
+                            with self.progress_lock:
+                                self.total_processed += batch_result['processed']
+                                self.total_failed += batch_result['failed']
+                            
+                            logger.info(f"  ✅ 批次 {batch_idx + 1}/{total_batches} 完成:")
+                            logger.info(f"    - 立委: {legislator}")
+                            logger.info(f"    - 處理成功: {batch_result['processed']} 條")
+                            logger.info(f"    - 處理失敗: {batch_result['failed']} 條")
+                            logger.info(f"    - 累計進度: {self.total_processed + self.total_failed}/{len(records)}")
+                        else:
+                            batch_failed += len(batches[batch_idx]['records'])
+                            with self.progress_lock:
+                                self.total_failed += len(batches[batch_idx]['records'])
+                            logger.warning(f"  ⚠️ 批次 {batch_idx + 1}/{total_batches} 失敗")
+                            
+                    except Exception as e:
+                        batch_failed += len(batches[batch_idx]['records'])
+                        with self.progress_lock:
+                            self.total_failed += len(batches[batch_idx]['records'])
+                        logger.error(f"  ❌ 批次 {batch_idx + 1}/{total_batches} 執行異常: {e}")
+            
+            # 統計結果
+            logger.info(f"  📈 安全並行處理完成統計:")
+            logger.info(f"    - 立委: {legislator}")
+            logger.info(f"    - 成功處理: {batch_processed} 條")
+            logger.info(f"    - 處理失敗: {batch_failed} 條")
+            logger.info(f"    - 成功率: {batch_processed/(batch_processed+batch_failed)*100:.1f}%")
+            
+            # 安全保存分析結果 - 使用立委專用鎖
+            if user_analysis:
+                with self.get_legislator_lock(legislator):
+                    final_data = {
+                        'legislator': legislator,
+                        'analysis_date': datetime.utcnow().isoformat(),
+                        'total_users': len(user_analysis),
+                        'users': user_analysis,
+                        'processing_stats': {
+                            'total_records': len(records),
+                            'processed_count': batch_processed,
+                            'failed_count': batch_failed,
+                            'success_rate': batch_processed/(batch_processed+batch_failed)*100,
+                            'api_keys_used': len(self.api_keys),
+                            'parallel_batches': total_batches,
+                            'batch_size': self.batch_size,
+                            'data_isolation': 'enabled'
+                        }
+                    }
+                    
+                    # 保存到文件 - 使用立委專用路徑
+                    safe_legislator_name = legislator.replace(" ", "_").replace("/", "_")
+                    output_file = os.path.join(self.final_data_dir, f"{safe_legislator_name}_使用者分析.json")
+                    
+                    # 臨時文件寫入，然後原子性重命名
+                    temp_output_file = output_file + ".tmp"
+                    with open(temp_output_file, 'w', encoding='utf-8') as f:
+                        json.dump(final_data, f, ensure_ascii=False, indent=2, default=str)
+                    
+                    # 原子性重命名，避免寫入衝突
+                    os.replace(temp_output_file, output_file)
+                    
+                    logger.info(f"  💾 分析結果已安全保存: {output_file}")
+                    return True
+            
+            return False
+            
+        except Exception as e:
+            logger.error(f"❌ 安全並行分析立委 {legislator} 記錄失敗: {e}")
+            return False
+    
     def analyze_legislator_records(self, legislator: str, records: List[Dict]) -> bool:
         """
-        分析指定立委的記錄
+        分析指定立委的記錄 (保留原有方法以兼容性)
         
         Args:
             legislator: 立委姓名
@@ -641,6 +809,95 @@ class GeminiAnalyzer:
             logger.error(f"❌ 分析立委 {legislator} 記錄失敗: {e}")
             return False
     
+    def _process_batch_safe(self, batch_info: Dict, party_info: Dict) -> Dict:
+        """
+        安全處理單個批次的記錄 - 確保數據隔離
+        
+        Args:
+            batch_info: 批次信息（包含立委姓名、批次索引等）
+            party_info: 政黨信息
+            
+        Returns:
+            Dict: 該批次的處理結果
+        """
+        # 從批次信息中提取數據
+        legislator = batch_info['legislator']
+        batch_idx = batch_info['batch_index']
+        total_batches = batch_info['total_batches']
+        records = batch_info['records']
+        
+        batch_result = {
+            'users': {},
+            'processed': 0,
+            'failed': 0,
+            'legislator': legislator,  # 確保批次結果包含立委信息
+            'batch_index': batch_idx
+        }
+        
+        logger.info(f"    🔒 開始安全處理批次 {batch_idx}/{total_batches} (立委: {legislator})")
+        
+        for record_idx, record in enumerate(records):
+            user_name = record.get('user_name', '')
+            content = record.get('留言內容', '')
+            record_id = record.get('_id')
+            
+            # 雙重驗證：確保記錄屬於正確的立委
+            record_legislator = record.get('name', '')
+            if record_legislator != legislator:
+                logger.error(f"    🚨 數據安全警告：記錄 {record_id} 的立委不匹配!")
+                logger.error(f"      預期立委: {legislator}")
+                logger.error(f"      實際立委: {record_legislator}")
+                batch_result['failed'] += 1
+                continue
+            
+            if not user_name or not content:
+                continue
+            
+            try:
+                # 分析用戶留言
+                analysis_result = self.analyze_user_content(
+                    content, user_name, legislator, 
+                    party_info.get('positive_party', '國民黨'),
+                    party_info.get('negative_party', '民進黨')
+                )
+                
+                if analysis_result:
+                    # 為每個用戶添加立委信息，防止數據混淆
+                    batch_result['users'][user_name] = {
+                        'emotion_analysis': analysis_result,
+                        'record_id': str(record_id),
+                        'legislator': legislator,  # 添加立委信息
+                        'last_analyzed': datetime.utcnow()
+                    }
+                    
+                    # 更新MongoDB中的情感標籤
+                    self.update_mongodb_sentiment_safe(record_id, analysis_result, legislator)
+                    
+                    batch_result['processed'] += 1
+                    
+                    # 進度日誌（每50條記錄一次）
+                    if (record_idx + 1) % 50 == 0:
+                        logger.info(f"    📝 批次 {batch_idx}/{total_batches} (立委: {legislator}): 已處理 {record_idx + 1}/{len(records)} 條記錄")
+                        
+                else:
+                    batch_result['failed'] += 1
+                
+                # 配額限制控制：每處理10條記錄後暫停2秒
+                if (record_idx + 1) % 20 == 0:
+                    logger.info(f"    ⏸️ 配額控制：暫停2秒...")
+                    time.sleep(2)
+                        
+            except Exception as e:
+                logger.error(f"    ❌ 分析用戶 {user_name} (立委: {legislator}) 失敗: {e}")
+                batch_result['failed'] += 1
+                continue
+        
+        logger.info(f"    ✅ 批次 {batch_idx}/{total_batches} (立委: {legislator}) 完成:")
+        logger.info(f"      - 成功: {batch_result['processed']} 條")
+        logger.info(f"      - 失敗: {batch_result['failed']} 條")
+        
+        return batch_result
+    
     def update_mongodb_sentiment(self, record_id, analysis_result: Dict):
         """
         更新MongoDB中的情感標籤
@@ -671,6 +928,57 @@ class GeminiAnalyzer:
                 
         except Exception as e:
             logger.error(f"  ❌ 更新MongoDB情感標籤失敗: {e}")
+    
+    def update_mongodb_sentiment_safe(self, record_id, analysis_result: Dict, expected_legislator: str):
+        """
+        安全更新MongoDB中的情感標籤 - 防止數據混淆
+        
+        Args:
+            record_id: 記錄ID
+            analysis_result: 分析結果
+            expected_legislator: 預期的立委姓名
+        """
+        try:
+            # 先驗證記錄是否屬於預期的立委
+            record = self.crawler_data_collection.find_one({'_id': record_id})
+            if not record:
+                logger.error(f"    ❌ 記錄不存在: {record_id}")
+                return False
+            
+            actual_legislator = record.get('name', '')
+            if actual_legislator != expected_legislator:
+                logger.error(f"    🚨 數據安全警告：嘗試更新錯誤立委的記錄!")
+                logger.error(f"      記錄ID: {record_id}")
+                logger.error(f"      預期立委: {expected_legislator}")
+                logger.error(f"      實際立委: {actual_legislator}")
+                return False
+            
+            # 安全更新
+            update_data = {
+                "$set": {
+                    "情感標籤": analysis_result.get('Label', ''),
+                    "情緒": analysis_result.get('Emotion', ''),
+                    "need_reRun": False,  # 分析完成，不需要重新運行
+                    "last_updated": datetime.utcnow(),
+                    "last_analyzer": "gemini_2.0_flash_parallel"  # 標記分析器版本
+                }
+            }
+            
+            result = self.crawler_data_collection.update_one(
+                {"_id": record_id, "name": expected_legislator},  # 雙重驗證
+                update_data
+            )
+            
+            if result.modified_count > 0:
+                logger.debug(f"    ✅ 安全更新MongoDB成功: {record_id} (立委: {expected_legislator})")
+                return True
+            else:
+                logger.warning(f"    ⚠️ MongoDB更新失敗: {record_id} (立委: {expected_legislator})")
+                return False
+                
+        except Exception as e:
+            logger.error(f"    ❌ 安全更新MongoDB失敗: {record_id} (立委: {expected_legislator}) - {e}")
+            return False
     
     def get_legislator_party_info(self, legislator: str) -> Dict:
         """獲取立委的政黨信息"""
@@ -743,12 +1051,26 @@ class GeminiAnalyzer:
             # 輪流使用API keys
             api_key = next(cycle(self.api_keys))
             
-            # 配置Gemini
+            # 配置Gemini 2.0 Flash
             genai.configure(api_key=api_key)
             model = genai.GenerativeModel('gemini-1.5-flash')
             
             # 發送請求
-            response = model.generate_content(prompt)
+            try:
+                response = model.generate_content(prompt)
+            except Exception as api_error:
+                error_str = str(api_error)
+                if "429" in error_str or "quota" in error_str.lower():
+                    logger.warning(f"  ⚠️ API配額限制: {user_name} - 等待重試...")
+                    time.sleep(10)  # 等待10秒後重試
+                    try:
+                        response = model.generate_content(prompt)
+                    except Exception as retry_error:
+                        logger.error(f"  ❌ 重試失敗: {user_name} - {retry_error}")
+                        return None
+                else:
+                    logger.error(f"  ❌ API調用失敗: {user_name} - {api_error}")
+                    return None
             
             if response and response.text:
                 # 解析JSON響應
@@ -806,16 +1128,20 @@ class GeminiAnalyzer:
             return None
     
     def close(self):
-        """關閉MongoDB連接"""
+        """關閉MongoDB連接和清理資源"""
         if self.mongo_client:
             self.mongo_client.close()
             logger.info("🔌 MongoDB連接已關閉")
+        
+        # 清理立委鎖
+        self.legislator_locks.clear()
+        logger.info("🔒 立委數據隔離鎖已清理")
 
 def analyze_legislators_emotions(legislators: List[str] = None, batch_size: int = 500, 
-                                quiet: bool = False, incremental: bool = True, 
-                                platform_filter: str = None, base_dir: str = "backend") -> bool:
+                                 quiet: bool = False, incremental: bool = True, 
+                                 platform_filter: str = None, base_dir: str = ".") -> bool:
     """
-    分析多位立委的情感資料
+    分析多位立委的情感資料 (使用 Gemini 2.0 Flash 並行處理)
     
     Args:
         legislators: 立委列表，預設為 None（處理所有立委）
@@ -881,21 +1207,32 @@ def analyze_legislators_emotions(legislators: List[str] = None, batch_size: int 
     return success_count > 0
 
 if __name__ == "__main__":
-    # 測試Gemini分析器
-    print("🧪 測試Gemini分析器...")
+    # 測試Gemini 2.0 Flash 安全並行分析器
+    print("🧪 測試Gemini 2.0 Flash 安全並行分析器...")
     
     try:
         # 測試API keys載入
         analyzer = GeminiAnalyzer()
         if analyzer.api_keys:
             print(f"✅ API keys載入成功: {len(analyzer.api_keys)} 個")
+            print(f"✅ 最大並行數: {analyzer.max_workers}")
+            print(f"✅ 批次大小: {analyzer.batch_size}")
+            print(f"✅ 數據隔離: 啟用")
             
             # 測試提示詞構建
             prompt = analyzer.build_prompt("測試留言", "測試用戶", "測試立委", "國民黨", "民進黨")
             print(f"✅ 提示詞構建成功，長度: {len(prompt)}")
             
+            # 測試立委鎖機制
+            lock1 = analyzer.get_legislator_lock("測試立委1")
+            lock2 = analyzer.get_legislator_lock("測試立委2")
+            print(f"✅ 立委鎖機制測試成功")
+            
         else:
             print("❌ API keys載入失敗")
             
     except Exception as e:
-        print(f"❌ 測試失敗: {e}") 
+        print(f"❌ 測試失敗: {e}")
+    finally:
+        if 'analyzer' in locals():
+            analyzer.close() 

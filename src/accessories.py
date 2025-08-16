@@ -15,7 +15,8 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from config import get_config
 
 # 獲取配置
-config = get_config()
+config_class = get_config()
+config = config_class()  # 實例化配置類
 
 # 初始化數據庫連接
 try:
@@ -36,7 +37,7 @@ def get_legislator_by_name(name):
     Returns:
         dict: 立委基本資料，如果不存在則返回 None
     """
-    if not db:
+    if db is None:
         return None
     
     try:
@@ -72,7 +73,7 @@ def get_crawler_data(identifier, start_date=None, end_date=None, limit=None):
     Returns:
         list: 爬蟲數據列表
     """
-    if not db:
+    if db is None:
         return []
     
     try:
