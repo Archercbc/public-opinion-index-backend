@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 class DataIntegrator:
     """數據整合器，整合所有平台的爬取資料"""
     
-    def __init__(self, base_dir="backend"):
+    def __init__(self, base_dir="."):
         self.base_dir = base_dir
         self.crawler_dir = os.path.join(base_dir, "crawler")
         self.data_dir = os.path.join(self.crawler_dir, "data")
@@ -409,7 +409,7 @@ class DataIntegrator:
         logger.info(f"📊 統計報告已生成: {stats_file}")
         return statistics
 
-def integrate_legislator_data(legislator_name: str, base_dir: str = "backend") -> Dict[str, Any]:
+def integrate_legislator_data(legislator_name: str, base_dir: str = ".") -> Dict[str, Any]:
     """整合特定立委的所有數據"""
     integrator = DataIntegrator(base_dir)
     

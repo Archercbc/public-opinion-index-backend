@@ -22,7 +22,10 @@ from selenium.common.exceptions import TimeoutException, NoSuchElementException,
 from webdriver_manager.chrome import ChromeDriverManager
 from bs4 import BeautifulSoup
 import re
-from webdriver_pool import WebDriverPool
+try:
+    from .webdriver_pool import WebDriverPool
+except ImportError:
+    from webdriver_pool import WebDriverPool
 
 THREADS_EMAIL = os.environ.get('THREADS_EMAIL')
 THREADS_PASSWORD = os.environ.get('THREADS_PASSWORD')
@@ -161,74 +164,46 @@ def login_to_threads(driver, username, password):
         print(f"登入過程中出現問題: {e}")
 
 def search_in_threads(driver, input_name):
-    """在 Threads 中搜尋關鍵字"""
-    time.sleep(5)
-    driver.get("https://www.threads.net/search")
-    time.sleep(3)
-    
-    print(f"🔍 在 Threads 搜尋: {input_name}")
-    
-    # 嘗試多種搜尋框選擇器
-    search_selectors = [
-        'input[type="search"]',
-        'input[placeholder*="Search"]',
-        'input[placeholder*="搜尋"]',
-        'input[aria-label*="Search"]',
-        'input[aria-label*="搜尋"]',
-        '//input[@type="search"]',
-        '//input[contains(@placeholder, "Search")]'
-    ]
-    
-    search_box = None
-    for selector in search_selectors:
+    """在 Threads 中搜尋關鍵字 - 使用簡化的邏輯"""
+    try:
+        # 導航到搜尋頁面
+        driver.get("https://www.threads.net/search")
+        time.sleep(3)
+        
+        print(f"🔍 在 Threads 搜尋: {input_name}")
+        
+        # 使用你提供的選擇器邏輯
         try:
-            if selector.startswith('//'):
-                search_box = WebDriverWait(driver, 5).until(
-                    EC.presence_of_element_located((By.XPATH, selector))
-                )
-            else:
-                search_box = WebDriverWait(driver, 5).until(
-                    EC.presence_of_element_located((By.CSS_SELECTOR, selector))
-                )
-            print(f"   ✅ 找到搜尋框: {selector}")
-            break
-        except:
-            print(f"   ❌ 搜尋框選擇器失效: {selector}")
-            continue
-    
-    if search_box:
-        try:
+            search_box = WebDriverWait(driver, 20).until(
+                EC.presence_of_element_located((By.XPATH, '//*[@id="barcelona-page-layout"]/div/div/div[2]/div[1]/div[1]/div/div[1]/div/div/div/input'))
+            )
+            print(f"   ✅ 找到搜尋框")
+            
+            # 輸入搜尋關鍵字
             search_box.clear()
             search_box.send_keys(input_name)
             search_box.send_keys(Keys.RETURN)
-            print(f"   ✅ 成功搜尋: {input_name}")
             time.sleep(3)
+            print(f"   ✅ 成功搜尋: {input_name}")
+            
         except Exception as e:
-            print(f"   ❌ 輸入搜尋關鍵字失敗: {e}")
-    elif search_box is None:
-        search_box = WebDriverWait(driver, 5).until(
-            EC.presence_of_element_located((By.XPATH, '//*[@id="barcelona-page-layout"]/div/div[2]/div[2]/div[1]/div[1]/div/div[1]/div/div/div/input'))
-        )
-        search_box.clear()
-        search_box.send_keys(input_name)
-        search_box.send_keys(Keys.RETURN)
-        print(f"   ✅ 成功搜尋: {input_name}")
-        time.sleep(3)
-    else:
-        print(f"   ❌ 無法找到搜尋框，嘗試直接導航...")
-        # 嘗試直接導航到搜尋結果頁面
+            print(f"   ❌ 搜尋失敗: {e}")
+            # 嘗試直接導航到搜尋結果頁面
+            search_url = f"https://www.threads.net/search?q={input_name}"
+            driver.get(search_url)
+            time.sleep(3)
+            print(f"   ✅ 直接導航到搜尋結果頁面")
+            
+    except Exception as e:
+        print(f"   ❌ 搜尋過程發生錯誤: {e}")
+        # 最後嘗試直接導航
         search_url = f"https://www.threads.net/search?q={input_name}"
         driver.get(search_url)
         time.sleep(3)
 
 def scrape_post_urls_with_time(driver, max_scroll_attempts=300, cutoff_date=None):
     """
-    收集 Threads 貼文URL並同時抓取發布時間，支援日期篩選
-    使用新的URL收集邏輯：const base = "https://www.threads.net";
-    const links = [...document.querySelectorAll('a[href*="/post/"]')]
-      .map(a => base + a.getAttribute("href"))
-      .filter(url => !url.includes("/media")) // 過濾圖片頁面
-      .filter((url, index, self) => self.indexOf(url) === index); // 去除重複
+    收集 Threads 貼文URL並同時抓取發布時間 - 使用簡化的邏輯
     
     參數:
         driver: WebDriver 實例
@@ -240,11 +215,9 @@ def scrape_post_urls_with_time(driver, max_scroll_attempts=300, cutoff_date=None
     """
     post_data = []
     processed_urls = set()
-    counter = 0
-    last_height = driver.execute_script("return document.body.scrollHeight")
     
-    print(f"🔍 開始收集 Threads 貼文URL和時間，最大滾動次數: {max_scroll_attempts}")
-    print(f"📏 每次下滑1200像素，總計最多下滑 {max_scroll_attempts * 1200} 像素")
+    print(f"🔍 開始收集 Threads 貼文，最多下滑 {max_scroll_attempts} 次")
+    
     if cutoff_date:
         if isinstance(cutoff_date, str):
             try:
@@ -253,203 +226,59 @@ def scrape_post_urls_with_time(driver, max_scroll_attempts=300, cutoff_date=None
                 cutoff_date = None
         print(f"📅 將篩選 {cutoff_date.strftime('%Y-%m-%d') if cutoff_date else '無'} 之後的貼文")
     
-    while counter <= max_scroll_attempts:
-        # 使用新的下滑邏輯：一次下滑1200像素
-        driver.execute_script("window.scrollBy(0, 1200);")
-        time.sleep(2)  # 等待內容載入
+    for i in range(max_scroll_attempts):
+        # 滾動頁面
+        driver.execute_script("window.scrollBy(0, 2000);")
+        time.sleep(3)  # 等待載入
         
         try:
-            # 使用改進的JavaScript來收集URL和時間
+            # 使用你提供的簡化JavaScript邏輯
             js_code = """
             const base = "https://www.threads.net";
             const posts = [];
+            const links = document.querySelectorAll('a[href*="/post/"]:not([href*="/media"])');
             
-            // 找到所有貼文容器
-            const postContainers = document.querySelectorAll('article, div[role="article"]');
-            
-            postContainers.forEach((container, index) => {
-                // 找到貼文連結
-                const links = container.querySelectorAll('a[href*="/post/"]');
-                
-                links.forEach(link => {
-                    const href = link.getAttribute("href");
-                    if (href && href.includes("/post/") && !href.includes("/media")) {
-                        const url = base + href;
-                        
-                        // 嘗試獲取時間信息
-                        let timeInfo = null;
-                        let relativeTime = null;
-                        
-                        // 方法1: 尋找 time 元素
-                        const timeElements = container.querySelectorAll('time');
-                        for (const timeElem of timeElements) {
-                            const datetime = timeElem.getAttribute('datetime');
-                            if (datetime) {
-                                timeInfo = datetime;
-                                // 嘗試獲取相對時間文字
-                                const abbr = timeElem.querySelector('abbr');
-                                if (abbr) {
-                                    relativeTime = abbr.textContent.trim();
-                                    if (!relativeTime) {
-                                        relativeTime = abbr.getAttribute('aria-label');
-                                    }
-                                } else {
-                                    const span = timeElem.querySelector('span');
-                                    if (span) {
-                                        relativeTime = span.textContent.trim();
-                                    }
-                                }
-                                break;
-                            }
-                        }
-                        
-                        // 方法2: 如果沒有time元素，尋找包含時間關鍵字的元素
-                        if (!timeInfo) {
-                            const timeKeywords = ['小時', '分鐘', '天', '週', '月', '年', '前', '小時前', '分鐘前', '天前'];
-                            const allElements = container.querySelectorAll('*');
-                            
-                            for (const elem of allElements) {
-                                const text = elem.textContent.trim();
-                                if (timeKeywords.some(keyword => text.includes(keyword))) {
-                                    relativeTime = text;
-                                    break;
-                                }
-                            }
-                        }
-                        
-                        posts.push({
-                            url: url,
-                            time: timeInfo,
-                            relativeTime: relativeTime
-                        });
+            links.forEach(link => {
+                const href = link.getAttribute("href");
+                const container = link.closest("article, div");
+                let timeInfo = null;
+                if (container) {
+                    const timeElem = container.querySelector("time");
+                    if (timeElem) {
+                        timeInfo = timeElem.getAttribute("datetime");
                     }
-                });
-            });
-            
-            // 去除重複URL
-            const uniquePosts = [];
-            const seenUrls = new Set();
-            
-            for (const post of posts) {
-                if (!seenUrls.has(post.url)) {
-                    seenUrls.add(post.url);
-                    uniquePosts.push(post);
                 }
-            }
-            
+                posts.push({url: base + href, time: timeInfo});
+            });
+
+            const uniquePosts = [];
+            const seen = new Set();
+            posts.forEach(p => {
+                if (!seen.has(p.url)) {
+                    seen.add(p.url);
+                    uniquePosts.push(p);
+                }
+            });
             return uniquePosts;
             """
             
             new_posts = driver.execute_script(js_code)
             
             # 處理新找到的貼文
-            new_posts_found = 0
-            for post_info in new_posts:
-                url = post_info['url']
+            for post in new_posts:
+                url = post['url']
                 if url in processed_urls:
                     continue
-                
-                try:
-                    # 處理時間信息
-                    time_info = None
-                    relative_time = None
-                    
-                    # 如果有datetime屬性，解析為標準日期格式
-                    if post_info.get('time'):
-                        try:
-                            # 解析 ISO 格式時間 (例如 2025-01-19T18:27:15.000Z)
-                            datetime_str = post_info['time']
-                            if 'T' in datetime_str:
-                                # 處理ISO格式
-                                if datetime_str.endswith('Z'):
-                                    datetime_str = datetime_str.replace('Z', '+00:00')
-                                parsed_time = datetime.fromisoformat(datetime_str)
-                                time_info = parsed_time.strftime('%Y-%m-%d')
-                            else:
-                                # 嘗試其他格式
-                                parsed_time = datetime.strptime(datetime_str, '%Y-%m-%d')
-                                time_info = parsed_time.strftime('%Y-%m-%d')
-                            
-                            print(f"🕐 找到精確時間: {post_info['time']} -> {time_info}")
-                        except Exception as e:
-                            print(f"⚠️ 解析時間失敗: {post_info['time']} -> {e}")
-                    
-                    # 獲取相對時間文字
-                    relative_time = post_info.get('relativeTime', 'Unknown')
-                    
-                    # 如果沒有精確時間但有相對時間，嘗試轉換
-                    if not time_info and relative_time and relative_time != 'Unknown':
-                        try:
-                            current_time = datetime.now()
-                            converted_time = convert_relative_time_to_datetime(relative_time, current_time)
-                            if isinstance(converted_time, datetime):
-                                time_info = converted_time.strftime('%Y-%m-%d')
-                                print(f"🕐 相對時間轉換: '{relative_time}' -> '{time_info}'")
-                        except Exception as e:
-                            print(f"⚠️ 相對時間轉換失敗: {relative_time} -> {e}")
-                    
-                    # 如果還是沒有時間，使用當前時間
-                    if not time_info:
-                        time_info = datetime.now().strftime('%Y-%m-%d')
-                        print(f"⚠️ 未找到時間信息，使用當前日期: {time_info}")
-                    
-                    # 日期篩選
-                    if cutoff_date and time_info != datetime.now().strftime('%Y-%m-%d'):
-                        try:
-                            post_date = datetime.strptime(time_info, '%Y-%m-%d')
-                            if post_date >= cutoff_date:
-                                print(f"✅ 收集新貼文: {relative_time} ({time_info})")
-                            else:
-                                print(f"⏳ 跳過舊貼文: {relative_time} ({time_info})")
-                                continue
-                        except:
-                            pass  # 日期解析失敗，仍然收集
-                    
-                    # 添加到結果
-                    processed_urls.add(url)
-                    post_entry = {
-                        'url': url,
-                        'time': relative_time,
-                        'date': time_info,
-                        'post_time': time_info,  # 新增：用於快速篩選的標準化時間
-                        'added_time': datetime.now().strftime('%Y-%m-%d')
-                    }
-                    post_data.append(post_entry)
-                    new_posts_found += 1
-                    
-                except Exception as e:
-                    print(f"⚠️ 處理URL時出錯: {e}")
-                    continue
-            
-            # 顯示進度
-            if new_posts_found > 0:
-                print(f"🔄 Threads: 已收集 {len(post_data)} 個貼文 (+{new_posts_found})")
-            elif counter % 10 == 0:  # 每10次滾動才顯示一次，避免日誌過多
-                print(f"🔄 Threads: 已收集 {len(post_data)} 個貼文 (滾動 {counter}/{max_scroll_attempts})")
-            
+                processed_urls.add(url)
+                post_data.append(post)
+                print(f"✅ 收集到貼文: {url} ({post['time']})")
+
         except Exception as e:
-            print(f"❌ 滾動 {counter} 時出錯: {e}")
-        
-        counter += 1
-        time.sleep(1)  # 減少等待時間，提高效率
-        
-        # 檢查是否到達頁面底部
-        new_height = driver.execute_script("return document.body.scrollHeight")
-        if new_height == last_height:
-            print(f"📄 已到達頁面底部")
-            break
-        last_height = new_height
-    
-    driver.execute_script("window.scrollTo(0, 0)")
-    time.sleep(2)
-    
-    # 輸出時間統計
-    if post_data:
-        dates = [entry['date'] for entry in post_data if entry['date'] != datetime.now().strftime('%Y-%m-%d')]
-        if dates:
-            print(f"📊 收集的貼文日期範圍: {min(dates)} 到 {max(dates)}")
-    
-    print(f"✅ Threads: 搜尋完成，共收集 {len(post_data)} 個貼文（包含時間資訊）")
+            print(f"❌ 抓取失敗: {e}")
+
+        print(f"➡️ 第 {i+1} 次滾動後，共收集 {len(post_data)} 貼文")
+
+    print(f"✅ 完成，共收集 {len(post_data)} 個貼文")
     return post_data
 
 # 保留原有函數作為向後兼容
@@ -458,37 +287,68 @@ def scrape_post_urls(driver, max_scroll_attempts=10):
     post_data = scrape_post_urls_with_time(driver, max_scroll_attempts)
     return [entry['url'] for entry in post_data]
 
+# 抓使用者名稱
 def fetch_users(driver):
     unique_users = []
     user_elements = driver.find_elements(By.CSS_SELECTOR, '.x6s0dn4.x78zum5.x1q0g3np')
     for user_element in user_elements:
         text = user_element.text.replace('\n', '').strip()
-        unique_users.append(text)
-    unique_users = [user for user in unique_users if user]
+        # 過濾掉「熱門」或空字串
+        if text and text != "熱門":
+            unique_users.append(text)
     return unique_users
 
+
+# 抓留言
 def fetch_comments(driver):
     detailed_soup = BeautifulSoup(driver.page_source, 'html.parser')
     time.sleep(2)
     driver.execute_script("window.scrollTo(0, 0);")
-    spans = detailed_soup.select('span.x1lliihq.x1plvlek.xryxfnj.x1n2onr6.x193iq5w.xeuugli.x1fj9vlw.x13faqbe.x1vvkbs.x1s928wv.xhkezso.x1gmr53x.x1cpjm7i.x1fgarty.x1943h6x.x1i0vuye.xjohtrz.xo1l8bm.xp07o12.x1yc453h.xat24cr.xdj266r')
+    spans = detailed_soup.select(
+        'span.x1lliihq.x1plvlek.xryxfnj.x1n2onr6.x193iq5w.xeuugli.x1fj9vlw.x13faqbe.'
+        'x1vvkbs.x1s928wv.xhkezso.x1gmr53x.x1cpjm7i.x1fgarty.x1943h6x.x1i0vuye.'
+        'xjohtrz.xo1l8bm.xp07o12.x1yc453h.xat24cr.xdj266r'
+    )
     unique_article = [span.text.strip() for span in spans]
     return unique_article
 
+
+# 抓按讚數
 def fetch_likes(driver):
-    soupss = BeautifulSoup(driver.page_source, 'lxml')
+    soupss = BeautifulSoup(driver.page_source, 'html.parser')
     all_pages = soupss.select('body._ammd._aqff.system-fonts--body.segoe')
     all_pages_combined = ' '.join([page.text for page in all_pages])
     likes = re.findall(r'讚(\d+)', all_pages_combined)
     if likes:
-        likes = likes[1:]
+        likes = likes[1:]  # 避免抓到重複的第一個
     return [int(like) for like in likes]
 
-def fetch_times(driver):
-    detailed_soup = BeautifulSoup(driver.page_source, 'html.parser')
-    time_elements = detailed_soup.select('span.html-span.xdj266r.x11i5rnm.xat24cr.x1mh8g0r.xexx8yu.x4uap5.x18d9i69.xkhd6sd.x1hl2dhg.x16tdsg8.x1vvkbs')
-    unique_times = [time_element.text.strip() for time_element in time_elements]
-    return unique_times
+
+def fetch_times(driver, scroll_times=5):
+    from bs4 import BeautifulSoup
+    import time
+
+    # 捲動幾次，確保載入足夠內容
+    last_height = driver.execute_script("return document.body.scrollHeight")
+    for _ in range(scroll_times):
+        driver.execute_script("window.scrollTo(0, document.body.scrollHeight);")
+        time.sleep(2)  # 等待 AJAX 載入
+        new_height = driver.execute_script("return document.body.scrollHeight")
+        if new_height == last_height:
+            break
+        last_height = new_height
+
+    # 解析 HTML
+    soup = BeautifulSoup(driver.page_source, "html.parser")
+
+    # 抓取所有 time 標籤 (有 datetime 屬性)
+    time_tags = soup.find_all("time", attrs={"datetime": True})
+
+    # 取出 datetime 屬性 (去重)
+    times = list({tag["datetime"] for tag in time_tags})
+
+    return times
+
 
 def clean_comments1(comments):
     return [comment.replace('\xa0', ' ').replace('\n', ' ').replace('翻譯', '') for comment in comments]
@@ -1462,8 +1322,10 @@ def crawl_threads_all_in_one(
         for post_data in post_urls:
             if isinstance(post_data, dict) and 'url' in post_data:
                 url_list.append(post_data['url'])
+                print(f"✅ 提取URL: {post_data['url']} (時間: {post_data.get('time', 'N/A')})")
             elif isinstance(post_data, str):
                 url_list.append(post_data)
+                print(f"✅ 提取URL: {post_data}")
 
         print(f"提取到 {len(url_list)} 個有效URL")
 

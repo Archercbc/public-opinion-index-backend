@@ -131,20 +131,28 @@ class MongoAtlasMigrator:
             
             for i, record in enumerate(local_data, 1):
                 try:
+                    # 创建Atlas记录副本，排除crawler_data字段
+                    atlas_record = record.copy()
+                    
+                    # 移除crawler_data字段（Atlas不需要）
+                    if 'crawler_data' in atlas_record:
+                        del atlas_record['crawler_data']
+                        logger.info(f"🗑️ 移除crawler_data字段: {record.get('name', 'Unknown')}")
+                    
                     # 检查是否已存在
-                    existing = atlas_legislators.find_one({'name': record.get('name')})
+                    existing = atlas_legislators.find_one({'name': atlas_record.get('name')})
                     
                     if existing:
                         # 更新现有记录
-                        atlas_legislators.replace_one({'_id': existing['_id']}, record)
-                        logger.info(f"🔄 更新: {record.get('name', 'Unknown')} ({i}/{len(local_data)})")
+                        atlas_legislators.replace_one({'_id': existing['_id']}, atlas_record)
+                        logger.info(f"🔄 更新: {atlas_record.get('name', 'Unknown')} ({i}/{len(local_data)})")
                     else:
                         # 插入新记录
                         # 移除本地的_id，让Atlas生成新的
-                        if '_id' in record:
-                            del record['_id']
-                        atlas_legislators.insert_one(record)
-                        logger.info(f"✅ 插入: {record.get('name', 'Unknown')} ({i}/{len(local_data)})")
+                        if '_id' in atlas_record:
+                            del atlas_record['_id']
+                        atlas_legislators.insert_one(atlas_record)
+                        logger.info(f"✅ 插入: {atlas_record.get('name', 'Unknown')} ({i}/{len(local_data)})")
                     
                     successful_count += 1
                     
@@ -252,4 +260,39 @@ def main():
 
 if __name__ == "__main__":
     import sys
-    sys.exit(main()) 
+    sys.exit(main())
+
+def sync_legislators_to_atlas():
+    """同步legislators集合到Atlas MongoDB"""
+    print("🔄 同步legislators集合到Atlas MongoDB...")
+    
+    migrator = MongoAtlasMigrator()
+    
+    try:
+        # 1. 建立连接
+        if not migrator.connect():
+            logger.error("❌ 无法连接到数据库")
+            return False
+        
+        # 2. 执行迁移
+        logger.info("🔄 开始同步legislators集合...")
+        if not migrator.migrate_legislators_collection():
+            logger.error("❌ 同步失败")
+            return False
+        
+        # 3. 验证同步
+        logger.info("🔍 验证同步结果...")
+        if migrator.verify_migration():
+            logger.info("✅ 同步成功完成!")
+            return True
+        else:
+            logger.warning("⚠️ 同步可能存在问题，请检查日志")
+            return False
+            
+    except Exception as e:
+        logger.error(f"❌ 同步过程中发生错误: {e}")
+        return False
+    finally:
+        migrator.close()
+    
+    return False 

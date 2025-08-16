@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 class FinalProcessor:
     """最終數據處理器"""
     
-    def __init__(self, base_dir="backend"):
+    def __init__(self, base_dir="."):
         self.base_dir = base_dir
         self.crawler_dir = os.path.join(base_dir, "crawler")
         self.processed_dir = os.path.join(self.crawler_dir, "processed")
@@ -380,7 +380,7 @@ class FinalProcessor:
             logger.error(f"❌ 清理臨時文件失敗: {e}")
             return False
 
-def process_legislator_final_data(legislator_name: str, base_dir: str = "backend") -> bool:
+def process_legislator_final_data(legislator_name: str, base_dir: str = ".") -> bool:
     """處理特定立委的最終數據"""
     processor = FinalProcessor(base_dir)
     
@@ -416,7 +416,7 @@ def process_legislator_final_data(legislator_name: str, base_dir: str = "backend
         logger.error(f"❌ {legislator_name} 最終數據處理失敗: {e}")
         return False
 
-def process_all_legislators_final_data(base_dir: str = "backend") -> bool:
+def process_all_legislators_final_data(base_dir: str = ".") -> bool:
     """處理所有立委的最終數據"""
     processor = FinalProcessor(base_dir)
     

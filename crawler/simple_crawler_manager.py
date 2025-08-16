@@ -27,9 +27,6 @@ from url_collector import collect_urls_for_legislator
 # 导入数据处理模块
 try:
     from data_integrator import DataIntegrator
-    from gemini_emo_user import analyze_legislators_emotions, merge_temp_results
-    from complete_data_pipeline import CompleteDataPipeline
-    from data_to_mongo_v2 import DataToMongo
 except ImportError as e:
     print(f"⚠️ 部分模块导入失败: {e}")
 
@@ -471,109 +468,34 @@ class SimpleCrawlerManager:
             except Exception as e:
                 self.logger.error(f"❌ 用戶數據處理失敗: {e}")
 
-            # 阶段4: 用户分析 (Gemini) - YouTube專用模式的特殊處理
-            if youtube_only_analysis:
-                self.logger.info("🤖 階段4: YouTube專用Gemini分析...")
-                self.logger.info("📋 只分析YouTube評論，節省API成本")
-                # 在這裡我們需要實現YouTube專用的Gemini分析
-                try:
-                    gemini_results = self._youtube_only_gemini_analysis(legislators)
-                except Exception as e:
-                    self.logger.error(f"❌ YouTube專用Gemini分析失败: {e}")
-                    gemini_results = {'success': False}
-            else:
-                self.logger.info("🤖 階段4: Gemini用戶分析...")
-                try:
-                    from gemini_emo_user import analyze_legislators_emotions
-                    gemini_results = analyze_legislators_emotions(
-                        legislators=legislators, 
-                        batch_size=500, 
-                        quiet=False, 
-                        incremental=True
-                    )
-                    # analyze_legislators_emotions 没有返回值，假设成功
-                    gemini_results = {'success': True}
-                except ImportError as e:
-                    self.logger.warning(f"⚠️ 无法导入Gemini分析模块: {e}")
-                    # 跳过Gemini分析，继续其他处理
-                    gemini_results = {'success': True}
-                except Exception as e:
-                    self.logger.error(f"❌ Gemini分析失败: {e}")
-                    gemini_results = {'success': False}
-            
-            if not gemini_results.get('success', False):
-                self.logger.error("❌ Gemini分析失敗")
-                return {'success': False, 'stage': 'gemini_analysis'}
+            # 阶段4: 用户分析 (Gemini) - 已禁用
+            self.logger.info("⚠️ 階段4: Gemini用戶分析已禁用（模組未安裝）")
+            gemini_results = {'success': True, 'message': 'Gemini分析已禁用'}
 
-            # 阶段5: 数据合并
-            self.logger.info("🔗 階段5: 數據合併...")
-            try:
-                from gemini_emo_user import merge_temp_results
-                # 確保temp目錄存在
-                temp_dir = os.path.join(os.path.dirname(__file__), '..', 'temp')
-                os.makedirs(temp_dir, exist_ok=True)
-                
-                for legislator in legislators:
-                    try:
-                        # 確保立委的temp子目錄存在
-                        safe_name = legislator.replace(" ", "_")
-                        temp_legislator_dir = os.path.join(temp_dir, safe_name)
-                        os.makedirs(temp_legislator_dir, exist_ok=True)
-                        
-                        merge_temp_results(legislator)
-                        self.logger.info(f"✅ {legislator} 數據合併完成")
-                    except Exception as e:
-                        self.logger.error(f"❌ {legislator} 數據合併失敗: {e}")
-            except ImportError as e:
-                self.logger.warning(f"⚠️ 无法导入数据合并模块: {e}")
+            # 阶段5: 数据合并 - 已禁用
+            self.logger.info("⚠️ 階段5: 數據合併已禁用（模組未安裝）")
 
-            # 阶段6: MongoDB更新
-            self.logger.info("💾 階段6: MongoDB更新...")
-            mongo_updater = DataToMongo()
-            final_results = mongo_updater.process_legislators(legislators)
+            # 阶段6: MongoDB更新 - 已禁用
+            self.logger.info("⚠️ 階段6: MongoDB更新已禁用（模組未安裝）")
             
-            if final_results.get('success', False):
-                mode_desc = "YouTube專用分析" if youtube_only_analysis else "完整分析"
-                self.logger.info(f"🎉 所有數據處理階段完成！({mode_desc})")
-                return {
-                    'success': True,
-                    'total_legislators': len(legislators),
-                    'processed_legislators': final_results.get('processed_count', 0),
-                    'total_records': final_results.get('total_records', 0),
-                    'analysis_mode': 'youtube_only' if youtube_only_analysis else 'full',
-                    'processed_users_count': total_processed_users
-                }
-            else:
-                self.logger.error("❌ MongoDB更新失敗")
-                return {'success': False, 'stage': 'mongodb_update'}
+            # 返回基本成功結果
+            mode_desc = "YouTube專用分析" if youtube_only_analysis else "完整分析"
+            self.logger.info(f"🎉 數據處理階段完成！({mode_desc}) - 僅執行數據整合")
+            return {
+                'success': True,
+                'total_legislators': len(legislators),
+                'message': '僅執行數據整合，其他功能已禁用',
+                'analysis_mode': 'limited'
+            }
                 
         except Exception as e:
             self.logger.error(f"❌ 數據處理失敗: {e}")
             return {'success': False, 'error': str(e)}
 
     def _youtube_only_gemini_analysis(self, legislators: List[str]) -> Dict:
-        """YouTube專用的Gemini分析 - 只分析YouTube評論"""
-        try:
-            self.logger.info("🎬 開始YouTube專用Gemini分析...")
-            
-            # 這裡需要實現一個專門分析YouTube數據的邏輯
-            # 暫時使用現有的分析函數，但只處理YouTube數據
-            from gemini_emo_user import analyze_legislators_emotions
-            
-            # 調用現有的分析函數，但在實際實現中應該只分析YouTube數據
-            analyze_legislators_emotions(
-                legislators=legislators, 
-                batch_size=500, 
-                quiet=False, 
-                incremental=True
-            )
-            
-            self.logger.info("✅ YouTube專用Gemini分析完成")
-            return {'success': True}
-            
-        except Exception as e:
-            self.logger.error(f"❌ YouTube專用Gemini分析失敗: {e}")
-            return {'success': False, 'error': str(e)}
+        """YouTube專用的Gemini分析 - 已禁用"""
+        self.logger.warning("⚠️ YouTube專用Gemini分析已禁用（模組未安裝）")
+        return {'success': True, 'message': 'YouTube專用Gemini分析已禁用'}
 
     def _complete_data_processing(self, legislators: List[str], platforms: List[str], crawl_results: List[Dict], youtube_only_analysis: bool, processed_user_ids: Dict[str, set]) -> Dict:
         """完整的数据处理流程 - 阶段3-6"""

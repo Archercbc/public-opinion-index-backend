@@ -24,7 +24,7 @@ class Config:
     MONGODB_RETRY_READS = os.environ.get('MONGODB_RETRY_READS', 'true').lower() == 'true'
     MONGODB_W = int(os.environ.get('MONGODB_W', 1))
     MONGODB_JOURNAL = os.environ.get('MONGODB_JOURNAL', 'true').lower() == 'true'
-    MONGODB_APP_NAME = os.environ.get('MONGODB_APP_NAME', 'legislator_recall_backend')
+   # MONGODB_APP_NAME = os.environ.get('MONGODB_APP_NAME', 'legislator_recall_backend')
 
     # 立委選舉區選舉人總數字典 (第11屆)
     ELECTORAL_COUNT = {

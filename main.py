@@ -45,7 +45,7 @@ logger = logging.getLogger(__name__)
 class IntelligentSocialMediaAnalyzer:
     """智能社會媒體分析系統主控制器"""
     
-    def __init__(self, base_dir: str = "backend"):
+    def __init__(self, base_dir: str = "."):
         self.base_dir = base_dir
         self.legislators = self.load_legislators()
         self.crawler_manager = None
@@ -69,7 +69,7 @@ class IntelligentSocialMediaAnalyzer:
         try:
             # 檢查API keys
             has_api_key = False
-            
+
             if os.getenv('GEMINI_API_KEY'):
                 has_api_key = True
                 logger.info("✅ 使用環境變數中的GEMINI_API_KEY")
@@ -82,14 +82,14 @@ class IntelligentSocialMediaAnalyzer:
                             logger.info(f"✅ 使用api.json中的API keys ({len(api_data['api_keys'])}個)")
                 except Exception as e:
                     logger.warning(f"⚠️ 讀取api.json失敗: {e}")
-            
+
             if not has_api_key:
                 logger.error("❌ 缺少GEMINI_API_KEY，請設置環境變數或配置api.json")
                 return False
-            
+                
             # 檢查必要目錄
             required_dirs = ['crawler/processed', 'crawler/processed/alldata', 
-                           'crawler/processed/user_data', 'crawler/processed/final_data']
+                            'crawler/processed/user_data', 'crawler/processed/final_data']
             
             for dir_path in required_dirs:
                 if not os.path.exists(dir_path):
@@ -101,7 +101,7 @@ class IntelligentSocialMediaAnalyzer:
         except Exception as e:
             logger.error(f"❌ 驗證失敗: {e}")
             return False
-    
+
     def run_crawling_stage(self, days: int = 30, platforms: List[str] = None, 
                           legislators: List[str] = None, use_proxy: bool = True,
                           skip_url_collection: bool = False) -> bool:
@@ -194,7 +194,7 @@ class IntelligentSocialMediaAnalyzer:
         
         logger.info(f"🎉 第二階段完成：數據整合成功！成功處理 {success_count}/{len(legislators)} 位立委")
         return success_count > 0
-    
+
     def run_mongodb_smart_update_stage(self, legislators: List[str] = None) -> bool:
         """
         第三階段：MongoDB智能更新（按照need_reRun邏輯）
@@ -210,7 +210,7 @@ class IntelligentSocialMediaAnalyzer:
         
         logger.info(f"🗄️ 第三階段：開始執行MongoDB智能更新...")
         logger.info(f"  - 立委數量: {len(legislators)}")
-        logger.info(f"  - 邏輯：比對platform+name+user_name，智能更新need_reRun")
+        logger.info(f"  - 邏輯：比對platform+name+name+user_name，智能更新need_reRun")
         
         try:
             # 智能更新MongoDB crawler_data
@@ -222,11 +222,11 @@ class IntelligentSocialMediaAnalyzer:
             else:
                 logger.error(f"❌ 第三階段失敗：MongoDB智能更新失敗！")
                 return False
-                
+        
         except Exception as e:
             logger.error(f"❌ 第三階段執行失敗: {e}")
             return False
-    
+
     def run_gemini_analysis_stage(self, legislators: List[str] = None, batch_size: int = 500) -> bool:
         """
         第四階段：Gemini分析（只分析need_reRun=true的用戶）
@@ -483,6 +483,11 @@ def parse_arguments():
   python main.py --no-backup                         # 跳過備份
   python main.py --reset-youtube-data                # 重置YouTube數據
   python main.py --status                            # 顯示系統狀態
+  
+GPU加速選項：
+  python main.py --gemini-only --use-gpu             # 強制啟用GPU加速
+  python main.py --gemini-only --no-gpu              # 強制使用CPU模式
+  python main.py --gemini-only                       # 自動檢測GPU可用性
         """
     )
     
@@ -514,10 +519,16 @@ def parse_arguments():
                        help='只執行Gemini分析，跳過爬蟲和數據整合')
     parser.add_argument('--backup-only', action='store_true',
                        help='只執行備份，跳過其他所有步驟')
-    parser.add_argument('--base-dir', default='backend',
-                       help='基礎目錄（預設：backend）')
+    parser.add_argument('--base-dir', default='.',
+                       help='基礎目錄（預設：當前目錄）')
     parser.add_argument('--status', action='store_true',
                        help='顯示系統狀態')
+    
+    # GPU加速選項
+    parser.add_argument('--use-gpu', action='store_true',
+                       help='啟用GPU加速文字分析（預設：自動檢測）')
+    parser.add_argument('--no-gpu', action='store_true',
+                       help='強制使用CPU模式，禁用GPU加速')
     
     return parser.parse_args()
 
@@ -540,7 +551,7 @@ def main():
             logger.error("系統設定驗證失敗，請檢查環境配置")
             input("按 Enter 鍵退出...")
             return 1
-        
+
         # 檢查是否只執行備份
         if args.backup_only:
             logger.info("💾 只執行備份模式...")
@@ -560,6 +571,80 @@ def main():
                 # 生成統計（情感標籤已在分析過程中更新）
                 logger.info("📊 生成統計數據...")
                 generate_legislators_statistics(args.legislators, args.base_dir)
+                
+                # 更新legislators集合
+                logger.info("🔄 更新legislators集合...")
+                from legislators_updater import LegislatorsUpdater
+                
+                # 確定GPU使用選項
+                use_gpu = True  # 預設啟用GPU
+                if args.no_gpu:
+                    use_gpu = False
+                    logger.info("🖥️ 強制使用CPU模式")
+                elif args.use_gpu:
+                    use_gpu = True
+                    logger.info("🚀 強制啟用GPU加速")
+                else:
+                    logger.info("🔍 自動檢測GPU可用性")
+                
+                # 創建更新器
+                try:
+                    updater = LegislatorsUpdater(base_dir=args.base_dir, use_gpu=use_gpu)
+                    logger.info(f"✅ 立委更新器初始化成功 (GPU: {'啟用' if updater.use_gpu else '禁用'})")
+                    
+                    # 如果沒有指定立委，則更新所有立委
+                    legislators_to_update = args.legislators
+                    if not legislators_to_update:
+                        logger.info("📋 未指定立委，將更新所有立委數據")
+                        # 從MongoDB獲取所有立委名稱
+                        try:
+                            from pymongo import MongoClient
+                            client = MongoClient('mongodb://localhost:27017/')
+                            db = client['legislator_recall']
+                            legislators_collection = db['legislators']
+                            all_legislators = legislators_collection.distinct('name')
+                            legislators_to_update = all_legislators
+                            logger.info(f"📊 從MongoDB獲取到 {len(legislators_to_update)} 位立委")
+                            client.close()
+                        except Exception as e:
+                            logger.error(f"❌ 獲取立委列表失敗: {e}")
+                            legislators_to_update = []
+                    
+                    if legislators_to_update:
+                        logger.info(f"🔄 開始更新 {len(legislators_to_update)} 位立委數據...")
+                        success = updater.update_legislators_parallel(legislators_to_update, max_workers=12)
+                        if success:
+                            logger.info("✅ 立委數據更新完成")
+                        else:
+                            logger.warning("⚠️ 部分立委數據更新失敗")
+                    else:
+                        logger.warning("⚠️ 沒有立委需要更新")
+                    
+                    # 同步到Atlas MongoDB
+                    logger.info("☁️ 同步到Atlas MongoDB...")
+                    if updater.atlas_mongo_client:
+                        success = updater._sync_to_atlas()
+                        if success:
+                            logger.info("✅ Atlas同步完成")
+                        else:
+                            logger.warning("⚠️ Atlas同步失敗")
+                    else:
+                        logger.info("ℹ️ Atlas未配置，跳過同步")
+                    
+                    # 清理資源
+                    updater.close()
+                    logger.info("✅ 立委更新器資源清理完成")
+                    
+                except Exception as e:
+                    logger.error(f"❌ 立委更新失敗: {e}")
+                    import traceback
+                    logger.error(f"詳細錯誤: {traceback.format_exc()}")
+                
+                # 同步到Atlas MongoDB
+                logger.info("☁️ 同步到Atlas MongoDB...")
+                from scripts.migrate_to_atlas import sync_legislators_to_atlas
+                sync_legislators_to_atlas()
+                
                 logger.info("✅ 所有Gemini相關任務完成！")
                 return 0
             else:
@@ -587,8 +672,8 @@ def main():
                 return 0
             else:
                 logger.error("❌ 智能完整流程執行失敗！")
-                return 1
-            
+            return 1
+        
     except KeyboardInterrupt:
         logger.info("⏹️ 用戶中斷操作")
         input("按 Enter 鍵退出...")
@@ -601,4 +686,4 @@ def main():
         return 1
 
 if __name__ == "__main__":
-    sys.exit(main()) 
+    sys.exit(main())

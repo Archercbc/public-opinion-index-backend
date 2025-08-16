@@ -1,0 +1,6164 @@
+{
+  "legislator": "謝衣鳳",
+  "analysis_date": "2025-08-15T12:43:30.114844",
+  "total_users": 683,
+  "users": {
+    "j5a5m0e4s": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c3b",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:11.227935"
+    },
+    "kiki2125": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c3c",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:11.927795"
+    },
+    "BingLing": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c3d",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:12.537745"
+    },
+    "stygianX": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "sadness"
+      },
+      "record_id": "689c77b1f760100661f03c3e",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:13.160384"
+    },
+    "spadenet": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c3f",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:14.288285"
+    },
+    "beachrabbit": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b1f760100661f03c40",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:14.888759"
+    },
+    "ryanCG": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "joy"
+      },
+      "record_id": "689c77b1f760100661f03c41",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:15.469443"
+    },
+    "pttabs": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c42",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:16.119143"
+    },
+    "kris0922": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c43",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:16.907753"
+    },
+    "freedom77": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c44",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:17.542054"
+    },
+    "goodice": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b1f760100661f03c45",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:18.208450"
+    },
+    "yujin28": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b1f760100661f03c46",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:18.793713"
+    },
+    "lukee": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c47",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:19.824869"
+    },
+    "a5480277": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "joy"
+      },
+      "record_id": "689c77b1f760100661f03c48",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:20.454546"
+    },
+    "Plato12": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c49",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:21.064682"
+    },
+    "crazydj": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b1f760100661f03c4a",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:21.696243"
+    },
+    "asd12695": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c4b",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:22.416349"
+    },
+    "dreamfree": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b1f760100661f03c4c",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:22.977445"
+    },
+    "ted8833000": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c4d",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:23.663897"
+    },
+    "changefly": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c4e",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:24.339988"
+    },
+    "JOE0323": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b1f760100661f03c4f",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:26.996500"
+    },
+    "BabySatan": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c50",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:27.567718"
+    },
+    "Tsucomi69": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c51",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:28.121281"
+    },
+    "pptbleu": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c52",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:28.735447"
+    },
+    "lwt501cx": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c53",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:29.847281"
+    },
+    "gin10791": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b1f760100661f03c54",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:30.444595"
+    },
+    "Newtype": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c55",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:31.032737"
+    },
+    "BREAKFAST204": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b1f760100661f03c56",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:31.657715"
+    },
+    "rdanderson": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c57",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:32.269610"
+    },
+    "cons": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c58",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:33.129878"
+    },
+    "tdlions": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c59",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:33.912029"
+    },
+    "jose50203": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c5a",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:34.517592"
+    },
+    "JackaLMeI": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b1f760100661f03c5b",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:35.219833"
+    },
+    "deeprose": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c5c",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:35.774438"
+    },
+    "final587": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c5d",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:36.392841"
+    },
+    "zukidelko": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b1f760100661f03c5e",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:36.990727"
+    },
+    "es612": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b1f760100661f03c5f",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:37.820575"
+    },
+    "Vassili242": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c60",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:38.782062"
+    },
+    "Acce0912": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c61",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:39.371798"
+    },
+    "allofme": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b1f760100661f03c62",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:39.967451"
+    },
+    "douxid": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c63",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:42.558392"
+    },
+    "joesong": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b1f760100661f03c64",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:43.171918"
+    },
+    "aqrt66558": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03c65",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:43.748781"
+    },
+    "ff13579": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b2f760100661f03c66",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:44.336947"
+    },
+    "Yogin": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03c67",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:44.959896"
+    },
+    "ayeae": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b2f760100661f03c68",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:45.555004"
+    },
+    "bishopc": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03c69",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:46.165371"
+    },
+    "daydreamer13": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03c6a",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:46.797083"
+    },
+    "Giornno": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "trust"
+      },
+      "record_id": "689c77b2f760100661f03c6b",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:47.371187"
+    },
+    "if7": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03c6c",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:47.955217"
+    },
+    "sm801101": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03c6d",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:48.525579"
+    },
+    "holebro": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b2f760100661f03c6e",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:49.155548"
+    },
+    "sarspieya521": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b2f760100661f03c6f",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:49.943929"
+    },
+    "x58420": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03c70",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:50.594026"
+    },
+    "CindyLara": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b2f760100661f03c71",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:51.277127"
+    },
+    "mayokonami": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b2f760100661f03c72",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:51.905408"
+    },
+    "fzrpower": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03c73",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:52.535154"
+    },
+    "nicayoung": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03c74",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:53.160722"
+    },
+    "Sonia1022": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03c75",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:53.746233"
+    },
+    "vvnbear": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03c76",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:54.697496"
+    },
+    "starwish00": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03c77",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:57.462136"
+    },
+    "nexusX": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03c78",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:58.125074"
+    },
+    "utmbc789789": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "trust"
+      },
+      "record_id": "689c77b2f760100661f03c79",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:58.743868"
+    },
+    "HailToObov": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b2f760100661f03c7a",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:59.486359"
+    },
+    "astrofluket6": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03c7b",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:00.087115"
+    },
+    "jomaysong05": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b2f760100661f03c7c",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:00.721488"
+    },
+    "doit3210": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b2f760100661f03c7d",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:01.345722"
+    },
+    "shiaoyan": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b2f760100661f03c7e",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:02.007520"
+    },
+    "jay0215": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b2f760100661f03c7f",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:02.604007"
+    },
+    "ding0725": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b2f760100661f03c80",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:03.245954"
+    },
+    "User0": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b2f760100661f03c81",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:04.388718"
+    },
+    "smonkey": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b2f760100661f03c82",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:04.993508"
+    },
+    "iverson414": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03c83",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:05.671205"
+    },
+    "ringil": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b2f760100661f03c84",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:06.291798"
+    },
+    "jack7775kimo": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b2f760100661f03c85",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:06.936286"
+    },
+    "tonyhsie": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03c86",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:07.512132"
+    },
+    "b03o20y": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03c87",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:08.173634"
+    },
+    "sky77725": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03c88",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:08.806521"
+    },
+    "tbere2002": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b2f760100661f03c89",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:09.596858"
+    },
+    "leo255112": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b2f760100661f03c8a",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:10.292978"
+    },
+    "chaojune": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03c8b",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:12.956088"
+    },
+    "vm06wl": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "joy"
+      },
+      "record_id": "689c77b2f760100661f03c8c",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:13.542645"
+    },
+    "libramog": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03c8d",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:14.716467"
+    },
+    "ocwandu": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03c8e",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:15.358897"
+    },
+    "zlzooq": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03c8f",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:16.299062"
+    },
+    "s955512": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03c90",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:16.919153"
+    },
+    "anendfox": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03c91",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:17.788343"
+    },
+    "hoined": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03c92",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:18.471956"
+    },
+    "missin": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b2f760100661f03c93",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:19.085749"
+    },
+    "britpopmusic": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03c94",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:19.658071"
+    },
+    "ayufly": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03c95",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:20.275899"
+    },
+    "Lukewear": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03c96",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:20.891947"
+    },
+    "kerotamama": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b2f760100661f03c97",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:21.512829"
+    },
+    "hydralee": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "trust"
+      },
+      "record_id": "689c77b2f760100661f03c98",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:22.091752"
+    },
+    "TokyoHard": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03c99",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:22.722472"
+    },
+    "tomy886": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anticipation"
+      },
+      "record_id": "689c77b2f760100661f03c9a",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:23.323001"
+    },
+    "ericthree": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03c9b",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:23.997189"
+    },
+    "cake10414": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anticipation"
+      },
+      "record_id": "689c77b2f760100661f03c9c",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:24.674059"
+    },
+    "komengtu": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03c9d",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:25.350299"
+    },
+    "t95912": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anticipation"
+      },
+      "record_id": "689c77b2f760100661f03c9e",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:26.097210"
+    },
+    "linsiegfried": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03b73",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:11.186579"
+    },
+    "XXXXBANG": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b0f760100661f03b74",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:12.005548"
+    },
+    "ndtoseooqd": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03b75",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:12.643867"
+    },
+    "eajkwic": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b0f760100661f03b76",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:13.311505"
+    },
+    "KMTSUCK": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03b77",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:14.120705"
+    },
+    "fufufugogogo": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03b78",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:14.787187"
+    },
+    "headcase": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03b79",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:15.452335"
+    },
+    "milk250": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b0f760100661f03b7a",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:16.169254"
+    },
+    "aa1052026": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03b7b",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:16.793860"
+    },
+    "ssshleo": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "trust"
+      },
+      "record_id": "689c77b0f760100661f03b7c",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:17.650414"
+    },
+    "babuarea": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03b7d",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:18.292548"
+    },
+    "dong80": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03b7e",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:18.934865"
+    },
+    "kent00216": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03b7f",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:19.534890"
+    },
+    "serez": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03b80",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:20.448167"
+    },
+    "lanslod": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03b81",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:21.015944"
+    },
+    "YCLLZDBZM": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "joy"
+      },
+      "record_id": "689c77b0f760100661f03b82",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:21.703174"
+    },
+    "zzahoward": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "joy"
+      },
+      "record_id": "689c77b0f760100661f03b83",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:22.344846"
+    },
+    "wild2012": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03b84",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:23.024965"
+    },
+    "grayoasis": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03b85",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:23.690640"
+    },
+    "s81048112": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03b86",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:24.343232"
+    },
+    "asdf70044": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03b87",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:26.945444"
+    },
+    "a240daniel": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03b88",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:27.683911"
+    },
+    "bboring": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03b89",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:28.322236"
+    },
+    "popose": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03b8a",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:28.886866"
+    },
+    "jinnit87530": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "sadness"
+      },
+      "record_id": "689c77b0f760100661f03b8b",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:29.515646"
+    },
+    "amfive": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03b8c",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:30.085853"
+    },
+    "alice1967": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b0f760100661f03b8d",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:30.849383"
+    },
+    "ammy41035": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03b8e",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:31.467684"
+    },
+    "cacheee": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03b8f",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:32.128299"
+    },
+    "ricky525": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03b90",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:32.777601"
+    },
+    "clair281": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03b91",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:33.405030"
+    },
+    "davidrockcom": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03b92",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:34.097512"
+    },
+    "qqstory": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03b93",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:34.699207"
+    },
+    "egg7750": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03b94",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:35.331174"
+    },
+    "takeda3234": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03b95",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:36.084687"
+    },
+    "luck9987": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03b96",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:36.684770"
+    },
+    "shiriri": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03b97",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:37.313984"
+    },
+    "linceass": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03b98",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:37.923231"
+    },
+    "Yyyyyy": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "trust"
+      },
+      "record_id": "689c77b0f760100661f03b99",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:38.522406"
+    },
+    "momochacha": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03b9a",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:39.106155"
+    },
+    "shimo": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03b9b",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:41.721849"
+    },
+    "sellgd": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03b9c",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:42.669516"
+    },
+    "Mazda6680": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b0f760100661f03b9d",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:43.320576"
+    },
+    "a7788783": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03b9e",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:44.144443"
+    },
+    "Malion": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03b9f",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:44.715068"
+    },
+    "R3hab": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03ba0",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:45.277940"
+    },
+    "xeins": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "trust"
+      },
+      "record_id": "689c77b0f760100661f03ba1",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:45.874033"
+    },
+    "qweertyui891": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03ba2",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:46.479883"
+    },
+    "biaw": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "fear"
+      },
+      "record_id": "689c77b0f760100661f03ba3",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:47.073857"
+    },
+    "Norme": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03ba4",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:47.676012"
+    },
+    "skywinner": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03ba5",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:48.326516"
+    },
+    "howard0730": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03ba6",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:49.067251"
+    },
+    "chuchichan": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03ba7",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:50.313767"
+    },
+    "nicholassys": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03ba8",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:51.123527"
+    },
+    "nikolas": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03ba9",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:51.806971"
+    },
+    "pov": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b0f760100661f03baa",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:52.420729"
+    },
+    "talrasha": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03bab",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:53.023284"
+    },
+    "shokotan": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03bac",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:53.610823"
+    },
+    "wate5566": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03bad",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:54.174842"
+    },
+    "REALJOINGO": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03bae",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:54.784012"
+    },
+    "dragonne": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03baf",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:58.174585"
+    },
+    "riker729": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b0f760100661f03bb0",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:58.827718"
+    },
+    "bjk3370": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03bb1",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:59.509368"
+    },
+    "walhalla": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03bb2",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:00.120360"
+    },
+    "neurotic": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03bb3",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:00.718501"
+    },
+    "yan1979": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03bb4",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:01.343657"
+    },
+    "CTTSAI": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03bb5",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:02.034634"
+    },
+    "b258963147": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03bb6",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:03.095197"
+    },
+    "luismars": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03bb7",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:03.683062"
+    },
+    "volkov": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03bb8",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:04.375389"
+    },
+    "swgun": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03bb9",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:05.312327"
+    },
+    "Brioni": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03bba",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:06.326487"
+    },
+    "cmcmcmcm2": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03bbb",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:06.954671"
+    },
+    "letmesee3085": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03bbc",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:07.562867"
+    },
+    "Panther": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03bbd",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:08.171635"
+    },
+    "H23324216": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b0f760100661f03bbe",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:08.771806"
+    },
+    "yyxjpaids1": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b0f760100661f03bbf",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:09.633841"
+    },
+    "darkholy": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b0f760100661f03bc0",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:10.317419"
+    },
+    "gueswmi": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03bc1",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:10.939973"
+    },
+    "killverybig": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b0f760100661f03bc2",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:11.515051"
+    },
+    "sooppp": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b0f760100661f03bc3",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:14.138146"
+    },
+    "chienk": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03bc4",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:15.067865"
+    },
+    "sampam": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03bc5",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:16.395375"
+    },
+    "purplebfly": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03bc6",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:17.168147"
+    },
+    "LSW1990": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03bc7",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:17.842619"
+    },
+    "darkbrigher": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03bc8",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:18.560702"
+    },
+    "supervisorz": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03bc9",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:19.244076"
+    },
+    "jccat": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03bca",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:19.883123"
+    },
+    "jeffsu": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b1f760100661f03bcb",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:20.591264"
+    },
+    "Sevorlaga": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03bcc",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:21.198192"
+    },
+    "shyangwang": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03bcd",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:21.784635"
+    },
+    "R3210": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03bce",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:22.441917"
+    },
+    "mastoid": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03bcf",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:23.027389"
+    },
+    "mstar": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03bd0",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:23.668900"
+    },
+    "monitor": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03bd1",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:24.238188"
+    },
+    "snh": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03bd2",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:24.939163"
+    },
+    "windydancer": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "surprise"
+      },
+      "record_id": "689c77b1f760100661f03bd3",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:25.560026"
+    },
+    "aners": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03bd4",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:26.204302"
+    },
+    "rafe": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03bd5",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:26.941055"
+    },
+    "sergt": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03bd6",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:27.695841"
+    },
+    "eemail": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03bd7",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:11.197033"
+    },
+    "DuvetLain": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "sadness"
+      },
+      "record_id": "689c77b1f760100661f03bd8",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:11.875898"
+    },
+    "sted0101": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03bd9",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:12.542736"
+    },
+    "icemonkey200": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b1f760100661f03bda",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:13.302523"
+    },
+    "egghan": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03bdb",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:13.992184"
+    },
+    "belmontc": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b1f760100661f03bdc",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:14.808187"
+    },
+    "eternalecho": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03bdd",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:15.635639"
+    },
+    "GUMIGUMI": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "trust"
+      },
+      "record_id": "689c77b1f760100661f03bde",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:16.470069"
+    },
+    "IAMQT": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "sadness"
+      },
+      "record_id": "689c77b1f760100661f03bdf",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:17.098827"
+    },
+    "Forcast": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03be0",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:17.959859"
+    },
+    "dnightbs": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b1f760100661f03be1",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:18.797130"
+    },
+    "vickyshan": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03be2",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:19.495280"
+    },
+    "yw7xcc": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03be3",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:20.123115"
+    },
+    "hikaru77613": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03be4",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:20.769977"
+    },
+    "eva19452002": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "sadness"
+      },
+      "record_id": "689c77b1f760100661f03be5",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:21.333213"
+    },
+    "rcat2010": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b1f760100661f03be6",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:22.104430"
+    },
+    "QEMU": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b1f760100661f03be7",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:22.827540"
+    },
+    "henry46277": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b1f760100661f03be8",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:23.788598"
+    },
+    "kidd085": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "sadness"
+      },
+      "record_id": "689c77b1f760100661f03be9",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:24.489609"
+    },
+    "p0916188197": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03bea",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:25.215944"
+    },
+    "XDDXDD": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b1f760100661f03beb",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:27.822869"
+    },
+    "sxxs": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b1f760100661f03bec",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:28.485831"
+    },
+    "nikewang": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03bed",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:29.067043"
+    },
+    "Weylulu": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03bee",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:29.675605"
+    },
+    "allen0981": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03bef",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:31.219068"
+    },
+    "LoveMakeLove": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "surprise"
+      },
+      "record_id": "689c77b1f760100661f03bf0",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:31.866645"
+    },
+    "scum5566": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b1f760100661f03bf1",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:32.531040"
+    },
+    "jason0512": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "fear"
+      },
+      "record_id": "689c77b1f760100661f03bf2",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:33.171438"
+    },
+    "MoDerF": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03bf3",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:33.781492"
+    },
+    "qazzxc12351": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03bf4",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:34.425144"
+    },
+    "RWT512": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b1f760100661f03bf5",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:35.130061"
+    },
+    "qilar": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b1f760100661f03bf6",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:35.726677"
+    },
+    "BIGETC": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03bf7",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:36.331007"
+    },
+    "asgardgogo": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b1f760100661f03bf8",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:36.906019"
+    },
+    "k44754": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03bf9",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:37.500685"
+    },
+    "flavorBZ": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03bfa",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:38.816899"
+    },
+    "FatFatQQ": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b1f760100661f03bfb",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:39.736587"
+    },
+    "idxxxx": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03bfc",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:40.336621"
+    },
+    "PSptt": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03bfd",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:40.899279"
+    },
+    "cowjeff": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b1f760100661f03bfe",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:41.495305"
+    },
+    "StarTouching": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03bff",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:44.072500"
+    },
+    "Orz9106": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c00",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:44.674678"
+    },
+    "PPTmilktea": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b1f760100661f03c01",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:45.261840"
+    },
+    "Anvec": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c02",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:45.944194"
+    },
+    "rswa": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b1f760100661f03c03",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:46.590821"
+    },
+    "abcdragon": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b1f760100661f03c04",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:47.411499"
+    },
+    "AndyZer": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c05",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:48.210152"
+    },
+    "Purekim": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c06",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:48.842288"
+    },
+    "kevin31a2": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c07",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:50.210475"
+    },
+    "longing2046": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c08",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:50.836172"
+    },
+    "shadowdio": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b1f760100661f03c09",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:51.648773"
+    },
+    "horise": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c0a",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:52.275207"
+    },
+    "amnotu": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b1f760100661f03c0b",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:52.854200"
+    },
+    "ISNAKEI": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b1f760100661f03c0c",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:53.453015"
+    },
+    "MakeAWash": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "sadness"
+      },
+      "record_id": "689c77b1f760100661f03c0d",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:54.048707"
+    },
+    "zzro": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c0e",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:54.632171"
+    },
+    "mutsutakato": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c0f",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:55.494579"
+    },
+    "tomalex": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b1f760100661f03c10",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:56.549860"
+    },
+    "GAP5566": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "sadness"
+      },
+      "record_id": "689c77b1f760100661f03c11",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:57.233679"
+    },
+    "cms6384": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c12",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:39:57.877139"
+    },
+    "kinki999": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c13",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:00.657862"
+    },
+    "Cowyau": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c14",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:01.254398"
+    },
+    "paericsson": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c15",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:01.899745"
+    },
+    "st930702": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b1f760100661f03c16",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:02.479105"
+    },
+    "lockeyman": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c17",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:03.069911"
+    },
+    "ji3g4zo6": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b1f760100661f03c18",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:03.766353"
+    },
+    "Zodrick": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c19",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:04.379676"
+    },
+    "qwe04687": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "surprise"
+      },
+      "record_id": "689c77b1f760100661f03c1a",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:05.041294"
+    },
+    "teddy72": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b1f760100661f03c1b",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:05.704631"
+    },
+    "mic73528": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "joy"
+      },
+      "record_id": "689c77b1f760100661f03c1c",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:06.344478"
+    },
+    "jil": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c1d",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:07.182208"
+    },
+    "DRAGON0324": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "sadness"
+      },
+      "record_id": "689c77b1f760100661f03c1e",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:07.742849"
+    },
+    "Kelvinchen": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c1f",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:08.341610"
+    },
+    "lipstick": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b1f760100661f03c20",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:09.095340"
+    },
+    "dreamdds": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "trust"
+      },
+      "record_id": "689c77b1f760100661f03c21",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:09.768886"
+    },
+    "heacoun": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c22",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:10.964663"
+    },
+    "Fakhrou": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c23",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:11.661369"
+    },
+    "Beccaria": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c24",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:12.262172"
+    },
+    "leocean9816": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c25",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:12.837653"
+    },
+    "Baihao0501": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c26",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:13.436796"
+    },
+    "mikezip": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c27",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:16.143146"
+    },
+    "arsene333": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c28",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:16.812913"
+    },
+    "shun1008": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b1f760100661f03c29",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:17.440681"
+    },
+    "ngt047": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c2a",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:18.353273"
+    },
+    "morie": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b1f760100661f03c2b",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:19.014641"
+    },
+    "Yuta659": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c2c",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:19.699375"
+    },
+    "kpier2": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "joy"
+      },
+      "record_id": "689c77b1f760100661f03c2d",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:20.337220"
+    },
+    "heat0204": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c2e",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:21.200637"
+    },
+    "mis1114": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c2f",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:22.026418"
+    },
+    "bigmango": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c30",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:22.683252"
+    },
+    "j55888819": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c31",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:23.609775"
+    },
+    "movi": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c32",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:24.385331"
+    },
+    "ohrring": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b1f760100661f03c33",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:25.198865"
+    },
+    "wdouglas": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c34",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:25.843218"
+    },
+    "zero00072": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c35",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:26.465686"
+    },
+    "rocktu214": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b1f760100661f03c36",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:27.135225"
+    },
+    "okgo3011": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c37",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:27.998788"
+    },
+    "willie1987": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c38",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:28.592089"
+    },
+    "AlianF": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b1f760100661f03c39",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:29.233143"
+    },
+    "basicnet": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b1f760100661f03c3a",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:29.872610"
+    },
+    "nightsnowfox": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b3f760100661f03d03",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:30.346481"
+    },
+    "tim1112": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d04",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:30.950599"
+    },
+    "Mocca0728": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d05",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:31.641991"
+    },
+    "stvn2567": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d06",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:32.265446"
+    },
+    "dayuer": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b3f760100661f03d07",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:32.934049"
+    },
+    "archinjj": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d08",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:33.548558"
+    },
+    "abcdefg847": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d09",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:34.176376"
+    },
+    "z0": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b3f760100661f03d0a",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:34.826461"
+    },
+    "sam79": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d0b",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:35.414578"
+    },
+    "kerorokuzo": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b3f760100661f03d0c",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:36.071237"
+    },
+    "z2wen": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b3f760100661f03d0d",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:36.731375"
+    },
+    "cosmo690122": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d0e",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:37.332592"
+    },
+    "ichool": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d0f",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:37.902940"
+    },
+    "abc5555990": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "joy"
+      },
+      "record_id": "689c77b3f760100661f03d10",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:38.512288"
+    },
+    "liker1412": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d11",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:39.049036"
+    },
+    "patchy": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "sadness"
+      },
+      "record_id": "689c77b3f760100661f03d12",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:39.644281"
+    },
+    "Submicromete": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b3f760100661f03d13",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:40.251241"
+    },
+    "PanaS0Nic": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "surprise"
+      },
+      "record_id": "689c77b3f760100661f03d14",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:40.863948"
+    },
+    "hosen": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d15",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:41.489290"
+    },
+    "puritylife": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "trust"
+      },
+      "record_id": "689c77b3f760100661f03d16",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:42.104644"
+    },
+    "kismetss": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d17",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:44.691474"
+    },
+    "undream": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "joy"
+      },
+      "record_id": "689c77b3f760100661f03d18",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:45.320330"
+    },
+    "TouchAgain": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d19",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:45.878609"
+    },
+    "alin1028": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d1a",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:46.441707"
+    },
+    "zweihander99": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d1b",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:47.012361"
+    },
+    "live1002": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "sadness"
+      },
+      "record_id": "689c77b3f760100661f03d1c",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:47.599913"
+    },
+    "gprs910": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b3f760100661f03d1d",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:48.363390"
+    },
+    "k2020445": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d1e",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:49.324109"
+    },
+    "hcwang1126": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d1f",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:50.972272"
+    },
+    "fattor": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b3f760100661f03d20",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:51.849759"
+    },
+    "DawDouHenbuz": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "sadness"
+      },
+      "record_id": "689c77b3f760100661f03d21",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:52.528014"
+    },
+    "tinlovebi": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d22",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:53.187571"
+    },
+    "junkiewang": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "joy"
+      },
+      "record_id": "689c77b3f760100661f03d23",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:53.819851"
+    },
+    "Mensholaten": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b3f760100661f03d24",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:54.450176"
+    },
+    "lnmp": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b3f760100661f03d25",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:55.097889"
+    },
+    "marcomap": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d26",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:55.685005"
+    },
+    "linecross": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b3f760100661f03d27",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:56.940856"
+    },
+    "RealGarden": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d28",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:58.122761"
+    },
+    "Chengzer": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d29",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:58.824975"
+    },
+    "HKJCCW": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b3f760100661f03d2a",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:59.502895"
+    },
+    "sonora": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b3f760100661f03d2b",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:02.151486"
+    },
+    "kakalin": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d2c",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:03.047207"
+    },
+    "ams9": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d2d",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:03.726743"
+    },
+    "DOOT": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d2e",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:05.087681"
+    },
+    "jeans1020": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d2f",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:06.078463"
+    },
+    "ralfeistein": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b3f760100661f03d30",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:06.774530"
+    },
+    "gama": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d31",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:07.410380"
+    },
+    "nowitzki0207": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d32",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:08.071761"
+    },
+    "whiteadam": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "trust"
+      },
+      "record_id": "689c77b3f760100661f03d33",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:08.682790"
+    },
+    "windo": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d34",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:09.354672"
+    },
+    "SShirakawa": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d35",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:10.281479"
+    },
+    "peterwu4": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d36",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:10.894652"
+    },
+    "p8864q": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d37",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:11.529721"
+    },
+    "aflan5420": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d38",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:12.127612"
+    },
+    "twelvethflor": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d39",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:12.713303"
+    },
+    "newdavid83": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "sadness"
+      },
+      "record_id": "689c77b3f760100661f03d3a",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:13.296610"
+    },
+    "r85270607": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d3b",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:13.887821"
+    },
+    "nostar": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "joy"
+      },
+      "record_id": "689c77b3f760100661f03d3c",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:14.514137"
+    },
+    "isisisdog": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d3d",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:15.492418"
+    },
+    "YO0779Y": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d3e",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:16.098541"
+    },
+    "luninyou": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "joy"
+      },
+      "record_id": "689c77b3f760100661f03d3f",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:18.715421"
+    },
+    "beeboombee": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d40",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:19.456477"
+    },
+    "coolnananana": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d41",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:20.054955"
+    },
+    "divinespirit": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d42",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:20.865250"
+    },
+    "s9056017": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d43",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:22.670651"
+    },
+    "schumi7401": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d44",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:23.281583"
+    },
+    "PttZF": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "sadness"
+      },
+      "record_id": "689c77b3f760100661f03d45",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:24.531579"
+    },
+    "whywhywhy": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d46",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:25.129166"
+    },
+    "elantree": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d47",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:26.638622"
+    },
+    "oooo83415": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d48",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:27.524145"
+    },
+    "lightmyfire": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b3f760100661f03d49",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:28.185324"
+    },
+    "aegiss": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b3f760100661f03d4a",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:29.458603"
+    },
+    "SoSo5566": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b3f760100661f03d4b",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:30.154910"
+    },
+    "lugiam": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d4c",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:31.611769"
+    },
+    "hardworking": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d4d",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:32.480241"
+    },
+    "genaro": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d4e",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:33.217855"
+    },
+    "bilibala": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b3f760100661f03d4f",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:34.655181"
+    },
+    "LaAc": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d50",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:36.221335"
+    },
+    "rick917": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "trust"
+      },
+      "record_id": "689c77b3f760100661f03d51",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:37.062380"
+    },
+    "eatgod002": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d52",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:37.737449"
+    },
+    "kickflip": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d53",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:40.348183"
+    },
+    "llull5566": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d54",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:40.927971"
+    },
+    "moto000": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d55",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:41.495730"
+    },
+    "msin": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d56",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:42.315408"
+    },
+    "v19791119": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "sadness"
+      },
+      "record_id": "689c77b3f760100661f03d57",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:43.596192"
+    },
+    "pricekin": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b3f760100661f03d58",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:44.222025"
+    },
+    "unformat": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b3f760100661f03d59",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:44.815365"
+    },
+    "kkloo": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d5a",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:45.440099"
+    },
+    "chemislife": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b3f760100661f03d5b",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:46.059827"
+    },
+    "bahano": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d5c",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:46.644123"
+    },
+    "senglish86": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d5d",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:47.274672"
+    },
+    "WeGoStyle": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "fear"
+      },
+      "record_id": "689c77b3f760100661f03d5e",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:47.857929"
+    },
+    "ftvs": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d5f",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:48.551016"
+    },
+    "lastroom": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d60",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:49.487655"
+    },
+    "leeyeah": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d61",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:51.674228"
+    },
+    "dapei842110": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d62",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:53.267625"
+    },
+    "w3160828": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d63",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:55.021905"
+    },
+    "s1an": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d64",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:56.023800"
+    },
+    "alex5566": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d65",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:58.436842"
+    },
+    "aakkssqq": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d66",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:59.430345"
+    },
+    "icehorng": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03c9f",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:28.715843"
+    },
+    "helloffx": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03ca0",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:29.861532"
+    },
+    "KiroKu": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03ca1",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:30.653920"
+    },
+    "cat78519": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03ca2",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:31.366263"
+    },
+    "EMU1000": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b2f760100661f03ca3",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:31.982034"
+    },
+    "psampras": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03ca4",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:32.537675"
+    },
+    "aloness": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "sadness"
+      },
+      "record_id": "689c77b2f760100661f03ca5",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:33.185307"
+    },
+    "Alligator91": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03ca6",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:33.794175"
+    },
+    "vdkl": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03ca7",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:34.667172"
+    },
+    "et803": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03ca8",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:35.413578"
+    },
+    "twpost": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03ca9",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:36.210543"
+    },
+    "lesnaree2": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "fear"
+      },
+      "record_id": "689c77b2f760100661f03caa",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:36.812457"
+    },
+    "shields5566": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03cab",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:37.397024"
+    },
+    "F93935": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03cac",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:37.980296"
+    },
+    "sformosa": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03cad",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:38.554081"
+    },
+    "dahanjian": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b2f760100661f03cae",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:39.155006"
+    },
+    "hirorei": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anticipation"
+      },
+      "record_id": "689c77b2f760100661f03caf",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:39.757718"
+    },
+    "Puye": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03cb0",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:40.395209"
+    },
+    "vdml": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03cb1",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:40.991072"
+    },
+    "sheep2009": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b2f760100661f03cb2",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:41.578837"
+    },
+    "MartianIT": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03cb3",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:44.426646"
+    },
+    "winglight": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03cb4",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:45.220313"
+    },
+    "kimi112136": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b2f760100661f03cb5",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:45.813797"
+    },
+    "aabb177": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03cb6",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:46.369571"
+    },
+    "Eclipsis": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b2f760100661f03cb7",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:46.943340"
+    },
+    "ameko34": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b2f760100661f03cb8",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:47.526366"
+    },
+    "jasontzymann": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03cb9",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:48.288958"
+    },
+    "johnhmj": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "sadness"
+      },
+      "record_id": "689c77b2f760100661f03cba",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:48.846657"
+    },
+    "p8020444": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03cbb",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:50.962349"
+    },
+    "jasonpig": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03cbc",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:52.481463"
+    },
+    "cisyong": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03cbd",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:54.202697"
+    },
+    "Tenging": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b2f760100661f03cbe",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:55.166760"
+    },
+    "stpippen": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03cbf",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:56.721752"
+    },
+    "ruey18": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "fear"
+      },
+      "record_id": "689c77b2f760100661f03cc0",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:57.625042"
+    },
+    "pandp": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b2f760100661f03cc1",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:58.304262"
+    },
+    "garcia": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03cc2",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:59.278077"
+    },
+    "leonhsu": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "joy"
+      },
+      "record_id": "689c77b2f760100661f03cc3",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:59.883354"
+    },
+    "idealman": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "trust"
+      },
+      "record_id": "689c77b2f760100661f03cc4",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:00.489876"
+    },
+    "UC93": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "sadness"
+      },
+      "record_id": "689c77b2f760100661f03cc5",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:01.062756"
+    },
+    "kazami": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03cc6",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:01.806564"
+    },
+    "Howard85": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "joy"
+      },
+      "record_id": "689c77b2f760100661f03cc7",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:05.322535"
+    },
+    "jatj": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03cc8",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:05.983788"
+    },
+    "kikoyo": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03cc9",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:07.739026"
+    },
+    "LabInfo": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03cca",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:08.478870"
+    },
+    "gn01914120": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b2f760100661f03ccb",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:09.163385"
+    },
+    "Arodz": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03ccc",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:10.230547"
+    },
+    "kazafso": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03ccd",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:11.456720"
+    },
+    "solomonABC": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03cce",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:12.130659"
+    },
+    "KGarnett05": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "joy"
+      },
+      "record_id": "689c77b2f760100661f03ccf",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:12.782250"
+    },
+    "kgb581": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03cd0",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:13.455951"
+    },
+    "illya65536": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03cd1",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:14.084068"
+    },
+    "laukun": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03cd2",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:14.868982"
+    },
+    "bigbo": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03cd3",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:15.665445"
+    },
+    "derrick0202": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "sadness"
+      },
+      "record_id": "689c77b2f760100661f03cd4",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:16.265969"
+    },
+    "lPla": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03cd5",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:17.076250"
+    },
+    "randolph80": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03cd6",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:18.195371"
+    },
+    "bluetom7": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03cd7",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:19.853277"
+    },
+    "sam0459": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b2f760100661f03cd8",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:20.663606"
+    },
+    "luciffar": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03cd9",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:21.522485"
+    },
+    "MrStone": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03cda",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:22.488039"
+    },
+    "Samon": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03cdb",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:25.452337"
+    },
+    "melody11": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03cdc",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:26.280265"
+    },
+    "kerokun": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "joy"
+      },
+      "record_id": "689c77b2f760100661f03cdd",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:27.512485"
+    },
+    "louis90795": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03cde",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:28.511421"
+    },
+    "imhideji": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b2f760100661f03cdf",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:29.507666"
+    },
+    "zka": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03ce0",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:30.792339"
+    },
+    "vwpassat": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03ce1",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:31.621760"
+    },
+    "adngg579": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "trust"
+      },
+      "record_id": "689c77b2f760100661f03ce2",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:32.703327"
+    },
+    "linqqq007": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03ce3",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:33.520817"
+    },
+    "ffmx": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03ce4",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:34.212402"
+    },
+    "NSRC": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03ce5",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:34.939256"
+    },
+    "tengerinedog": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03ce6",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:36.138685"
+    },
+    "betterbutter": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03ce7",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:37.208965"
+    },
+    "IPena": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03ce8",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:37.837476"
+    },
+    "holik0123": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03ce9",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:38.433612"
+    },
+    "getx105": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "joy"
+      },
+      "record_id": "689c77b2f760100661f03cea",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:39.024289"
+    },
+    "kami0857": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "trust"
+      },
+      "record_id": "689c77b2f760100661f03ceb",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:39.656036"
+    },
+    "ray18": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "sadness"
+      },
+      "record_id": "689c77b2f760100661f03cec",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:40.281247"
+    },
+    "japan428": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "joy"
+      },
+      "record_id": "689c77b2f760100661f03ced",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:40.897786"
+    },
+    "simonsheep": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03cee",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:41.508274"
+    },
+    "nidhogg": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b2f760100661f03cef",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:44.093239"
+    },
+    "vizjeco": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03cf0",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:44.883040"
+    },
+    "louis5265": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03cf1",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:45.481766"
+    },
+    "f4331077": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03cf2",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:46.090254"
+    },
+    "honlan": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b2f760100661f03cf3",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:46.733152"
+    },
+    "cdmlin": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "trust"
+      },
+      "record_id": "689c77b2f760100661f03cf4",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:47.367168"
+    },
+    "WithAnyway": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "surprise"
+      },
+      "record_id": "689c77b3f760100661f03cf5",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:47.969166"
+    },
+    "s06i06": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "sadness"
+      },
+      "record_id": "689c77b3f760100661f03cf6",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:48.560713"
+    },
+    "pjc202": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anticipation"
+      },
+      "record_id": "689c77b3f760100661f03cf7",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:51.645490"
+    },
+    "Maple3CC": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03cf8",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:52.413344"
+    },
+    "puszta": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b3f760100661f03cf9",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:53.445688"
+    },
+    "ffflllyyy": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03cfa",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:54.240443"
+    },
+    "abbasmart": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "trust"
+      },
+      "record_id": "689c77b3f760100661f03cfb",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:54.879588"
+    },
+    "magamanzero": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03cfc",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:55.511349"
+    },
+    "sionxp": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03cfd",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:56.224795"
+    },
+    "kaodio": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "sadness"
+      },
+      "record_id": "689c77b3f760100661f03cfe",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:58.773390"
+    },
+    "conqueror507": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03cff",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:59.521314"
+    },
+    "awdslijk": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d00",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:00.289655"
+    },
+    "k945": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d01",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:01.222764"
+    },
+    "fedona": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d02",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:02.042631"
+    },
+    "u87803170": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "trust"
+      },
+      "record_id": "689c77b3f760100661f03d67",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:32.507233"
+    },
+    "copybrown": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d68",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:33.208726"
+    },
+    "ivorysoap": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d69",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:33.829308"
+    },
+    "chkao": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b3f760100661f03d6a",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:34.442388"
+    },
+    "gime0226": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d6b",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:35.121513"
+    },
+    "ukfuture": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d6c",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:36.136690"
+    },
+    "DonDonFans": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "sadness"
+      },
+      "record_id": "689c77b3f760100661f03d6d",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:36.739764"
+    },
+    "polarfox": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d6e",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:37.312683"
+    },
+    "ImBBCALL": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d6f",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:37.913292"
+    },
+    "pprisa": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d70",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:38.492620"
+    },
+    "arabeske": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "fear"
+      },
+      "record_id": "689c77b3f760100661f03d71",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:39.070949"
+    },
+    "scott0104": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d72",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:39.691281"
+    },
+    "bj4j45": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d73",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:40.294744"
+    },
+    "playboy007gy": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d74",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:40.893197"
+    },
+    "amd3dnow": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d75",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:41.474853"
+    },
+    "soleaching": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d76",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:42.093652"
+    },
+    "tutor": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "sadness"
+      },
+      "record_id": "689c77b3f760100661f03d77",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:42.742619"
+    },
+    "watameki": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b3f760100661f03d78",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:43.334763"
+    },
+    "pyrolith": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d79",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:43.956182"
+    },
+    "a94037501": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d7a",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:44.571888"
+    },
+    "Iron56": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d7b",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:47.171808"
+    },
+    "XDnz": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d7c",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:47.740577"
+    },
+    "BRIANERIC2": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "sadness"
+      },
+      "record_id": "689c77b3f760100661f03d7d",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:48.366391"
+    },
+    "crazy0228": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d7e",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:50.788697"
+    },
+    "scamprandy": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b3f760100661f03d7f",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:51.534665"
+    },
+    "RisingTackle": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d80",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:52.317704"
+    },
+    "sugigu": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d81",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:53.012872"
+    },
+    "newti": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b3f760100661f03d82",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:53.736065"
+    },
+    "bigpan": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "fear"
+      },
+      "record_id": "689c77b3f760100661f03d83",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:54.356628"
+    },
+    "arcysaint": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anticipation"
+      },
+      "record_id": "689c77b4f760100661f03d84",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:54.987941"
+    },
+    "wvotyyj5": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03d85",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:56.038840"
+    },
+    "rakuinn": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03d86",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:57.761839"
+    },
+    "devidevi": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03d87",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:58.365728"
+    },
+    "insidelonely": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "trust"
+      },
+      "record_id": "689c77b4f760100661f03d88",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:59.158224"
+    },
+    "fony1029": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03d89",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:40:59.835060"
+    },
+    "robin101246": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "trust"
+      },
+      "record_id": "689c77b4f760100661f03d8a",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:00.422044"
+    },
+    "brianuser": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "trust"
+      },
+      "record_id": "689c77b4f760100661f03d8b",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:01.133897"
+    },
+    "setsunabs": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03d8c",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:01.750171"
+    },
+    "venon0916": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03d8d",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:02.402157"
+    },
+    "adios881": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03d8e",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:03.045188"
+    },
+    "OROCHI97": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03d8f",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:05.776317"
+    },
+    "bob14": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03d90",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:06.550855"
+    },
+    "userpeter": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "joy"
+      },
+      "record_id": "689c77b4f760100661f03d91",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:07.213897"
+    },
+    "gunng": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03d92",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:07.941563"
+    },
+    "ryoma9527": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b4f760100661f03d93",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:08.588131"
+    },
+    "LittleBeauty": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03d94",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:09.834535"
+    },
+    "changmary": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03d95",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:11.082241"
+    },
+    "flybirdy": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "trust"
+      },
+      "record_id": "689c77b4f760100661f03d96",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:12.161521"
+    },
+    "huiyin220923": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03d97",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:12.757996"
+    },
+    "Ceferino": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03d98",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:13.434576"
+    },
+    "tgtg": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b4f760100661f03d99",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:14.152675"
+    },
+    "RodrigueZ810": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03d9a",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:14.823267"
+    },
+    "newhander": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03d9b",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:15.791630"
+    },
+    "CrackedVoice": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03d9c",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:18.418610"
+    },
+    "king181239": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "sadness"
+      },
+      "record_id": "689c77b4f760100661f03d9d",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:19.201162"
+    },
+    "sune9819": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b4f760100661f03d9e",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:20.063955"
+    },
+    "yang57": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b4f760100661f03d9f",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:20.783087"
+    },
+    "sheed30": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03da0",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:21.489419"
+    },
+    "s5517821": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03da1",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:22.182178"
+    },
+    "mynews": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "surprise"
+      },
+      "record_id": "689c77b4f760100661f03da2",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:22.997664"
+    },
+    "wuheroin": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "trust"
+      },
+      "record_id": "689c77b4f760100661f03da3",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:25.817699"
+    },
+    "key123987": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03da4",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:27.020591"
+    },
+    "attitudium": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03da5",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:27.614477"
+    },
+    "purin3333": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03da6",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:28.267673"
+    },
+    "laventidus": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03da7",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:28.883540"
+    },
+    "Tiphareth": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03da8",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:29.557831"
+    },
+    "Topwater": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03da9",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:30.653836"
+    },
+    "conanhide": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b4f760100661f03daa",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:31.807855"
+    },
+    "ucieric": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03dab",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:32.680661"
+    },
+    "btohsa": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b4f760100661f03dac",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:33.268963"
+    },
+    "much00035776": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03dad",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:34.258672"
+    },
+    "lunenera": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "trust"
+      },
+      "record_id": "689c77b4f760100661f03dae",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:35.235089"
+    },
+    "julies0215": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "joy"
+      },
+      "record_id": "689c77b4f760100661f03daf",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:35.946193"
+    },
+    "b777787": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b4f760100661f03db0",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:37.316697"
+    },
+    "ej4gjvm04": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b4f760100661f03db1",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:38.001241"
+    },
+    "Urbina": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03db2",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:38.565458"
+    },
+    "masalu1982": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03db3",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:39.123285"
+    },
+    "G54515": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "trust"
+      },
+      "record_id": "689c77b4f760100661f03db4",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:39.717391"
+    },
+    "beauman002": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03db5",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:40.361251"
+    },
+    "birdman5656": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "joy"
+      },
+      "record_id": "689c77b4f760100661f03db6",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:40.943246"
+    },
+    "Pet": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03db7",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:43.641679"
+    },
+    "xcvfrd": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03db8",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:44.243297"
+    },
+    "hermionex": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03db9",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:44.853626"
+    },
+    "irosehead": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "joy"
+      },
+      "record_id": "689c77b4f760100661f03dba",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:45.471701"
+    },
+    "dearjohn": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b4f760100661f03dbb",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:46.088154"
+    },
+    "SamWhite": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03dbc",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:46.690403"
+    },
+    "dj720c": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b4f760100661f03dbd",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:47.311333"
+    },
+    "acdawa": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03dbe",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:47.907381"
+    },
+    "mark31326": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03dbf",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:48.571518"
+    },
+    "fish3932000": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b4f760100661f03dc0",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:49.457649"
+    },
+    "KITAN": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03dc1",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:52.043426"
+    },
+    "IntoHebe": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03dc2",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:52.652770"
+    },
+    "jevix": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03dc3",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:53.348558"
+    },
+    "gting": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03dc4",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:54.218597"
+    },
+    "AudiA6": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "joy"
+      },
+      "record_id": "689c77b4f760100661f03dc5",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:54.861222"
+    },
+    "industrialld": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03dc6",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:55.518313"
+    },
+    "RBC54321": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "joy"
+      },
+      "record_id": "689c77b4f760100661f03dc7",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:41:58.679351"
+    },
+    "wfleowang": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03dc8",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:01.285167"
+    },
+    "cyching6713": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03dc9",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:01.948855"
+    },
+    "newtonyd": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03dca",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:02.697805"
+    },
+    "lewis97001": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03dcb",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:02.407977"
+    },
+    "KEYSOLIDER": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "trust"
+      },
+      "record_id": "689c77b4f760100661f03dcc",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:03.128845"
+    },
+    "puppycanfly": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03dcd",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:03.914010"
+    },
+    "kobe143": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "joy"
+      },
+      "record_id": "689c77b4f760100661f03dce",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:06.281154"
+    },
+    "asdeax08": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "trust"
+      },
+      "record_id": "689c77b4f760100661f03dcf",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:07.455667"
+    },
+    "lamune": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03dd0",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:08.471924"
+    },
+    "CoachKuester": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03dd1",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:09.160157"
+    },
+    "tony1331": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "trust"
+      },
+      "record_id": "689c77b4f760100661f03dd2",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:09.969445"
+    },
+    "budaixi": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "trust"
+      },
+      "record_id": "689c77b4f760100661f03dd3",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:11.287467"
+    },
+    "karmakarma": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b4f760100661f03dd4",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:12.465783"
+    },
+    "ewei001": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03dd5",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:13.089843"
+    },
+    "gpbp2266": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "joy"
+      },
+      "record_id": "689c77b4f760100661f03dd6",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:13.750980"
+    },
+    "s114752": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "surprise"
+      },
+      "record_id": "689c77b4f760100661f03dd7",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:15.134126"
+    },
+    "saiboos": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03dd8",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:15.895957"
+    },
+    "ChenDotQ": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03dd9",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:16.875522"
+    },
+    "Mood10207": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03dda",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:17.812381"
+    },
+    "allenz78": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b4f760100661f03ddb",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:18.426580"
+    },
+    "eztable": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "trust"
+      },
+      "record_id": "689c77b4f760100661f03ddc",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:19.099151"
+    },
+    "lakeisland": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "trust"
+      },
+      "record_id": "689c77b4f760100661f03ddd",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:19.743639"
+    },
+    "s900527": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03dde",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:20.495252"
+    },
+    "Jerry3732": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "fear"
+      },
+      "record_id": "689c77b4f760100661f03ddf",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:23.123200"
+    },
+    "amishitter": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03de0",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:23.752683"
+    },
+    "yarnt": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03de1",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:25.304156"
+    },
+    "bnnm": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "trust"
+      },
+      "record_id": "689c77b4f760100661f03de2",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:26.363305"
+    },
+    "sonnight": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03de3",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:27.203012"
+    },
+    "LUB500": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03de4",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:28.186620"
+    },
+    "dvdr2001": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03de5",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:28.872136"
+    },
+    "Mathematica": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03de6",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:29.546393"
+    },
+    "notimenofree": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03de7",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:30.133673"
+    },
+    "iamfc": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b4f760100661f03de8",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:30.773855"
+    },
+    "wanters": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b4f760100661f03de9",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:31.430483"
+    },
+    "kumafez": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b4f760100661f03dea",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:32.133462"
+    },
+    "akakbest": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03deb",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:32.804005"
+    },
+    "jumpdog5566": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "joy"
+      },
+      "record_id": "689c77b4f760100661f03dec",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:33.384327"
+    },
+    "isco": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03ded",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:34.305135"
+    },
+    "cgntutim": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "sadness"
+      },
+      "record_id": "689c77b4f760100661f03dee",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:35.143426"
+    },
+    "Yihsin0311": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03def",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:35.810790"
+    },
+    "Jefferay": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b4f760100661f03df0",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:36.500169"
+    },
+    "chumichumi": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03df1",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:37.220613"
+    },
+    "sky1235": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "sadness"
+      },
+      "record_id": "689c77b4f760100661f03df2",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:37.860139"
+    },
+    "St3480": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03df3",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:40.402674"
+    },
+    "azcooper": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anticipation"
+      },
+      "record_id": "689c77b4f760100661f03df4",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:40.971958"
+    },
+    "whiteflora6": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b4f760100661f03df5",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:41.533333"
+    },
+    "brian751204": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b4f760100661f03df6",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:42.181040"
+    },
+    "frank111": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03df7",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:43.800581"
+    },
+    "chawer": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03df8",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:44.439975"
+    },
+    "ultraccs": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "sadness"
+      },
+      "record_id": "689c77b4f760100661f03df9",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:44.998486"
+    },
+    "maxinehou": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03dfa",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:45.624448"
+    },
+    "sion1993": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03dfb",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:46.216303"
+    },
+    "TZUYIC": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03dfc",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:46.830409"
+    },
+    "shikop": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03dfd",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:47.467152"
+    },
+    "sunday0913": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b4f760100661f03dfe",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:48.033595"
+    },
+    "gowang19": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "surprise"
+      },
+      "record_id": "689c77b4f760100661f03dff",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:48.621310"
+    },
+    "eaious": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03e00",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:49.201380"
+    },
+    "tomhawkreal": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03e01",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:52.289635"
+    },
+    "billybbb": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03e02",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:53.204633"
+    },
+    "kinve1014": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "joy"
+      },
+      "record_id": "689c77b4f760100661f03e03",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:53.961566"
+    },
+    "themas": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03e04",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:54.555880"
+    },
+    "jetalpha": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03e05",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:55.181293"
+    },
+    "swommy": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03e06",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:55.888476"
+    },
+    "ivan22809": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03e07",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:42:59.950860"
+    },
+    "sheep0121": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03e08",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:43:00.608977"
+    },
+    "Cwot": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b4f760100661f03e09",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:43:01.445689"
+    },
+    "qday": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03e0a",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:43:02.283623"
+    },
+    "OPPAISuki": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "joy"
+      },
+      "record_id": "689c77b4f760100661f03e0b",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:43:04.006226"
+    },
+    "IY1227": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03e0c",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:43:06.833804"
+    },
+    "kissung": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03e0d",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:43:08.070250"
+    },
+    "cocogg": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03e0e",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:43:09.077596"
+    },
+    "dankyo": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03e0f",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:43:11.633787"
+    },
+    "semicoma": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03e10",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:43:12.660275"
+    },
+    "xxxg00w0": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b4f760100661f03e11",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:43:13.507899"
+    },
+    "perasa": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b5f760100661f03e12",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:43:14.744211"
+    },
+    "windangellin": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b5f760100661f03e13",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:43:15.476117"
+    },
+    "rsdy": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b5f760100661f03e14",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:43:16.722776"
+    },
+    "dinel7821967": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b5f760100661f03e15",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:43:17.646077"
+    },
+    "KGSox": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b5f760100661f03e16",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:43:19.000331"
+    },
+    "GRR": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b5f760100661f03e17",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:43:20.836648"
+    },
+    "Semaj543": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "joy"
+      },
+      "record_id": "689c77b5f760100661f03e18",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:43:22.275700"
+    },
+    "Belial1991": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b5f760100661f03e19",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:43:23.288444"
+    },
+    "QS531": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "sadness"
+      },
+      "record_id": "689c77b5f760100661f03e1a",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:43:24.909505"
+    },
+    "butten986": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b5f760100661f03e1b",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:43:28.253535"
+    },
+    "albert2942": {
+      "emotion_analysis": {
+        "Label": "POSITIVE",
+        "Emotion": "anger"
+      },
+      "record_id": "689c77b5f760100661f03e1c",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:43:29.055396"
+    },
+    "kilhi": {
+      "emotion_analysis": {
+        "Label": "NEGATIVE",
+        "Emotion": "disgust"
+      },
+      "record_id": "689c77b5f760100661f03e1d",
+      "legislator": "謝衣鳳",
+      "last_analyzed": "2025-08-15 12:43:30.107463"
+    }
+  },
+  "processing_stats": {
+    "total_records": 683,
+    "processed_count": 683,
+    "failed_count": 0,
+    "success_rate": 100.0,
+    "api_keys_used": 33,
+    "parallel_batches": 7,
+    "batch_size": 100,
+    "data_isolation": "enabled"
+  }
+}
