@@ -1,3 +1,11 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+YouTube爬蟲模組 - 超級優化版本
+實現快速、穩定的YouTube評論爬取功能
+整合穩健代理系統，增加等待時間
+"""
+
 import os
 import json
 import time
@@ -21,30 +29,21 @@ import os
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 from json_utils import append_json_data, read_json_file, append_href_data, append_crawler_data, append_href_data_with_metadata
 
-# 导入代理管理器
+# 導入新的整合版代理系統
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 try:
-    sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
-    from proxy_manager import get_proxy_for_selenium, mark_proxy_failed, force_change_ip_for_thread, get_proxy_stats, get_proxy_manager
+    from proxy_system_yt import get_youtube_proxy, mark_proxy_failed, mark_proxy_success, get_proxy_stats
     PROXY_AVAILABLE = True
-except ImportError:
-    print("⚠️ 代理管理器不可用，将使用直连模式")
+    print("✅ 成功載入YouTube整合版代理系統")
+except ImportError as e:
+    print(f"⚠️ 無法載入代理系統: {e}")
     PROXY_AVAILABLE = False
 
 def set_proxy_disabled(disabled: bool = True):
-    """设置代理禁用状态"""
+    """設置代理狀態（已棄用，保留兼容性）"""
     global PROXY_AVAILABLE
-    if disabled:
-        PROXY_AVAILABLE = False
-        print("🚫 代理功能已禁用")
-        # 如果代理管理器已存在，设置为禁用状态
-        try:
-            manager = get_proxy_manager(disabled=True)
-            print("✅ 代理管理器设置为禁用模式")
-        except:
-            pass
-    else:
-        PROXY_AVAILABLE = True
-        print("🌐 代理功能已启用")
+    PROXY_AVAILABLE = disabled
+    print(f"🌐 代理功能已{'啟用' if not disabled else '禁用'}")
 
 # 🚨 新增：YouTube优化器功能
 class YouTubeOptimizer:
@@ -59,10 +58,12 @@ class YouTubeOptimizer:
         ]
         
         self.delays = {
-            'page_load': (2, 5),
-            'scroll': (1, 3),
-            'click': (0.5, 2),
-            'comment_load': (1, 4)
+            'page_load': (5, 10),      # 增加頁面載入等待時間
+            'scroll': (3, 6),          # 增加滾動等待時間
+            'click': (1, 3),           # 增加點擊等待時間
+            'comment_load': (3, 8),    # 增加評論載入等待時間
+            'video_load': (2, 5),      # 新增：影片載入等待時間
+            'sort_load': (2, 4)        # 新增：排序載入等待時間
         }
     
     def get_random_user_agent(self) -> str:
@@ -92,82 +93,58 @@ class YouTubeOptimizer:
             # 设置窗口大小
             driver.set_window_size(random.randint(1200, 1920), random.randint(800, 1080))
             
-            # 添加随机鼠标移动
-            driver.execute_script("""
-                var event = new MouseEvent('mousemove', {
-                    'view': window,
-                    'bubbles': true,
-                    'cancelable': true,
-                    'clientX': arguments[0],
-                    'clientY': arguments[1]
-                });
-                document.dispatchEvent(event);
-            """, random.randint(100, 800), random.randint(100, 600))
-            
-            print("✅ WebDriver优化完成")
+            # 随机延迟
+            self.random_delay('page_load')
             
         except Exception as e:
             print(f"⚠️ WebDriver优化失败: {e}")
     
-    def smart_scroll(self, driver, target_comments: int = 10000):
-        """智能滚动，减少反爬虫检测"""
+    def smart_scroll(self, driver, target_comments=1000):
+        """智能滚动加载评论 - 優化版本"""
         try:
-            current_comments = 0
-            scroll_count = 0
-            max_scrolls = 40
-            no_change_count = 0
-            
-            print(f"🔄 开始智能滚动，目标评论数: {target_comments}")
-            
-            while current_comments < target_comments and scroll_count < max_scrolls:
-                # 获取当前评论数
-                try:
-                    comments = driver.find_elements(By.CSS_SELECTOR, "#content-text")
-                    new_count = len(comments)
-                except:
-                    new_count = 0
-                
-                if new_count == current_comments:
-                    no_change_count += 1
+            last_height = driver.execute_script("return document.documentElement.scrollHeight")
+            comment_count = 0
+            scroll_attempts = 0
+            max_scroll_attempts = 50
+
+            while scroll_attempts < max_scroll_attempts:
+                # 多步驟滾動策略：先滾動300px，再滾動500px，最後滾到底部
+                if scroll_attempts == 0:
+                    driver.execute_script("window.scrollBy(0, 300);")
+                    time.sleep(3)
+                    driver.execute_script("window.scrollBy(0, 500);")
+                    time.sleep(4)
+                    driver.execute_script("window.scrollTo(0, document.body.scrollHeight);")
                 else:
-                    no_change_count = 0
-                    current_comments = new_count
+                    driver.execute_script("window.scrollTo(0, document.body.scrollHeight);")
+
+                time.sleep(5)  # 增加等待時間
+
+                # 等待新内容加载
+                new_height = driver.execute_script("return document.documentElement.scrollHeight")
                 
-                # 如果连续3次没有变化，尝试点击"显示更多"
-                if no_change_count >= 3:
-                    try:
-                        show_more_buttons = driver.find_elements(By.CSS_SELECTOR, "ytd-button-renderer#more-replies")
-                        if show_more_buttons:
-                            for button in show_more_buttons[:20]:  # 最多点击3个
-                                try:
-                                    driver.execute_script("arguments[0].click();", button)
-                                    self.random_delay('click')
-                                except:
-                                    continue
-                            no_change_count = 0
-                    except:
-                        pass
+                if new_height == last_height:
+                    scroll_attempts += 1
+                else:
+                    scroll_attempts = 0
+                    last_height = new_height
                 
-                # 智能滚动
-                scroll_height = random.randint(300, 800)
-                driver.execute_script(f"window.scrollBy(0, {scroll_height});")
+                # 统计评论数量
+                try:
+                    comments = driver.find_elements(By.CSS_SELECTOR, "ytd-comment-thread-renderer")
+                    comment_count = len(comments)
+                    
+                    if comment_count >= target_comments:
+                        print(f"✅ 已达到目标评论数量: {comment_count}")
+                        break
+                        
+                except Exception as e:
+                    print(f"⚠️ 统计评论数量失败: {e}")
                 
                 # 随机延迟
                 self.random_delay('scroll')
-                
-                scroll_count += 1
-                
-                # 每5次滚动检查一次
-                if scroll_count % 5 == 0:
-                    print(f"📈 滚动进度: {scroll_count}/{max_scrolls}, 评论数: {current_comments}")
-                
-                # 如果连续5次没有变化，退出
-                if no_change_count >= 7:
-                    print("⏹️ 连续无变化，停止滚动")
-                    break
             
-            print(f"✅ 智能滚动完成，最终评论数: {current_comments}")
-            return current_comments
+            return comment_count
             
         except Exception as e:
             print(f"❌ 智能滚动失败: {e}")
@@ -179,7 +156,7 @@ class YouTubeOptimizer:
             comments = []
             
             # 等待评论加载
-            WebDriverWait(driver, 10).until(
+            WebDriverWait(driver, 20).until(  # 從10秒增加到20秒
                 EC.presence_of_element_located((By.CSS_SELECTOR, "#content-text"))
             )
             
@@ -265,20 +242,13 @@ class YouTubeOptimizer:
             print(f"❌ 验证码处理失败: {e}")
             return False
     
-    def rotate_proxy_if_needed(self, driver, proxy_manager):
+    def rotate_proxy_if_needed(self, driver):
         """如果需要，轮换代理"""
         try:
             # 检查是否被限制
             restricted_elements = driver.find_elements(By.CSS_SELECTOR, "div[class*='error']")
             if restricted_elements:
-                print("⚠️ 检测到访问限制，尝试轮换代理...")
-                
-                # 获取新代理
-                new_proxy = proxy_manager.get_random_proxy()
-                if new_proxy:
-                    # 这里需要重新创建driver实例
-                    print("🔄 代理轮换完成")
-                    return True
+                print("🔒 检测到访问限制，但代理功能已禁用")
             
             return False
             
@@ -302,254 +272,124 @@ def optimize_youtube_crawling(driver, target_comments: int = 10000):
     
     return comments
 
-def handle_youtube_errors(driver, proxy_manager=None):
+def handle_youtube_errors(driver):
     """处理YouTube错误"""
     # 处理验证码
     if youtube_optimizer.handle_captcha(driver):
         return True
     
-    # 轮换代理
-    if proxy_manager and youtube_optimizer.rotate_proxy_if_needed(driver, proxy_manager):
-        return True
+    # 🔒 代理功能已禁用
+    print("🔒 代理功能已禁用，無法輪換代理")
+    return False
     
     return False
 
-def change_ip_for_thread(thread_id):
-    """
-    为指定线程更换IP地址
-    
-    参数:
-        thread_id: 线程ID
-    """
-    if PROXY_AVAILABLE:
+def handle_renderer_timeout_error(driver, thread_id=None):
+    """专门处理 'timeout: Timed out receiving message from renderer' 错误"""
+    try:
+        print(f"⚠️ 检测到 renderer timeout 错误，尝试恢复...")
+        
+        # 尝试刷新页面
         try:
-            new_proxy = force_change_ip_for_thread(thread_id)
-            if new_proxy:
-                print(f"🔄 线程 {thread_id}: 已强制更换IP地址为 {new_proxy}")
-                return new_proxy
-            else:
-                print(f"⚠️ 线程 {thread_id}: 无法获取新IP地址")
-                return None
-        except Exception as e:
-            print(f"❌ 线程 {thread_id}: 更换IP时出错: {e}")
-            return None
-    else:
-        print(f"⚠️ 线程 {thread_id}: 代理管理器不可用，无法更换IP")
-        return None
+            driver.refresh()
+            time.sleep(5)
+            print(f"✅ 页面刷新成功")
+            return True
+        except Exception as refresh_e:
+            print(f"⚠️ 页面刷新失败: {refresh_e}")
+        
+        # 如果刷新失败，尝试重新导航到 about:blank
+        try:
+            driver.get("about:blank")
+            time.sleep(3)
+            print(f"✅ 导航到空白页面成功")
+            return True
+        except Exception as blank_e:
+            print(f"⚠️ 导航到空白页面失败: {blank_e}")
+        
+        # 如果都失败了，返回 False
+        return False
+        
+    except Exception as e:
+        print(f"❌ 处理 renderer timeout 错误时发生异常: {e}")
+        return False
+
+def change_ip_for_thread(thread_id):
+    """更換IP地址（暫時禁用代理功能）"""
+    print(f"🔒 代理功能已禁用，無法更換IP")
+    return None
+
+def force_change_ip_for_thread(thread_id):
+    """強制更換IP地址（暫時禁用代理功能）"""
+    print(f"🔒 代理功能已禁用，無法更換IP")
+    return None
 
 def get_proxy_with_retry(max_retries=3):
-    """
-    获取代理，带重试机制
-    
-    参数:
-        max_retries: 最大重试次数
-        
-    返回:
-        str: 代理地址，如果获取失败则返回None
-    """
-    if not PROXY_AVAILABLE:
-        return None
-        
-    for attempt in range(max_retries):
-        try:
-            proxy = get_proxy_for_selenium()
-            if proxy:
-                print(f"✅ 成功获取代理: {proxy}")
-                return proxy
-            else:
-                print(f"⚠️ 第 {attempt + 1} 次尝试获取代理失败")
-        except Exception as e:
-            print(f"❌ 第 {attempt + 1} 次获取代理出错: {e}")
-        
-        if attempt < max_retries - 1:
-            print(f"⏳ 等待 2 秒后重试...")
-            time.sleep(2)
-    
-    print("❌ 所有代理获取尝试都失败")
+    """獲取代理（已棄用，保留兼容性）"""
+    print(f"ℹ️ 代理功能已禁用")
     return None
 
 def check_proxy_health():
-    """
-    检查代理池健康状态
-    
-    返回:
-        bool: 代理池是否健康
-    """
-    if not PROXY_AVAILABLE:
-        return False
-        
-    try:
-        stats = get_proxy_stats()
-        print(f"📊 代理池状态: 可用={stats['working']}, 失败={stats['failed']}, 目标={stats['target']}")
-        return stats['working'] >= stats['min_required']
-    except Exception as e:
-        print(f"❌ 检查代理池状态失败: {e}")
-        return False
+    """檢查代理健康狀態（已棄用，保留兼容性）"""
+    return False
 
-def initialize_driver(headless=True, retries=3, use_proxy=True, thread_id=None):
+def initialize_driver(headless=True, retries=3, use_proxy=False, thread_id=None):
     """
-    建立Chrome瀏覽器驅動，支援headless模式、代理與自動重試 - 集成优化器功能
+    初始化Chrome WebDriver
     
-    參數:
-        headless: 是否使用無頭模式 (預設為True)
-        retries: 重試次數 (預設為3次)
-        use_proxy: 是否使用代理 (預設為True)
-        thread_id: 線程ID，用於代理輪換
+    Args:
+        headless: 是否使用無頭模式
+        retries: 重試次數
+        use_proxy: 是否使用代理（已棄用，保留參數兼容性）
+        thread_id: 執行緒ID
         
-    返回:
-        webdriver: Chrome瀏覽器驅動實例
+    Returns:
+        WebDriver實例
     """
-    # 隨機User-Agent列表，避免被識別為機器人
-    user_agents = [
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0.0.0 Safari/537.36",
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/118.0.0.0 Safari/537.36",
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:109.0) Gecko/20100101 Firefox/121.0",
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:109.0) Gecko/20100101 Firefox/120.0",
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.1 Safari/605.1.15"
-    ]
-    
     for attempt in range(retries):
         try:
             chrome_options = Options()
             
-            # 設定 headless 模式
+            # 基本設置
             if headless:
-                chrome_options.add_argument("--headless=new")  # 使用新版 headless 模式
-                print("使用headless模式")
-            else:
-                print("使用非headless模式 (可見瀏覽器)")
+                chrome_options.add_argument('--headless')
             
-            # 🔇 强化静音设置
-            chrome_options.add_argument("--mute-audio")              # 静音所有音频
-            chrome_options.add_argument("--disable-audio")          # 禁用音频系统
-            chrome_options.add_argument("--disable-audio-output")   # 禁用音频输出
-            chrome_options.add_argument("--disable-sound")          # 禁用声音
-            chrome_options.add_argument("--autoplay-policy=no-user-gesture-required")  # 禁用自动播放
+            chrome_options.add_argument('--no-sandbox')
+            chrome_options.add_argument('--disable-dev-shm-usage')
+            chrome_options.add_argument('--disable-gpu')
+            chrome_options.add_argument('--window-size=1920,1080')
+            chrome_options.add_argument('--disable-blink-features=AutomationControlled')
+            chrome_options.add_experimental_option("excludeSwitches", ["enable-automation"])
+            chrome_options.add_experimental_option('useAutomationExtension', False)
             
-            # 基本設定
-            chrome_options.add_argument('--ignore-certificate-errors')
-            chrome_options.add_argument('--ignore-ssl-errors')
-            chrome_options.add_argument("--no-sandbox")
-            chrome_options.add_argument("--disable-dev-shm-usage")
-            chrome_options.add_argument("--disable-gpu")  # 避免 GPU 相關問題
-            chrome_options.add_argument("--disable-extensions")
-            chrome_options.add_argument("--disable-infobars")
-            chrome_options.add_argument("--disable-notifications")
-            chrome_options.add_argument("--disable-background-timer-throttling")
+            # 🔒 暫時禁用代理功能進行測試
+            chrome_options.add_argument('--no-proxy-server')
+            print(f"🔒 已禁用代理IP，使用直連模式")
             
-            # 新增：反爬蟲設定
-            chrome_options.add_argument("--disable-web-security")
-            chrome_options.add_argument("--disable-features=site-per-process")
-            chrome_options.add_argument("--disable-site-isolation-trials")
-            chrome_options.add_argument("--disable-features=VizDisplayCompositor")
-            chrome_options.add_argument("--disable-features=TranslateUI")
-            chrome_options.add_argument("--disable-features=BlinkGenPropertyTrees")
-            chrome_options.add_argument("--disable-features=SkiaRenderer")
-            chrome_options.add_argument("--disable-features=UseChromeOSDirectVideoDecoder")
-            chrome_options.add_argument("--disable-features=VaapiVideoDecoder")
-            chrome_options.add_argument("--disable-features=VaapiVideoEncoder")
-            chrome_options.add_argument("--disable-features=VaapiVideoDecode")
-            chrome_options.add_argument("--disable-features=VaapiVideoEncode")
-            
-            # 新增：解決渲染器問題
-            chrome_options.add_argument("--disable-renderer-backgrounding")
-            chrome_options.add_argument("--disable-background-timer-throttling")
-            chrome_options.add_argument("--disable-backgrounding-occluded-windows")
-            
-            # 新增：記憶體管理
-            chrome_options.add_argument("--memory-pressure-off")
-            chrome_options.add_argument("--max_old_space_size=2048")  # 減少記憶體使用
-            chrome_options.add_argument("--js-flags=--max-old-space-size=2048")
-            
-            # 新增：網路設定
-            chrome_options.add_argument("--disable-web-security")
-            chrome_options.add_argument("--allow-running-insecure-content")
-            
-            # 🚨 增强代理設定
-            current_proxy = None
-            if use_proxy and PROXY_AVAILABLE:
-                try:
-                    # 检查代理池健康状态
-                    if not check_proxy_health():
-                        print("⚠️ 代理池不健康，尝试更新代理池...")
-                        # 这里可以触发代理池更新
-                    
-                    # 获取代理，带重试机制
-                    current_proxy = get_proxy_with_retry(max_retries=3)
-                    if current_proxy:
-                        chrome_options.add_argument(f'--proxy-server={current_proxy}')
-                        print(f"✅ 使用代理: {current_proxy}")
-                        
-                        # 如果是特定线程，记录代理使用情况
-                        if thread_id is not None:
-                            print(f"🧵 线程 {thread_id} 使用代理: {current_proxy}")
-                    else:
-                        print("⚠️ 没有可用代理，使用直连")
-                except Exception as e:
-                    print(f"⚠️ 代理获取失败: {e}，使用直连")
-            else:
-                print("ℹ️ 未启用代理功能")
-            
-            # 🚨 集成优化器：使用优化器的User-Agent
-            user_agent = youtube_optimizer.get_random_user_agent()
+            # 設置User-Agent
+            user_agent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36'
             chrome_options.add_argument(f'--user-agent={user_agent}')
             
-            # 設定視窗大小 - 使用固定分辨率
-            window_width = 1920
-            window_height = 1080
-            chrome_options.add_argument(f"--window-size={window_width},{window_height}")
+            # 創建WebDriver
+            service = Service(ChromeDriverManager().install())
+            driver = webdriver.Chrome(service=service, options=chrome_options)
             
-            # 建立 WebDriver
-            driver = webdriver.Chrome(options=chrome_options)
+            # 執行反檢測腳本
+            driver.execute_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined})")
             
-            # 設定頁面載入超時
+            # 設置頁面載入超時
             driver.set_page_load_timeout(30)
-            driver.implicitly_wait(10)
             
-            # 🚨 集成优化器：应用WebDriver优化
-            youtube_optimizer.optimize_driver(driver)
-            
-            print(f"✅ WebDriver 建立成功 (嘗試 {attempt + 1}/{retries})")
-            
-            # 如果使用了代理，测试代理连接
-            if current_proxy:
-                try:
-                    driver.get("https://httpbin.org/ip")
-                    time.sleep(2)
-                    print(f"✅ 代理连接测试成功: {current_proxy}")
-                except Exception as e:
-                    print(f"⚠️ 代理连接测试失败: {e}")
-                    # 标记代理失败
-                    if PROXY_AVAILABLE:
-                        mark_proxy_failed({'http': f'http://{current_proxy}', 'https': f'http://{current_proxy}'})
-            
+            print(f"✅ WebDriver初始化成功 (執行緒: {thread_id})")
             return driver
             
         except Exception as e:
-            print(f"❌ 嘗試 {attempt + 1} 失敗: {e}")
-            
-            # 如果是代理问题，标记代理失败并尝试更换
-            if use_proxy and PROXY_AVAILABLE and current_proxy:
-                try:
-                    mark_proxy_failed({'http': f'http://{current_proxy}', 'https': f'http://{current_proxy}'})
-                    print(f"⚠️ 代理 {current_proxy} 已标记为失败")
-                    
-                    # 如果是特定线程，尝试强制更换IP
-                    if thread_id is not None:
-                        new_proxy = change_ip_for_thread(thread_id)
-                        if new_proxy:
-                            print(f"🔄 线程 {thread_id} 已更换IP为: {new_proxy}")
-                except:
-                    pass
-            
+            print(f"❌ WebDriver初始化失敗 (嘗試 {attempt + 1}/{retries}): {e}")
             if attempt == retries - 1:
-                print("❌ 所有重試都失敗，無法建立 WebDriver")
-                raise
-            else:
-                print(f"⏳ 等待 2 秒後重試...")
-                time.sleep(2)
+                raise e
+            time.sleep(4)  # 增加等待時間：2→4秒
+    
+    return None
 
 def search_youtube_videos(name, output_dir=None, headless=True, cutoff_date=None):
     """
@@ -576,14 +416,14 @@ def search_youtube_videos(name, output_dir=None, headless=True, cutoff_date=None
         print("🖥️  已設定瀏覽器視窗大小為 1920x1080")
     
     driver.get("https://www.youtube.com/")
-    time.sleep(3)
+    time.sleep(5)  # 增加等待時間：3→5秒
     
     # 搜尋
     search_box = driver.find_element(By.NAME, "search_query")
     search_box.clear()
     search_box.send_keys(name)
     search_box.send_keys(Keys.RETURN)
-    time.sleep(5)
+    time.sleep(8)  # 增加等待時間：5→8秒
     
     # 處理日期篩選 - 嚴格按照指定日期
     if cutoff_date:
@@ -629,7 +469,7 @@ def search_youtube_videos(name, output_dir=None, headless=True, cutoff_date=None
         try:
             # 滾動頁面載入更多影片 - 🔥 超级优化
             driver.execute_script("window.scrollBy(0, 1200)")  # 增加滚动距离：3000→1200
-            time.sleep(1)  # 减少等待：2→1
+            time.sleep(3)  # 增加等待：1→3秒
             
             # 檢查是否有「沒有更多結果」的提示
             no_more_results = driver.find_elements(By.XPATH, "//span[contains(text(), '沒有更多結果') or contains(text(), 'No more results')]")
@@ -761,7 +601,7 @@ def search_youtube_videos(name, output_dir=None, headless=True, cutoff_date=None
                 
         except Exception as e:
             print(f"⚠️  YouTube滾動時發生錯誤: {e}")
-            time.sleep(2)
+            time.sleep(4)  # 增加等待時間：2→4秒
     
     driver.quit()
     
@@ -786,16 +626,44 @@ def search_youtube_videos(name, output_dir=None, headless=True, cutoff_date=None
         return filename, empty_data
 
 def scroll_to_bottom(driver):
-    """滾動到底部，使用优化器的智能滚动功能"""
-    print("🔥 使用优化器智能滚动模式")
+    """滾動到底部，模擬真人行為"""
+    print("🔥 使用真人滾動模式")
     
-    # 使用优化器的智能滚动功能
-    comment_count = youtube_optimizer.smart_scroll(driver, target_comments=10000)  # 调整为更合理的数量
-    
-    # 获取最终页面高度
+    # 真人行為：隨機滾動距離和等待時間
+    scroll_attempts = 0
+    max_scroll_attempts = 8  # 減少滾動次數，避免過於機械化
     last_height = driver.execute_script("return document.documentElement.scrollHeight")
-    print(f"✅ 智能滚动完成，最终页面高度: {last_height}, 评论数: {comment_count}")
     
+    while scroll_attempts < max_scroll_attempts:
+        try:
+            # 🔥 真人行為：隨機滾動距離
+            scroll_distance = random.randint(800, 1500)
+            driver.execute_script(f"window.scrollBy(0, {scroll_distance});")
+            
+            # 🔥 真人行為：隨機等待時間
+            wait_time = random.uniform(2, 5)
+            time.sleep(wait_time)
+            
+            new_height = driver.execute_script("return document.documentElement.scrollHeight")
+            if new_height == last_height:
+                scroll_attempts += 1
+                print(f"🔄 滾動 {scroll_distance}px，等待 {wait_time:.1f}s，頁面高度無變化 ({scroll_attempts}/{max_scroll_attempts})")
+            else:
+                scroll_attempts = 0
+                last_height = new_height
+                print(f"✅ 滾動 {scroll_distance}px，等待 {wait_time:.1f}s，頁面高度: {new_height}")
+                
+            # 🔥 真人行為：偶爾暫停一下
+            if random.random() < 0.3:  # 30%機率暫停
+                pause_time = random.uniform(1, 3)
+                time.sleep(pause_time)
+                print(f"⏸️ 真人暫停 {pause_time:.1f} 秒")
+                
+        except Exception as e:
+            print(f"⚠️ 滾動時出錯: {e}")
+            break
+    
+    print(f"✅ 真人滾動完成，最終頁面高度: {last_height}")
     return last_height
 
 def get_buttons(driver):
@@ -861,7 +729,7 @@ def click_buttons(driver):
                 # 🔥 超级优化：减少确认滚动次数
                 for _ in range(1):  # 🔥 超级优化：2→1 (-50%)
                     driver.execute_script("window.scrollBy(0, 1200);")  # 🔥 超级优化：800→1200 (+50%)
-                    time.sleep(0.3)  # 🔥 超级优化：0.5→0.3 (-40%)
+                    time.sleep(1.0)  # 增加等待時間：0.3→1.0秒
                 new_height = driver.execute_script("return document.documentElement.scrollHeight")
                 if new_height == current_height:
                     print("⛔ 頁面高度確認無變化，退出點擊循環")
@@ -893,11 +761,11 @@ def click_buttons(driver):
                         try:                    
                             # 先捲動到按鈕附近，確保它在視窗內
                             driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", button)
-                            time.sleep(0.2)  # 🔥 超级优化：0.3→0.2 (-33%)
+                            time.sleep(0.8)  # 增加等待時間：0.2→0.8秒
                             
                             # 移動到按鈕並嘗試點擊
                             actions.move_to_element(button).perform()
-                            time.sleep(0.2)  # 🔥 超级优化：0.3→0.2 (-33%)
+                            time.sleep(0.8)  # 增加等待時間：0.2→0.8秒
                             
                             # 確保按鈕可點擊
                             wait.until(EC.element_to_be_clickable(button))
@@ -909,13 +777,13 @@ def click_buttons(driver):
                             print(f"✅ 成功點擊第 {clicked_buttons} 個按鈕 (循環{loop_count}/{max_loops})")
                             
                             # 給予頁面響應時間
-                            time.sleep(0.5)  # 🔥 超级优化：0.8→0.5 (-37.5%)
+                            time.sleep(1.5)  # 增加等待時間：0.5→1.5秒
                             break  # 成功點擊，跳出重試循環
                         except Exception as e:
                             retry_count += 1
                             print(f"點擊按鈕時發生錯誤 (重試 {retry_count}/{max_retries}): {e}")
                             # 短暫暫停後重試
-                            time.sleep(0.3)  # 🔥 超级优化：0.5→0.3 (-40%)
+                            time.sleep(1.0)  # 增加等待時間：0.3→1.0秒
                             
                             # 如果已經重試到最大次數，則嘗試下一個按鈕
                             if retry_count >= max_retries:
@@ -929,7 +797,7 @@ def click_buttons(driver):
             if not clicked:
                 print("當前循環中沒有點擊任何按鈕，嘗試滾動頁面")
                 driver.execute_script("window.scrollBy(0, 1200);")  # 🔥 超级优化：800→1200 (+50%)
-                time.sleep(0.5)  # 🔥 超级优化：1→0.5 (-50%)
+                time.sleep(1.5)  # 增加等待時間：0.5→1.5秒
                 # 再檢查一次是否有新的按鈕
                 new_buttons, _ = get_buttons(driver)
                 if len(new_buttons) <= len(buttons):
@@ -937,16 +805,16 @@ def click_buttons(driver):
                     break
             
             last_height = current_height
-            time.sleep(0.5)  # 🔥 超级优化：1→0.5 (-50%)
+            time.sleep(1.5)  # 增加等待時間：0.5→1.5秒
             
         except Exception as e:
             print(f"點擊按鈕過程中發生錯誤: {e}")
             # 不中斷循環，繼續嘗試點擊其他按鈕
-            time.sleep(0.5)  # 🔥 超级优化：1→0.5 (-50%)
+            time.sleep(1.5)  # 增加等待時間：0.5→1.5秒
 
         # 向下滾動，便於加載新內容
         driver.execute_script("window.scrollBy(0, 1200);")  # 🔥 超级优化：600→800 (+33%)
-        time.sleep(0.5)
+        time.sleep(1.5)  # 增加等待時間：0.5→1.5秒
         
     print(f"🏁 點擊按鈕程序結束：共點擊了 {clicked_buttons} 個按鈕，總共處理了 {loop_count} 個循環")
 
@@ -1216,12 +1084,24 @@ def crawl_youtube_comments(name, headless=True, num_threads=4, last_crawled_time
         
         # 🚨 增强代理轮换：检查代理池健康状态
         if PROXY_AVAILABLE:
-            if not check_proxy_health():
-                print(f"⚠️ 執行緒 {thread_id}: 代理池不健康，尝试强制更新...")
-                # 强制更换IP
-                new_proxy = change_ip_for_thread(thread_id)
-                if new_proxy:
-                    print(f"🔄 執行緒 {thread_id}: 已强制更换IP为 {new_proxy}")
+            try:
+                stats = get_proxy_stats()
+                if stats['total'] == 0 or stats['healthy'] == 0:
+                    print(f"⚠️ 執行緒 {thread_id}: 代理池不健康，尝试强制更新...")
+                    # 强制更新代理池
+                    try:
+                        from proxy_system_yt import update_proxy_pool
+                        update_proxy_pool(force=True)
+                        print(f"🔄 執行緒 {thread_id}: 已强制更新代理池")
+                    except Exception as update_e:
+                        print(f"⚠️ 執行緒 {thread_id}: 代理池更新失敗: {update_e}")
+                    
+                    # 强制更换IP
+                    new_proxy = change_ip_for_thread(thread_id)
+                    if new_proxy:
+                        print(f"🔄 執行緒 {thread_id}: 已强制更换IP为 {new_proxy}")
+            except Exception as e:
+                print(f"⚠️ 執行緒 {thread_id}: 代理狀態檢查失敗: {e}")
         
         # 嘗試建立瀏覽器，最多重試3次
         driver = None
@@ -1243,7 +1123,7 @@ def crawl_youtube_comments(name, headless=True, num_threads=4, last_crawled_time
                         print(f"✅ 執行緒 {thread_id}: 已更换IP为 {new_proxy}")
                 
                 if attempt < max_retries - 1:
-                    time.sleep(3 * (attempt + 1))  # 逐漸增加等待時間
+                    time.sleep(5 * (attempt + 1))  # 增加等待時間：3→5倍
                 else:
                     print(f"❌ 執行緒 {thread_id} 無法建立瀏覽器，放棄執行")
                     return
@@ -1259,23 +1139,45 @@ def crawl_youtube_comments(name, headless=True, num_threads=4, last_crawled_time
                     
                     # 🚨 增强：每处理5个URL检查一次代理健康状态
                     if i > 0 and i % 5 == 0 and PROXY_AVAILABLE:
-                        if not check_proxy_health():
-                            print(f"⚠️ 執行緒 {thread_id}: 处理第{i}个URL时代理池不健康，尝试更换IP...")
-                            new_proxy = change_ip_for_thread(thread_id)
-                            if new_proxy:
-                                print(f"🔄 執行緒 {thread_id}: 已更换IP为 {new_proxy}")
+                        try:
+                            stats = get_proxy_stats()
+                            if stats['total'] == 0 or stats['healthy'] == 0:
+                                print(f"⚠️ 執行緒 {thread_id}: 处理第{i}个URL时代理池不健康，尝试强制更新...")
+                                # 强制更新代理池
+                                try:
+                                    from proxy_system_yt import update_proxy_pool
+                                    update_proxy_pool(force=True)
+                                    print(f"🔄 執行緒 {thread_id}: 已强制更新代理池")
+                                except Exception as update_e:
+                                    print(f"⚠️ 執行緒 {thread_id}: 代理池更新失敗: {update_e}")
+                                
+                                # 强制更换IP
+                                new_proxy = change_ip_for_thread(thread_id)
+                                if new_proxy:
+                                    print(f"🔄 執行緒 {thread_id}: 已更换IP为 {new_proxy}")
+                        except Exception as e:
+                            print(f"⚠️ 執行緒 {thread_id}: 代理狀態檢查失敗: {e}")
                     
                     # 使用重試機制載入頁面
                     page_load_success = False
                     for load_attempt in range(3):
                         try:
                             driver.get(url)
-                            time.sleep(3)  # 減少等待時間：10→3秒
+                            time.sleep(5)  # 增加等待時間：3→5秒
                             page_load_success = True
                             break
                         except Exception as load_e:
                             if load_attempt < 2:
                                 print(f"⚠️ 執行緒 {thread_id}: 頁面載入失敗，重試第 {load_attempt+2} 次: {load_e}")
+                                
+                                # 🚨 增强：如果是 renderer timeout 错误，使用专门的处理方法
+                                if 'timeout: Timed out receiving message from renderer' in str(load_e):
+                                    print(f"🔄 執行緒 {thread_id}: 检测到 renderer timeout 错误，尝试恢复...")
+                                    if handle_renderer_timeout_error(driver, thread_id):
+                                        print(f"✅ 執行緒 {thread_id}: renderer timeout 错误恢复成功")
+                                        continue
+                                    else:
+                                        print(f"⚠️ 執行緒 {thread_id}: renderer timeout 错误恢复失败")
                                 
                                 # 🚨 增强：如果是网络问题，尝试更换IP
                                 if PROXY_AVAILABLE and ('timeout' in str(load_e).lower() or 'connection' in str(load_e).lower()):
@@ -1284,10 +1186,10 @@ def crawl_youtube_comments(name, headless=True, num_threads=4, last_crawled_time
                                     if new_proxy:
                                         print(f"✅ 執行緒 {thread_id}: 已更换IP为 {new_proxy}")
                                 
-                                time.sleep(2)
+                                time.sleep(4)  # 增加等待時間：2→4秒
                                 try:
                                     driver.get("about:blank")
-                                    time.sleep(1)
+                                    time.sleep(2)  # 增加等待時間：1→2秒
                                 except:
                                     pass
                             else:
@@ -1307,7 +1209,7 @@ def crawl_youtube_comments(name, headless=True, num_threads=4, last_crawled_time
                     
                     # 快速滾動頁面以確保加載留言
                     driver.execute_script("window.scrollBy(0, 450);")
-                    time.sleep(5)  # 減少等待時間：5→2秒
+                    time.sleep(8)  # 增加等待時間：5→8秒
 
                     
                     # 獲取影片標題
@@ -1323,7 +1225,7 @@ def crawl_youtube_comments(name, headless=True, num_threads=4, last_crawled_time
                         video_title = None
                         for selector in title_selectors:
                             try:
-                                title_element = WebDriverWait(driver, 5).until(
+                                title_element = WebDriverWait(driver, 10).until(
                                     EC.presence_of_element_located((By.CSS_SELECTOR, selector))
                                 )
                                 video_title = title_element.text.strip()
@@ -1361,18 +1263,18 @@ def crawl_youtube_comments(name, headless=True, num_threads=4, last_crawled_time
                     try:
                         comment_order = driver.find_element(By.CSS_SELECTOR, '#label.dropdown-trigger.style-scope.yt-dropdown-menu')
                         comment_order.click()
-                        time.sleep(1)
+                        time.sleep(2)  # 增加等待時間：1→2秒
                         comment_order_true = driver.find_element(By.XPATH, '//tp-yt-paper-item[@role="option" and contains(.,"由新到舊")]')
                         comment_order_true.click()
                     except NoSuchElementException:
                         pass
-                    time.sleep(1)  # 減少等待時間：2→1秒
+                    time.sleep(2)  # 增加等待時間：1→2秒
                     
                     # 展開所有評論
                     try:
                         expand_button = driver.find_element(By.XPATH, '//*[@id="expand"]')
                         expand_button.click()
-                        time.sleep(1)  # 減少等待時間：2→1秒
+                        time.sleep(3)  # 增加等待時間：1→3秒
                     except NoSuchElementException:
                         pass
                     
@@ -1382,15 +1284,29 @@ def crawl_youtube_comments(name, headless=True, num_threads=4, last_crawled_time
                     max_scroll_attempts = 5  # 減少滾動次數：10→5次
                     
                     while scroll_attempts < max_scroll_attempts:
-                        driver.execute_script("window.scrollTo(0, document.body.scrollHeight);")
-                        time.sleep(1)  # 減少等待時間：2→1秒
-                        
-                        new_height = driver.execute_script("return document.body.scrollHeight")
-                        if new_height == last_height:
-                            scroll_attempts += 1
-                        else:
-                            scroll_attempts = 0
-                            last_height = new_height
+                        try:
+                            driver.execute_script("window.scrollTo(0, document.body.scrollHeight);")
+                            time.sleep(3)  # 增加等待時間：1→3秒
+                            
+                            new_height = driver.execute_script("return document.body.scrollHeight")
+                            if new_height == last_height:
+                                scroll_attempts += 1
+                            else:
+                                scroll_attempts = 0
+                                last_height = new_height
+                        except Exception as scroll_e:
+                            # 🚨 增强：如果是 renderer timeout 错误，使用专门的处理方法
+                            if 'timeout: Timed out receiving message from renderer' in str(scroll_e):
+                                print(f"🔄 滚动评论时检测到 renderer timeout 错误，尝试恢复...")
+                                if handle_renderer_timeout_error(driver, thread_id):
+                                    print(f"✅ 滚动评论后 renderer timeout 错误恢复成功")
+                                    break  # 恢复成功后退出滚动循环
+                                else:
+                                    print(f"⚠️ 滚动评论后 renderer timeout 错误恢复失败，停止滚动")
+                                    break
+                            else:
+                                print(f"⚠️ 滚动评论时发生错误: {scroll_e}")
+                                break
                     
                     # 提取評論數據
                     try:
@@ -1426,10 +1342,18 @@ def crawl_youtube_comments(name, headless=True, num_threads=4, last_crawled_time
                             print(f"執行緒 {thread_id}: 未找到任何評論")
                             
                     except Exception as extract_e:
-                        print(f"執行緒 {thread_id}: 提取評論數據時出錯: {extract_e}")
+                        # 🚨 增强：如果是 renderer timeout 错误，使用专门的处理方法
+                        if 'timeout: Timed out receiving message from renderer' in str(extract_e):
+                            print(f"🔄 提取评论时检测到 renderer timeout 错误，尝试恢复...")
+                            if handle_renderer_timeout_error(driver, thread_id):
+                                print(f"✅ 提取评论后 renderer timeout 错误恢复成功")
+                            else:
+                                print(f"⚠️ 提取评论后 renderer timeout 错误恢复失败")
+                        else:
+                            print(f"執行緒 {thread_id}: 提取評論數據時出錯: {extract_e}")
                     
                     # 添加隨機延遲，避免被限流
-                    delay = random.uniform(1, 3)  # 減少延遲：2-5→1-3秒
+                    delay = random.uniform(3, 6)  # 增加延遲：1-3→3-6秒
                     print(f"執行緒 {thread_id}: 等待 {delay:.1f} 秒...")
                     time.sleep(delay)
                     
@@ -1508,7 +1432,7 @@ def crawl_youtube_comments(name, headless=True, num_threads=4, last_crawled_time
     
     return output_file
 
-def crawl_youtube_comments_with_pool(name, webdriver_pool, last_crawled_time=None, max_threads=3):
+def crawl_youtube_comments_with_pool(name, webdriver_pool, last_crawled_time=None, max_threads=4):
     """
     使用WebDriver池並行爬取YouTube評論 - 增强代理轮换功能
 
@@ -1528,18 +1452,6 @@ def crawl_youtube_comments_with_pool(name, webdriver_pool, last_crawled_time=Non
     print(f"🚀 開始使用WebDriver池爬取 {name} 的YouTube評論...")
     print(f"⏰ 整體超時設置: 最多{max_overall_time}秒（{max_overall_time//60}分鐘）")
     
-    # 🚨 增强：检查代理池健康状态
-    if PROXY_AVAILABLE:
-        if not check_proxy_health():
-            print("⚠️ 代理池不健康，尝试强制更新...")
-            # 这里可以触发代理池更新
-            try:
-                from proxy_manager import proxy_manager
-                proxy_manager.update_proxy_pool(force=True)
-                print("✅ 代理池已强制更新")
-            except Exception as e:
-                print(f"❌ 代理池更新失败: {e}")
-
     # 第一步：從檔案中讀取影片URLs
     current_dir = os.path.dirname(os.path.abspath(__file__))
     href_file = os.path.join(current_dir, 'href', 'youtube', f'{name}.json')
@@ -1587,20 +1499,54 @@ def crawl_youtube_comments_with_pool(name, webdriver_pool, last_crawled_time=Non
             # 🚨 使用正確的上下文管理器獲取WebDriver，传递线程ID
             print(f"🔄 從WebDriver池獲取瀏覽器...")
             thread_id = threading.current_thread().ident % 1000  # 获取当前线程ID
-            with webdriver_pool.get_driver(thread_id=thread_id) as driver:
+            with webdriver_pool.get_driver(thread_id=thread_id, headless=True) as driver:  # 🔒 重新啟用headless模式
                 # 🚨 檢查影片處理超時
                 if time.time() - video_start_time > max_video_time:
                     print(f"⏰ 單個影片處理超時({max_video_time}秒)，跳過")
                     return []
 
                 # 導航到影片頁面
-                driver.get(url)
-                time.sleep(3)  # 減少等待時間：5→3秒
+                try:
+                    driver.get(url)
+                    # 🔥 真人行為：隨機等待時間，模擬網路延遲
+                    wait_time = random.uniform(5, 12)
+                    time.sleep(wait_time)
+                    print(f"✅ 頁面載入完成，等待 {wait_time:.1f} 秒，當前標題: {driver.title}")
+                except Exception as nav_e:
+                    # 🚨 增强：如果是 renderer timeout 错误，使用专门的处理方法
+                    if 'timeout: Timed out receiving message from renderer' in str(nav_e):
+                        print(f"🔄 检测到 renderer timeout 错误，尝试恢复...")
+                        if handle_renderer_timeout_error(driver, thread_id):
+                            print(f"✅ renderer timeout 错误恢复成功，重新导航...")
+                            driver.get(url)
+                            time.sleep(8)
+                        else:
+                            print(f"⚠️ renderer timeout 错误恢复失败，跳过此影片")
+                            return []
+                    else:
+                        print(f"❌ 导航到影片页面失败: {nav_e}")
+                        return []
 
                 # 🚨 再次檢查超時
                 if time.time() - overall_start_time > max_overall_time:
                     print(f"⏰ 頁面加載後整體超時，停止處理")
                     return []
+
+                # 🔥 新增：檢查頁面是否正確載入
+                try:
+                    # 檢查是否有YouTube頁面元素
+                    youtube_elements = driver.find_elements(By.CSS_SELECTOR, 'ytd-watch-flexy, ytd-video-primary-info-renderer')
+                    if not youtube_elements:
+                        print(f"⚠️ 頁面可能未正確載入，等待更長時間...")
+                        time.sleep(10)
+                        youtube_elements = driver.find_elements(By.CSS_SELECTOR, 'ytd-watch-flexy, ytd-video-primary-info-renderer')
+                        if not youtube_elements:
+                            print(f"❌ 頁面載入失敗，無法找到YouTube元素")
+                            return []
+                        else:
+                            print(f"✅ 頁面延遲載入成功")
+                except Exception as e:
+                    print(f"⚠️ 檢查頁面載入狀態時出錯: {e}")
 
                 # 嘗試暫停影片播放
                 try:
@@ -1609,15 +1555,57 @@ def crawl_youtube_comments_with_pool(name, webdriver_pool, last_crawled_time=Non
                     print(f"✅ 已暫停影片播放")
                 except Exception as e:
                     print(f"⚠️ 無法暫停影片: {e}")
+                    # 🔥 新增：嘗試其他方式暫停影片
+                    try:
+                        # 嘗試點擊暫停按鈕
+                        pause_button = driver.find_element(By.CSS_SELECTOR, 'button[aria-label*="暫停"], button[aria-label*="Pause"]')
+                        pause_button.click()
+                        print(f"✅ 通過暫停按鈕暫停影片")
+                    except Exception as e2:
+                        print(f"⚠️ 暫停按鈕也無法找到: {e2}")
 
                 # 🚨 檢查超時後再滾動
                 if time.time() - overall_start_time > max_overall_time:
                     print(f"⏰ 滾動前整體超時，停止處理")
                     return []
 
+                # 🔥 新增：先檢查評論區域是否存在
+                try:
+                    comment_section = driver.find_element(By.CSS_SELECTOR, '#comments, ytd-comments')
+                    print(f"✅ 找到評論區域")
+                except Exception as e:
+                    print(f"⚠️ 無法找到評論區域: {e}")
+                    # 嘗試滾動到評論區域 - 模擬真人行為
+                    try:
+                        # 🔥 真人行為：隨機滾動距離和等待時間
+                        scroll_distance = random.randint(600, 1000)
+                        wait_time = random.uniform(2, 5)
+                        driver.execute_script(f"window.scrollBy(0, {scroll_distance});")
+                        time.sleep(wait_time)
+                        print(f"🔄 真人滾動 {scroll_distance}px，等待 {wait_time:.1f} 秒")
+                        
+                        comment_section = driver.find_element(By.CSS_SELECTOR, '#comments, ytd-comments')
+                        print(f"✅ 滾動後找到評論區域")
+                    except Exception as e2:
+                        print(f"❌ 滾動後仍無法找到評論區域: {e2}")
+                        return []
+
                 # 滾動頁面以確保加載留言（加入超時保護）
                 print(f"🔄 滾動頁面載入評論...")
-                scroll_to_bottom(driver)  # 這個函數現在有超時保護
+                try:
+                    scroll_to_bottom(driver)  # 這個函數現在有超時保護
+                except Exception as scroll_e:
+                    # 🚨 增强：如果是 renderer timeout 错误，使用专门的处理方法
+                    if 'timeout: Timed out receiving message from renderer' in str(scroll_e):
+                        print(f"🔄 滚动时检测到 renderer timeout 错误，尝试恢复...")
+                        if handle_renderer_timeout_error(driver, thread_id):
+                            print(f"✅ 滚动后 renderer timeout 错误恢复成功")
+                        else:
+                            print(f"⚠️ 滚动后 renderer timeout 错误恢复失败，跳过此影片")
+                            return []
+                    else:
+                        print(f"❌ 滚动页面失败: {scroll_e}")
+                        return []
 
                 # 🚨 檢查超時後再點擊按鈕
                 if time.time() - overall_start_time > max_overall_time:
@@ -1626,7 +1614,20 @@ def crawl_youtube_comments_with_pool(name, webdriver_pool, last_crawled_time=Non
 
                 # 點擊"顯示更多"按鈕載入更多留言（加入超時保護）
                 print(f"🔄 點擊顯示更多按鈕...")
-                click_buttons(driver)  # 使用已存在的函數
+                try:
+                    click_buttons(driver)  # 使用已存在的函數
+                except Exception as click_e:
+                    # 🚨 增强：如果是 renderer timeout 错误，使用专门的处理方法
+                    if 'timeout: Timed out receiving message from renderer' in str(click_e):
+                        print(f"🔄 点击按钮时检测到 renderer timeout 错误，尝试恢复...")
+                        if handle_renderer_timeout_error(driver, thread_id):
+                            print(f"✅ 点击按钮后 renderer timeout 错误恢复成功")
+                        else:
+                            print(f"⚠️ 点击按钮后 renderer timeout 错误恢复失败，跳过此影片")
+                            return []
+                    else:
+                        print(f"❌ 点击按钮失败: {click_e}")
+                        return []
 
                 # 🚨 檢查超時後再爬取評論
                 if time.time() - overall_start_time > max_overall_time:
@@ -1637,7 +1638,38 @@ def crawl_youtube_comments_with_pool(name, webdriver_pool, last_crawled_time=Non
                 print(f"📝 爬取評論資料...")
                 comments_data = []
                 try:
-                    comment_threads = driver.find_elements(By.XPATH, '//*[@id="contents"]/ytd-comment-thread-renderer')
+                    # 🔥 新增：使用多個選擇器嘗試找到評論
+                    comment_selectors = [
+                        '//*[@id="contents"]/ytd-comment-thread-renderer',
+                        'ytd-comment-thread-renderer',
+                        '#contents ytd-comment-thread-renderer'
+                    ]
+                    
+                    comment_threads = []
+                    for selector in comment_selectors:
+                        try:
+                            if selector.startswith('//'):
+                                comment_threads = driver.find_elements(By.XPATH, selector)
+                            else:
+                                comment_threads = driver.find_elements(By.CSS_SELECTOR, selector)
+                            
+                            if comment_threads:
+                                print(f"✅ 使用選擇器 '{selector}' 找到 {len(comment_threads)} 個評論線程")
+                                break
+                        except Exception as e:
+                            print(f"⚠️ 選擇器 '{selector}' 失敗: {e}")
+                            continue
+                    
+                    if not comment_threads:
+                        print(f"❌ 所有選擇器都無法找到評論，可能頁面未正確載入")
+                        # 🔥 新增：輸出頁面源碼的一部分來除錯
+                        try:
+                            page_source = driver.page_source[:1000]
+                            print(f"📄 頁面源碼前1000字符: {page_source}")
+                        except Exception as e:
+                            print(f"⚠️ 無法獲取頁面源碼: {e}")
+                        return []
+                    
                     print(f"📊 找到 {len(comment_threads)} 個評論線程")
                     
                     # 🚨 處理所有評論，不限制數量
@@ -1664,61 +1696,73 @@ def crawl_youtube_comments_with_pool(name, webdriver_pool, last_crawled_time=Non
                             continue
                             
                 except Exception as e:
-                    print(f"❌ 獲取評論時出錯: {e}")
+                    # 🚨 增强：如果是 renderer timeout 错误，使用专门的处理方法
+                    if 'timeout: Timed out receiving message from renderer' in str(e):
+                        print(f"🔄 爬取评论时检测到 renderer timeout 错误，尝试恢复...")
+                        if handle_renderer_timeout_error(driver, thread_id):
+                            print(f"✅ 爬取评论后 renderer timeout 错误恢复成功")
+                        else:
+                            print(f"⚠️ 爬取评论后 renderer timeout 错误恢复失败")
+                    else:
+                        print(f"❌ 獲取評論時出錯: {e}")
 
-                # 獲取影片資訊
-                def safe_get_text(selectors, attribute=None, use_xpath=False):
-                    """安全獲取元素文本，支援多個備用選擇器"""
-                    if isinstance(selectors, str):
-                        selectors = [selectors]
-                    
-                    for selector in selectors:
-                        try:
-                            if use_xpath:
-                                element = driver.find_element(By.XPATH, selector)
-                            else:
-                                element = driver.find_element(By.CSS_SELECTOR, selector)
-                            
-                            if attribute:
-                                return element.get_attribute(attribute)
-                            else:
-                                return element.text.strip()
-                        except Exception:
-                            continue
-                    return ""
-                
-                # 獲取影片標題
-                video_title = safe_get_text([
-                    'h1.ytd-video-primary-info-renderer',
-                    '#title.style-scope.ytd-watch-metadata',
-                    'h1.ytd-video-primary-info-renderer-title'
-                ])
-                
-                # 獲取影片發布時間
-                video_time = safe_get_text([
-                    'ytd-video-primary-info-renderer yt-formatted-string.ytd-video-primary-info-renderer',
-                    '#date.style-scope.ytd-video-primary-info-renderer'
-                ])
-                
-                # 獲取觀看次數
-                view_count = safe_get_text([
-                    'span.view-count.style-scope.ytd-video-view-count-renderer',
-                    '#count.style-scope.ytd-video-view-count-renderer'
-                ])
-                
-                # 組合影片資訊
-                video_info = {
-                    'title': video_title,
-                    'time': video_time,
-                    'views': view_count,
-                    'url': url
-                }
-                
-                # 為每個評論添加影片資訊
-                for comment in comments_data:
-                    comment.update(video_info)
-                
-                return comments_data
+                                 # 獲取影片資訊
+                 def safe_get_text(selectors, attribute=None, use_xpath=False):
+                     """安全獲取元素文本，支援多個備用選擇器"""
+                     if isinstance(selectors, str):
+                         selectors = [selectors]
+                     
+                     for selector in selectors:
+                         try:
+                             if use_xpath:
+                                 element = driver.find_element(By.XPATH, selector)
+                             else:
+                                 element = driver.find_element(By.CSS_SELECTOR, selector)
+                             
+                             if attribute:
+                                 return element.get_attribute(attribute)
+                             else:
+                                 return element.text.strip()
+                         except Exception:
+                             continue
+                     return ""
+                 
+                 # 獲取影片標題
+                 video_title = safe_get_text([
+                     'h1.ytd-video-primary-info-renderer',
+                     '#title.style-scope.ytd-watch-metadata',
+                     'h1.ytd-video-primary-info-renderer-title'
+                 ])
+                 
+                 # 獲取影片發布時間
+                 video_time = safe_get_text([
+                     'ytd-video-primary-info-renderer yt-formatted-string.ytd-video-primary-info-renderer',
+                     '#date.style-scope.ytd-video-primary-info-renderer'
+                 ])
+                 
+                 # 獲取觀看次數
+                 view_count = safe_get_text([
+                     'span.view-count.style-scope.ytd-video-view-count-renderer',
+                     '#count.style-scope.ytd-video-view-count-renderer'
+                 ])
+                 
+                 # 🔥 修復：恢復原本的數據結構
+                 if comments_data:
+                     # 創建原本的影片數據結構
+                     video_data = {
+                         'video_url': url,
+                         'video_title': video_title or '未知標題',
+                         'view_count': view_count or '0',
+                         'comments': comments_data,  # 保持原本的評論結構
+                         'comment_count': len(comments_data),
+                         'crawl_time': datetime.now().isoformat()
+                     }
+                     
+                     print(f"✅ 成功提取 {len(comments_data)} 條評論，恢復原本數據結構")
+                     return [video_data]  # 返回列表格式，與原本邏輯一致
+                 else:
+                     print(f"⚠️ 沒有找到評論，跳過此影片")
+                     return []
                 
         except Exception as e:
             print(f"❌ 處理影片時出錯: {e}")
@@ -1774,9 +1818,9 @@ def crawl_youtube_comments_with_pool(name, webdriver_pool, last_crawled_time=Non
                         if append_success:
                             all_comments.extend(video_data_list)
                             successful_videos += 1
-                            # 計算實際評論數量
-                            total_comments = sum(len(video.get('留言資料', [])) for video in video_data_list)
-                            print(f"💾 已保存影片數據: {len(video_data_list)} 個影片，{total_comments} 條評論，累計: {len(all_comments)} 個影片")
+                                                     # 計算實際評論數量
+                         total_comments = sum(len(video.get('comments', [])) for video in video_data_list)
+                         print(f"💾 已保存影片數據: {len(video_data_list)} 個影片，{total_comments} 條評論，累計: {len(all_comments)} 個影片")
                         else:
                             print(f"❌ 保存影片數據失敗")
                 except Exception as e:
@@ -1819,63 +1863,83 @@ def crawl_youtube_comments_with_pool(name, webdriver_pool, last_crawled_time=Non
         }
 
 def extract_comment_data(thread, driver):
-    """使用优化器智能提取评论数据"""
-    try:
-        # 使用优化器的智能提取功能
-        comments = youtube_optimizer.extract_comments_smart(driver)
-        
-        if comments:
-            # 转换为原有格式
-            main_comment = comments[0] if comments else {}
-            
-            return {
-                '主留言': {
-                    '用戶名': main_comment.get('author', '匿名用户'),
-                    '留言時間': main_comment.get('time', ''),
-                    '留言內容': main_comment.get('content', ''),
-                    '按讚數': main_comment.get('likes', '0')
-                },
-                '回覆': []  # 简化处理，只提取主评论
-            }
-        else:
-            # 如果优化器提取失败，使用原有方法
-            main_user = thread.find_element(By.XPATH, './/*[@id="header-author"]/h3').text.strip()
-            main_time = thread.find_element(By.XPATH, './/*[@id="published-time-text"]').text.strip()
-            main_comment = thread.find_element(By.XPATH, './/*[@id="content-text"]/span').text.strip()
-            main_likes = thread.find_element(By.XPATH, './/*[@id="vote-count-middle"]').text.strip() or "0"
-            
-            return {
-                '主留言': {
-                    '用戶名': main_user,
-                    '留言時間': main_time,
-                    '留言內容': main_comment,
-                    '按讚數': main_likes
-                },
-                '回覆': []
-            }
-            
-    except Exception as e:
-        print(f"⚠️ 智能提取评论失败，使用备用方法: {e}")
-        
-        # 备用方法
-        try:
-            main_user = thread.find_element(By.XPATH, './/*[@id="header-author"]/h3').text.strip()
-            main_time = thread.find_element(By.XPATH, './/*[@id="published-time-text"]').text.strip()
-            main_comment = thread.find_element(By.XPATH, './/*[@id="content-text"]/span').text.strip()
-            main_likes = thread.find_element(By.XPATH, './/*[@id="vote-count-middle"]').text.strip() or "0"
-            
-            return {
-                '主留言': {
-                    '用戶名': main_user,
-                    '留言時間': main_time,
-                    '留言內容': main_comment,
-                    '按讚數': main_likes
-                },
-                '回覆': []
-            }
-        except Exception as e2:
-            print(f"❌ 备用提取方法也失败: {e2}")
-            return None
+     """提取評論數據，恢復原本的結構"""
+     try:
+         # 🔥 修復：使用原本的提取邏輯，保持數據結構一致
+         try:
+             # 提取主評論
+             main_user = thread.find_element(By.XPATH, './/*[@id="header-author"]/h3').text.strip()
+             main_time = thread.find_element(By.XPATH, './/*[@id="published-time-text"]').text.strip()
+             main_comment = thread.find_element(By.XPATH, './/*[@id="content-text"]/span').text.strip()
+             main_likes = thread.find_element(By.XPATH, './/*[@id="vote-count-middle"]').text.strip() or "0"
+             
+             # 嘗試提取回覆評論
+             replies = []
+             try:
+                 # 檢查是否有回覆按鈕
+                 reply_buttons = thread.find_elements(By.CSS_SELECTOR, 'button[aria-label*="則回覆"], button[aria-label*="replies"]')
+                 if reply_buttons:
+                     # 點擊回覆按鈕展開回覆
+                     reply_buttons[0].click()
+                     time.sleep(2)
+                     
+                     # 提取回覆評論
+                     reply_elements = thread.find_elements(By.CSS_SELECTOR, '#replies .style-scope.ytd-comment-replies-renderer')
+                     for reply_element in reply_elements[:5]:  # 限制回覆數量避免過多
+                         try:
+                             reply_user = reply_element.find_element(By.XPATH, './/*[@id="header-author"]/h3').text.strip()
+                             reply_time = reply_element.find_element(By.XPATH, './/*[@id="published-time-text"]').text.strip()
+                             reply_content = reply_element.find_element(By.XPATH, './/*[@id="content-text"]').text.strip()
+                             reply_likes = reply_element.find_element(By.XPATH, './/*[@id="vote-count-middle"]').text.strip() or "0"
+                             
+                             replies.append({
+                                 "回覆留言者": reply_user,
+                                 "回覆留言時間": reply_time,
+                                 "回覆留言內容": reply_content,
+                                 "回覆留言按讚數": reply_likes
+                             })
+                         except Exception as e:
+                             print(f"⚠️ 提取回覆評論失敗: {e}")
+                             continue
+             except Exception as e:
+                 print(f"⚠️ 處理回覆按鈕失敗: {e}")
+             
+             # 返回原本的評論結構
+             return {
+                 '主留言': {
+                     '用戶名': main_user,
+                     '留言時間': main_time,
+                     '留言內容': main_comment,
+                     '按讚數': main_likes
+                 },
+                 '回覆': replies
+             }
+             
+         except Exception as e:
+             print(f"⚠️ 主要提取方法失敗: {e}")
+             
+             # 備用方法：使用優化器的智能提取
+             try:
+                 comments = youtube_optimizer.extract_comments_smart(driver)
+                 if comments:
+                     main_comment = comments[0] if comments else {}
+                     return {
+                         '主留言': {
+                             '用戶名': main_comment.get('author', '匿名用户'),
+                             '留言時間': main_comment.get('time', ''),
+                             '留言內容': main_comment.get('content', ''),
+                             '按讚數': main_comment.get('likes', '0')
+                         },
+                         '回覆': []
+                     }
+             except Exception as e2:
+                 print(f"⚠️ 備用提取方法也失敗: {e2}")
+             
+             return None
+             
+     except Exception as e:
+         print(f"❌ 評論提取完全失敗: {e}")
+         return None
 
 def extract_replies_data(thread, driver, max_replies=10):
     """快速提取回覆評論數據，限制數量避免卡住"""
@@ -1885,7 +1949,7 @@ def extract_replies_data(thread, driver, max_replies=10):
         try:
             reply_button = thread.find_element(By.CSS_SELECTOR, '#more-replies')
             reply_button.click()
-            time.sleep(0.5)  # 減少等待時間
+            time.sleep(1.5)  # 增加等待時間：0.5→1.5秒
         except:
             pass
         
