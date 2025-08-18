@@ -20,7 +20,7 @@ sys.path.append(current_dir)
 
 # 导入爬虫函数
 from ptt_crawler import crawl_ptt
-from yt_crawler import crawl_youtube_comments, crawl_youtube_comments_with_pool, set_proxy_disabled
+from yt_crawler import crawl_youtube_comments, crawl_youtube_comments_with_pool
 from thread_crawler import crawl_threads_all_in_one
 from url_collector import collect_urls_for_legislator
 
@@ -47,7 +47,7 @@ class SimpleCrawlerManager:
         self.max_url_workers = 4  # URL收集執行緒數 8→4 (减少资源竞争)
         self.max_webdriver_instances = 8  # WebDriver實例數 16→8 (减少浏览器实例)
         self.max_ptt_threads = 8  # PTT執行緒數 
-        self.max_youtube_threads = 6  # YouTube執行緒數 4→6 (根据您的需求调整)
+        self.max_youtube_threads = 4  # YouTube執行緒數 6→4 (根据您的需求调整)
         self.legislator_batch_size = 3  # 🔥 新增：每批处理的立委数量
         self.max_retries = 3  # 最大重試次數
         
@@ -79,7 +79,7 @@ class SimpleCrawlerManager:
             skip_url_collection: 是否跳過URL收集階段，直接進行數據抓取
             youtube_only_analysis: 是否只分析YouTube數據（與現有PTT合併但不重新分析PTT）
             processed_user_ids: 已處理的用戶ID字典 {立委名: 用戶ID集合}
-            use_proxy: 是否使用代理IP進行爬取
+            use_proxy: 是否使用代理IP進行爬取（已棄用，保留參數兼容性）
 
         Returns:
             處理結果統計
@@ -96,19 +96,16 @@ class SimpleCrawlerManager:
             self.logger.info("📋 流程: 爬取YouTube → 與PTT合併 → 只分析YouTube數據")
             platforms = ['youtube']  # 強制只處理YouTube
             
-        # 代理模式
+        # 代理模式設定
         if use_proxy:
-            self.logger.info("🌐 代理模式啟動 - 使用代理IP進行爬取")
-            self.logger.info("📡 代理功能將提高YouTube爬取速度和穩定性")
-            set_proxy_disabled(False)  # 启用代理
+            self.logger.info("🌐 使用代理模式 - 啟用代理IP")
         else:
-            self.logger.info("ℹ️ 直連模式 - 不使用代理IP")
-            set_proxy_disabled(True)  # 禁用代理
+            self.logger.info("ℹ️ 使用直連模式 - 不使用代理IP")
             
         self.logger.info(f"🚀 開始超速爬蟲流程: {len(legislators)}位立委, {days}天, 平台: {platforms}")
         self.logger.info(f"🔥 超级配置: PTT執行緒={self.max_ptt_threads}, YouTube執行緒={self.max_youtube_threads}")
         self.logger.info(f"⚡ YouTube优化: 滚动次数{self.youtube_ultra_config['max_scrolls']}, 按钮点击{self.youtube_ultra_config['max_button_clicks']}")
-        self.logger.info("�� 已移除超時機制，允許長時間處理")
+        self.logger.info("🚀 已移除超時機制，允許長時間處理")
         
         # 顯示重複用戶處理信息
         total_processed_users = sum(len(users) for users in processed_user_ids.values())
@@ -208,7 +205,7 @@ class SimpleCrawlerManager:
         return results
 
     def _process_single_legislator_youtube(self, legislator: str) -> int:
-        """處理單個立委的YouTube數據，使用6個執行緒並行處理URL，帶健康監控"""
+        """處理單個立委的YouTube數據，使用4個執行緒並行處理URL，帶健康監控"""
         try:
             # 使用較小的WebDriver池，提高穩定性
             from webdriver_pool import WebDriverPool
@@ -220,11 +217,11 @@ class SimpleCrawlerManager:
             try:
                 self.logger.info(f"🚀 {legislator}: 啟動{self.max_youtube_threads}個執行緒並行處理YouTube URL...")
                 
-                # 使用6個線程並行處理當前立委的所有URL，帶健康監控
+                # 使用4個線程並行處理當前立委的所有URL，帶健康監控
                 result = crawl_youtube_comments_with_pool(
                     legislator,
                     webdriver_pool,
-                    max_threads=self.max_youtube_threads  # 使用6個執行緒
+                    max_threads=self.max_youtube_threads  # 使用4個執行緒
                 )
 
                 if isinstance(result, dict) and result.get('success'):
@@ -536,15 +533,8 @@ class SimpleCrawlerManager:
         if stuck_count >= self.stuck_thread_threshold:
             self.logger.warning(f"⚠️ 卡住线程过多 ({stuck_count}/{max_workers})，建议替换代理")
             
-            # 标记当前代理失败，获取新代理
-            try:
-                from proxy_manager import mark_proxy_failed, get_proxy_for_selenium
-                proxy = get_proxy_for_selenium()
-                if proxy:
-                    mark_proxy_failed({'http': f'http://{proxy}', 'https': f'http://{proxy}'})
-                    self.logger.info("🔄 已标记失败代理并获取新代理")
-            except Exception as e:
-                self.logger.error(f"⚠️ 代理替换失败: {e}")
+            # 🔒 代理功能已禁用
+            self.logger.info("🔒 代理功能已禁用，無法替換代理")
         
         return stuck_count
     

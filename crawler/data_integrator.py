@@ -117,30 +117,40 @@ class DataIntegrator:
             if platform == 'youtube':
                 if isinstance(data, list):
                     for video in data:
-                        if isinstance(video, dict) and '留言資料' in video:
-                            for comment in video.get('留言資料', []):
-                                normalized.append({
-                                    'platform': 'youtube',
-                                    'title': video.get('影片標題', ''),
-                                    'user': comment.get('主留言', {}).get('用戶名', ''),
-                                    'content': comment.get('主留言', {}).get('留言內容', ''),
-                                    'time': comment.get('主留言', {}).get('留言時間', ''),
-                                    'likes': comment.get('主留言', {}).get('按讚數', '0'),
-                                    'video_url': video.get('video_url', ''),
-                                    'publish_time': video.get('影片發布時間', '')
-                                })
-                                
-                                # 处理回复
-                                for reply in comment.get('回覆', []):
+                        if isinstance(video, dict) and 'comments' in video:
+                            # 🔥 修復：使用恢復後的YouTube數據結構
+                            video_title = video.get('video_title', '')
+                            video_url = video.get('video_url', '')
+                            
+                            for comment in video.get('comments', []):
+                                # 處理主留言
+                                if '主留言' in comment:
+                                    main_comment = comment['主留言']
                                     normalized.append({
                                         'platform': 'youtube',
-                                        'title': video.get('影片標題', ''),
+                                        'title': video_title,
+                                        'user': main_comment.get('用戶名', ''),
+                                        'content': main_comment.get('留言內容', ''),
+                                        'time': main_comment.get('留言時間', ''),
+                                        'likes': main_comment.get('按讚數', '0'),
+                                        'video_url': video_url,
+                                        'publish_time': video.get('crawl_time', ''),
+                                        'view_count': video.get('view_count', '0')
+                                    })
+                                
+                                # 處理回覆
+                                replies = comment.get('回覆', [])
+                                for reply in replies:
+                                    normalized.append({
+                                        'platform': 'youtube',
+                                        'title': video_title,
                                         'user': reply.get('回覆留言者', ''),
                                         'content': reply.get('回覆留言內容', ''),
                                         'time': reply.get('回覆留言時間', ''),
                                         'likes': reply.get('回覆留言按讚數', '0'),
-                                        'video_url': video.get('video_url', ''),
-                                        'publish_time': video.get('影片發布時間', ''),
+                                        'video_url': video_url,
+                                        'publish_time': video.get('crawl_time', ''),
+                                        'view_count': video.get('view_count', '0'),
                                         'is_reply': True
                                     })
             

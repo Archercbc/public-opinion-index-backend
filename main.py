@@ -112,7 +112,7 @@ class IntelligentSocialMediaAnalyzer:
             days: 爬取天數
             platforms: 要爬取的平台列表
             legislators: 要爬取的立委列表
-            use_proxy: 是否使用代理
+            use_proxy: 是否使用代理（已棄用，保留參數兼容性）
             skip_url_collection: 是否跳過URL收集
             
         Returns:
@@ -128,16 +128,12 @@ class IntelligentSocialMediaAnalyzer:
         logger.info(f"  - 天數: {days}")
         logger.info(f"  - 平台: {platforms}")
         logger.info(f"  - 立委: {len(legislators)} 位")
-        logger.info(f"  - 代理: {'使用' if use_proxy else '不使用'}")
+        logger.info(f"  - 代理: 不使用（已棄用）")
         logger.info(f"  - URL收集: {'跳過' if skip_url_collection else '執行'}")
         
         try:
             # 初始化爬蟲管理器
             self.crawler_manager = SimpleCrawlerManager()
-            
-            # 設置代理
-            if not use_proxy:
-                self.crawler_manager.set_proxy_disabled()
             
             # 執行爬蟲
             result = self.crawler_manager.crawl_all_legislators(
@@ -145,7 +141,7 @@ class IntelligentSocialMediaAnalyzer:
                 days=days,
                 platforms=platforms,
                 skip_url_collection=skip_url_collection,
-                use_proxy=use_proxy
+                use_proxy=True  # 啟用代理功能
             )
             
             if result:
@@ -381,7 +377,7 @@ class IntelligentSocialMediaAnalyzer:
             days: 爬取天數
             platforms: 要爬取的平台列表
             legislators: 要處理的立委列表
-            use_proxy: 是否使用代理
+            use_proxy: 是否使用代理（已棄用，保留參數兼容性）
             skip_url_collection: 是否跳過URL收集
             no_backup: 是否跳過備份
             reset_youtube: 是否重置YouTube數據
@@ -398,7 +394,7 @@ class IntelligentSocialMediaAnalyzer:
                 logger.warning("⚠️ 備份管理失敗，但繼續執行")
             
             # 1. 爬蟲階段
-            if not self.run_crawling_stage(days, platforms, legislators, use_proxy, skip_url_collection):
+            if not self.run_crawling_stage(days, platforms, legislators, False, skip_url_collection):
                 logger.error("❌ 第一階段失敗：爬蟲數據收集失敗，停止執行")
                 return False
             
@@ -656,7 +652,7 @@ def main():
                 days=args.days,
                 platforms=args.platforms,
                 legislators=args.legislators,
-                use_proxy=not args.no_proxy,
+                use_proxy=True,  # 啟用代理功能
                 skip_url_collection=args.skip_url_collection,
                 no_backup=args.no_backup,
                 reset_youtube=args.reset_youtube_data

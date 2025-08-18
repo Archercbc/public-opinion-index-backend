@@ -64,14 +64,17 @@ class WebDriverPool:
         except Exception as e:
             print(f"⚠️  進程清理時出錯: {e}")
     
-    def _create_driver(self, proxy=None):
+    def _create_driver(self, proxy=None, headless=None):
         """創建新的 WebDriver 實例 - 加強穩定性配置"""
         try:
             # 設定 Chrome 選項
             chrome_options = Options()
             
-            # 基本設定
-            if self.headless:
+            # 基本設定 - 優先使用傳入的headless參數，否則使用實例的headless設定
+            if headless is None:
+                headless = self.headless
+                
+            if headless:
                 chrome_options.add_argument('--headless')
                 print("使用headless模式")
             else:
@@ -82,16 +85,15 @@ class WebDriverPool:
                 chrome_options.add_argument(f'--proxy-server={proxy}')
                 print(f"🌐 使用代理: {proxy}")
             
-            # 🔇 强化静音设置 - 确保完全静音
-            chrome_options.add_argument("--mute-audio")              # 静音所有音频
-            chrome_options.add_argument("--disable-audio")          # 禁用音频系统  
-            chrome_options.add_argument("--disable-audio-output")   # 禁用音频输出
-            chrome_options.add_argument("--disable-sound")          # 禁用声音
-            chrome_options.add_argument("--autoplay-policy=no-user-gesture-required")  # 禁用自动播放
-            chrome_options.add_argument("--disable-background-media") # 禁用后台媒体
-            chrome_options.add_argument("--disable-media-stream")   # 禁用媒体流
+            # 🔥 反爬蟲核心設定 - 讓瀏覽器更像真人
+            chrome_options.add_experimental_option("excludeSwitches", ["enable-automation"])
+            chrome_options.add_experimental_option('useAutomationExtension', False)
+            chrome_options.add_experimental_option("excludeSwitches", ['enable-logging'])
             
-            # 核心穩定性優化選項
+            # 設定真實的User-Agent
+            chrome_options.add_argument('--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36')
+            
+            # 基本瀏覽器設定 - 保持真實性
             chrome_options.add_argument('--no-sandbox')
             chrome_options.add_argument('--disable-dev-shm-usage')
             chrome_options.add_argument('--disable-gpu')
@@ -100,45 +102,20 @@ class WebDriverPool:
             chrome_options.add_argument('--disable-notifications')
             chrome_options.add_argument("--window-size=1920,1080")
             
-            # 性能和穩定性優化
+            # 移除明顯的爬蟲特徵
             chrome_options.add_argument('--disable-background-timer-throttling')
             chrome_options.add_argument('--disable-backgrounding-occluded-windows')
             chrome_options.add_argument('--disable-renderer-backgrounding')
             chrome_options.add_argument('--disable-features=TranslateUI')
-            chrome_options.add_argument('--disable-ipc-flooding-protection')
-            chrome_options.add_argument('--disable-site-isolation-trials')
-
-            # 靜默日誌和錯誤抑制
+            
+            # 靜默日誌
             chrome_options.add_argument('--log-level=3')
             chrome_options.add_argument('--silent')
             chrome_options.add_argument('--disable-logging')
-            chrome_options.add_argument('--disable-gpu-logging')
-            chrome_options.add_argument('--disable-software-rasterizer')
-            chrome_options.add_experimental_option('excludeSwitches', ['enable-logging'])
-            chrome_options.add_experimental_option('useAutomationExtension', False)
-
-            # 抑制WebGL和GPU相關錯誤
-            chrome_options.add_argument('--disable-webgl')
-            chrome_options.add_argument('--disable-webgl2')
-            chrome_options.add_argument('--disable-3d-apis')
-            chrome_options.add_argument('--disable-accelerated-2d-canvas')
-            chrome_options.add_argument('--disable-accelerated-jpeg-decoding')
-            chrome_options.add_argument('--disable-accelerated-mjpeg-decode')
-            chrome_options.add_argument('--disable-accelerated-video-decode')
             
-            # 記憶體優化 - 更激進的設定以支持更多實例
+            # 記憶體優化
             chrome_options.add_argument('--memory-pressure-off')
-            chrome_options.add_argument('--max_old_space_size=2048')  # 減少記憶體限制：4096→2048
-            chrome_options.add_argument('--disable-background-networking')
-            chrome_options.add_argument('--aggressive-cache-discard')
-            
-            # 新增穩定性配置
-            chrome_options.add_argument('--disable-web-security')
-            chrome_options.add_argument('--allow-running-insecure-content')
-            chrome_options.add_argument('--disable-features=VizDisplayCompositor')
-            chrome_options.add_argument('--disable-plugins')
-            chrome_options.add_argument('--disable-plugins-discovery')
-            chrome_options.add_argument('--disable-flash')
+            chrome_options.add_argument('--max_old_space_size=2048')
             
             # 🔇 媒体策略设置 - 确保静音
             prefs = {
@@ -152,6 +129,12 @@ class WebDriverPool:
             # 建立 WebDriver
             service = Service(ChromeDriverManager().install())
             driver = webdriver.Chrome(service=service, options=chrome_options)
+            
+            # 🔥 注入JavaScript隱藏WebDriver特徵
+            driver.execute_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined})")
+            driver.execute_script("Object.defineProperty(navigator, 'plugins', {get: () => [1, 2, 3, 4, 5]})")
+            driver.execute_script("Object.defineProperty(navigator, 'languages', {get: () => ['zh-TW', 'zh', 'en-US', 'en']})")
+            driver.execute_script("Object.defineProperty(navigator, 'platform', {get: () => 'Win32'})")
             
             # 設定更寬鬆的超時
             driver.set_page_load_timeout(20)  # 優化頁面載入超時：45→25秒
@@ -168,7 +151,7 @@ class WebDriverPool:
             raise
     
     @contextmanager
-    def get_driver(self, proxy=None, thread_id=None):
+    def get_driver(self, proxy=None, thread_id=None, headless=True):
         """
         獲取 WebDriver 實例 (上下文管理器) - 增强代理轮换功能
         
@@ -179,6 +162,7 @@ class WebDriverPool:
         参数:
             proxy: 代理地址，如果提供则使用该代理
             thread_id: 线程ID，用于代理轮换
+            headless: 是否使用无头模式，默认为True
         """
         driver = None
         try:
@@ -195,27 +179,11 @@ class WebDriverPool:
                     if current_active < self.max_instances:
                         # 🚨 增强：如果指定了线程ID，尝试获取新的代理
                         if thread_id is not None:
-                            try:
-                                # 导入代理管理器
-                                import sys
-                                import os
-                                sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
-                                from proxy_manager import get_proxy_for_selenium, check_proxy_health
-                                
-                                # 检查代理池健康状态
-                                if check_proxy_health():
-                                    new_proxy = get_proxy_for_selenium()
-                                    if new_proxy:
-                                        proxy = new_proxy
-                                        print(f"🌐 线程 {thread_id} 使用新代理: {proxy}")
-                                    else:
-                                        print(f"⚠️ 线程 {thread_id} 无法获取新代理，使用默认设置")
-                                else:
-                                    print(f"⚠️ 线程 {thread_id} 代理池不健康，使用默认设置")
-                            except Exception as e:
-                                print(f"⚠️ 线程 {thread_id} 代理获取失败: {e}")
+                            # 🔒 暫時禁用代理功能進行測試
+                            proxy = None
+                            print(f"🔒 线程 {thread_id} 代理功能已禁用，使用直連模式")
                         
-                        driver = self._create_driver(proxy)
+                        driver = self._create_driver(proxy, headless)
                         print(f"🆕 創建新 WebDriver，總數: {current_active + 1}/{self.max_instances}")
                     else:
                         # 等待可用實例，適當延長等待時間以支持更長的處理時間
@@ -229,12 +197,12 @@ class WebDriverPool:
                                     driver.quit()
                                 except:
                                     pass
-                                driver = self._create_driver(proxy)
+                                driver = self._create_driver(proxy, headless)
                         except Empty:
                             # 如果等待超時，強制清理並重新創建
                             print("⚠️ 等待超時，強制清理WebDriver池...")
                             self._force_cleanup()
-                            driver = self._create_driver(proxy)
+                            driver = self._create_driver(proxy, headless)
             
             # 記錄活躍驅動
             with self.lock:
@@ -244,6 +212,20 @@ class WebDriverPool:
             
         except Exception as e:
             print(f"❌ WebDriver 使用時出錯: {e}")
+            
+            # 🚨 增强：专门处理 renderer timeout 错误
+            if 'timeout: Timed out receiving message from renderer' in str(e):
+                print(f"⚠️ 检测到 renderer timeout 错误，尝试恢复...")
+                try:
+                    # 尝试刷新页面
+                    driver.refresh()
+                    time.sleep(3)
+                    print(f"✅ 页面刷新成功，继续处理")
+                    yield driver
+                    return
+                except Exception as refresh_e:
+                    print(f"⚠️ 页面刷新失败: {refresh_e}")
+            
             # 如果出錯，嘗試重新創建
             if driver:
                 try:

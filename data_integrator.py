@@ -127,8 +127,8 @@ class DataIntegrator:
         
         for item in data:
             try:
-                # 提取留言資料
-                comments_data = item.get('留言資料', [])
+                # 🔥 修復：使用恢復後的YouTube數據結構
+                comments_data = item.get('comments', [])
                 if not comments_data:
                     continue
                 
@@ -137,12 +137,22 @@ class DataIntegrator:
                     # 處理主留言
                     main_comment = comment_item.get('主留言', {})
                     if main_comment:
-                        self._process_single_comment(main_comment, platform, processed_users)
+                        # 添加影片信息到主留言
+                        main_comment_with_video = main_comment.copy()
+                        main_comment_with_video['標題'] = item.get('video_title', '')
+                        main_comment_with_video['video_url'] = item.get('video_url', '')
+                        main_comment_with_video['view_count'] = item.get('view_count', '0')
+                        self._process_single_comment(main_comment_with_video, platform, processed_users)
                     
                     # 處理回覆
                     replies = comment_item.get('回覆', [])
                     for reply in replies:
-                        self._process_single_comment(reply, platform, processed_users)
+                        # 添加影片信息到回覆
+                        reply_with_video = reply.copy()
+                        reply_with_video['標題'] = item.get('video_title', '')
+                        reply_with_video['video_url'] = item.get('video_url', '')
+                        reply_with_video['view_count'] = item.get('view_count', '0')
+                        self._process_single_comment(reply_with_video, platform, processed_users)
                         
             except Exception as e:
                 logger.warning(f"⚠️ 處理YouTube數據項目失敗: {e}")
