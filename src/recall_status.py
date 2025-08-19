@@ -11,16 +11,11 @@ from config import LEGISLATOR_ELECTORAL_COUNTS
 # 設置日誌
 logger = logging.getLogger(__name__)
 
-# 罷免案狀態定義
+# 罷免案狀態定義（更新為三個主要狀態）
 RECALL_STATUSES = {
-    "STAGE1_FAILED": {"status": "一階失敗", "description": "提案階段失敗，提議書未達選舉人總數1%"},
-    "STAGE2_ONGOING": {"status": "二階進行中", "description": "第二階段連署收集或審核中"},
-    "NEED_SUPPLEMENT": {"status": "需補件", "description": "連署書查核後需補件"},
-    "STAGE2_FAILED": {"status": "二階失敗", "description": "連署階段失敗，連署書未達選舉人總數10%"},
-    "STAGE2_SUCCESS": {"status": "二階成功", "description": "連署階段成功，連署書達選舉人總數10%以上"},
-    "STAGE3_ONGOING": {"status": "三階進行中", "description": "罷免投票階段進行中"},
-    "RECALL_SUCCESS": {"status": "罷免成功", "description": "罷免投票通過"},
     "RECALL_FAILED": {"status": "罷免失敗", "description": "罷免投票未通過"},
+    "RECALL_NOT_ESTABLISHED": {"status": "罷免案不成立", "description": "連署人數不足，罷免案不成立"},
+    "POLLING_CLOSED": {"status": "民調封關中", "description": "罷免案成立，投票進行中"},
     "UNKNOWN": {"status": "狀態未知", "description": "無法判斷罷免案狀態"}
 }
 
@@ -92,121 +87,44 @@ def convert_recall_data_to_dict(recall_data):
 
 def determine_recall_status(legislator_name, recall_data):
     """
-    根據《公職人員選舉罷免法》判斷立委罷免案的狀態
+    根據罷免資料判斷立委罷免案的狀態（簡化版本）
     
     Args:
         legislator_name (str): 立法委員姓名
-        recall_data (dict): 罷免案相關數據，包含以下可能的鍵值：
-            - stage1_proposal_count: 第一階段提議書數量
-            - stage1_verified_count: 第一階段查核通過數量
-            - stage1_deadline_passed: 第一階段提交截止日是否已過
-            - stage2_petition_count: 第二階段連署書數量
-            - stage2_verified_count: 第二階段查核通過數量
-            - stage2_supplements_needed: 需補件數量
-            - stage2_deadline_passed: 第二階段提交截止日是否已過
-            - stage2_verification_announced: 第二階段查核結果是否已公告
-            - stage3_voting_date: 第三階段投票日期
-            - stage3_voting_completed: 第三階段投票是否已完成
-            - stage3_agree_votes: 同意罷免票數
-            - stage3_disagree_votes: 不同意罷免票數
-            - current_stage: 目前所處階段 (1, 2, 3)
-            - latest_announcement: 最新公告內容或URL
-            
+        recall_data (dict): 罷免案相關數據
+        
     Returns:
         dict: 罷免案狀態，包含status和description鍵值
     """
-    # 檢查立委是否在名單中
-    if legislator_name not in LEGISLATOR_ELECTORAL_COUNTS:
-        logger.warning(f"立委 {legislator_name} 不在選舉人數據庫中")
-        return RECALL_STATUSES["UNKNOWN"]
-    
-    # 取得該選區選舉人總數
-    electoral_count = LEGISLATOR_ELECTORAL_COUNTS[legislator_name]["electoral_count"]
-    
-    # 計算各階段門檻
-    stage1_threshold = int(electoral_count * 0.01)  # 1%
-    stage2_threshold = int(electoral_count * 0.10)  # 10%
-    stage3_threshold = int(electoral_count * 0.25)  # 25%
-    
     # 確保recall_data是字典
     if not isinstance(recall_data, dict):
         logger.warning(f"罷免資料格式錯誤: {type(recall_data)}")
         return RECALL_STATUSES["UNKNOWN"]
     
-    # 取得目前階段 (默認為未知)
-    current_stage = recall_data.get("current_stage", 0)
+    # 如果已經有明確的罷免狀態，直接返回
+    if "罷免狀態" in recall_data:
+        status = recall_data["罷免狀態"]
+        if status in ["罷免失敗", "罷免案不成立", "民調封關中"]:
+            return {
+                "status": status,
+                "description": recall_data.get("罷免狀態描述", "")
+            }
     
-    # 第一階段判斷
-    if current_stage == 1 or (current_stage == 0 and recall_data.get("stage1_deadline_passed", False)):
-        stage1_verified = recall_data.get("stage1_verified_count", 0)
-        if recall_data.get("stage1_deadline_passed", False) and stage1_verified < stage1_threshold:
-            return RECALL_STATUSES["STAGE1_FAILED"]
+    # 根據投票日期判斷
+    if "投票日期" in recall_data:
+        voting_date = recall_data["投票日期"]
+        if voting_date:
+            # 有投票日期表示罷免案成立
+            return RECALL_STATUSES["POLLING_CLOSED"]
     
-    # 第二階段判斷
-    if current_stage == 2:
-        stage2_verified = recall_data.get("stage2_verified_count", 0)
-        supplements_needed = recall_data.get("stage2_supplements_needed", 0)
-        
-        # 需補件狀態
-        if (stage2_verified < stage2_threshold and 
-            stage2_verified + supplements_needed >= stage2_threshold and
-            not recall_data.get("stage2_deadline_passed", False)):
-            return RECALL_STATUSES["NEED_SUPPLEMENT"]
-        
-        # 連署階段失敗
-        if (recall_data.get("stage2_deadline_passed", False) or 
-            recall_data.get("stage2_verification_announced", False)) and stage2_verified < stage2_threshold:
-            return RECALL_STATUSES["STAGE2_FAILED"]
-        
-        # 連署階段成功
-        if stage2_verified >= stage2_threshold:
-            return RECALL_STATUSES["STAGE2_SUCCESS"]
-        
-        # 其他情況視為進行中
-        return RECALL_STATUSES["STAGE2_ONGOING"]
-    
-    # 第三階段判斷
-    if current_stage == 3:
-        # 投票尚未完成
-        if not recall_data.get("stage3_voting_completed", False):
-            return RECALL_STATUSES["STAGE3_ONGOING"]
-        
-        # 投票已完成，判斷結果
-        agree_votes = recall_data.get("stage3_agree_votes", 0)
-        disagree_votes = recall_data.get("stage3_disagree_votes", 0)
-        
-        # 罷免成功條件：同意票 > 不同意票 且 同意票 >= 選舉人總數的25%
-        if agree_votes > disagree_votes and agree_votes >= stage3_threshold:
-            return RECALL_STATUSES["RECALL_SUCCESS"]
-        else:
-            return RECALL_STATUSES["RECALL_FAILED"]
-    
-    # 根據各項數據推斷當前狀態
-    # 如果有第二階段數據但沒有明確指出階段
-    if "stage2_verified_count" in recall_data:
-        stage2_verified = recall_data.get("stage2_verified_count", 0)
-        if stage2_verified >= stage2_threshold:
-            # 推斷為第二階段成功
-            return RECALL_STATUSES["STAGE2_SUCCESS"]
-        elif recall_data.get("stage2_deadline_passed", False):
-            # 推斷為第二階段失敗
-            return RECALL_STATUSES["STAGE2_FAILED"]
-        else:
-            # 推斷為第二階段進行中
-            return RECALL_STATUSES["STAGE2_ONGOING"]
-    
-    # 如果有投票日期或投票數據
-    if "stage3_voting_date" in recall_data or "stage3_agree_votes" in recall_data:
-        if not recall_data.get("stage3_voting_completed", False):
-            return RECALL_STATUSES["STAGE3_ONGOING"]
-        
-        agree_votes = recall_data.get("stage3_agree_votes", 0)
-        disagree_votes = recall_data.get("stage3_disagree_votes", 0)
-        
-        if agree_votes > disagree_votes and agree_votes >= stage3_threshold:
-            return RECALL_STATUSES["RECALL_SUCCESS"]
-        else:
-            return RECALL_STATUSES["RECALL_FAILED"]
+    # 根據狀態描述判斷
+    status_description = recall_data.get("罷免狀態描述", "")
+    if "罷免不通過" in status_description:
+        return RECALL_STATUSES["RECALL_FAILED"]
+    elif "連署人數不足" in status_description:
+        return RECALL_STATUSES["RECALL_NOT_ESTABLISHED"]
+    elif "將於" in status_description and "投票" in status_description:
+        return RECALL_STATUSES["POLLING_CLOSED"]
     
     # 無法判斷的情況
     return RECALL_STATUSES["UNKNOWN"]

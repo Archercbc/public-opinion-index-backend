@@ -668,7 +668,8 @@ def get_recall_list():
         'recall_data': 1,
         'image_url': 1,
         'party': 1,
-        'constituency': 1
+        'constituency': 1,
+        'status': 1
     }
     legislators_with_recall = list(legislators_col.find(query, projection))
     # 將數據轉換為預期格式，把立委的基本資訊合併到罷免數據中
@@ -680,8 +681,21 @@ def get_recall_list():
             recall_item['image_url'] = legislator.get('image_url', '')
             recall_item['party'] = legislator.get('party', '')
             recall_item['constituency'] = legislator.get('constituency', '')
-            # 添加 status 字段（從 recall_data.狀態 提取）
-            recall_item['status'] = recall_item.get('狀態', '網路聲量調查')
+            # 添加 status 字段（優先使用頂層 status，其次是 recall_data.罷免狀態）
+            raw_status = legislator.get('status') or recall_item.get('罷免狀態', '網路聲量調查')
+            
+            # 將舊狀態映射到新的三個狀態
+            if raw_status in ['持續收件中', '未達法定門檻']:
+                if recall_item.get('罷免狀態') == '罷免失敗':
+                    recall_item['status'] = '罷免失敗'
+                elif recall_item.get('罷免狀態') == '罷免案不成立':
+                    recall_item['status'] = '罷免案不成立'
+                elif recall_item.get('罷免狀態') == '民調封關中':
+                    recall_item['status'] = '民調封關中'
+                else:
+                    recall_item['status'] = raw_status
+            else:
+                recall_item['status'] = raw_status
             # 添加罷免狀態與說明字段
             recall_item['recall_status'] = recall_item.get('罷免狀態', '狀態未知')
             recall_item['recall_description'] = recall_item.get('罷免狀態描述', '')
