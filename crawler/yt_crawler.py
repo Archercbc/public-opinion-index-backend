@@ -364,7 +364,6 @@ def initialize_driver(headless=True, retries=3, use_proxy=False, thread_id=None)
             
             # 🔒 暫時禁用代理功能進行測試
             chrome_options.add_argument('--no-proxy-server')
-            print(f"🔒 已禁用代理IP，使用直連模式")
             
             # 設置User-Agent
             user_agent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36'
@@ -987,7 +986,7 @@ def convert_relative_time_to_datetime(relative_time):
 
     return actual_time
 
-def crawl_youtube_comments(name, headless=True, num_threads=4, last_crawled_time=None):
+def crawl_youtube_comments(name, headless=True, num_threads=6, last_crawled_time=None):
     """
     爬取 YouTube 評論，支援日期篩選
     
@@ -1432,7 +1431,7 @@ def crawl_youtube_comments(name, headless=True, num_threads=4, last_crawled_time
     
     return output_file
 
-def crawl_youtube_comments_with_pool(name, webdriver_pool, last_crawled_time=None, max_threads=4):
+def crawl_youtube_comments_with_pool(name, webdriver_pool, last_crawled_time=None, max_threads=6):
     """
     使用WebDriver池並行爬取YouTube評論 - 增强代理轮换功能
 
@@ -1706,63 +1705,91 @@ def crawl_youtube_comments_with_pool(name, webdriver_pool, last_crawled_time=Non
                     else:
                         print(f"❌ 獲取評論時出錯: {e}")
 
-                                 # 獲取影片資訊
-                 def safe_get_text(selectors, attribute=None, use_xpath=False):
-                     """安全獲取元素文本，支援多個備用選擇器"""
-                     if isinstance(selectors, str):
-                         selectors = [selectors]
-                     
-                     for selector in selectors:
-                         try:
-                             if use_xpath:
-                                 element = driver.find_element(By.XPATH, selector)
-                             else:
-                                 element = driver.find_element(By.CSS_SELECTOR, selector)
-                             
-                             if attribute:
-                                 return element.get_attribute(attribute)
-                             else:
-                                 return element.text.strip()
-                         except Exception:
-                             continue
-                     return ""
-                 
-                 # 獲取影片標題
-                 video_title = safe_get_text([
-                     'h1.ytd-video-primary-info-renderer',
-                     '#title.style-scope.ytd-watch-metadata',
-                     'h1.ytd-video-primary-info-renderer-title'
-                 ])
-                 
-                 # 獲取影片發布時間
-                 video_time = safe_get_text([
-                     'ytd-video-primary-info-renderer yt-formatted-string.ytd-video-primary-info-renderer',
-                     '#date.style-scope.ytd-video-primary-info-renderer'
-                 ])
-                 
-                 # 獲取觀看次數
-                 view_count = safe_get_text([
-                     'span.view-count.style-scope.ytd-video-view-count-renderer',
-                     '#count.style-scope.ytd-video-view-count-renderer'
-                 ])
-                 
-                 # 🔥 修復：恢復原本的數據結構
-                 if comments_data:
-                     # 創建原本的影片數據結構
-                     video_data = {
-                         'video_url': url,
-                         'video_title': video_title or '未知標題',
-                         'view_count': view_count or '0',
-                         'comments': comments_data,  # 保持原本的評論結構
-                         'comment_count': len(comments_data),
-                         'crawl_time': datetime.now().isoformat()
-                     }
-                     
-                     print(f"✅ 成功提取 {len(comments_data)} 條評論，恢復原本數據結構")
-                     return [video_data]  # 返回列表格式，與原本邏輯一致
-                 else:
-                     print(f"⚠️ 沒有找到評論，跳過此影片")
-                     return []
+                # 獲取影片資訊
+                def safe_get_text(selectors, attribute=None, use_xpath=False):
+                    """安全獲取元素文本，支援多個備用選擇器"""
+                    if isinstance(selectors, str):
+                        selectors = [selectors]
+                    
+                    for selector in selectors:
+                        try:
+                            if use_xpath:
+                                element = driver.find_element(By.XPATH, selector)
+                            else:
+                                element = driver.find_element(By.CSS_SELECTOR, selector)
+                            
+                            if attribute:
+                                result = element.get_attribute(attribute)
+                            else:
+                                result = element.text.strip()
+                            
+                            if result:
+                                print(f"✅ 成功提取標題: {result[:50]}... (選擇器: {selector})")
+                                return result
+                        except Exception as e:
+                            print(f"⚠️ 選擇器 {selector} 失敗: {str(e)[:100]}")
+                            continue
+                    
+                    print(f"❌ 所有選擇器都失敗，無法提取標題")
+                    return ""
+                
+                # 獲取影片標題
+                video_title = safe_get_text([
+                    'h1.ytd-watch-metadata yt-formatted-string',
+                    'h1.ytd-video-primary-info-renderer yt-formatted-string',
+                    '#title.style-scope.ytd-watch-metadata',
+                    'h1.ytd-video-primary-info-renderer-title',
+                    'h1.ytd-watch-metadata',
+                    'ytd-watch-metadata h1 yt-formatted-string',
+                    'ytd-video-primary-info-renderer h1 yt-formatted-string',
+                    'h1[title]',  # 嘗試獲取有title屬性的h1元素
+                    'yt-formatted-string[title]'  # 嘗試獲取有title屬性的yt-formatted-string元素
+                ])
+                
+                # 如果還是沒有獲取到標題，嘗試從title屬性獲取
+                if not video_title or video_title.strip() == "":
+                    print(f"🔄 嘗試從title屬性獲取標題")
+                    video_title = safe_get_text([
+                        'h1[title]',
+                        'yt-formatted-string[title]',
+                        'ytd-watch-metadata h1[title]'
+                    ], attribute='title')
+                
+                # 獲取影片發布時間
+                video_time = safe_get_text([
+                    'ytd-video-primary-info-renderer yt-formatted-string.ytd-video-primary-info-renderer',
+                    '#date.style-scope.ytd-video-primary-info-renderer'
+                ])
+                
+                # 獲取觀看次數
+                view_count = safe_get_text([
+                    'span.view-count.style-scope.ytd-video-view-count-renderer',
+                    '#count.style-scope.ytd-video-view-count-renderer'
+                ])
+                
+                # 🔥 修復：恢復原本的數據結構
+                if comments_data:
+                    # 處理標題，如果為空則嘗試從URL或其他方式獲取
+                    if not video_title or video_title.strip() == "":
+                        print(f"⚠️ 標題提取失敗，嘗試從URL獲取標題")
+                        # 可以嘗試從URL或其他方式獲取標題
+                        video_title = "標題提取中..."  # 臨時標題
+                    
+                    # 創建原本的影片數據結構
+                    video_data = {
+                        'video_url': url,
+                        'video_title': video_title,
+                        'view_count': view_count or '0',
+                        'comments': comments_data,  # 保持原本的評論結構
+                        'comment_count': len(comments_data),
+                        'crawl_time': datetime.now().isoformat()
+                    }
+                    
+                    print(f"✅ 成功提取 {len(comments_data)} 條評論，標題: {video_title[:50]}...")
+                    return [video_data]  # 返回列表格式，與原本邏輯一致
+                else:
+                    print(f"⚠️ 沒有找到評論，跳過此影片")
+                    return []
                 
         except Exception as e:
             print(f"❌ 處理影片時出錯: {e}")
@@ -1818,9 +1845,9 @@ def crawl_youtube_comments_with_pool(name, webdriver_pool, last_crawled_time=Non
                         if append_success:
                             all_comments.extend(video_data_list)
                             successful_videos += 1
-                                                     # 計算實際評論數量
-                         total_comments = sum(len(video.get('comments', [])) for video in video_data_list)
-                         print(f"💾 已保存影片數據: {len(video_data_list)} 個影片，{total_comments} 條評論，累計: {len(all_comments)} 個影片")
+                             # 計算實際評論數量
+                            total_comments = sum(len(video.get('comments', [])) for video in video_data_list)
+                            print(f"💾 已保存影片數據: {len(video_data_list)} 個影片，{total_comments} 條評論，累計: {len(all_comments)} 個影片")
                         else:
                             print(f"❌ 保存影片數據失敗")
                 except Exception as e:
