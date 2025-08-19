@@ -7,7 +7,7 @@ import time
 from flask_cors import CORS
 from src.legislator import legislator_app, ensure_database_indexes
 from dotenv import load_dotenv
-from config import get_config
+from config import CurrentConfig
 #from cls_data_to_mongo import main as cls_data_to_mongo
 import logging
 from datetime import datetime
@@ -39,8 +39,7 @@ if os.environ.get('FLASK_CONFIG') == 'production':
 
 # 創建 Flask 應用並載入配置
 app = Flask(__name__)
-config_class = get_config()
-app.config.from_object(config_class)
+app.config.from_object(CurrentConfig)
 
 # 修復CORS配置 - 允許所有來源
 CORS(app,

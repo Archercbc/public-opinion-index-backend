@@ -6,7 +6,7 @@
 from datetime import datetime
 from pymongo import MongoClient, DESCENDING
 import logging
-from config import get_mongo_config
+from config import CurrentConfig
 from flask import jsonify, request, Blueprint
 import os
 
@@ -14,9 +14,9 @@ import os
 visitor_counter_bp = Blueprint('visitor_counter', __name__)
 
 # 初始化 MongoDB 連接
-mongo_config = get_mongo_config()
-client = MongoClient(mongo_config['MONGODB_URI'], **mongo_config.get('MONGODB_OPTIONS', {}))
-db = client[mongo_config['MONGODB_DBNAME']]
+config = CurrentConfig()
+client = MongoClient(config.MONGODB_URI)
+db = client[config.MONGODB_DBNAME]
 visits_col = db['site_visits']
 
 # 確保索引

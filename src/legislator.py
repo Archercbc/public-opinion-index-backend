@@ -676,7 +676,8 @@ def get_recall_list():
     for legislator in legislators_with_recall:
         if 'recall_data' in legislator and legislator['recall_data']:
             recall_item = legislator['recall_data'].copy() # 複製罷免數據
-            # 添加額外的立委資訊到罷免數據項目中            recall_item['image_url'] = legislator.get('image_url', '')
+            # 添加額外的立委資訊到罷免數據項目中
+            recall_item['image_url'] = legislator.get('image_url', '')
             recall_item['party'] = legislator.get('party', '')
             recall_item['constituency'] = legislator.get('constituency', '')
             # 添加 status 字段（從 recall_data.狀態 提取）
