@@ -8,7 +8,7 @@
 import json
 import os
 from pymongo import MongoClient
-from config import get_mongo_config
+from config import CurrentConfig
 
 def init_mongodb():
     """初始化 MongoDB 連接"""
@@ -26,9 +26,9 @@ def init_mongodb():
         print(f"❌ 本地 MongoDB 連接失敗: {e}")
         try:
             # 嘗試使用 Atlas
-            mongo_conf = get_mongo_config()
-            client = MongoClient(mongo_conf['MONGODB_URI'], **mongo_conf.get('MONGODB_OPTIONS', {}))
-            db = client[mongo_conf['MONGODB_DBNAME']]
+            config = CurrentConfig()
+            client = MongoClient(config.MONGODB_URI)
+            db = client[config.MONGODB_DBNAME]
             client.admin.command('ping')
             print("✅ 成功連接到 MongoDB Atlas")
             return client, db

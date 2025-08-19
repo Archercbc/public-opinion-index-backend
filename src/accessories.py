@@ -12,11 +12,10 @@ import os
 
 # 添加父目錄到路徑，以便導入 config
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from config import get_config
+from config import CurrentConfig
 
 # 獲取配置
-config_class = get_config()
-config = config_class()  # 實例化配置類
+config = CurrentConfig()  # 實例化配置類
 
 # 初始化數據庫連接
 try:
