@@ -21,7 +21,6 @@ config = CurrentConfig()  # 實例化配置類
 try:
     client = MongoClient(config.MONGODB_URI)
     db = client[config.MONGODB_DBNAME]
-    print(f"✅ MongoDB 連接成功: {config.MONGODB_URI}")
 except Exception as e:
     print(f"❌ MongoDB 連接失敗: {e}")
     db = None
@@ -40,14 +39,24 @@ def get_legislator_by_name(name):
         return None
     
     try:
-        # 從立委統計數據中查找
+        # 優先從 legislators 集合中查找完整數據
+        collection = db['legislators']
+        legislator = collection.find_one({"name": name})
+        
+        if legislator:
+            print(f"✅ 從 legislators 集合獲取到立委數據: {name}")
+            return legislator
+        
+        # 如果沒有找到，從立委統計數據中查找
         collection = db['legislators_statistics']
         legislator = collection.find_one({"name": name})
         
         if legislator:
+            print(f"⚠️ 從 legislators_statistics 集合獲取到立委數據: {name}")
             return legislator
         
-        # 如果沒有找到，返回基本資料
+        # 如果都沒有找到，返回基本資料
+        print(f"⚠️ 未找到立委數據，返回基本資料: {name}")
         return {
             "name": name,
             "photo": "",

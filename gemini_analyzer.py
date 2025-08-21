@@ -484,7 +484,10 @@ class GeminiAnalyzer:
 
     def get_need_rerun_records(self, legislators: List[str] = None) -> List[Dict]:
         """
-        從MongoDB獲取need_reRun=true的記錄
+        從MongoDB獲取需要分析的記錄：
+        1. need_reRun=true 的記錄
+        2. 情感標籤為空的記錄
+        3. 情緒為空的記錄
         
         Args:
             legislators: 要分析的立委列表，如果為None則分析所有立委
@@ -497,15 +500,57 @@ class GeminiAnalyzer:
             return []
         
         try:
-            # 構建查詢條件
-            query = {"need_reRun": True}
+            # 構建查詢條件：need_reRun=true 或 情感標籤為空 或 情緒為空
+            query = {
+                "$or": [
+                    {"need_reRun": True},
+                    {"$or": [
+                        {"情感標籤": {"$exists": False}},
+                        {"情感標籤": None},
+                        {"情感標籤": ""},
+                        {"情感標籤": "null"}
+                    ]},
+                    {"$or": [
+                        {"情緒": {"$exists": False}},
+                        {"情緒": None},
+                        {"情緒": ""},
+                        {"情緒": "null"}
+                    ]}
+                ]
+            }
+            
             if legislators:
                 query["name"] = {"$in": legislators}
             
             # 獲取記錄
             records = list(self.crawler_data_collection.find(query))
             
-            logger.info(f"📊 從MongoDB獲取到 {len(records)} 條需要重新分析的記錄")
+            # 統計各類需要分析的記錄數量
+            need_rerun_count = len(list(self.crawler_data_collection.find({"need_reRun": True, "name": {"$in": legislators} if legislators else {}})))
+            missing_sentiment_count = len(list(self.crawler_data_collection.find({
+                "$or": [
+                    {"情感標籤": {"$exists": False}},
+                    {"情感標籤": None},
+                    {"情感標籤": ""},
+                    {"情感標籤": "null"}
+                ],
+                "name": {"$in": legislators} if legislators else {}
+            })))
+            missing_emotion_count = len(list(self.crawler_data_collection.find({
+                "$or": [
+                    {"情緒": {"$exists": False}},
+                    {"情緒": None},
+                    {"情緒": ""},
+                    {"情緒": "null"}
+                ],
+                "name": {"$in": legislators} if legislators else {}
+            })))
+            
+            logger.info(f"📊 從MongoDB獲取到需要分析的記錄:")
+            logger.info(f"  - need_reRun=true: {need_rerun_count} 條")
+            logger.info(f"  - 情感標籤為空: {missing_sentiment_count} 條")
+            logger.info(f"  - 情緒為空: {missing_emotion_count} 條")
+            logger.info(f"  - 總計: {len(records)} 條")
             
             return records
             
@@ -515,7 +560,10 @@ class GeminiAnalyzer:
     
     def analyze_mongodb_records(self, legislators: List[str] = None, batch_size: int = 10) -> bool:
         """
-        分析MongoDB中need_reRun=true的記錄
+        分析MongoDB中需要重新分析的記錄：
+        1. need_reRun=true 的記錄
+        2. 情感標籤為空的記錄
+        3. 情緒為空的記錄
         
         Args:
             legislators: 要分析的立委列表

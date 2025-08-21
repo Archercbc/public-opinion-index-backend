@@ -127,8 +127,8 @@ class DataIntegrator:
         
         for item in data:
             try:
-                # 🔥 修復：使用恢復後的YouTube數據結構
-                comments_data = item.get('comments', [])
+                # 🔥 修復：使用實際的YouTube數據結構
+                comments_data = item.get('留言資料', [])
                 if not comments_data:
                     continue
                 
