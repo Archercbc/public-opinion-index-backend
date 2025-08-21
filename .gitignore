@@ -27,4 +27,24 @@ env/
 /static/dist/  # If you have client-side built assets in backend
 /media/        # If you're uploading files
 
+# Project specific directories and files
 /backups/
+/crawler/data/
+/crawler/href/
+/crawler/processed/
+/temp/
+/charts/
+
+# API keys and configuration
+api.json
+*.key
+
+# Temporary files
+*.tmp
+*.temp
+
+# MongoDB dumps
+*.dump
+
+# Large data files
+*.json.backup
