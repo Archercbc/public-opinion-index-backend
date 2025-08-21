@@ -225,7 +225,7 @@ class IntelligentSocialMediaAnalyzer:
 
     def run_gemini_analysis_stage(self, legislators: List[str] = None, batch_size: int = 500) -> bool:
         """
-        第四階段：Gemini分析（只分析need_reRun=true的用戶）
+        第四階段：Gemini分析（分析需要重新分析的用戶）
         
         Args:
             legislators: 要分析的立委列表
@@ -240,7 +240,7 @@ class IntelligentSocialMediaAnalyzer:
         logger.info(f"🧠 第四階段：開始執行Gemini分析...")
         logger.info(f"  - 立委數量: {len(legislators)}")
         logger.info(f"  - 批次大小: {batch_size}")
-        logger.info(f"  - 只分析：need_reRun=true的用戶")
+        logger.info(f"  - 分析範圍：need_reRun=true 或 情感標籤為空 或 情緒為空的用戶")
         
         try:
             # 使用GeminiAnalyzer直接分析MongoDB中的need_reRun記錄
@@ -366,6 +366,56 @@ class IntelligentSocialMediaAnalyzer:
             logger.error(f"❌ 備份管理失敗: {e}")
             return False
     
+    def run_data_processing_only(self, legislators: List[str] = None) -> bool:
+        """
+        只執行數據處理階段（跳過爬蟲）
+        
+        Args:
+            legislators: 要處理的立委列表
+            
+        Returns:
+            bool: 處理是否成功
+        """
+        if legislators is None:
+            legislators = self.legislators
+        
+        logger.info(f"🔄 開始執行數據處理階段（跳過爬蟲）...")
+        logger.info(f"  - 流程：數據整合 → MongoDB智能更新 → Gemini分析 → 情感更新 → 最終處理")
+        logger.info(f"  - 立委數量: {len(legislators)}")
+        
+        try:
+            # 1. 數據整合階段
+            if not self.run_data_integration_stage(legislators):
+                logger.error("❌ 第一階段失敗：數據整合失敗，停止執行")
+                return False
+            
+            # 2. MongoDB智能更新階段
+            if not self.run_mongodb_smart_update_stage(legislators):
+                logger.error("❌ 第二階段失敗：MongoDB智能更新失敗，停止執行")
+                return False
+            
+            # 3. Gemini分析階段
+            if not self.run_gemini_analysis_stage(legislators):
+                logger.error("❌ 第三階段失敗：Gemini分析失敗，停止執行")
+                return False
+            
+            # 4. 情感標籤更新階段
+            if not self.run_sentiment_update_stage(legislators):
+                logger.error("❌ 第四階段失敗：情感標籤更新失敗，停止執行")
+                return False
+            
+            # 5. 最終數據處理階段
+            if not self.run_final_processing_stage(legislators):
+                logger.error("❌ 第五階段失敗：最終數據處理失敗，停止執行")
+                return False
+            
+            logger.info(f"🎉 數據處理階段完成！")
+            return True
+            
+        except Exception as e:
+            logger.error(f"❌ 數據處理階段執行失敗: {e}")
+            return False
+
     def run_intelligent_pipeline(self, days: int = 30, platforms: List[str] = None,
                                legislators: List[str] = None, use_proxy: bool = True,
                                skip_url_collection: bool = False, no_backup: bool = False,
@@ -474,6 +524,7 @@ def parse_arguments():
   python main.py --legislators 高虹安 牛煦庭          # 指定立委
   python main.py --no-proxy                          # 不使用代理
   python main.py --skip-url-collection               # 跳過URL收集
+  python main.py --process-only                      # 只執行數據處理（跳過爬蟲）
   python main.py --gemini-only                       # 只執行Gemini分析
   python main.py --backup-only                       # 只執行備份
   python main.py --no-backup                         # 跳過備份
@@ -512,7 +563,9 @@ GPU加速選項：
     parser.add_argument('--skip-url-collection', action='store_true',
                        help='跳過URL收集，只抓數據和處理')
     parser.add_argument('--gemini-only', action='store_true',
-                       help='只執行Gemini分析，跳過爬蟲和數據整合')
+                       help='只執行Gemini分析，分析need_reRun=true或情感標籤/情緒為空的用戶，跳過爬蟲和數據整合')
+    parser.add_argument('--process-only', action='store_true',
+                       help='只執行數據處理，跳過爬蟲，從數據整合開始')
     parser.add_argument('--backup-only', action='store_true',
                        help='只執行備份，跳過其他所有步驟')
     parser.add_argument('--base-dir', default='.',
@@ -558,9 +611,20 @@ def main():
             else:
                 logger.error("❌ 備份失敗！")
                 return 1
+        # 檢查是否只執行數據處理（跳過爬蟲）
+        elif args.process_only:
+            logger.info("🔄 只執行數據處理模式（跳過爬蟲）...")
+            success = analyzer.run_data_processing_only(legislators=args.legislators)
+            if success:
+                logger.info("✅ 數據處理完成！")
+                return 0
+            else:
+                logger.error("❌ 數據處理失敗！")
+                return 1
         # 檢查是否只執行Gemini分析
         elif args.gemini_only:
             logger.info("🧠 只執行Gemini分析模式...")
+            logger.info("📋 分析範圍：need_reRun=true 或 情感標籤為空 或 情緒為空的用戶")
             success = analyzer.run_gemini_analysis_stage(legislators=args.legislators)
             if success:
                 logger.info("✅ Gemini分析完成！")
@@ -619,7 +683,7 @@ def main():
                     # 同步到Atlas MongoDB
                     logger.info("☁️ 同步到Atlas MongoDB...")
                     if updater.atlas_mongo_client:
-                        success = updater._sync_to_atlas()
+                        success = updater._sync_to_atlas(legislators_to_update)
                         if success:
                             logger.info("✅ Atlas同步完成")
                         else:
@@ -636,10 +700,10 @@ def main():
                     import traceback
                     logger.error(f"詳細錯誤: {traceback.format_exc()}")
                 
-                # 同步到Atlas MongoDB
-                logger.info("☁️ 同步到Atlas MongoDB...")
-                from scripts.migrate_to_atlas import sync_legislators_to_atlas
-                sync_legislators_to_atlas()
+                # 移除重複的Atlas同步調用，已在上面處理
+                # logger.info("☁️ 同步到Atlas MongoDB...")
+                # from scripts.migrate_to_atlas import sync_legislators_to_atlas
+                # sync_legislators_to_atlas()
                 
                 logger.info("✅ 所有Gemini相關任務完成！")
                 return 0

@@ -314,7 +314,7 @@ class LegislatorsUpdater:
         Returns:
             bool: 更新是否成功
         """
-        if not self.local_mongo_client:
+        if self.local_mongo_client is None:
             logger.error("❌ 本地MongoDB未連接，無法更新legislators集合")
             return False
         
@@ -373,7 +373,7 @@ class LegislatorsUpdater:
                 logger.warning(f"  - 失敗: {failed_legislators}")
             
             # 同步到Atlas
-            if self.atlas_legislators_collection:
+            if self.atlas_legislators_collection is not None:
                 logger.info("🔄 開始同步到Atlas MongoDB...")
                 self._sync_to_atlas(legislators)
             
@@ -519,12 +519,12 @@ class LegislatorsUpdater:
         """如果需要，重新連接MongoDB"""
         try:
             # 檢查本地連接
-            if not self.local_mongo_client or not self._check_connection_health():
+            if self.local_mongo_client is None or not self._check_connection_health():
                 logger.info("🔄 重新連接本地MongoDB...")
                 self._connect_local_mongodb()
             
             # 檢查Atlas連接
-            if not self.atlas_mongo_client or not self._check_connection_health():
+            if self.atlas_mongo_client is None or not self._check_connection_health():
                 logger.info("🔄 重新連接Atlas MongoDB...")
                 self._connect_atlas_mongodb()
                 
@@ -1298,7 +1298,7 @@ class LegislatorsUpdater:
     
     def _sync_to_atlas(self, legislators: List[str]):
         """同步到Atlas MongoDB"""
-        if not self.atlas_legislators_collection:
+        if self.atlas_legislators_collection is None:
             logger.warning("⚠️ Atlas MongoDB未連接，跳過同步")
             return
         

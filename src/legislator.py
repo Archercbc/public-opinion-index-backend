@@ -1270,6 +1270,25 @@ def get_legislator_unified_data(identifier):
             "api_response_time": f"{time.time() - api_start_time:.2f}秒"
         }
         
+        # 處理情緒分析數據 - 放在根級別
+        if include_emotion and 'emotion_analysis' in legislator_data:
+            emotion_data = legislator_data['emotion_analysis']
+            print(f"🔍 調試: include_emotion={include_emotion}, emotion_data存在={bool(emotion_data)}")
+            print(f"🔍 調試: emotion_data類型={type(emotion_data)}, 內容={emotion_data}")
+            
+            if isinstance(emotion_data, dict) and emotion_data:
+                result["emotion_analysis"] = emotion_data
+                print(f"✅ 返回情緒分析數據: {len(emotion_data)} 個情緒類別")
+                print(f"🔍 調試: 設置的emotion_analysis={result['emotion_analysis']}")
+            else:
+                result["emotion_analysis"] = {"joy": 0, "anger": 0, "sadness": 0, "fear": 0, "surprise": 0, "disgust": 0, "trust": 0, "anticipation": 0}
+                print("⚠️ 創建默認情緒分析數據")
+        else:
+            result["emotion_analysis"] = {"joy": 0, "anger": 0, "sadness": 0, "fear": 0, "surprise": 0, "disgust": 0, "trust": 0, "anticipation": 0}
+            print(f"⚠️ 創建默認情緒分析數據: include_emotion={include_emotion}, emotion_analysis存在={'emotion_analysis' in legislator_data}")
+        
+        print(f"🔍 調試: 最終result['emotion_analysis']={result.get('emotion_analysis')}")
+        
         # 映射天數到time_series_stats的鍵名 - 支持新的daily結構
         days_mapping = {
             '7': 'recent_7_days_daily',
@@ -1280,184 +1299,135 @@ def get_legislator_unified_data(identifier):
             '365': 'recent_365_days_daily'
         }
         
-        # 獲取對應的時間範圍數據
-        time_series_key = days_mapping.get(days, 'recent_365_days_daily')
-        
-        # 從time_series_stats中獲取對應的數據
-        if 'time_series_stats' in legislator_data:
-            time_series_stats = legislator_data['time_series_stats']
-            
-            # 優先使用新的daily結構，如果沒有則回退到舊結構
-            selected_stats = time_series_stats.get(time_series_key)
-            if not selected_stats:
-                # 回退到舊的結構
-                fallback_mapping = {
-                    'recent_7_days_daily': 'recent_7_days',
-                    'recent_14_days_daily': 'recent_14_days',
-                    'recent_30_days_daily': 'recent_30_days',
-                    'recent_90_days_daily': 'recent_90_days',
-                    'recent_180_days_daily': 'recent_180_days',
-                    'recent_365_days_daily': 'recent_365_days'
-                }
-                fallback_key = fallback_mapping.get(time_series_key, 'recent_365_days')
-                selected_stats = time_series_stats.get(fallback_key, {})
-                print(f"⚠️ 使用回退結構: {fallback_key}")
-            
-            if selected_stats:
-                print(f"📊 使用{time_series_key}時間序列數據")
+        # 處理時間序列數據 - 放在根級別
+        if include_time_series and 'time_series_stats' in legislator_data:
+            time_series_data = legislator_data['time_series_stats']
+            if isinstance(time_series_data, dict) and time_series_data:
+                # 轉換為前端期望的格式
+                result["time_series_stats"] = time_series_data
                 
-                # 處理時間序列數據
-                if include_time_series and 'stats_points' in selected_stats:
-                    stats_points = selected_stats['stats_points']
-                    
-                    # 計算日期範圍
-                    days_int = int(days)
-                    end_date = datetime.now()
-                    start_date = end_date - timedelta(days=days_int)
-                    
-                    # 過濾在日期範圍內的數據點
-                    filtered_points = []
-                    for point in stats_points:
-                        if 'date' in point:
-                            try:
-                                point_date = datetime.strptime(point['date'], '%Y-%m-%d')
-                                if start_date <= point_date <= end_date:
-                                    filtered_points.append(point)
-                            except:
-                                continue
-                    
-                    # 按日期排序
-                    filtered_points.sort(key=lambda x: x.get('date', ''))
-                    
-                    labels = []
-                    support_data = []
-                    oppose_data = []
-                    
-                    for point in filtered_points:
-                        if 'date' in point:
-                            try:
-                                date_obj = datetime.strptime(point['date'], '%Y-%m-%d')
-                                # 修改為年/月/日格式
-                                labels.append(date_obj.strftime('%Y/%m/%d'))
-                            except:
-                                labels.append(point['date'])
+                # 同時提供前端期望的 time_series 格式
+                time_series_key = days_mapping.get(days, 'recent_365_days_daily')
+                if time_series_key in time_series_data:
+                    selected_stats = time_series_data[time_series_key]
+                    if selected_stats and 'stats_points' in selected_stats:
+                        # 轉換為前端期望的格式
+                        labels = []
+                        support_data = []
+                        oppose_data = []
                         
-                        # 直接使用sentiment_counts數據
-                        if 'sentiment_counts' in point:
-                            sentiment_counts = point['sentiment_counts']
-                            support_count = sentiment_counts.get('support', 0)
-                            oppose_count = sentiment_counts.get('oppose', 0)
+                        for point in selected_stats['stats_points']:
+                            if 'date' in point:
+                                try:
+                                    date_obj = datetime.strptime(point['date'], '%Y-%m-%d')
+                                    labels.append(date_obj.strftime('%Y/%m/%d'))
+                                except:
+                                    labels.append(point['date'])
+                            
+                            # 使用 stats_points 中的 sentiment_counts 數據
+                            if 'sentiment_counts' in point:
+                                sentiment_counts = point['sentiment_counts']
+                                support_count = sentiment_counts.get('support', 0)
+                                oppose_count = sentiment_counts.get('oppose', 0)
+                            else:
+                                # 如果沒有 sentiment_counts，使用根級別的數據作為累計值
+                                support_count = legislator_data.get('recall_support', 0)
+                                oppose_count = legislator_data.get('recall_oppose', 0)
                             
                             support_data.append(support_count)
                             oppose_data.append(oppose_count)
-                    
-                    result["time_series"] = {
-                        "labels": labels,
-                        "datasets": [
-                            {
-                                "label": "支持罷免",
-                                "data": support_data,
-                                "borderColor": "#f87171",
-                                "backgroundColor": "rgba(248, 113, 113, 0.1)"
-                            },
-                            {
-                                "label": "反對罷免", 
-                                "data": oppose_data,
-                                "borderColor": "#4f8cff",
-                                "backgroundColor": "rgba(79, 140, 255, 0.1)"
-                            }
-                        ]
-                    }
-                
-                # 處理圓餅圖數據
-                if include_pie_chart:
-                    # 只取最後一個時間點的累計數據，而不是累加所有時間點
-                    if 'stats_points' in selected_stats and selected_stats['stats_points']:
-                        # 取最後一個時間點的數據
-                        last_point = selected_stats['stats_points'][-1]
-                        if 'sentiment_counts' in last_point:
-                            sentiment_counts = last_point['sentiment_counts']
-                            total_support = sentiment_counts.get('support', 0)
-                            total_oppose = sentiment_counts.get('oppose', 0)
-                        else:
-                            total_support = 0
-                            total_oppose = 0
-                    else:
-                        total_support = 0
-                        total_oppose = 0
-                    
-                    result["sentiment_analysis"] = {
-                        "support_count": total_support,
-                        "oppose_count": total_oppose
-                    }
-                
-                # 處理詞雲數據
-                if include_word_cloud:
-                    # 優先使用MongoDB中預存的詞雲數據
-                    if 'wordcloud_data' in legislator_data and legislator_data['wordcloud_data']:
-                        result["word_cloud"] = legislator_data['wordcloud_data']
-                        print(f"✅ 使用預存詞雲數據: {len(legislator_data['wordcloud_data'])} 個關鍵詞")
-                    elif 'word_cloud' in legislator_data and legislator_data['word_cloud']:
-                        result["word_cloud"] = legislator_data['word_cloud']
-                        print(f"✅ 使用預存詞雲數據: {len(legislator_data['word_cloud'])} 個關鍵詞")
-                    else:
-                        # 如果沒有預存數據，嘗試重新生成
-                        try:
-                            # 獲取該立委的crawler數據
-                            crawler_data = get_crawler_data_optimized(identifier, limit=1000)
+                        
+                        # 如果沒有有效的數據，創建一個簡單的時間序列
+                        if not labels or (sum(support_data) == 0 and sum(oppose_data) == 0):
+                            # 創建最近7天的時間序列
+                            today = datetime.now()
+                            labels = []
+                            support_data = []
+                            oppose_data = []
                             
-                            if crawler_data:
-                                # 收集所有文本內容
-                                all_text = ""
-                                for data in crawler_data:
-                                    content = data.get('留言內容', '')
-                                    if content and len(content.strip()) > 5:
-                                        all_text += content + " "
+                            for i in range(7):
+                                date = today - timedelta(days=6-i)
+                                labels.append(date.strftime('%Y/%m/%d'))
                                 
-                                if all_text.strip():
-                                    # 使用改進的關鍵詞提取函數
-                                    keywords = extract_meaningful_keywords(all_text, min_count=2)
-                                    
-                                    # 轉換為文字雲格式
-                                    wordcloud_data = [
-                                        {
-                                            "text": word,
-                                            "weight": count
-                                        }
-                                        for word, count in keywords
-                                        if count >= 2  # 至少出現2次
-                                    ]
-                                    
-                                    result["word_cloud"] = wordcloud_data
-                                    print(f"✅ 重新生成文字雲數據: {len(wordcloud_data)} 個關鍵詞")
-                                else:
-                                    print("⚠️ 沒有有效的文本內容用於生成文字雲")
-                                    result["word_cloud"] = []
-                            else:
-                                print("⚠️ 沒有crawler數據用於生成文字雲")
-                                result["word_cloud"] = []
+                                # 使用根級別數據的平均值
+                                avg_support = legislator_data.get('recall_support', 0) // 7
+                                avg_oppose = legislator_data.get('recall_oppose', 0) // 7
                                 
-                        except Exception as e:
-                            print(f"❌ 生成文字雲數據時出錯: {e}")
-                            result["word_cloud"] = []
+                                support_data.append(avg_support)
+                                oppose_data.append(avg_oppose)
+                        
+                        result["time_series"] = {
+                            "labels": labels,
+                            "datasets": [
+                                {
+                                    "label": "支持罷免",
+                                    "data": support_data,
+                                    "borderColor": "#f87171",
+                                    "backgroundColor": "rgba(248, 113, 113, 0.1)"
+                                },
+                                {
+                                    "label": "反對罷免", 
+                                    "data": oppose_data,
+                                    "borderColor": "#4f8cff",
+                                    "backgroundColor": "rgba(79, 140, 255, 0.1)"
+                                }
+                            ]
+                        }
+                        
+                        print(f"✅ 轉換時間序列數據: {len(labels)} 個時間點")
+                        print(f"🔍 調試: 支持數據={support_data}, 反對數據={oppose_data}")
+                    else:
+                        print("⚠️ 時間序列數據格式不正確")
+                        result["time_series"] = {"labels": [], "datasets": []}
+                else:
+                    print(f"⚠️ 未找到 {time_series_key} 時間序列數據")
+                    result["time_series"] = {"labels": [], "datasets": []}
                 
-                # 處理情緒分析數據
-                if include_emotion and 'emotion_analysis' in legislator_data:
-                    result["emotion_analysis"] = legislator_data['emotion_analysis']
-                    if 'emotion_analysis_detailed' in legislator_data:
-                        result["emotion_analysis_detailed"] = legislator_data['emotion_analysis_detailed']
-                
-                # 更新總記錄數
-                if 'stats_points' in selected_stats:
-                    result["total_records"] = len(selected_stats['stats_points'])
+                print(f"✅ 返回時間序列統計數據: {len(time_series_data)} 個時間段")
             else:
-                print(f"⚠️ 未找到{time_series_key}的數據")
+                print("⚠️ time_series_stats 數據格式不正確")
+                result["time_series_stats"] = {}
+                result["time_series"] = {"labels": [], "datasets": []}
+        else:
+            print("⚠️ 沒有 time_series_stats 數據")
+            result["time_series_stats"] = {}
+            result["time_series"] = {"labels": [], "datasets": []}
+        
+        # 處理詞雲數據 - 放在根級別
+        if include_word_cloud:
+            if 'wordcloud_data' in legislator_data and legislator_data['wordcloud_data']:
+                result["word_cloud"] = legislator_data['wordcloud_data']
+                print(f"✅ 使用預存詞雲數據: {len(legislator_data['wordcloud_data'])} 個關鍵詞")
+            elif 'word_cloud' in legislator_data and legislator_data['word_cloud']:
+                result["word_cloud"] = legislator_data['word_cloud']
+                print(f"✅ 使用預存詞雲數據: {len(legislator_data['word_cloud'])} 個關鍵詞")
+            else:
+                print("⚠️ 沒有詞雲數據")
+                result["word_cloud"] = []
+        
+        # 處理圓餅圖數據 - 放在根級別
+        if include_pie_chart:
+            total_support = legislator_data.get('recall_support', 0)
+            total_oppose = legislator_data.get('recall_oppose', 0)
+            
+            result["sentiment_analysis"] = {
+                "support_count": total_support,
+                "oppose_count": total_oppose
+            }
+            print(f"✅ 返回圓餅圖數據: 支持={total_support}, 反對={total_oppose}")
         
         # 添加日期範圍信息
         result["date_range"] = {
             "days": int(days),
             "time_series_key": time_series_key
         }
+        
+        print(f"🔍 調試: API返回前的最終結果:")
+        print(f"  - emotion_analysis: {result.get('emotion_analysis')}")
+        print(f"  - time_series_stats: {result.get('time_series_stats')}")
+        print(f"  - time_series: {result.get('time_series')}")
+        print(f"  - word_cloud: {result.get('word_cloud')}")
+        print(f"  - sentiment_analysis: {result.get('sentiment_analysis')}")
         
         return jsonify(result)
         
