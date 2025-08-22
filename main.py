@@ -26,6 +26,7 @@ try:
     from data_integrator import integrate_legislator_data
     from final_processor import process_all_legislators_final_data
     from smart_processor import update_mongodb_crawler_data_smart, update_sentiment_labels_from_gemini, generate_legislators_statistics
+    from time_series_analyzer import TimeSeriesAnalyzer
 except ImportError as e:
     print(f"❌ 模組導入失敗: {e}")
     print("請確保所有必要的模組文件都在正確的位置")
@@ -223,13 +224,14 @@ class IntelligentSocialMediaAnalyzer:
             logger.error(f"❌ 第三階段執行失敗: {e}")
             return False
 
-    def run_gemini_analysis_stage(self, legislators: List[str] = None, batch_size: int = 500) -> bool:
+    def run_gemini_analysis_stage(self, legislators: List[str] = None, batch_size: int = 500, update_sentiment: bool = True) -> bool:
         """
         第四階段：Gemini分析（分析需要重新分析的用戶）
         
         Args:
             legislators: 要分析的立委列表
             batch_size: 批次大小
+            update_sentiment: 是否在分析後更新情感標籤
             
         Returns:
             bool: 分析是否成功
@@ -251,6 +253,16 @@ class IntelligentSocialMediaAnalyzer:
             
             if success:
                 logger.info(f"✅ 第四階段完成：Gemini分析成功！")
+                
+                # 如果需要更新情感標籤
+                if update_sentiment:
+                    logger.info("🏷️ 開始更新情感標籤...")
+                    sentiment_success = update_sentiment_labels_from_gemini(legislators, self.base_dir)
+                    if sentiment_success:
+                        logger.info("✅ 情感標籤更新成功！")
+                    else:
+                        logger.warning("⚠️ 情感標籤更新部分失敗")
+                
                 return True
             else:
                 logger.warning(f"⚠️ 第四階段部分失敗：Gemini分析部分失敗")
@@ -315,17 +327,56 @@ class IntelligentSocialMediaAnalyzer:
             if not success1:
                 logger.warning("⚠️ 最終數據生成失敗")
             
-            # 生成統計報告
-            success2 = generate_legislators_statistics(legislators, self.base_dir)
+            # 生成統計報告（使用新的時間序列分析器）
+            success2 = self.generate_time_series_statistics(legislators)
             
             if not success2:
-                logger.warning("⚠️ 統計報告生成失敗")
+                logger.warning("⚠️ 時間序列統計報告生成失敗")
             
             logger.info(f"✅ 第六階段完成：最終數據處理成功！")
             return True
-                
+            
         except Exception as e:
             logger.error(f"❌ 第六階段執行失敗: {e}")
+            return False
+    
+    def generate_time_series_statistics(self, legislators: List[str] = None) -> bool:
+        """
+        生成時間序列統計報告（使用新的時間序列分析器）
+        
+        Args:
+            legislators: 要統計的立委列表
+            
+        Returns:
+            bool: 統計是否成功
+        """
+        if legislators is None:
+            legislators = self.legislators
+        
+        logger.info(f"📊 開始生成時間序列統計報告...")
+        logger.info(f"  - 立委數量: {len(legislators)}")
+        
+        try:
+            # 初始化時間序列分析器
+            time_series_analyzer = TimeSeriesAnalyzer(self.base_dir)
+            
+            # 更新所有立委的統計數據
+            success = time_series_analyzer.update_all_legislators(legislators)
+            
+            if success:
+                logger.info(f"🎉 時間序列統計報告生成完成！")
+                logger.info(f"  - 成功更新 {len(legislators)} 位立委的統計數據")
+                logger.info(f"  - 包含時間序列統計和總體統計")
+            else:
+                logger.warning(f"⚠️ 部分立委統計更新失敗")
+            
+            # 關閉分析器
+            time_series_analyzer.close()
+            
+            return success
+            
+        except Exception as e:
+            logger.error(f"❌ 時間序列統計報告生成失敗: {e}")
             return False
     
     def run_backup_management(self, no_backup: bool = False, reset_youtube: bool = False) -> bool:
@@ -414,6 +465,103 @@ class IntelligentSocialMediaAnalyzer:
             
         except Exception as e:
             logger.error(f"❌ 數據處理階段執行失敗: {e}")
+            return False
+
+    def run_update_only(self, legislators: List[str] = None) -> bool:
+        """
+        只執行更新階段（跳過爬蟲和Gemini分析）
+        
+        Args:
+            legislators: 要更新的立委列表
+            
+        Returns:
+            bool: 更新是否成功
+        """
+        if legislators is None:
+            legislators = self.legislators
+        
+        logger.info(f"🔄 開始執行更新階段（跳過爬蟲和Gemini分析）...")
+        logger.info(f"  - 流程：情感標籤更新 → 時間序列統計 → 立委數據更新")
+        logger.info(f"  - 立委數量: {len(legislators)}")
+        
+        try:
+            # 1. 情感標籤更新階段（從現有的final_data文件）
+            logger.info("🏷️ 開始更新情感標籤...")
+            sentiment_success = update_sentiment_labels_from_gemini(legislators, self.base_dir)
+            if sentiment_success:
+                logger.info("✅ 情感標籤更新成功！")
+            else:
+                logger.warning("⚠️ 情感標籤更新部分失敗")
+            
+            # 2. 生成時間序列統計數據
+            logger.info("📊 生成時間序列統計數據...")
+            try:
+                self.generate_time_series_statistics(legislators)
+                logger.info("✅ 時間序列統計生成完成！")
+            except Exception as e:
+                logger.error(f"❌ 時間序列統計生成失敗: {e}")
+            
+            # 3. 更新legislators集合
+            logger.info("🔄 更新legislators集合...")
+            from legislators_updater import LegislatorsUpdater
+            
+            try:
+                updater = LegislatorsUpdater(base_dir=self.base_dir, use_gpu=True)
+                logger.info(f"✅ 立委更新器初始化成功")
+                
+                # 如果沒有指定立委，則更新所有立委
+                legislators_to_update = legislators
+                if not legislators_to_update:
+                    logger.info("📋 未指定立委，將更新所有立委數據")
+                    # 從MongoDB獲取所有立委名稱
+                    try:
+                        from pymongo import MongoClient
+                        client = MongoClient('mongodb://localhost:27017/')
+                        db = client['legislator_recall']
+                        legislators_collection = db['legislators']
+                        all_legislators = legislators_collection.distinct('name')
+                        legislators_to_update = all_legislators
+                        logger.info(f"📊 從MongoDB獲取到 {len(legislators_to_update)} 位立委")
+                        client.close()
+                    except Exception as e:
+                        logger.error(f"❌ 獲取立委列表失敗: {e}")
+                        legislators_to_update = []
+                
+                if legislators_to_update:
+                    logger.info(f"🔄 開始更新 {len(legislators_to_update)} 位立委數據...")
+                    success = updater.update_legislators_parallel(legislators_to_update, max_workers=12)
+                    if success:
+                        logger.info("✅ 立委數據更新完成")
+                    else:
+                        logger.warning("⚠️ 部分立委數據更新失敗")
+                else:
+                    logger.warning("⚠️ 沒有立委需要更新")
+                
+                # 同步到Atlas MongoDB
+                logger.info("☁️ 同步到Atlas MongoDB...")
+                if updater.atlas_mongo_client:
+                    success = updater._sync_to_atlas(legislators_to_update)
+                    if success:
+                        logger.info("✅ Atlas同步完成")
+                    else:
+                        logger.warning("⚠️ Atlas同步失敗")
+                else:
+                    logger.info("ℹ️ Atlas未配置，跳過同步")
+                
+                # 清理資源
+                updater.close()
+                logger.info("✅ 立委更新器資源清理完成")
+                
+            except Exception as e:
+                logger.error(f"❌ 立委更新失敗: {e}")
+                import traceback
+                logger.error(f"詳細錯誤: {traceback.format_exc()}")
+            
+            logger.info(f"🎉 更新階段完成！")
+            return True
+            
+        except Exception as e:
+            logger.error(f"❌ 更新階段執行失敗: {e}")
             return False
 
     def run_intelligent_pipeline(self, days: int = 30, platforms: List[str] = None,
@@ -524,8 +672,12 @@ def parse_arguments():
   python main.py --legislators 高虹安 牛煦庭          # 指定立委
   python main.py --no-proxy                          # 不使用代理
   python main.py --skip-url-collection               # 跳過URL收集
-  python main.py --process-only                      # 只執行數據處理（跳過爬蟲）
-  python main.py --gemini-only                       # 只執行Gemini分析
+  
+# 數據處理模式（三種選擇）：
+  python main.py --process-only                      # 跳過爬蟲，執行完整數據處理（包含Gemini分析）
+  python main.py --update-only                       # 跳過爬蟲和Gemini分析，只更新MongoDB和統計
+  python main.py --gemini-only                       # 只執行Gemini分析，跳過爬蟲和數據整合
+  
   python main.py --backup-only                       # 只執行備份
   python main.py --no-backup                         # 跳過備份
   python main.py --reset-youtube-data                # 重置YouTube數據
@@ -565,7 +717,9 @@ GPU加速選項：
     parser.add_argument('--gemini-only', action='store_true',
                        help='只執行Gemini分析，分析need_reRun=true或情感標籤/情緒為空的用戶，跳過爬蟲和數據整合')
     parser.add_argument('--process-only', action='store_true',
-                       help='只執行數據處理，跳過爬蟲，從數據整合開始')
+                       help='跳過爬蟲，執行完整數據處理（包含Gemini分析），適用於有新crawler數據但不想重新爬蟲')
+    parser.add_argument('--update-only', action='store_true',
+                       help='跳過爬蟲和Gemini分析，只更新MongoDB用戶欄位和重新統計，適用於只想更新現有數據')
     parser.add_argument('--backup-only', action='store_true',
                        help='只執行備份，跳過其他所有步驟')
     parser.add_argument('--base-dir', default='.',
@@ -614,12 +768,26 @@ def main():
         # 檢查是否只執行數據處理（跳過爬蟲）
         elif args.process_only:
             logger.info("🔄 只執行數據處理模式（跳過爬蟲）...")
+            logger.info("📋 用途：當你有新的crawler數據，但不想重新爬蟲時使用")
+            logger.info("🔄 流程：數據整合 → MongoDB智能更新 → Gemini分析 → 情感更新 → 最終處理")
             success = analyzer.run_data_processing_only(legislators=args.legislators)
             if success:
                 logger.info("✅ 數據處理完成！")
                 return 0
             else:
                 logger.error("❌ 數據處理失敗！")
+                return 1
+        # 檢查是否只執行更新階段（跳過爬蟲和Gemini分析）
+        elif args.update_only:
+            logger.info("🔄 只執行更新階段（跳過爬蟲和Gemini分析）...")
+            logger.info("📋 用途：當你只想更新MongoDB用戶欄位和重新統計，不重新分析時使用")
+            logger.info("🔄 流程：情感標籤更新 → 時間序列統計 → 立委數據更新")
+            success = analyzer.run_update_only(legislators=args.legislators)
+            if success:
+                logger.info("✅ 更新階段完成！")
+                return 0
+            else:
+                logger.error("❌ 更新階段失敗！")
                 return 1
         # 檢查是否只執行Gemini分析
         elif args.gemini_only:
@@ -628,9 +796,16 @@ def main():
             success = analyzer.run_gemini_analysis_stage(legislators=args.legislators)
             if success:
                 logger.info("✅ Gemini分析完成！")
-                # 生成統計（情感標籤已在分析過程中更新）
-                logger.info("📊 生成統計數據...")
-                generate_legislators_statistics(args.legislators, args.base_dir)
+                
+                # 生成時間序列統計數據
+                logger.info("📊 生成時間序列統計數據...")
+                try:
+                    analyzer.generate_time_series_statistics(args.legislators)
+                    logger.info("✅ 時間序列統計生成完成！")
+                except Exception as e:
+                    logger.error(f"❌ 時間序列統計生成失敗: {e}")
+                
+                # 更新legislators集合
                 
                 # 更新legislators集合
                 logger.info("🔄 更新legislators集合...")

@@ -302,9 +302,17 @@ class SmartDataProcessor:
                 emotion_analysis = user_info.get('emotion_analysis', {})
                 
                 if emotion_analysis:
-                    # 提取情感標籤和情緒
-                    sentiment_label = emotion_analysis.get('sentiment_label', '')
-                    emotion = emotion_analysis.get('emotion', '')
+                    # 提取情感標籤和情緒（支援多種欄位名稱格式）
+                    sentiment_label = (
+                        emotion_analysis.get('sentiment_label', '') or 
+                        emotion_analysis.get('Label', '') or 
+                        emotion_analysis.get('label', '')
+                    )
+                    emotion = (
+                        emotion_analysis.get('emotion', '') or 
+                        emotion_analysis.get('Emotion', '') or 
+                        emotion_analysis.get('emotion_label', '')
+                    )
                     
                     # 更新MongoDB
                     update_data = {
