@@ -354,46 +354,43 @@ class SimpleCrawlerManager:
             return 0
 
     def _parallel_url_collection(self, legislators: List[str], days: int, platforms: List[str]) -> List[Dict]:
-        """階段1A: 並行收集URL - 移除超時機制"""
+        """階段1A: 順序收集URL - 改為單執行緒避免WebDriver衝突"""
         url_tasks = []
         for legislator in legislators:
             for platform in platforms:
                 url_tasks.append((legislator, platform, days))
 
-        self.logger.info(f"🔧 URL收集: {self.max_url_workers}個並行任務，總共{len(url_tasks)}個任務")
-        self.logger.info("🕐 移除超時限制，允許充分時間收集URL")
+        self.logger.info(f"🔧 URL收集: 改為順序執行，總共{len(url_tasks)}個任務")
+        self.logger.info("🕐 單執行緒收集URL，避免WebDriver衝突")
 
         url_results = []
         
-        with ThreadPoolExecutor(max_workers=self.max_url_workers) as executor:
-            future_to_task = {}
-            for legislator, platform, days in url_tasks:
-                future = executor.submit(self._collect_urls_only, legislator, platform, days)
-                future_to_task[future] = (legislator, platform)
-
-            # 移除超時機制，等待所有任務完成
-            completed_count = 0
-            for future in as_completed(future_to_task):
-                legislator, platform = future_to_task[future]
-                completed_count += 1
-                try:
-                    url_count = future.result()
-                    url_results.append({
-                        'legislator': legislator,
-                        'platform': platform,
-                        'url_count': url_count,
-                        'status': 'completed'
-                    })
-                    self.logger.info(f"📋 {legislator}-{platform}: 收集到 {url_count} 個URL ({completed_count}/{len(url_tasks)})")
-                except Exception as e:
-                    self.logger.error(f"❌ URL收集失敗 {legislator}-{platform}: {e}")
-                    url_results.append({
-                        'legislator': legislator,
-                        'platform': platform,
-                        'url_count': 0,
-                        'status': 'failed',
-                        'error': str(e)
-                    })
+        # 改為順序執行，避免並行WebDriver衝突
+        for i, (legislator, platform, days) in enumerate(url_tasks, 1):
+            try:
+                self.logger.info(f"📡 开始收集 {legislator}-{platform} 的URL，天数: {days}")
+                url_count = self._collect_urls_only(legislator, platform, days)
+                
+                url_results.append({
+                    'legislator': legislator,
+                    'platform': platform,
+                    'url_count': url_count,
+                    'status': 'completed'
+                })
+                self.logger.info(f"📋 {legislator}-{platform}: 收集到 {url_count} 個URL ({i}/{len(url_tasks)})")
+                
+                # 每個任務完成後稍作延遲，避免資源競爭
+                time.sleep(2)
+                
+            except Exception as e:
+                self.logger.error(f"❌ URL收集失敗 {legislator}-{platform}: {e}")
+                url_results.append({
+                    'legislator': legislator,
+                    'platform': platform,
+                    'url_count': 0,
+                    'status': 'failed',
+                    'error': str(e)
+                })
 
         return url_results
 
