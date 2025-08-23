@@ -9,6 +9,7 @@ import os
 import sys
 import logging
 from datetime import datetime, timedelta
+import json
 
 # 添加当前目录到路径
 current_dir = os.path.dirname(os.path.abspath(__file__))
@@ -106,22 +107,53 @@ def collect_ptt_urls(legislator: str, days: int) -> int:
         return 0
 
 def collect_threads_urls(legislator: str, days: int) -> int:
-    """收集Threads URL"""
+    """收集Threads URL - 只收集URL，不爬取內容"""
     try:
         logger.info(f"🧵 Threads URL收集: {legislator}")
         cutoff_date = None
         if days > 0:
             cutoff_date = (datetime.now() - timedelta(days=days)).strftime('%Y-%m-%d')
             logger.info(f"📅 Threads URL收集: {legislator}, 截止日期: {cutoff_date}")
-        # Threads使用完整爬蟲，傳遞 cutoff_date 給 last_crawled_time
-        result = crawl_threads_all_in_one(legislator, headless=True, last_crawled_time=cutoff_date)
-        url_count = 0
-        if isinstance(result, dict):
-            url_count = result.get('url_count', 0)
-        elif isinstance(result, int):
-            url_count = result
-        logger.info(f"✅ Threads URL收集完成: {legislator}, 收集到 {url_count} 个URL")
-        return url_count
+        
+        # 只收集URL，不爬取內容
+        from thread_crawler import initialize_driver, login_to_threads, search_in_threads, scrape_post_urls_with_time
+        
+        driver = None
+        try:
+            # 建立WebDriver
+            driver = initialize_driver(headless=True, thread_id=1)
+            
+            # 登入Threads
+            cookies = login_to_threads(driver, "a102358575@gmail.com", "A1B2C3D4E5F6G7H8I9")
+            
+            # 搜尋關鍵字
+            search_in_threads(driver, legislator)
+            
+            # 收集URL
+            post_urls = scrape_post_urls_with_time(driver, max_scroll_attempts=200, cutoff_date=cutoff_date)
+            
+            # 保存URL到href目錄
+            current_dir = os.path.dirname(os.path.abspath(__file__))
+            href_dir = os.path.join(current_dir, "href", "threads")
+            os.makedirs(href_dir, exist_ok=True)
+            href_file_path = os.path.join(href_dir, f"{legislator}.json")
+            
+            print(f"📁 使用路徑: href_dir={href_dir}")
+            
+            with open(href_file_path, 'w', encoding='utf-8') as f:
+                json.dump(post_urls, f, ensure_ascii=False, indent=2)
+            
+            url_count = len(post_urls) if post_urls else 0
+            logger.info(f"✅ Threads URL收集完成: {legislator}, 收集到 {url_count} 个URL")
+            return url_count
+            
+        finally:
+            if driver:
+                try:
+                    driver.quit()
+                except:
+                    pass
+                    
     except Exception as e:
         logger.error(f"❌ Threads URL收集失败: {legislator} - {e}")
         return 0
