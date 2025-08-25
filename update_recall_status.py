@@ -44,14 +44,14 @@ RECALL_STATUS_UPDATES = {
     "呂玉玲": {"status": "罷免失敗", "description": "7月26日投票，罷免不通過", "voting_date": "2024-07-26"},
     
     # 第二波罷免案 (8月23日投票) - 民調封關中
-    "林思銘": {"status": "民調封關中", "description": "罷免案成立，將於8月23日投票", "voting_date": "2024-08-23"},
-    "陳超明": {"status": "民調封關中", "description": "罷免案成立，將於8月23日投票", "voting_date": "2024-08-23"},
-    "邱鎮軍": {"status": "民調封關中", "description": "罷免案成立，將於8月23日投票", "voting_date": "2024-08-23"},
-    "顏寬恒": {"status": "民調封關中", "description": "罷免案成立，將於8月23日投票", "voting_date": "2024-08-23"},
-    "楊瓊瓔": {"status": "民調封關中", "description": "罷免案成立，將於8月23日投票", "voting_date": "2024-08-23"},
-    "江啟臣": {"status": "民調封關中", "description": "罷免案成立，將於8月23日投票", "voting_date": "2024-08-23"},
-    "馬文君": {"status": "民調封關中", "description": "罷免案成立，將於8月23日投票", "voting_date": "2024-08-23"},
-    "游顥": {"status": "民調封關中", "description": "罷免案成立，將於8月23日投票", "voting_date": "2024-08-23"},
+    "林思銘": {"status": "罷免失敗", "description": "8月23日投票，罷免不通過", "voting_date": "2024-08-23"},
+    "陳超明": {"status": "罷免失敗", "description": "8月23日投票，罷免不通過", "voting_date": "2024-08-23"},
+    "邱鎮軍": {"status": "罷免失敗", "description": "8月23日投票，罷免不通過", "voting_date": "2024-08-23"},
+    "顏寬恒": {"status": "罷免失敗", "description": "8月23日投票，罷免不通過", "voting_date": "2024-08-23"},
+    "楊瓊瓔": {"status": "罷免失敗", "description": "8月23日投票，罷免不通過", "voting_date": "2024-08-23"},
+    "江啟臣": {"status": "罷免失敗", "description": "8月23日投票，罷免不通過", "voting_date": "2024-08-23"},
+    "馬文君": {"status": "罷免失敗", "description": "8月23日投票，罷免不通過", "voting_date": "2024-08-23"},
+    "游顥": {"status": "罷免失敗", "description": "8月23日投票，罷免不通過", "voting_date": "2024-08-23"},
     
     # 罷免案不成立
     "謝衣鳳": {"status": "罷免案不成立", "description": "連署人數不足，罷免案不成立", "voting_date": None},

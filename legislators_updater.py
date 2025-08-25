@@ -453,8 +453,7 @@ class LegislatorsUpdater:
                         "time_series_stats": time_series_stats,
                         "wordcloud_data": wordcloud_data,
                         "total_stats": total_stats,
-                        "last_updated": datetime.utcnow(),
-                        "data_source": "legislators_updater_optimized"
+                        "last_updated": datetime.utcnow()
                     }
                 }
                 
@@ -1297,7 +1296,7 @@ class LegislatorsUpdater:
             return []
     
     def _sync_to_atlas(self, legislators: List[str]):
-        """同步到Atlas MongoDB"""
+        """同步到Atlas MongoDB - 修復版本"""
         if self.atlas_legislators_collection is None:
             logger.warning("⚠️ Atlas MongoDB未連接，跳過同步")
             return
@@ -1309,6 +1308,7 @@ class LegislatorsUpdater:
                     # 獲取本地數據
                     local_data = self.local_legislators_collection.find_one({"name": legislator})
                     if not local_data:
+                        logger.warning(f"⚠️ {legislator}: 本地數據不存在，跳過同步")
                         continue
                     
                     # 檢查Atlas中的數據
@@ -1316,20 +1316,37 @@ class LegislatorsUpdater:
                     
                     # 比較差異
                     if self._has_data_differences(local_data, atlas_data):
-                        # 更新Atlas
+                        # 🔥 修復：構建完整的Atlas更新數據，確保欄位一致性
                         update_data = {
                             "$set": {
-                                "emotion_analysis": local_data.get("emotion_analysis", {}),
+                                # 基本資訊
+                                "name": local_data.get("name"),
+                                "constituency": local_data.get("constituency"),
+                                "party": local_data.get("party"),
+                                "image_url": local_data.get("image_url"),
+                                
+                                # 罷免相關數據 - 🔥 修復：確保recall_data結構完整
+                                "recall_data": local_data.get("recall_data", {}),
+                                "status": local_data.get("status", "未知"),  # 最外層status欄位，直接使用本地的status
+                                "data_source": local_data.get("data_source", "legislators_updater_sync"),  # 同步data_source
                                 "recall_support": local_data.get("recall_support", 0),
                                 "recall_oppose": local_data.get("recall_oppose", 0),
+                                
+                                # 分析數據
+                                "emotion_analysis": local_data.get("emotion_analysis", {}),
                                 "time_series_stats": local_data.get("time_series_stats", {}),
                                 "wordcloud_data": local_data.get("wordcloud_data", []),
                                 "total_stats": local_data.get("total_stats", {}),
-                                "last_updated": datetime.utcnow(),
-                                "data_source": "legislators_updater_sync"
+                                
+                                # 時間欄位 - 🔥 修復：統一時間欄位
+                                "last_updated": local_data.get("last_updated"),
+                                "updated_at": local_data.get("last_updated"),  # 保持Atlas原有欄位
+                                "analysis_date": local_data.get("last_updated"),  # 保持Atlas原有欄位
+                                
                             }
                         }
                         
+                        # 🔥 修復：使用upsert=True確保數據完整性
                         result = self.atlas_legislators_collection.update_one(
                             {"name": legislator},
                             update_data,
@@ -1339,6 +1356,8 @@ class LegislatorsUpdater:
                         if result.modified_count > 0 or result.upserted_id:
                             sync_count += 1
                             logger.info(f"  ✅ {legislator}: Atlas同步成功")
+                            logger.info(f"    - 更新欄位數: {len(update_data['$set'])}")
+                            logger.info(f"    - 罷免狀態: {update_data['$set']['recall_data'].get('status', '未知')}")
                         else:
                             logger.warning(f"  ⚠️ {legislator}: Atlas無需更新")
                     else:
@@ -1346,34 +1365,109 @@ class LegislatorsUpdater:
                         
                 except Exception as e:
                     logger.error(f"❌ {legislator}: Atlas同步失敗: {e}")
+                    import traceback
+                    traceback.print_exc()
             
             logger.info(f"🎉 Atlas同步完成！成功同步 {sync_count}/{len(legislators)} 位立委")
             
         except Exception as e:
             logger.error(f"❌ Atlas同步失敗: {e}")
+            import traceback
+            traceback.print_exc()
     
     def _has_data_differences(self, local_data: Dict, atlas_data: Dict) -> bool:
-        """檢查本地和Atlas數據是否有差異"""
+        """檢查本地和Atlas數據是否有差異 - 修復版本"""
         if not atlas_data:
+            logger.info("  🔍 Atlas數據不存在，需要同步")
             return True
         
-        # 檢查關鍵字段
-        key_fields = ["emotion_analysis", "recall_support", "recall_oppose", "total_stats"]
+        # 🔥 修復：檢查更多關鍵欄位，確保數據完整性
+        key_fields = [
+            "emotion_analysis", 
+            "recall_support", 
+            "recall_oppose", 
+            "total_stats",
+            "time_series_stats",
+            "wordcloud_data",
+            "recall_data",
+            "status"
+        ]
         
         for field in key_fields:
-            if local_data.get(field) != atlas_data.get(field):
-                return True
-        
-        # 檢查最後更新時間
-        local_updated = local_data.get("last_updated")
-        atlas_updated = atlas_data.get("last_updated")
-        
-        if local_updated and atlas_updated:
-            if isinstance(local_updated, datetime) and isinstance(atlas_updated, datetime):
-                if abs((local_updated - atlas_updated).total_seconds()) > 60:  # 1分鐘差異
+            local_value = local_data.get(field)
+            atlas_value = atlas_data.get(field)
+            if field == "status":
+                if local_value != atlas_value:
+                    logger.info(f"  �� 欄位 '{field}' 值不同: 本地={local_value}, Atlas={atlas_value}")
+                    return True
+                continue
+            # 深度比較複雜對象
+            if field in ["emotion_analysis", "total_stats", "time_series_stats", "recall_data"]:
+                if not self._deep_compare_objects(local_value, atlas_value):
+                    logger.info(f"  🔍 欄位 '{field}' 有差異")
+                    return True
+            elif field == "wordcloud_data":
+                # 比較陣列長度和內容
+                if len(local_value or []) != len(atlas_value or []):
+                    logger.info(f"  🔍 欄位 '{field}' 長度不同: 本地={len(local_value or [])}, Atlas={len(atlas_value or [])}")
+                    return True
+            else:
+                # 簡單值比較
+                if local_value != atlas_value:
+                    logger.info(f"  🔍 欄位 '{field}' 值不同: 本地={local_value}, Atlas={atlas_value}")
                     return True
         
+        # 🔥 修復：檢查時間欄位差異，使用更寬鬆的閾值
+        local_updated = local_data.get("last_updated")
+        atlas_updated = atlas_data.get("last_updated") or atlas_data.get("updated_at")
+        
+        if local_updated and atlas_updated:
+            try:
+                if isinstance(local_updated, datetime) and isinstance(atlas_updated, datetime):
+                    time_diff = abs((local_updated - atlas_updated).total_seconds())
+                    if time_diff > 300:  # 5分鐘差異閾值
+                        logger.info(f"  🔍 時間差異: 本地={local_updated}, Atlas={atlas_updated}, 差異={time_diff:.0f}秒")
+                        return True
+                elif isinstance(local_updated, str) and isinstance(atlas_updated, str):
+                    # 處理字串格式的時間
+                    try:
+                        local_dt = datetime.fromisoformat(local_updated.replace('Z', '+00:00'))
+                        atlas_dt = datetime.fromisoformat(atlas_updated.replace('Z', '+00:00'))
+                        time_diff = abs((local_dt - atlas_dt).total_seconds())
+                        if time_diff > 300:  # 5分鐘差異閾值
+                            logger.info(f"  🔍 時間差異: 本地={local_updated}, Atlas={atlas_updated}, 差異={time_diff:.0f}秒")
+                            return True
+                    except Exception as e:
+                        logger.warning(f"  ⚠️ 時間解析失敗: {e}")
+            except Exception as e:
+                logger.warning(f"  ⚠️ 時間比較失敗: {e}")
+        
+        logger.info("  ✅ 數據一致，無需同步")
         return False
+    
+    def _deep_compare_objects(self, obj1: Any, obj2: Any) -> bool:
+        """深度比較兩個對象是否相等"""
+        if obj1 is None and obj2 is None:
+            return True
+        if obj1 is None or obj2 is None:
+            return False
+        
+        if isinstance(obj1, dict) and isinstance(obj2, dict):
+            if set(obj1.keys()) != set(obj2.keys()):
+                return False
+            for key in obj1:
+                if not self._deep_compare_objects(obj1[key], obj2[key]):
+                    return False
+            return True
+        elif isinstance(obj1, list) and isinstance(obj2, list):
+            if len(obj1) != len(obj2):
+                return False
+            for i, item in enumerate(obj1):
+                if not self._deep_compare_objects(item, obj2[i]):
+                    return False
+            return True
+        else:
+            return obj1 == obj2
     
     def load_legislators(self) -> List[str]:
         """載入立委配置 - 返回完整的立委名稱列表"""

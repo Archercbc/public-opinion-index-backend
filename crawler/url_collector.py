@@ -130,7 +130,7 @@ def collect_threads_urls(legislator: str, days: int) -> int:
             search_in_threads(driver, legislator)
             
             # 收集URL
-            post_urls = scrape_post_urls_with_time(driver, max_scroll_attempts=200, cutoff_date=cutoff_date)
+            post_urls = scrape_post_urls_with_time(driver, max_scroll_attempts=100, cutoff_date=cutoff_date)
             
             # 保存URL到href目錄
             current_dir = os.path.dirname(os.path.abspath(__file__))
