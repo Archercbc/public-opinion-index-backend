@@ -3,6 +3,7 @@ import json
 import time
 import threading
 import re
+import random
 from datetime import datetime, timedelta
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from selenium import webdriver
@@ -1209,7 +1210,7 @@ def crawl_youtube_comments_with_pool(name, webdriver_pool, last_crawled_time=Non
     successful_videos = 0
 
     def crawl_single_video(video_info):
-        """爬取單個影片的評論"""
+        """爬取單個影片的評論 - 修復版本"""
         # 🚨 檢查單個影片處理超時
         video_start_time = time.time()
         max_video_time = 300  # 單個影片最多5分鐘，避免卡住
@@ -1232,8 +1233,8 @@ def crawl_youtube_comments_with_pool(name, webdriver_pool, last_crawled_time=Non
                     return []
 
                 # 導航到影片頁面
-                    driver.get(url)
-                time.sleep(3)  # 減少等待時間：5→3秒
+                driver.get(url)
+                time.sleep(5)  # 增加等待時間確保頁面完全載入
 
                 # 🚨 再次檢查超時
                 if time.time() - overall_start_time > max_overall_time:
@@ -1275,8 +1276,37 @@ def crawl_youtube_comments_with_pool(name, webdriver_pool, last_crawled_time=Non
                 print(f"📝 爬取評論資料...")
                 comments_data = []
                 try:
-                    comment_threads = driver.find_elements(By.XPATH, '//*[@id="contents"]/ytd-comment-thread-renderer')
-                    print(f"📊 找到 {len(comment_threads)} 個評論線程")
+                    # 🔥 修復：使用更準確的評論選擇器
+                    comment_selectors = [
+                        '//*[@id="contents"]/ytd-comment-thread-renderer',
+                        'ytd-comment-thread-renderer',
+                        '#contents ytd-comment-thread-renderer',
+                        'ytd-comment-thread-renderer'
+                    ]
+                    
+                    comment_threads = []
+                    for selector in comment_selectors:
+                        try:
+                            if selector.startswith('//'):
+                                comment_threads = driver.find_elements(By.XPATH, selector)
+                            else:
+                                comment_threads = driver.find_elements(By.CSS_SELECTOR, selector)
+                            
+                            if comment_threads:
+                                print(f"📊 使用選擇器 '{selector}' 找到 {len(comment_threads)} 個評論線程")
+                                break
+                        except Exception as e:
+                            print(f"⚠️ 選擇器 '{selector}' 失敗: {e}")
+                            continue
+                    
+                    if not comment_threads:
+                        print(f"⚠️ 所有評論選擇器都失敗，嘗試備用方法...")
+                        # 備用方法：直接搜尋頁面中的評論元素
+                        try:
+                            comment_threads = driver.find_elements(By.TAG_NAME, 'ytd-comment-thread-renderer')
+                            print(f"📊 備用方法找到 {len(comment_threads)} 個評論線程")
+                        except Exception as e:
+                            print(f"❌ 備用方法也失敗: {e}")
                     
                     # 🚨 處理所有評論，不限制數量
                     max_comments_to_process = len(comment_threads)  # 處理所有評論
@@ -1300,11 +1330,11 @@ def crawl_youtube_comments_with_pool(name, webdriver_pool, last_crawled_time=Non
                         except Exception as e:
                             print(f"⚠️ 處理評論 {i+1} 時出錯: {e}")
                             continue
-                            
+                        
                 except Exception as e:
                     print(f"❌ 獲取評論時出錯: {e}")
 
-                # 獲取影片資訊
+                # 獲取影片資訊 - 🔥 修復：使用更準確的選擇器
                 def safe_get_text(selectors, attribute=None, use_xpath=False):
                     """安全獲取元素文本，支援多個備用選擇器"""
                     if isinstance(selectors, str):
@@ -1329,29 +1359,45 @@ def crawl_youtube_comments_with_pool(name, webdriver_pool, last_crawled_time=Non
                     
                     return "未知"
 
-                # 整理影片數據 - 使用精確的XPath選擇器
+                # 🔥 修復：使用更準確的選擇器組合
                 video_data = {
                     "影片網址": url,
                     "影片標題": safe_get_text([
                         'h1.ytd-video-primary-info-renderer',
                         '#title.style-scope.ytd-watch-metadata',
                         'h1.ytd-video-primary-info-renderer-title',
-                        'h1.ytd-video-primary-info-renderer h1'
+                        'h1.ytd-video-primary-info-renderer h1',
+                        'h1.ytd-video-primary-info-renderer',
+                        'h1.ytd-watch-metadata',
+                        'h1.ytd-video-primary-info-renderer-title'
                     ]),
                     "頻道名稱": safe_get_text([
                         '#channel-name a',
                         '#channel-name',
                         'ytd-channel-name a',
-                        'ytd-channel-name #text'
+                        'ytd-channel-name #text',
+                        'ytd-channel-name',
+                        '#owner-name a',
+                        '#owner-name'
                     ]),
                     "發布時間": safe_get_text([
-                        '//*[@id="info"]/span[3]'  # 精確XPath
+                        '//*[@id="info"]/span[3]',  # 精確XPath
+                        '//*[@id="info"]/span[contains(text(), "前")]',  # 包含時間的span
+                        '//*[@id="info"]/span[last()]',  # 最後一個span
+                        '//*[@id="info"]/span[2]',  # 第二個span
+                        '//*[@id="info"]/span[1]'   # 第一個span
                     ], use_xpath=True),
                     "觀看次數": safe_get_text([
-                        '//*[@id="info"]/span[1]'  # 精確XPath
+                        '//*[@id="info"]/span[1]',  # 精確XPath
+                        '//*[@id="info"]/span[contains(text(), "次觀看")]',  # 包含觀看次數的span
+                        '//*[@id="info"]/span[contains(text(), "views")]',  # 英文版
+                        '//*[@id="info"]/span[1]'   # 第一個span
                     ], use_xpath=True),
                     "按讚數": safe_get_text([
-                        '//*[@id="top-level-buttons-computed"]/segmented-like-dislike-button-view-model/yt-smartimation/div/div/like-button-view-model/toggle-button-view-model/button-view-model/button/div[2]'  # 精確XPath
+                        '//*[@id="top-level-buttons-computed"]/segmented-like-dislike-button-view-model/yt-smartimation/div/div/like-button-view-model/toggle-button-view-model/button-view-model/button/div[2]',  # 精確XPath
+                        '//*[@id="top-level-buttons-computed"]//ytd-toggle-button-renderer[1]//div[2]',  # 簡化XPath
+                        '//*[@id="top-level-buttons-computed"]//ytd-toggle-button-renderer[1]//span',  # 更簡化
+                        '//*[@id="top-level-buttons-computed"]//ytd-toggle-button-renderer[1]//div[contains(@class, "style-scope")]'  # 最簡化
                     ], use_xpath=True),
                     "留言資料": comments_data,
                     "爬取時間": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -1462,12 +1508,84 @@ def crawl_youtube_comments_with_pool(name, webdriver_pool, last_crawled_time=Non
         }
 
 def extract_comment_data(thread, driver):
-    """快速提取主評論數據"""
+    """快速提取主評論數據 - 修復版本"""
     try:
-        main_user = thread.find_element(By.XPATH, './/*[@id="header-author"]/h3').text.strip()
-        main_time = thread.find_element(By.XPATH, './/*[@id="published-time-text"]').text.strip()
-        main_comment = thread.find_element(By.XPATH, './/*[@id="content-text"]/span').text.strip()
-        main_likes = thread.find_element(By.XPATH, './/*[@id="vote-count-middle"]').text.strip() or "0"
+        # 🔥 修復：使用多個備用選擇器
+        user_selectors = [
+            './/*[@id="header-author"]/h3',
+            './/*[@id="header-author"]//a',
+            './/*[@id="header-author"]//span',
+            './/*[@id="author-text"]',
+            './/*[@id="author-text"]//a',
+            './/*[@id="author-text"]//span'
+        ]
+        
+        time_selectors = [
+            './/*[@id="published-time-text"]',
+            './/*[@id="published-time-text"]//a',
+            './/*[@id="published-time-text"]//span',
+            './/*[contains(@class, "published-time-text")]',
+            './/*[contains(@class, "time-text")]'
+        ]
+        
+        comment_selectors = [
+            './/*[@id="content-text"]/span',
+            './/*[@id="content-text"]',
+            './/*[@id="content-text"]//span',
+            './/*[contains(@class, "content-text")]',
+            './/*[contains(@class, "comment-text")]'
+        ]
+        
+        likes_selectors = [
+            './/*[@id="vote-count-middle"]',
+            './/*[@id="vote-count-middle"]//span',
+            './/*[contains(@class, "vote-count")]',
+            './/*[contains(@class, "like-count")]'
+        ]
+        
+        # 提取用戶名
+        main_user = "未知用戶"
+        for selector in user_selectors:
+            try:
+                element = thread.find_element(By.XPATH, selector)
+                if element.text.strip():
+                    main_user = element.text.strip()
+                    break
+            except:
+                continue
+        
+        # 提取時間
+        main_time = "未知時間"
+        for selector in time_selectors:
+            try:
+                element = thread.find_element(By.XPATH, selector)
+                if element.text.strip():
+                    main_time = element.text.strip()
+                    break
+            except:
+                continue
+        
+        # 提取評論內容
+        main_comment = "未知內容"
+        for selector in comment_selectors:
+            try:
+                element = thread.find_element(By.XPATH, selector)
+                if element.text.strip():
+                    main_comment = element.text.strip()
+                    break
+            except:
+                continue
+        
+        # 提取按讚數
+        main_likes = "0"
+        for selector in likes_selectors:
+            try:
+                element = thread.find_element(By.XPATH, selector)
+                if element.text.strip():
+                    main_likes = element.text.strip() or "0"
+                    break
+            except:
+                continue
         
         return {
             '主留言': {
@@ -1483,28 +1601,112 @@ def extract_comment_data(thread, driver):
         return None
 
 def extract_replies_data(thread, driver, max_replies=10):
-    """快速提取回覆評論數據，限制數量避免卡住"""
+    """快速提取回覆評論數據，限制數量避免卡住 - 修復版本"""
     replies_data = []
     try:
         # 嘗試展開回覆（快速失敗）
         try:
             reply_button = thread.find_element(By.CSS_SELECTOR, '#more-replies')
             reply_button.click()
-            time.sleep(0.5)  # 減少等待時間
+            time.sleep(1)  # 增加等待時間確保回覆載入
         except:
             pass
         
-        reply_elements = thread.find_elements(By.CSS_SELECTOR, '#replies .style-scope.ytd-comment-replies-renderer')
+        # 🔥 修復：使用多個備用選擇器
+        reply_selectors = [
+            '#replies .style-scope.ytd-comment-replies-renderer',
+            '#replies ytd-comment-renderer',
+            '#replies ytd-comment-replies-renderer ytd-comment-renderer',
+            'ytd-comment-replies-renderer ytd-comment-renderer',
+            '#replies ytd-comment-renderer'
+        ]
+        
+        reply_elements = []
+        for selector in reply_selectors:
+            try:
+                reply_elements = thread.find_elements(By.CSS_SELECTOR, selector)
+                if reply_elements:
+                    print(f"📝 使用選擇器 '{selector}' 找到 {len(reply_elements)} 個回覆")
+                    break
+            except Exception as e:
+                print(f"⚠️ 回覆選擇器 '{selector}' 失敗: {e}")
+                continue
         
         # 限制回覆數量
         max_process = min(max_replies, len(reply_elements))
         
         for i, element in enumerate(reply_elements[:max_process]):
             try:
-                reply_user = element.find_element(By.XPATH, './/*[@id="header-author"]/h3').text.strip()
-                reply_comment = element.find_element(By.XPATH, './/*[@id="content-text"]').text.strip()
-                reply_time = element.find_element(By.XPATH, './/*[@id="published-time-text"]').text.strip()
-                reply_likes = element.find_element(By.XPATH, './/*[@id="vote-count-middle"]').text.strip() or "0"
+                # 🔥 修復：使用多個備用選擇器提取回覆資訊
+                reply_user_selectors = [
+                    './/*[@id="header-author"]/h3',
+                    './/*[@id="header-author"]//a',
+                    './/*[@id="header-author"]//span',
+                    './/*[@id="author-text"]',
+                    './/*[@id="author-text"]//a'
+                ]
+                
+                reply_comment_selectors = [
+                    './/*[@id="content-text"]',
+                    './/*[@id="content-text"]//span',
+                    './/*[contains(@class, "content-text")]'
+                ]
+                
+                reply_time_selectors = [
+                    './/*[@id="published-time-text"]',
+                    './/*[@id="published-time-text"]//a',
+                    './/*[contains(@class, "time-text")]'
+                ]
+                
+                reply_likes_selectors = [
+                    './/*[@id="vote-count-middle"]',
+                    './/*[contains(@class, "vote-count")]',
+                    './/*[contains(@class, "like-count")]'
+                ]
+                
+                # 提取回覆用戶名
+                reply_user = "未知用戶"
+                for selector in reply_user_selectors:
+                    try:
+                        user_element = element.find_element(By.XPATH, selector)
+                        if user_element.text.strip():
+                            reply_user = user_element.text.strip()
+                            break
+                    except:
+                        continue
+                
+                # 提取回覆內容
+                reply_comment = "未知內容"
+                for selector in reply_comment_selectors:
+                    try:
+                        comment_element = element.find_element(By.XPATH, selector)
+                        if comment_element.text.strip():
+                            reply_comment = comment_element.text.strip()
+                            break
+                    except:
+                        continue
+                
+                # 提取回覆時間
+                reply_time = "未知時間"
+                for selector in reply_time_selectors:
+                    try:
+                        time_element = element.find_element(By.XPATH, selector)
+                        if time_element.text.strip():
+                            reply_time = time_element.text.strip()
+                            break
+                    except:
+                        continue
+                
+                # 提取回覆按讚數
+                reply_likes = "0"
+                for selector in reply_likes_selectors:
+                    try:
+                        likes_element = element.find_element(By.XPATH, selector)
+                        if likes_element.text.strip():
+                            reply_likes = likes_element.text.strip() or "0"
+                            break
+                    except:
+                        continue
                 
                 replies_data.append({
                     "回覆留言者": reply_user,

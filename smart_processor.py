@@ -172,7 +172,6 @@ class SmartDataProcessor:
             "source": "",
             "platform": ",".join(list(set(platforms))),
             "last_updated": datetime.utcnow(),
-            "data_source": "final_data_analysis_optimized",
             "stance": "",
             "need_reRun": True  # 新數據需要重新運行Gemini分析
         }
