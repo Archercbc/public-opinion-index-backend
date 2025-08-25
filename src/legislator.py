@@ -437,17 +437,11 @@ def get_legislator_detail(identifier):
                     total_oppose = 0
                     
                     for point in selected_stats['stats_points']:
-                        if 'emotion_counts' in point:
-                            emotion_counts = point['emotion_counts']
-                            # 負面情緒：sadness, anger, fear, disgust = 支持罷免
-                            support_count = (emotion_counts.get('sadness', 0) + 
-                                          emotion_counts.get('anger', 0) + 
-                                          emotion_counts.get('fear', 0) + 
-                                          emotion_counts.get('disgust', 0))
-                            # 正面情緒：joy, trust, anticipation = 反對罷免
-                            oppose_count = (emotion_counts.get('joy', 0) + 
-                                          emotion_counts.get('trust', 0) + 
-                                          emotion_counts.get('anticipation', 0))
+                        if 'sentiment_counts' in point:
+                            sentiment_counts = point['sentiment_counts']
+                            # 使用情感標籤統計：NEGATIVE = 支持罷免，POSITIVE = 反對罷免
+                            support_count = sentiment_counts.get('NEGATIVE', 0)  # 支持罷免
+                            oppose_count = sentiment_counts.get('POSITIVE', 0)   # 反對罷免
                             
                             total_support += support_count
                             total_oppose += oppose_count
@@ -474,18 +468,12 @@ def get_legislator_detail(identifier):
                             except:
                                 labels.append(point['date'])
                         
-                        # 從emotion_counts中提取支持/反對數據
-                        if 'emotion_counts' in point:
-                            emotion_counts = point['emotion_counts']
-                            # 負面情緒：sadness, anger, fear, disgust = 支持罷免
-                            support_count = (emotion_counts.get('sadness', 0) + 
-                                          emotion_counts.get('anger', 0) + 
-                                          emotion_counts.get('fear', 0) + 
-                                          emotion_counts.get('disgust', 0))
-                            # 正面情緒：joy, trust, anticipation = 反對罷免
-                            oppose_count = (emotion_counts.get('joy', 0) + 
-                                          emotion_counts.get('trust', 0) + 
-                                          emotion_counts.get('anticipation', 0))
+                        # 從sentiment_counts中提取支持/反對數據
+                        if 'sentiment_counts' in point:
+                            sentiment_counts = point['sentiment_counts']
+                            # 使用情感標籤統計：NEGATIVE = 支持罷免，POSITIVE = 反對罷免
+                            support_count = sentiment_counts.get('NEGATIVE', 0)  # 支持罷免
+                            oppose_count = sentiment_counts.get('POSITIVE', 0)   # 反對罷免
                         else:
                             support_count = 0
                             oppose_count = 0
