@@ -19,6 +19,7 @@ from typing import Dict, List, Any
 import pymongo
 from pymongo import MongoClient
 from datetime import datetime
+from rate_limiter import GeminiRateLimiter
 
 # 設置日誌
 logging.basicConfig(level=logging.INFO, format='%(asctime)s [%(levelname)s] %(message)s')
@@ -50,6 +51,13 @@ class GeminiAnalyzer:
         # 立委數據隔離鎖 - 防止數據混淆
         self.legislator_locks = {}
         
+        # 初始化限流器
+        self.rate_limiter = GeminiRateLimiter(
+            requests_per_minute=15,    # 每分鐘15個請求
+            requests_per_hour=1500,    # 每小時1500個請求
+            requests_per_day=50        # 每天50個請求（免費版本限制）
+        )
+        
         # 確保目錄存在
         os.makedirs(self.temp_dir, exist_ok=True)
         os.makedirs(self.final_data_dir, exist_ok=True)
@@ -62,6 +70,7 @@ class GeminiAnalyzer:
         logger.info(f"  - 最大並行數: {self.max_workers}")
         logger.info(f"  - 批次大小: {self.batch_size}")
         logger.info(f"  - 數據隔離: 啟用")
+        logger.info(f"  - 限流設置: {self.rate_limiter.requests_per_minute}/分鐘")
         logger.info(f"  - 臨時目錄: {self.temp_dir}")
         logger.info(f"  - 最終數據目錄: {self.final_data_dir}")
     
@@ -236,10 +245,14 @@ class GeminiAnalyzer:
 
         for attempt in range(max_retries):
             try:
-                response = model.generate_content(
-                    prompt,
-                    safety_settings=safety_settings
-                )
+                # 使用限流器控制API請求
+                def make_gemini_request():
+                    return model.generate_content(
+                        prompt,
+                        safety_settings=safety_settings
+                    )
+                
+                response = self.rate_limiter.make_request(make_gemini_request)
                 
                 # 檢查回應是否為空
                 if response is None:
@@ -1103,16 +1116,19 @@ class GeminiAnalyzer:
             genai.configure(api_key=api_key)
             model = genai.GenerativeModel('gemini-1.5-flash')
             
-            # 發送請求
+            # 發送請求（使用限流器）
             try:
-                response = model.generate_content(prompt)
+                def make_gemini_request():
+                    return model.generate_content(prompt)
+                
+                response = self.rate_limiter.make_request(make_gemini_request)
             except Exception as api_error:
                 error_str = str(api_error)
                 if "429" in error_str or "quota" in error_str.lower():
                     logger.warning(f"  ⚠️ API配額限制: {user_name} - 等待重試...")
                     time.sleep(10)  # 等待10秒後重試
                     try:
-                        response = model.generate_content(prompt)
+                        response = self.rate_limiter.make_request(make_gemini_request)
                     except Exception as retry_error:
                         logger.error(f"  ❌ 重試失敗: {user_name} - {retry_error}")
                         return None

@@ -10,6 +10,9 @@ import logging
 from flask import Blueprint, request, jsonify
 from typing import Dict, Any, Optional
 import re
+import sys
+sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
+from rate_limiter import GeminiRateLimiter
 
 # 創建藍圖
 ai_chat_bp = Blueprint('ai-chat', __name__, url_prefix='/api/ai')
@@ -25,6 +28,13 @@ class AiChatAssistant:
         self.api_key = self._load_api_key()
         self.model = None
         self._setup_gemini()
+        
+        # 初始化限流器
+        self.rate_limiter = GeminiRateLimiter(
+            requests_per_minute=15,    # 每分鐘15個請求
+            requests_per_hour=1500,    # 每小時1500個請求
+            requests_per_day=50        # 每天50個請求（免費版本限制）
+        )
         
         # 載入知識庫
         self.website_knowledge = self._load_website_knowledge()
@@ -116,8 +126,11 @@ class AiChatAssistant:
             # 構建提示詞
             prompt = self._build_chat_prompt(message)
             
-            # 調用 Gemini API
-            response = self.model.generate_content(prompt)
+            # 調用 Gemini API（使用限流器）
+            def make_gemini_request():
+                return self.model.generate_content(prompt)
+            
+            response = self.rate_limiter.make_request(make_gemini_request)
             
             return {
                 'success': True,
@@ -142,8 +155,11 @@ class AiChatAssistant:
             # 構建詞彙解釋提示詞
             prompt = self._build_word_explanation_prompt(word, legislator_name)
             
-            # 調用 Gemini API
-            response = self.model.generate_content(prompt)
+            # 調用 Gemini API（使用限流器）
+            def make_gemini_request():
+                return self.model.generate_content(prompt)
+            
+            response = self.rate_limiter.make_request(make_gemini_request)
             
             return {
                 'success': True,

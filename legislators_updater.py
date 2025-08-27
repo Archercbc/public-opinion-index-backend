@@ -578,7 +578,7 @@ class LegislatorsUpdater:
                     "description": self._get_period_description(config["days"], config["interval"], config["type"]),
                     "stats_points": period_stats,
                     "total_points": len(period_stats),
-                    "total_comments": sum(point.get("comment_count", 0) for point in period_stats)
+                    "total_comments": self._calculate_total_comments(period_stats, config["type"])
                 }
             
             return stats
@@ -605,10 +605,10 @@ class LegislatorsUpdater:
                     "留言內容": 1, 
                     "情感標籤": 1, 
                     "情緒": 1, 
-                    "時間": 1, 
+                    "日期": 1,  # 修正：使用日期而不是時間
                     "_id": 0
-                }},
-                {"$limit": 10000}  # 限制數據量，提高處理速度
+                }}
+                # 移除limit限制，確保載入完整數據
             ]
             
             try:
@@ -617,11 +617,11 @@ class LegislatorsUpdater:
                 logger.debug(f"  📊 {legislator}: 通過聚合查詢載入 {len(all_data)} 條數據")
             except Exception as agg_error:
                 logger.warning(f"⚠️ 聚合查詢失敗，使用備用方案: {agg_error}")
-                # 備用方案：使用簡單查詢但限制數量
+                # 備用方案：使用簡單查詢，移除數量限制
                 all_data = list(self.local_crawler_data_collection.find(
                     {"name": legislator},
-                    {"留言內容": 1, "情感標籤": 1, "情緒": 1, "時間": 1, "_id": 0}
-                ).limit(10000))
+                    {"留言內容": 1, "情感標籤": 1, "情緒": 1, "日期": 1, "_id": 0}
+                ))
                 logger.debug(f"  📊 {legislator}: 通過備用查詢載入 {len(all_data)} 條數據")
             
             if not all_data:
@@ -661,7 +661,7 @@ class LegislatorsUpdater:
                     "description": self._get_period_description(config["days"], config["interval"], config["type"]),
                     "stats_points": period_stats,
                     "total_points": len(period_stats),
-                    "total_comments": sum(point.get("comment_count", 0) for point in period_stats)
+                    "total_comments": self._calculate_total_comments(period_stats, config["type"])
                 }
             
             return stats
@@ -799,7 +799,8 @@ class LegislatorsUpdater:
             # 先計算起始點的基準累積數據
             if type_ == "cumulative":
                 logger.debug(f"📊 計算起始點基準數據: {period_start.strftime('%Y-%m-%d')}")
-                base_cumulative_stats = self._calculate_cumulative_stats_up_to_date(data, period_start, total_available_comments)
+                # 修正：累積統計應該從期間開始日期開始，而不是從最早日期
+                base_cumulative_stats = self._calculate_cumulative_stats_from_period_start(data, period_start, period_end, total_available_comments)
                 logger.debug(f"📊 起始點基準數據: 留言數={base_cumulative_stats['comment_count']}")
             
             while current_point <= period_end:
@@ -857,6 +858,104 @@ class LegislatorsUpdater:
         except Exception as e:
             logger.error(f"❌ 計算期間統計失敗: {e}")
             return []
+    
+    def _calculate_cumulative_stats_from_period_start(self, data: List[Dict], period_start: datetime, period_end: datetime, total_available_comments: int) -> Dict:
+        """
+        計算從期間開始日期到結束日期的累積統計 - 修正累積邏輯
+        
+        Args:
+            data: 數據列表
+            period_start: 期間開始日期
+            period_end: 期間結束日期
+            total_available_comments: 總可用留言數
+            
+        Returns:
+            Dict: 累積統計數據
+        """
+        try:
+            # 初始化累積統計
+            cumulative_emotion_counts = {
+                "anger": 0, "disgust": 0, "trust": 0, "sadness": 0,
+                "surprise": 0, "joy": 0, "anticipation": 0, "fear": 0
+            }
+            cumulative_sentiment_counts = {
+                "POSITIVE": 0, "NEGATIVE": 0, "NEUTRAL": 0
+            }
+            cumulative_comment_count = 0
+            
+            # 調試：檢查數據結構
+            logger.debug(f"🔍 _calculate_cumulative_stats_from_period_start: 期間從 {period_start} 到 {period_end}, 數據總量 {len(data)}")
+            
+            # 檢查前幾個數據項的日期字段
+            sample_dates = []
+            for i, item in enumerate(data[:5]):
+                 if isinstance(item, dict):
+                     date_str = item.get("日期", "")
+                     sample_dates.append(f"項目{i}: {date_str}")
+            logger.debug(f"🔍 前5個數據項的日期: {sample_dates}")
+            
+            # 計算期間內的累積數據
+            for item in data:
+                if isinstance(item, dict):
+                    # 檢查日期 - 只統計期間內的數據
+                    item_date_str = item.get("日期", "")
+                    if item_date_str:
+                        try:
+                            # 嘗試解析日期
+                            if "T" in item_date_str:
+                                # ISO格式: 2025-08-20T12:00:00
+                                item_date = datetime.fromisoformat(item_date_str.replace("Z", "+00:00"))
+                            elif len(item_date_str) == 10:
+                                # YYYY-MM-DD格式
+                                item_date = datetime.strptime(item_date_str, "%Y-%m-%d")
+                            elif len(item_date_str) == 19:
+                                # YYYY-MM-DD HH:MM:SS格式
+                                item_date = datetime.strptime(item_date_str, "%Y-%m-%d %H:%M:%S")
+                            else:
+                                # 無法解析的日期格式，跳過
+                                logger.debug(f"⚠️ 無法解析的日期格式: {item_date_str}")
+                                continue
+                            
+                            # 只統計期間內的數據
+                            if item_date < period_start or item_date > period_end:
+                                continue
+                                
+                        except (ValueError, TypeError) as e:
+                            # 日期解析失敗，跳過
+                            logger.debug(f"⚠️ 日期解析失敗: {item_date_str}, 錯誤: {e}")
+                            continue
+                    else:
+                        # 沒有日期字段，跳過
+                        logger.debug(f"⚠️ 項目缺少日期字段: {item.get('留言內容', '')[:50]}...")
+                        continue
+                    
+                    # 統計情緒
+                    emotion = item.get("情緒", "").lower()
+                    if emotion in cumulative_emotion_counts:
+                        cumulative_emotion_counts[emotion] += 1
+                    
+                    # 統計情感標籤
+                    sentiment = item.get("情感標籤", "").upper()
+                    if sentiment in cumulative_sentiment_counts:
+                        cumulative_sentiment_counts[sentiment] += 1
+                    
+                    cumulative_comment_count += 1
+            
+            logger.debug(f"🔍 期間累積統計結果: 留言數={cumulative_comment_count}, 情緒={cumulative_emotion_counts}, 情感={cumulative_sentiment_counts}")
+            
+            return {
+                "emotion_counts": cumulative_emotion_counts,
+                "sentiment_counts": cumulative_sentiment_counts,
+                "comment_count": cumulative_comment_count
+            }
+            
+        except Exception as e:
+            logger.error(f"❌ 計算期間累積統計失敗: {e}")
+            return {
+                "emotion_counts": {"anger": 0, "disgust": 0, "trust": 0, "sadness": 0, "surprise": 0, "joy": 0, "anticipation": 0, "fear": 0},
+                "sentiment_counts": {"POSITIVE": 0, "NEGATIVE": 0, "NEUTRAL": 0},
+                "comment_count": 0
+            }
     
     def _calculate_cumulative_stats_up_to_date(self, data: List[Dict], target_date: datetime, total_available_comments: int) -> Dict:
         """
@@ -1721,6 +1820,28 @@ class LegislatorsUpdater:
         except Exception as e:
             logger.error(f"❌ 載入立委列表失敗: {e}")
             return []
+
+    def _calculate_total_comments(self, period_stats: List[Dict], type_: str) -> int:
+        """
+        根據統計類型計算總留言數
+        
+        Args:
+            period_stats: 統計點列表
+            type_: 統計類型 (cumulative 或 daily)
+            
+        Returns:
+            int: 總留言數
+        """
+        if not period_stats:
+            return 0
+        
+        if type_ == "cumulative":
+            # 累積模式：使用最後一個統計點的comment_count（包含所有歷史數據）
+            last_point = period_stats[-1]
+            return last_point.get("comment_count", 0)
+        else:
+            # 每日模式：將所有統計點的comment_count相加
+            return sum(point.get("comment_count", 0) for point in period_stats)
 
 # 導出函數
 def update_legislators_collection(legislators: List[str] = None, base_dir: str = ".") -> bool:

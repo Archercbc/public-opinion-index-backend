@@ -226,7 +226,7 @@ class IntelligentSocialMediaAnalyzer:
 
     def run_gemini_analysis_stage(self, legislators: List[str] = None, batch_size: int = 500, update_sentiment: bool = True) -> bool:
         """
-        第四階段：Gemini分析（分析需要重新分析的用戶）
+        第四階段：Gemini分析（分析需要重新分析的用戶）- 帶智能限流
         
         Args:
             legislators: 要分析的立委列表
@@ -239,10 +239,11 @@ class IntelligentSocialMediaAnalyzer:
         if legislators is None:
             legislators = self.legislators
         
-        logger.info(f"🧠 第四階段：開始執行Gemini分析...")
+        logger.info(f"🧠 第四階段：開始執行Gemini分析（智能限流模式）...")
         logger.info(f"  - 立委數量: {len(legislators)}")
         logger.info(f"  - 批次大小: {batch_size}")
         logger.info(f"  - 分析範圍：need_reRun=true 或 情感標籤為空 或 情緒為空的用戶")
+        logger.info(f"  - 限流設置：每分鐘15個請求，每小時1500個請求，每天15000個請求")
         
         try:
             # 使用GeminiAnalyzer直接分析MongoDB中的need_reRun記錄
@@ -493,7 +494,39 @@ class IntelligentSocialMediaAnalyzer:
             else:
                 logger.warning("⚠️ 情感標籤更新部分失敗")
             
-            # 2. 生成時間序列統計數據
+            # 2. 清理舊的統計數據（確保數據一致性）
+            logger.info("🧹 清理舊的統計數據...")
+            try:
+                from pymongo import MongoClient
+                client = MongoClient('mongodb://localhost:27017/')
+                db = client['legislator_recall']
+                
+                # 清理所有立委的舊統計數據
+                for legislator_name in legislators:
+                    logger.info(f"🧹 清理立委 {legislator_name} 的舊統計數據...")
+                    result = db.legislators.update_one(
+                        {'name': legislator_name},
+                        {'$unset': {
+                            'time_series_stats': 1,
+                            'negative': 1,
+                            'positive': 1,
+                            'recall_support': 1,
+                            'recall_oppose': 1
+                        }}
+                    )
+                    if result.modified_count > 0:
+                        logger.info(f"✅ 立委 {legislator_name} 的舊統計數據已清理")
+                    else:
+                        logger.info(f"ℹ️ 立委 {legislator_name} 沒有舊統計數據需要清理")
+                
+                client.close()
+                logger.info("✅ 舊統計數據清理完成！")
+                
+            except Exception as e:
+                logger.error(f"❌ 清理舊統計數據失敗: {e}")
+                logger.warning("⚠️ 繼續執行，但可能會有數據不一致的問題")
+            
+            # 3. 生成時間序列統計數據
             logger.info("📊 生成時間序列統計數據...")
             try:
                 self.generate_time_series_statistics(legislators)
