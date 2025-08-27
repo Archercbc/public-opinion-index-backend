@@ -29,7 +29,7 @@ def get_mongo_connection_string(base_dir: str) -> str:
             
             # 使用 DevelopmentConfig
             mongo_uri = getattr(config_module.DevelopmentConfig, 'MONGODB_URI', 'mongodb://localhost:27017/')
-            db_name = getattr(config_module.DevelopmentConfig, 'MONGODB_DBNAME', 'social_media_analysis')
+            db_name = getattr(config_module.DevelopmentConfig, 'MONGODB_DBNAME', 'legislator_recall')
             return f"{mongo_uri}{db_name}"
         else:
             # 默認連接字符串
@@ -373,8 +373,8 @@ class TimeSeriesAnalyzer:
                     stats_points.append({
                         'date': date_str,
                         'sentiment_counts': {
-                            'support': daily_stats[date_str]['positive'],
-                            'oppose': daily_stats[date_str]['negative']
+                            'negative': daily_stats[date_str]['negative'],  # 支持罷免 = negative
+                            'positive': daily_stats[date_str]['positive']   # 反對罷免 = positive
                         },
                         'total_comments': daily_stats[date_str]['total_comments'],
                         'unique_users': daily_stats[date_str]['unique_users']
@@ -384,8 +384,8 @@ class TimeSeriesAnalyzer:
                     stats_points.append({
                         'date': date_str,
                         'sentiment_counts': {
-                            'support': 0,
-                            'oppose': 0
+                            'negative': 0,
+                            'positive': 0
                         },
                         'total_comments': 0,
                         'unique_users': 0
@@ -404,7 +404,14 @@ class TimeSeriesAnalyzer:
     
     def _generate_cumulative_stats(self, sorted_data: List[Dict[str, Any]], days: int) -> Dict[str, Any]:
         """
-        生成累計統計數據 - 最終修復版本
+        生成累計統計數據 - 正確的邏輯實現
+        
+        累積邏輯：
+        1. 最後統計點：昨天
+        2. 開始日期：今天回推X天
+        3. 起始數據：開始日期當天數據 + 開始日期以前的所有歷史數據
+        4. 累積方式：從起始數據開始，逐天加上開始日期之後的數據
+        5. 最後統計點的數據必須等於該立委總體情緒數據
         
         Args:
             sorted_data: 按日期排序的數據（最新的在前）
@@ -414,7 +421,6 @@ class TimeSeriesAnalyzer:
             累計統計數據
         """
         try:
-            # 獲取日期範圍
             if not sorted_data:
                 return {'description': f'最近{days}天', 'stats_points': [], 'total_points': 0}
             
@@ -422,37 +428,37 @@ class TimeSeriesAnalyzer:
             earliest_date = sorted_data[-1]['parsed_date']
             latest_date = sorted_data[0]['parsed_date']
             
-            # 根據天數決定統計起點
-            if days == 365:
-                # 365天：從數據最早日期開始統計（真正的歷史累積）
-                start_date = earliest_date
-                logger.info(f"📅 365天統計：從最早日期 {start_date.date()} 開始（歷史累積）")
-            else:
-                # 其他天數：從今天回推指定天數，但起始點要包含之前的歷史數據
-                period_start = latest_date - timedelta(days=days-1)
-                # 但不能早於數據最早日期
-                if period_start < earliest_date:
-                    period_start = earliest_date
-                
-                # 真正的起始日期是數據的最早日期，這樣第一個統計點就會包含歷史數據
-                start_date = earliest_date
-                logger.info(f"📅 {days}天統計：期間從 {period_start.date()} 開始，但累積從最早日期 {start_date.date()} 開始（包含歷史數據）")
+            # 設定統計範圍
+            # 最後統計點：今天 - 1 = 昨天
+            from datetime import date
+            today = date.today()
+            end_date = datetime.combine(today, datetime.min.time()) - timedelta(days=1)
             
-            # 篩選指定日期範圍的數據
-            if days == 365:
-                # 365天：使用整個數據範圍
-                period_data = sorted_data
-                logger.info(f"📊 365天統計：使用全部數據，共 {len(period_data)} 條")
-            else:
-                # 其他天數：只篩選期間內的數據，但累積時會包含歷史數據
-                period_data = []
-                for item in sorted_data:
-                    item_date = item['parsed_date']
-                    if period_start <= item_date <= latest_date:
-                        period_data.append(item)
-                logger.info(f"📊 {days}天期間內有 {len(period_data)} 條數據")
+            # 開始日期：昨天回推X天
+            start_date = end_date - timedelta(days=days-1)
             
-            # 按日期分組統計
+            # 保持完整的統計期間，即使某些日期沒有數據
+            # 這樣可以確保365天統計從一年前開始，有完整的時間序列
+            logger.info(f"📅 {days}天累積統計邏輯：")
+            logger.info(f"   今天: {today}")
+            logger.info(f"   開始日期: {start_date.date()} (昨天回推{days}天)")
+            logger.info(f"   結束日期: {end_date.date()} (昨天)")
+            logger.info(f"   數據最早日期: {earliest_date.date()}")
+            logger.info(f"   數據最晚日期: {latest_date.date()}")
+            
+            # 如果開始日期早於數據最早日期，這是正常的
+            # 我們會為沒有數據的日期設置0值，保持完整的時間序列
+            if start_date < earliest_date:
+                logger.info(f"ℹ️ 開始日期 {start_date.date()} 早於數據最早日期 {earliest_date.date()}")
+                logger.info(f"   這表示統計期間包含一些沒有數據的日期，這是正常的")
+                logger.info(f"   我們會為這些日期設置0值，保持完整的時間序列")
+            
+            logger.info(f"📅 {days}天累積統計邏輯：")
+            logger.info(f"   今天: {today}")
+            logger.info(f"   開始日期: {start_date.date()} (昨天回推{days}天)")
+            logger.info(f"   結束日期: {end_date.date()} (昨天)")
+            
+            # 按日期分組所有數據
             daily_totals = defaultdict(lambda: {
                 'positive': 0,
                 'negative': 0,
@@ -460,7 +466,7 @@ class TimeSeriesAnalyzer:
                 'total': 0
             })
             
-            for item in period_data:
+            for item in sorted_data:
                 date_str = item['parsed_date'].strftime('%Y-%m-%d')
                 sentiment = item.get('情感標籤', '')
                 
@@ -468,206 +474,145 @@ class TimeSeriesAnalyzer:
                     daily_totals[date_str]['positive'] += 1
                 elif sentiment == 'NEGATIVE':
                     daily_totals[date_str]['negative'] += 1
-                else:
+                elif sentiment == 'NEUTRAL':
                     daily_totals[date_str]['neutral'] += 1
+                else:
+                    # Unknown 或其他標籤歸類為 neutral
+                    daily_totals[date_str]['positive'] += 1
                     
                 daily_totals[date_str]['total'] += 1
             
-            # 獲取統計間隔
-            interval_days = self._get_interval_and_points(days)
+            # 計算起始值：起始點當日數據 + 起始點前面數據總和
+            historical_positive = 0
+            historical_negative = 0
+            historical_neutral = 0
+            historical_total = 0
             
-            # 生成統計點的日期列表
-            point_dates = []
+            # 檢查起始點之前是否有數據
+            has_historical_data = False
+            for date_str, counts in daily_totals.items():
+                date_obj = datetime.strptime(date_str, '%Y-%m-%d')
+                if date_obj < start_date:
+                    has_historical_data = True
+                    historical_positive += counts['positive']
+                    historical_negative += counts['negative']
+                    historical_neutral += counts['neutral']
+                    historical_total += counts['total']
             
-            if days == 365:
-                # 365天：從最早日期開始，每30天一個點
-                # 但為了避免點數過多，我們限制最大點數為12個
-                max_points = 20
-                interval = max(1, (latest_date - start_date).days // max_points)
-                
-                current_date = start_date
-                while current_date <= latest_date and len(point_dates) < max_points:
-                    point_dates.append(current_date)
-                    current_date += timedelta(days=interval)
-                
-                # 確保最後一個點是最新日期
-                if not point_dates or point_dates[-1] < latest_date:
-                    point_dates.append(latest_date)
-                    
-            elif days == 180:
-                # 180天：每15天一個點，最多12個點
-                max_points = 20
-                interval = max(1, (latest_date - start_date).days // max_points)
-                
-                current_date = start_date
-                while current_date <= latest_date and len(point_dates) < max_points:
-                    point_dates.append(current_date)
-                    current_date += timedelta(days=interval)
-                
-                if not point_dates or point_dates[-1] < latest_date:
-                    point_dates.append(latest_date)
-                    
-            elif days == 90:
-                # 90天：每10天一個點，最多9個點
-                max_points =15
-                interval = max(1, (latest_date - start_date).days // max_points)
-                
-                current_date = start_date
-                while current_date <= latest_date and len(point_dates) < max_points:
-                    point_dates.append(current_date)
-                    current_date += timedelta(days=interval)
-                
-                if not point_dates or point_dates[-1] < latest_date:
-                    point_dates.append(latest_date)
-                    
-            elif days == 30:
-                # 30天：每5天一個點，最多6個點
-                max_points = 12
-                interval = max(1, (latest_date - start_date).days // max_points)
-                
-                current_date = start_date
-                while current_date <= latest_date and len(point_dates) < max_points:
-                    point_dates.append(current_date)
-                    current_date += timedelta(days=interval)
-                
-                if not point_dates or point_dates[-1] < latest_date:
-                    point_dates.append(latest_date)
-                    
+            # 加上起始點當日的數據
+            start_date_str = start_date.strftime('%Y-%m-%d')
+            if start_date_str in daily_totals:
+                start_counts = daily_totals[start_date_str]
+                historical_positive += start_counts['positive']
+                historical_negative += start_counts['negative']
+                historical_neutral += start_counts['neutral']
+                historical_total += start_counts['total']
+            
+            if has_historical_data:
+                logger.info(f"📊 起始值設定：從 {start_date.date()} 開始")
+                logger.info(f"   起始點當日 + 前面數據總和：正面 {historical_positive}，負面 {historical_negative}，中性 {historical_neutral}")
             else:
-                # 14天和7天：每天一個點，從期間開始日期開始
-                if days == 365:
-                    current_date = start_date
-                else:
-                    current_date = period_start
-                while current_date <= latest_date:
-                    point_dates.append(current_date)
-                    current_date += timedelta(days=1)
+                logger.info(f"📊 起始值設定：從 {start_date.date()} 開始，起始點之前無數據，起始值 = 0")
+                logger.info(f"   正面：{historical_positive}，負面：{historical_negative}，中性：{historical_neutral}")
             
-            # 確保最後一個點是最新日期
-            if not point_dates or point_dates[-1] < latest_date:
-                point_dates.append(latest_date)
+            # 生成統計點日期列表
+            point_dates = self._generate_point_dates_for_cumulative(start_date, end_date, days)
             
-            # 去重並排序（按升序，從舊到新）
-            point_dates = sorted(list(set(point_dates)))
-            
-            logger.info(f"📊 生成 {len(point_dates)} 個統計點，從 {point_dates[0].date()} 到 {point_dates[-1].date()}")
-            
-            # 將每日統計按日期排序（重要：按升序排列）
-            sorted_daily_dates = sorted(daily_totals.keys())
-            logger.info(f"📊 有數據的日期: {len(sorted_daily_dates)} 天，從 {sorted_daily_dates[0] if sorted_daily_dates else 'N/A'} 到 {sorted_daily_dates[-1] if sorted_daily_dates else 'N/A'}")
-            
-            # 生成真正的累積統計
+            # 生成累積統計
             stats_points = []
             
             for i, point_date in enumerate(point_dates):
                 point_date_str = point_date.strftime('%Y-%m-%d')
                 
-                # 根據天數決定累積邏輯
-                if days == 365:
-                    # 365天：真正的歷史累積，從最早日期累積到當前統計點
-                    period_start = start_date
-                    period_end = point_date
+                if i == 0:
+                    # 第一個統計點（起始點）：使用計算好的起始值
+                    cumulative_positive = historical_positive
+                    cumulative_negative = historical_negative
+                    cumulative_neutral = historical_neutral
+                    cumulative_total = historical_total
                 else:
-                    # 其他天數：期間內累積，從起始日期累積到當前統計點
-                    # 這樣第一個點會是最少的，最後一個點會是最多的
-                    period_start = start_date
-                    period_end = point_date
+                    # 後續統計點：從起始點的下一天開始累加
+                    cumulative_positive = historical_positive
+                    cumulative_negative = historical_negative
+                    cumulative_neutral = historical_neutral
+                    cumulative_total = historical_total
+                    
+                    # 累加從起始點下一天到當前統計點的數據
+                    for date_str, counts in daily_totals.items():
+                        date_obj = datetime.strptime(date_str, '%Y-%m-%d')
+                        
+                        if start_date < date_obj <= point_date:
+                            # 從起始點下一天開始累加
+                            cumulative_positive += counts['positive']
+                            cumulative_negative += counts['negative']
+                            cumulative_neutral += counts['neutral']
+                            cumulative_total += counts['total']
                 
-                # 計算從 period_start 到 period_end 的累積數據
-                cumulative_positive = 0
-                cumulative_negative = 0
-                cumulative_neutral = 0
-                cumulative_total = 0
-                
-                # 遍歷所有日期，累加從起始日期到當前統計點的數據
-                for date_key in sorted_daily_dates:
-                    date_obj = datetime.strptime(date_key, '%Y-%m-%d')
-                    if period_start <= date_obj <= period_end:
-                        cumulative_positive += daily_totals[date_key]['positive']
-                        cumulative_negative += daily_totals[date_key]['negative']
-                        cumulative_neutral += daily_totals[date_key]['neutral']
-                        cumulative_total += daily_totals[date_key]['total']
-                
-                # 記錄當天的數量（如果當天有數據）
+                # 當天的新增數據（如果有的話）
+                # 如果該日期沒有數據，設置為0
                 daily_count = daily_totals.get(point_date_str, {}).get('total', 0)
+                
+                # 記錄每個統計點的詳細信息
+                logger.debug(f"📊 統計點 {i+1}: {point_date_str}")
+                logger.debug(f"   當日數據: {daily_count}")
+                logger.debug(f"   累積總數: {cumulative_total}")
+                logger.debug(f"   累積正面: {cumulative_positive}")
+                logger.debug(f"   累積負面: {cumulative_negative}")
                 
                 stats_points.append({
                     'date': point_date_str,
                     'daily_count': daily_count,
                     'cumulative_count': cumulative_total,
                     'sentiment_counts': {
-                        'support': cumulative_positive,
-                        'oppose': cumulative_negative
+                        'negative': cumulative_negative,
+                        'positive': cumulative_positive,
+                        'neutral': cumulative_neutral
                     }
                 })
+            
+            # 驗證最後統計點是否等於期間內數據總和
+            if stats_points:
+                final_point = stats_points[-1]
                 
-
-            # 驗證最終累積數量
-            total_in_period = sum(daily['total'] for daily in daily_totals.values())
-            total_positive_in_period = sum(daily['positive'] for daily in daily_totals.values())
-            total_negative_in_period = sum(daily['negative'] for daily in daily_totals.values())
-            
-            final_cumulative = stats_points[-1]['cumulative_count'] if stats_points else 0
-            final_support = stats_points[-1]['sentiment_counts']['support'] if stats_points else 0
-            final_oppose = stats_points[-1]['sentiment_counts']['oppose'] if stats_points else 0
-            
-
-            
-            # 檢查數據一致性
-            errors = []
-            if total_in_period != final_cumulative:
-                errors.append(f"總數不匹配: {total_in_period} vs {final_cumulative}")
-            if total_positive_in_period != final_support:
-                errors.append(f"支持數不匹配: {total_positive_in_period} vs {final_support}")
-            if total_negative_in_period != final_oppose:
-                errors.append(f"反對數不匹配: {total_negative_in_period} vs {final_oppose}")
-            
-            if errors:
-                logger.error(f"❌ {days}天累積統計有錯誤:")
-                for error in errors:
-                    logger.error(f"   {error}")
-            else:
-                logger.info(f"✅ {days}天累積統計完全正確")
-            
-            # 檢查累積是否遞增（新邏輯下應該是遞增的）
-            for i in range(1, len(stats_points)):
-                if stats_points[i]['cumulative_count'] < stats_points[i-1]['cumulative_count']:
-                    logger.warning(f"⚠️ 累積統計在第{i+1}個點 {stats_points[i]['date']} 異常減少: {stats_points[i]['cumulative_count']} < {stats_points[i-1]['cumulative_count']} (應該是遞增)")
-            
-            # 檢查第一個和最後一個統計點
-            if len(stats_points) > 1:
-                first_point = stats_points[0]
-                last_point = stats_points[-1]
-
-
+                # 計算期間內的數據總和（從起始日到結束日）
+                period_positive = 0
+                period_negative = 0
+                period_neutral = 0
+                period_total = 0
                 
-                # 新的累積邏輯下，第一個點應該比最後一個點的數據少
-                if first_point['cumulative_count'] >= last_point['cumulative_count']:
-                    logger.warning(f"⚠️ 注意: 第一個統計點的累積數量應該比最後一個少，但實際: {first_point['cumulative_count']} vs {last_point['cumulative_count']}")
+                for date_str, counts in daily_totals.items():
+                    date_obj = datetime.strptime(date_str, '%Y-%m-%d')
+                    if start_date <= date_obj <= end_date:
+                        period_positive += counts['positive']
+                        period_negative += counts['negative']
+                        period_neutral += counts['neutral']
+                        period_total += counts['total']
+                
+                logger.info(f"📊 驗證最後統計點：")
+                logger.info(f"   最後統計點總數：{final_point['cumulative_count']}")
+                logger.info(f"   期間內數據總數：{period_total}")
+                logger.info(f"   最後統計點正面：{final_point['sentiment_counts']['positive']}")
+                logger.info(f"   期間內正面：{period_positive}")
+                logger.info(f"   最後統計點負面：{final_point['sentiment_counts']['negative']}")
+                logger.info(f"   期間內負面：{period_negative}")
+                
+                # 檢查是否一致
+                if (final_point['cumulative_count'] != period_total or
+                    final_point['sentiment_counts']['positive'] != period_positive or
+                    final_point['sentiment_counts']['negative'] != period_negative):
+                    logger.error(f"❌ {days}天累積統計最後統計點與期間內數據不一致！")
                 else:
-                    logger.info(f"✅ 累積邏輯正確: 第一個點 ({first_point['cumulative_count']}) < 最後一個點 ({last_point['cumulative_count']})")
-            
-            # 根據天數決定間隔描述
-            if days == 365:
-                interval_desc = "動態間隔"
-            elif days == 180:
-                interval_desc = "動態間隔"
-            elif days == 90:
-                interval_desc = "動態間隔"
-            elif days == 30:
-                interval_desc = "動態間隔"
-            else:
-                interval_desc = "1"
+                    logger.info(f"✅ {days}天累積統計最後統計點與期間內數據一致")
             
             return {
-                'description': f'最近{days}天 (累積，每{interval_desc}天一個統計點)',
+                'description': f'最近{days}天累積統計（到昨天）',
                 'stats_points': stats_points,
                 'total_points': len(stats_points),
-                'total_comments': final_cumulative
+                'total_comments': cumulative_total if stats_points else 0
             }
             
         except Exception as e:
-            logger.error(f"❌ 生成 {days} 天累計統計失敗: {e}")
+            logger.error(f"❌ 生成 {days} 天累積統計失敗: {e}")
             import traceback
             logger.error(f"詳細錯誤: {traceback.format_exc()}")
             return {'description': f'最近{days}天', 'stats_points': [], 'total_points': 0}
@@ -719,20 +664,44 @@ class TimeSeriesAnalyzer:
             # 計算總體統計
             total_stats = self._calculate_total_stats(legislator_name)
             
+            # 計算recall_support和recall_oppose（與src/legislator.py的邏輯一致）
+            recall_stats = self._calculate_recall_stats(legislator_name, time_series_stats)
+            
             # 更新 legislators 集合
+            update_data = {
+                "time_series_stats": time_series_stats,
+                "total_stats": total_stats,
+                "negative": recall_stats["negative"],
+                "positive": recall_stats["positive"],
+                "last_updated": datetime.utcnow()
+            }
+            
+            logger.info(f"📝 準備更新 MongoDB 數據:")
+            logger.info(f"  - time_series_stats: {len(time_series_stats)} 個統計項目")
+            logger.info(f"  - total_stats: {total_stats}")
+            logger.info(f"  - negative: {recall_stats['negative']}")
+            logger.info(f"  - positive: {recall_stats['positive']}")
+            
             update_result = self.db.legislators.update_one(
                 {"name": legislator_name},
-                {
-                    "$set": {
-                        "time_series_stats": time_series_stats,
-                        "total_stats": total_stats,
-                        "last_updated": datetime.utcnow()
-                    }
-                }
+                {"$set": update_data}
             )
             
             if update_result.modified_count > 0:
                 logger.info(f"✅ 立委 {legislator_name} 統計數據更新成功")
+                logger.info(f"  - negative: {recall_stats['negative']}")
+                logger.info(f"  - positive: {recall_stats['positive']}")
+                
+                # 驗證更新是否成功
+                updated_doc = self.db.legislators.find_one({"name": legislator_name})
+                if updated_doc:
+                    logger.info(f"✅ MongoDB 驗證成功:")
+                    logger.info(f"  - 更新後的 negative: {updated_doc.get('negative')}")
+                    logger.info(f"  - 更新後的 positive: {updated_doc.get('positive')}")
+                    logger.info(f"  - 更新後的 last_updated: {updated_doc.get('last_updated')}")
+                else:
+                    logger.error(f"❌ MongoDB 驗證失敗: 找不到更新後的文檔")
+                
                 return True
             else:
                 logger.warning(f"⚠️ 立委 {legislator_name} 統計數據沒有變化")
@@ -741,6 +710,65 @@ class TimeSeriesAnalyzer:
         except Exception as e:
             logger.error(f"❌ 更新立委 {legislator_name} 統計數據失敗: {e}")
             return False
+    
+    def _calculate_recall_stats(self, legislator_name: str, time_series_stats: Dict[str, Any]) -> Dict[str, int]:
+        """
+        計算立委的罷免支持/反對統計（與情感標籤命名保持一致）
+        
+        Args:
+            legislator_name: 立委姓名
+            time_series_stats: 時間序列統計數據
+            
+        Returns:
+            Dict: 包含negative和positive的統計數據
+        """
+        try:
+            # 優先使用365天累積統計，確保包含所有數據
+            selected_stats = None
+            period_desc = ""
+            
+            if 'recent_365_days_cumulative' in time_series_stats:
+                selected_stats = time_series_stats['recent_365_days_cumulative']
+                period_desc = "365天"
+            elif 'recent_90_days_cumulative' in time_series_stats:
+                selected_stats = time_series_stats['recent_90_days_cumulative']
+                period_desc = "90天"
+            elif 'recent_30_days_cumulative' in time_series_stats:
+                selected_stats = time_series_stats['recent_30_days_cumulative']
+                period_desc = "30天"
+            elif 'recent_7_days_cumulative' in time_series_stats:
+                selected_stats = time_series_stats['recent_7_days_cumulative']
+                period_desc = "7天"
+            else:
+                logger.warning(f"⚠️ {legislator_name}: 沒有找到可用的時間序列統計數據")
+                return {"negative": 0, "positive": 0}
+            
+            # 對於累積統計，使用最後一個統計點的數值
+            if selected_stats and 'stats_points' in selected_stats and selected_stats['stats_points']:
+                last_point = selected_stats['stats_points'][-1]
+                sentiment_counts = last_point.get('sentiment_counts', {})
+                
+                # 直接使用negative/positive結構
+                negative_count = sentiment_counts.get('negative', 0)
+                positive_count = sentiment_counts.get('positive', 0)
+                
+                logger.info(f"📊 {legislator_name}: 使用{period_desc}累積統計最後一點")
+                logger.info(f"  支持罷免(negative): {negative_count}")
+                logger.info(f"  反對罷免(positive): {positive_count}")
+                logger.info(f"  最後統計點總數: {last_point.get('cumulative_count', 0)}")
+            else:
+                logger.warning(f"⚠️ {legislator_name}: 時間序列統計數據結構不完整")
+                negative_count = 0
+                positive_count = 0
+            
+            return {
+                "negative": negative_count,
+                "positive": positive_count
+            }
+            
+        except Exception as e:
+            logger.error(f"❌ 計算立委 {legislator_name} 罷免統計失敗: {e}")
+            return {"negative": 0, "positive": 0}
     
     def _calculate_total_stats(self, legislator_name: str) -> Dict[str, Any]:
         """
@@ -829,5 +857,197 @@ class TimeSeriesAnalyzer:
         """關閉 MongoDB 連接"""
         if hasattr(self, 'mongo_client'):
             self.mongo_client.close()
-            logger.info("�� MongoDB 連接已關閉")
+            logger.info("🔌 MongoDB 連接已關閉")
+
+    def _generate_point_dates_for_cumulative(self, start_date: datetime, end_date: datetime, days: int) -> List[datetime]:
+        """
+        為累積統計生成統計點日期列表
+        
+        Args:
+            start_date: 開始日期
+            end_date: 結束日期  
+            days: 天數
+            
+        Returns:
+            統計點日期列表
+        """
+        point_dates = []
+        
+        # 第一個統計點：開始日期
+        point_dates.append(start_date)
+        
+        if start_date >= end_date:
+            return point_dates
+        
+        total_days = (end_date - start_date).days
+        
+        if days <= 14:
+            # 14天以下：每天一個點
+            current_date = start_date + timedelta(days=1)
+            while current_date <= end_date:
+                point_dates.append(current_date)
+                current_date += timedelta(days=1)
+        elif days == 365:
+            # 365天：固定12個點
+            target_points = 12
+            # 計算間隔，確保點數固定
+            if total_days >= target_points - 1:
+                interval = total_days // (target_points - 1)
+                remainder = total_days % (target_points - 1)
+            else:
+                # 如果天數不足，每天一個點
+                interval = 1
+                remainder = 0
+            
+            current_date = start_date
+            for i in range(target_points - 1):  # 除了起始點，還有30個點
+                # 動態調整間隔，讓點分佈更均勻
+                step = interval + (1 if i < remainder else 0)
+                current_date += timedelta(days=step)
+                if current_date <= end_date:
+                    point_dates.append(current_date)
+                else:
+                    break
+            
+            # 確保最後一個點是結束日期
+            if not point_dates or point_dates[-1] != end_date:
+                point_dates.append(end_date)
+                
+        elif days == 180:
+            # 180天：固定15個點
+            target_points = 15
+            if total_days >= target_points - 1:
+                interval = total_days // (target_points - 1)
+                remainder = total_days % (target_points - 1)
+            else:
+                interval = 1
+                remainder = 0
+            
+            current_date = start_date
+            for i in range(target_points - 1):  # 除了起始點，還有19個點
+                step = interval + (1 if i < remainder else 0)
+                current_date += timedelta(days=step)
+                if current_date <= end_date:
+                    point_dates.append(current_date)
+                else:
+                    break
+            
+            # 確保最後一個點是結束日期
+            if not point_dates or point_dates[-1] != end_date:
+                point_dates.append(end_date)
+                
+        elif days == 90:
+            # 90天：固定18個點
+            target_points = 18
+            if total_days >= target_points - 1:
+                interval = total_days // (target_points - 1)
+                remainder = total_days % (target_points - 1)
+            else:
+                interval = 1
+                remainder = 0
+            
+            current_date = start_date
+            for i in range(target_points - 1):  # 除了起始點，還有17個點
+                step = interval + (1 if i < remainder else 0)
+                current_date += timedelta(days=step)
+                if current_date <= end_date:
+                    point_dates.append(current_date)
+                else:
+                    break
+            
+            # 確保最後一個點是結束日期
+            if not point_dates or point_dates[-1] != end_date:
+                point_dates.append(end_date)
+                
+        elif days == 30:
+            # 30天：固定15個點
+            target_points = 15
+            if total_days >= target_points - 1:
+                interval = total_days // (target_points - 1)
+                remainder = total_days % (target_points - 1)
+            else:
+                interval = 1
+                remainder = 0
+            
+            current_date = start_date
+            for i in range(target_points - 1):  # 除了起始點，還有14個點
+                step = interval + (1 if i < remainder else 0)
+                current_date += timedelta(days=step)
+                if current_date <= end_date:
+                    point_dates.append(current_date)
+                else:
+                    break
+            
+            # 確保最後一個點是結束日期
+            if not point_dates or point_dates[-1] != end_date:
+                point_dates.append(end_date)
+        else:
+            # 其他天數：動態間隔，最多20個點
+            max_points = 19  # 除了起始點外，最多19個點
+            if total_days <= max_points:
+                # 如果總天數不超過19天，每天一個點
+                current_date = start_date + timedelta(days=1)
+                while current_date <= end_date:
+                    point_dates.append(current_date)
+                    current_date += timedelta(days=1)
+            else:
+                # 動態計算間隔
+                interval = total_days // max_points
+                remainder = total_days % max_points
+                
+                current_date = start_date
+                for i in range(max_points):
+                    # 動態調整間隔，讓點分佈更均勻
+                    step = interval + (1 if i < remainder else 0)
+                    current_date += timedelta(days=step)
+                    if current_date <= end_date:
+                        point_dates.append(current_date)
+                    else:
+                        break
+        
+        return point_dates
+
+    def _calculate_recall_stats_fixed(self, legislator_name: str, time_series_stats: Dict[str, Any]) -> Dict[str, int]:
+        """
+        修正後的罷免支持/反對統計計算
+        直接使用最後統計點的數據，確保與總體數據一致
+        """
+        try:
+            # 使用90天的累積數據
+            if 'recent_90_days_cumulative' in time_series_stats:
+                selected_stats = time_series_stats['recent_90_days_cumulative']
+                period_desc = "90天"
+            elif 'recent_30_days_cumulative' in time_series_stats:
+                selected_stats = time_series_stats['recent_30_days_cumulative']
+                period_desc = "30天"
+            elif 'recent_7_days_cumulative' in time_series_stats:
+                selected_stats = time_series_stats['recent_7_days_cumulative']
+                period_desc = "7天"
+            else:
+                logger.warning(f"⚠️ {legislator_name}: 沒有找到可用的累積統計數據")
+                return {"negative": 0, "positive": 0}
+            
+            # 使用最後一個統計點的數值
+            if selected_stats and 'stats_points' in selected_stats and selected_stats['stats_points']:
+                last_point = selected_stats['stats_points'][-1]
+                sentiment_counts = last_point.get('sentiment_counts', {})
+                
+                negative_count = sentiment_counts.get('negative', 0)
+                positive_count = sentiment_counts.get('positive', 0)
+                
+                logger.info(f"📊 {legislator_name}: 使用{period_desc}累積統計最後一點")
+                logger.info(f"   支持罷免(negative): {negative_count}")
+                logger.info(f"   反對罷免(positive): {positive_count}")
+                
+                return {
+                    "negative": negative_count,
+                    "positive": positive_count
+                }
+            else:
+                logger.warning(f"⚠️ {legislator_name}: 累積統計數據結構不完整")
+                return {"negative": 0, "positive": 0}
+                
+        except Exception as e:
+            logger.error(f"❌ 計算立委 {legislator_name} 罷免統計失敗: {e}")
+            return {"negative": 0, "positive": 0}
 
