@@ -526,19 +526,17 @@ class IntelligentSocialMediaAnalyzer:
                 logger.error(f"❌ 清理舊統計數據失敗: {e}")
                 logger.warning("⚠️ 繼續執行，但可能會有數據不一致的問題")
             
-            # 3. 生成時間序列統計數據
-            logger.info("📊 生成時間序列統計數據...")
+            # 3. 整合統計計算（時間序列 + 基本統計 + 文字雲）
+            logger.info("📊 整合統計計算...")
             try:
+                # 3.1 生成時間序列統計數據
+                logger.info("📈 生成時間序列統計數據...")
                 self.generate_time_series_statistics(legislators)
                 logger.info("✅ 時間序列統計生成完成！")
-            except Exception as e:
-                logger.error(f"❌ 時間序列統計生成失敗: {e}")
-            
-            # 3. 更新legislators集合
-            logger.info("🔄 更新legislators集合...")
-            from legislators_updater import LegislatorsUpdater
-            
-            try:
+                
+                # 3.2 更新本地legislators集合（包含基本統計和文字雲，但不重複生成時間序列）
+                logger.info("🔄 更新本地legislators集合...")
+                from legislators_updater import LegislatorsUpdater
                 updater = LegislatorsUpdater(base_dir=self.base_dir, use_gpu=True)
                 logger.info(f"✅ 立委更新器初始化成功")
                 
@@ -564,26 +562,32 @@ class IntelligentSocialMediaAnalyzer:
                     logger.info(f"🔄 開始更新 {len(legislators_to_update)} 位立委數據...")
                     success = updater.update_legislators_parallel(legislators_to_update, max_workers=12)
                     if success:
-                        logger.info("✅ 立委數據更新完成")
+                        logger.info("✅ 本地立委數據更新完成")
                     else:
                         logger.warning("⚠️ 部分立委數據更新失敗")
+                        return False
                 else:
                     logger.warning("⚠️ 沒有立委需要更新")
-                
-                # 同步到Atlas MongoDB
-                logger.info("☁️ 同步到Atlas MongoDB...")
-                if updater.atlas_mongo_client:
-                    success = updater._sync_to_atlas(legislators_to_update)
-                    if success:
-                        logger.info("✅ Atlas同步完成")
-                    else:
-                        logger.warning("⚠️ Atlas同步失敗")
-                else:
-                    logger.info("ℹ️ Atlas未配置，跳過同步")
                 
                 # 清理資源
                 updater.close()
                 logger.info("✅ 立委更新器資源清理完成")
+                
+                # 5. 同步到 Atlas（用更新後的資料覆蓋Atlas）
+                logger.info("☁️ 同步更新後的數據到 Atlas...")
+                try:
+                    from sync_atlas import sync_legislators_to_atlas
+                    
+                    # 同步所有立委數據到 Atlas
+                    sync_success = sync_legislators_to_atlas(legislators)
+                    if sync_success:
+                        logger.info("✅ Atlas 同步完成！")
+                    else:
+                        logger.warning("⚠️ Atlas 同步部分失敗")
+                        
+                except Exception as e:
+                    logger.error(f"❌ Atlas 同步失敗: {e}")
+                    logger.warning("⚠️ 繼續執行，但遠端數據可能不同步")
                 
             except Exception as e:
                 logger.error(f"❌ 立委更新失敗: {e}")
