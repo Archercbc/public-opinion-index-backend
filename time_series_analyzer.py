@@ -601,7 +601,7 @@ class TimeSeriesAnalyzer:
                     final_point['sentiment_counts']['positive'] != period_positive or
                     final_point['sentiment_counts']['negative'] != period_negative):
                     logger.error(f"❌ {days}天累積統計最後統計點與期間內數據不一致！")
-                else:
+            else:
                     logger.info(f"✅ {days}天累積統計最後統計點與期間內數據一致")
             
             return {
@@ -669,12 +669,12 @@ class TimeSeriesAnalyzer:
             
             # 更新 legislators 集合
             update_data = {
-                "time_series_stats": time_series_stats,
-                "total_stats": total_stats,
-                "negative": recall_stats["negative"],
-                "positive": recall_stats["positive"],
-                "last_updated": datetime.utcnow()
-            }
+                        "time_series_stats": time_series_stats,
+                        "total_stats": total_stats,
+                        "negative": recall_stats["negative"],
+                        "positive": recall_stats["positive"],
+                        "last_updated": datetime.utcnow()
+                    }
             
             logger.info(f"📝 準備更新 MongoDB 數據:")
             logger.info(f"  - time_series_stats: {len(time_series_stats)} 個統計項目")

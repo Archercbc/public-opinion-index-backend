@@ -167,12 +167,9 @@ class SmartDataProcessor:
             "留言內容": "\n---\n".join(all_comments),
             "情感標籤": "",
             "情緒": "",
-            "標題": "",
             "日期": datetime.now().strftime("%Y-%m-%d"),
-            "source": "",
             "platform": ",".join(list(set(platforms))),
             "last_updated": datetime.utcnow(),
-            "stance": "",
             "need_reRun": True  # 新數據需要重新運行Gemini分析
         }
         
@@ -261,7 +258,7 @@ class SmartDataProcessor:
                 logger.info(f"🔄 更新 {legislator} 的情感標籤...")
                 
                 # 讀取Gemini分析結果
-                final_file = f"{self.base_dir}/crawler/processed/final_data/{legislator}_使用者分析.json"
+                final_file = f"{self.base_dir}/crawler/fb_data/final_data/{legislator}_使用者分析.json"
                 if not os.path.exists(final_file):
                     logger.warning(f"  ⚠️ {legislator}: 無最終分析結果文件")
                     continue

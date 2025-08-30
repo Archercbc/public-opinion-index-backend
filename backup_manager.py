@@ -35,11 +35,13 @@ class BackupManager:
         self.href_history_dir = self.history_dir / "href_history"
         self.processed_history_dir = self.history_dir / "processed_history"
         self.temp_history_dir = self.history_dir / "temp_history"
+        self.fb_history_dir = self.history_dir / "fb_data_history"
         
         # 原始資料目錄
         self.original_data_dir = self.crawler_dir / "data"
         self.original_href_dir = self.crawler_dir / "href"
         self.original_processed_dir = self.crawler_dir / "processed"
+        self.original_fb_dir = self.crawler_dir / "fb_data"
         
         print(f"🔍 備份管理器初始化:")
         print(f"  - 當前目錄: {current_dir}")
@@ -47,6 +49,7 @@ class BackupManager:
         print(f"  - 爬蟲目錄: {self.crawler_dir}")
         print(f"  - 資料目錄: {self.original_data_dir}")
         print(f"  - 備份目錄: {self.backup_dir}")
+
         
         self._ensure_directories()
         
@@ -58,7 +61,8 @@ class BackupManager:
             self.data_history_dir,
             self.href_history_dir,
             self.processed_history_dir,
-            self.temp_history_dir  # 新增temp備份目錄
+            self.temp_history_dir,
+            self.fb_history_dir  # 新增fb_data備份目錄
         ]
         
         for directory in directories:
@@ -135,6 +139,22 @@ class BackupManager:
                             legislator_name = json_file.stem
                             legislators.add(legislator_name)
         
+        # 從fb_data目錄獲取
+        if self.original_fb_dir.exists():
+            json_files = list(self.original_fb_dir.glob("*.json"))
+            if json_files:
+                has_data = True
+                for json_file in json_files:
+                    # 從檔案名中提取立委姓名（去掉_使用者分析等後綴）
+                    filename = json_file.stem
+                    if "_使用者分析" in filename:
+                        legislator_name = filename.replace("_使用者分析", "")
+                    elif "_使用者分析_log" in filename:
+                        legislator_name = filename.replace("_使用者分析_log", "")
+                    else:
+                        legislator_name = filename
+                    legislators.add(legislator_name)
+        
         if not has_data:
             print("✅ 未發現任何現有資料，無需備份")
             return []
@@ -170,6 +190,12 @@ class BackupManager:
         backup_paths['href'] = self._backup_platform_data(
             self.original_href_dir, 
             self.href_history_dir, 
+            legislator_name, 
+            timestamp_filename
+        )
+
+        # 3. 備份 fb_data 目錄
+        backup_paths['fb_data'] = self._backup_fb_data(
             legislator_name, 
             timestamp_filename
         )
@@ -287,6 +313,34 @@ class BackupManager:
                 print(f"  ❌ 備份 temp/{safe_name}/ 失敗: {e}")
         
         return ", ".join(backup_files) if backup_files else "無temp資料"
+
+    def _backup_fb_data(self, legislator_name: str, timestamp_filename: str) -> str:
+        """備份fb_data目錄資料"""
+        backup_files = []
+        
+        if not self.original_fb_dir.exists():
+            return "fb_data目錄不存在"
+        
+        # 備份立委的fb_data檔案
+        backup_files_found = []
+        
+        # 查找所有相關的檔案
+        for pattern in [f"{legislator_name}_使用者分析.json", f"{legislator_name}_使用者分析_log.txt"]:
+            file_path = self.original_fb_dir / pattern
+            if file_path.exists():
+                # 創建備份檔案路徑
+                backup_file = self.fb_history_dir / f"{legislator_name}_{timestamp_filename}_{pattern}"
+                
+                try:
+                    # 複製檔案
+                    shutil.copy2(file_path, backup_file)
+                    backup_files_found.append(str(backup_file))
+                    print(f"  📁 備份 fb_data/{pattern} → {backup_file.name}")
+                except Exception as e:
+                    print(f"  ❌ 備份 fb_data/{pattern} 失敗: {e}")
+        
+        return ", ".join(backup_files_found) if backup_files_found else "無fb_data資料"
+        
     
     def clear_existing_data(self, legislator_name: str):
         """
@@ -308,6 +362,9 @@ class BackupManager:
         
         # 清理 temp 目錄
         self._clear_temp_data(legislator_name)
+
+        # 清理 fb_data 目錄
+        self._clear_fb_data(legislator_name)
         
         print(f"✅ 清理完成！")
     
@@ -356,6 +413,24 @@ class BackupManager:
             except Exception as e:
                 print(f"  ❌ 刪除 temp/{safe_name}/ 失敗: {e}")
     
+    def _clear_fb_data(self, legislator_name: str):
+        """清理fb_data目錄資料"""
+        # 清理立委的fb_data檔案
+        files_deleted = 0
+        
+        # 查找所有相關的檔案
+        for pattern in [f"{legislator_name}_使用者分析.json", f"{legislator_name}_使用者分析_log.txt"]:
+            file_path = self.original_fb_dir / pattern
+            if file_path.exists():
+                try:
+                    file_path.unlink()
+                    files_deleted += 1
+                    print(f"  🗑️ 刪除 fb_data/{pattern}")
+                except Exception as e:
+                    print(f"  ❌ 刪除 fb_data/{pattern} 失敗: {e}")
+        
+        if files_deleted == 0:
+            print(f"  📁 未找到 fb_data 中的 {legislator_name} 相關檔案")
     def get_processed_user_ids(self, legislator_name: str) -> Dict[str, Dict]:
         """
         獲取已處理的用戶ID和最新分析時間，用於增量更新

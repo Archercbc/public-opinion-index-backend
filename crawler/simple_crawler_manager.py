@@ -13,6 +13,7 @@ import time
 from typing import List, Dict, Any
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from threading import Lock
+import random # 新增导入
 
 # 添加当前目录到路径
 current_dir = os.path.dirname(os.path.abspath(__file__))
@@ -133,7 +134,7 @@ class SimpleCrawlerManager:
         # 步驟1: 先處理PTT (6進程) - 只有在非YouTube專用模式才處理
         if 'ptt' in platforms and not youtube_only_analysis:
             self.logger.info(f"📰 開始處理PTT平台 (使用 {self.max_ptt_threads} 個執行緒)...")
-            ptt_results = self._batch_data_crawling_platform(legislators, ['ptt'], self.max_ptt_threads)
+            ptt_results = self._batch_data_crawling_platform(legislators, ['ptt'], self.max_ptt_threads, skip_url_collection)
             all_results.extend(ptt_results)
         elif youtube_only_analysis:
             self.logger.info("⏭️ YouTube專用模式：跳過PTT爬取，將使用現有PTT數據")
@@ -149,8 +150,25 @@ class SimpleCrawlerManager:
         other_platforms = [p for p in platforms if p not in ['ptt', 'youtube']]
         if other_platforms and not youtube_only_analysis:
             self.logger.info(f"🔗 處理其他平台: {other_platforms}...")
-            other_results = self._batch_data_crawling_platform(legislators, other_platforms, 2)
-            all_results.extend(other_results)
+            
+            # 🔥 修正：對於 threads 平台強制使用單執行緒
+            if 'threads' in other_platforms:
+                self.logger.info("🧵 檢測到 threads 平台，強制使用單執行緒處理...")
+                # 先處理 threads 平台（單執行緒）
+                threads_legislators = [l for l in legislators]
+                threads_results = self._process_threads_single_thread(threads_legislators, skip_url_collection)
+                all_results.extend(threads_results)
+                
+                # 處理其他非 threads 平台
+                non_threads_platforms = [p for p in other_platforms if p != 'threads']
+                if non_threads_platforms:
+                    self.logger.info(f"🔗 處理其他非 threads 平台: {non_threads_platforms}...")
+                    other_results = self._batch_data_crawling_platform(legislators, non_threads_platforms, 2, skip_url_collection)
+                    all_results.extend(other_results)
+            else:
+                # 沒有 threads 平台，使用原本的邏輯
+                other_results = self._batch_data_crawling_platform(legislators, other_platforms, 2, skip_url_collection)
+                all_results.extend(other_results)
 
         # 階段3-6: 数据处理流程
         return self._complete_data_processing(legislators, platforms, all_results, youtube_only_analysis, processed_user_ids)
@@ -265,7 +283,106 @@ class SimpleCrawlerManager:
                     
         return results
 
-    def _batch_data_crawling_platform(self, legislators: List[str], platforms: List[str], max_workers: int) -> List[Dict]:
+    def _process_threads_single_thread(self, legislators: List[str], skip_url_collection: bool = False) -> List[Dict]:
+        """單執行緒處理 threads 平台 - 簡單邏輯：共用一個瀏覽器，爬完所有立委才關閉"""
+        if not legislators:
+            return []
+            
+        self.logger.info(f"🧵 開始單瀏覽器處理 threads 平台: {len(legislators)} 位立委")
+        self.logger.info("🚀 邏輯：共用一個瀏覽器，爬完所有立委才關閉")
+        
+        results = []
+        
+        # 創建單個瀏覽器實例，所有立委共用
+        from crawler.thread_crawler import initialize_driver, login_to_threads
+        driver = None
+        
+        try:
+            # 初始化瀏覽器並登入（只執行一次）
+            self.logger.info("🔐 初始化瀏覽器並登入 Threads...")
+            driver = initialize_driver(headless=True, thread_id=1)
+            cookies = login_to_threads(driver, "REDACTED", "REDACTED")
+            self.logger.info("✅ 瀏覽器初始化完成，開始處理立委...")
+            
+            # 一個立委一個立委處理，共用同一個瀏覽器
+            for i, legislator in enumerate(legislators, 1):
+                try:
+                    self.logger.info(f"🧵 處理第 {i}/{len(legislators)} 位立委: {legislator}")
+                    
+                    # 調用 threads 爬蟲，傳遞已初始化的瀏覽器和 cookies
+                    from crawler.thread_crawler import crawl_threads_all_in_one
+                    result = crawl_threads_all_in_one(
+                        name=legislator,
+                        headless=False,  # 🔥 強制使用非 headless 模式，提高 Threads 爬取成功率
+                        ext_driver=driver,      # 傳遞已初始化的瀏覽器
+                        ext_cookies=cookies,    # 傳遞已登入的 cookies
+                        skip_url_collection=skip_url_collection
+                    )
+                    
+                    if result and result.get('status') == 'success':
+                        video_count = result.get('video_count', 0)
+                        results.append({
+                            'legislator': legislator,
+                            'platform': 'threads',
+                            'count': video_count,
+                            'status': 'success'
+                        })
+                        self.logger.info(f"✅ {legislator}-threads: 完成 {video_count} 筆資料")
+                    else:
+                        error_msg = result.get('error', '未知錯誤') if result else '無結果'
+                        self.logger.warning(f"⚠️ {legislator}-threads: 未獲取到數據，錯誤: {error_msg}")
+                        results.append({
+                            'legislator': legislator,
+                            'platform': 'threads',
+                            'count': 0,
+                            'status': 'no_data',
+                            'error': error_msg
+                        })
+                    
+                    # 立委間休息，但保持瀏覽器開啟
+                    if i < len(legislators):
+                        # 🔥 增加立委間延遲，避免觸發Threads速率限制
+                        delay = random.uniform(15, 30)
+                        self.logger.info(f"⏸️ 立委間休息{delay:.1f}秒，瀏覽器保持開啟...")
+                        time.sleep(delay)
+                        
+                except Exception as e:
+                    self.logger.error(f"❌ {legislator}-threads 處理失敗: {e}")
+                    results.append({
+                        'legislator': legislator,
+                        'platform': 'threads',
+                        'count': 0,
+                        'status': 'error',
+                        'error': str(e)
+                    })
+            
+            self.logger.info(f"🎉 所有立委處理完成！共處理 {len(legislators)} 位立委")
+            
+        except Exception as e:
+            self.logger.error(f"❌ 初始化瀏覽器或登入失敗: {e}")
+            # 如果瀏覽器初始化失敗，為所有立委添加錯誤結果
+            for legislator in legislators:
+                results.append({
+                    'legislator': legislator,
+                    'platform': 'threads',
+                    'count': 0,
+                    'status': 'error',
+                    'error': f'瀏覽器初始化失敗: {e}'
+                })
+        
+        finally:
+            # 爬完所有立委才關閉瀏覽器
+            if driver:
+                try:
+                    self.logger.info("🔒 所有立委處理完成，關閉瀏覽器...")
+                    driver.quit()
+                    self.logger.info("✅ 瀏覽器已關閉")
+                except Exception as e:
+                    self.logger.error(f"⚠️ 關閉瀏覽器時出錯: {e}")
+        
+        return results
+
+    def _batch_data_crawling_platform(self, legislators: List[str], platforms: List[str], max_workers: int, skip_url_collection: bool = False) -> List[Dict]:
         """批量平台数据爬取 - 优化版本"""
         if not legislators or not platforms:
             return []
@@ -279,6 +396,7 @@ class SimpleCrawlerManager:
                 tasks.append((legislator, platform))
 
         self.logger.info(f"📊 批量处理: {len(tasks)} 个任务，使用 {max_workers} 个线程")
+        self.logger.info(f"🔄 URL收集: {'跳過' if skip_url_collection else '執行'}")
 
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
             future_to_task = {}
@@ -288,10 +406,10 @@ class SimpleCrawlerManager:
                     continue
                 elif platform == 'ptt':
                     # PTT用 self.max_ptt_threads
-                    future = executor.submit(self._crawl_data_no_timeout, legislator, platform, self.max_ptt_threads)
+                    future = executor.submit(self._crawl_data_no_timeout, legislator, platform, self.max_ptt_threads, skip_url_collection)
                     future_to_task[future] = (legislator, platform)
                 else:
-                    future = executor.submit(self._crawl_data_no_timeout, legislator, platform, 1)
+                    future = executor.submit(self._crawl_data_no_timeout, legislator, platform, 1, skip_url_collection)
                     future_to_task[future] = (legislator, platform)
 
             for future in as_completed(future_to_task):
@@ -313,7 +431,7 @@ class SimpleCrawlerManager:
 
         return all_results
 
-    def _crawl_data_no_timeout(self, legislator: str, platform: str, thread_count: int) -> int:
+    def _crawl_data_no_timeout(self, legislator: str, platform: str, thread_count: int, skip_url_collection: bool = False) -> int:
         """不使用超時機制的爬蟲執行"""
         try:
             if platform == 'ptt':
@@ -344,8 +462,8 @@ class SimpleCrawlerManager:
                     webdriver_pool.close_all()
                     
             elif platform == 'threads':
-                # Threads爬取
-                result = crawl_threads_all_in_one(legislator, headless=True)
+                # Threads爬取 - 傳遞 skip_url_collection 參數
+                result = crawl_threads_all_in_one(legislator, headless=True, skip_url_collection=skip_url_collection)
                 return result if result else 0
             else:
                 return 0
