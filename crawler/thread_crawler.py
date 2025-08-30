@@ -36,63 +36,44 @@ THREADS_EMAIL = os.environ.get('THREADS_EMAIL')
 THREADS_PASSWORD = os.environ.get('THREADS_PASSWORD')
 
 def initialize_driver(headless=False, thread_id=None, retries=3):
-    """初始化 Chrome WebDriver"""
+    """初始化 Chrome WebDriver - 優化反偵測設定"""
     for attempt in range(retries):
         temp_dir = None
         try:
             temp_dir = tempfile.mkdtemp(prefix=f"threads_crawler_{thread_id or 'main'}_")
             
             options = Options()
-            # 🔥 強制 Threads 爬蟲使用非 headless 模式，提高成功率
+            # 🔥 Threads 爬蟲強制使用非 headless 模式，避免被檢測
             if headless:
-                print("⚠️ Threads 爬蟲強制使用非 headless 模式以提高成功率")
+                print("⚠️ Threads 爬蟲強制使用非 headless 模式以避免被檢測")
                 headless = False
             
-            if headless:
-                options.add_argument("--headless=new")
-                print("headless mode")
-            
-            # 🔥 核心反偵測選項 - 只保留必要的
+            # 🔥 核心反偵測選項 - 模擬真實瀏覽器
             options.add_argument("--disable-blink-features=AutomationControlled")
             options.add_experimental_option("excludeSwitches", ["enable-automation"])
             options.add_experimental_option('useAutomationExtension', False)
             
-            # 🔥 基本穩定性選項 - 移除可疑的選項
+            # 🔥 基本穩定性選項
             options.add_argument('--no-sandbox')
             options.add_argument("--disable-dev-shm-usage")
             options.add_argument("--disable-gpu")
             
-            # 🔥 移除過多的 disable 選項，讓瀏覽器看起來更正常
-            # options.add_argument("--disable-extensions")  # 移除
-            # options.add_argument("--disable-web-security")  # 移除
-            # options.add_argument("--disable-background-timer-throttling")  # 移除
-            # options.add_argument("--disable-backgrounding-occluded-windows")  # 移除
-            # options.add_argument("--disable-renderer-backgrounding")  # 移除
-            # options.add_argument("--disable-default-apps")  # 移除
-            # options.add_argument("--disable-sync")  # 移除
-            # options.add_argument("--disable-translate")  # 移除
-            # options.add_argument("--disable-logging")  # 移除
-            # options.add_argument("--disable-component-update")  # 移除
-            # options.add_argument("--disable-hang-monitor")  # 移除
+            # 🔥 模擬真實瀏覽器行為
+            options.add_argument("--start-maximized")  # 最大化視窗
+            options.add_argument("--disable-infobars")  # 移除資訊列
+            options.add_argument("--disable-extensions")  # 移除擴充功能
             
-            # 🔥 移除可疑的反偵測選項
-            # options.add_argument("--disable-javascript-harmony-shipping")  # 移除
-            # options.add_argument("--disable-features=VizDisplayCompositor")  # 移除
-            # options.add_argument("--disable-ipc-flooding-protection")  # 移除
-            # options.add_argument("--disable-features=TranslateUI")  # 移除
-            # options.add_argument("--disable-features=BlinkGenPropertyTrees")  # 移除
-            
-            # 記憶體優化
+            # 🔥 記憶體優化
             options.add_argument("--memory-pressure-off")
             options.add_argument("--max_old_space_size=4096")
             
-            # 端口和目錄設置
+            # 🔥 端口和目錄設置 - 避免衝突
             port = 9222 + (thread_id or 0) % 1000
             options.add_argument(f"--remote-debugging-port={port}")
             options.add_argument(f"--user-data-dir={temp_dir}")
             options.add_argument(f"--disk-cache-dir={os.path.join(temp_dir, 'cache')}")
             
-            # 🔥 更真實的用戶代理 - 使用最新的 Chrome 版本
+            # 🔥 真實的用戶代理 - 使用最新的 Chrome 版本
             user_agents = [
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36",
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
@@ -101,16 +82,8 @@ def initialize_driver(headless=False, thread_id=None, retries=3):
             selected_ua = random.choice(user_agents)
             options.add_argument(f"user-agent={selected_ua}")
             
-            # 視窗設置
+            # 🔥 視窗設置 - 模擬真實瀏覽器
             options.add_argument("--window-size=1920,1080")
-            
-            # 🔥 移除強制關閉 Chrome 進程的邏輯，避免觸發安全機制
-            # try:
-            #     os.system("taskkill /f /im chrome.exe >nul 2>&1")
-            #     os.system("taskkill /f /im chromedriver.exe >nul 2>&1")
-            #     time.sleep(2)
-            # except:
-            #     pass
             
             service = Service(ChromeDriverManager().install())
             service.start()
@@ -118,16 +91,17 @@ def initialize_driver(headless=False, thread_id=None, retries=3):
             driver = webdriver.Chrome(service=service, options=options)
             driver._temp_dir = temp_dir
             
-            # 🔥 執行更完整的反偵測腳本
+            # 🔥 執行完整的反偵測腳本
             driver.execute_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined})")
             driver.execute_script("Object.defineProperty(navigator, 'plugins', {get: () => [1, 2, 3, 4, 5]})")
             driver.execute_script("Object.defineProperty(navigator, 'languages', {get: () => ['zh-TW', 'zh', 'en']})")
+            driver.execute_script("Object.defineProperty(navigator, 'platform', {get: () => 'Win32'})")
             
-            # 設置頁面載入超時 - 調回合理範圍
+            # 🔥 設定合理的超時時間
             driver.set_page_load_timeout(30)
             driver.implicitly_wait(10)
             
-            print(f"成功建立Threads爬蟲Chrome瀏覽器驅動 (執行緒ID: {thread_id or 'main'})")
+            print(f"✅ 成功建立Threads爬蟲Chrome瀏覽器驅動 (執行緒ID: {thread_id or 'main'})")
             return driver
             
         except Exception as e:

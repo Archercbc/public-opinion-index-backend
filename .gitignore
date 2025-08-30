@@ -30,7 +30,6 @@ env/
 # Project specific directories and files
 /backups/
 /crawler/data/
-/crawler/href/
 /crawler/processed/
 /temp/
 /charts/

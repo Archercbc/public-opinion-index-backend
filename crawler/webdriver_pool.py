@@ -14,6 +14,7 @@ import subprocess
 import platform
 import tempfile
 import shutil
+import random
 from queue import Queue, Empty
 from selenium import webdriver
 from selenium.webdriver.chrome.options import Options
@@ -109,40 +110,35 @@ class WebDriverPool:
                 chrome_options.add_argument(f'--proxy-server={proxy}')
                 print(f"🌐 使用代理: {proxy}")
             
-            # 🔥 核心穩定性設定
+            # 🔥 核心穩定性設定 - 模擬真實瀏覽器
             chrome_options.add_argument('--no-sandbox')
             chrome_options.add_argument('--disable-dev-shm-usage')
             chrome_options.add_argument('--disable-gpu')
             chrome_options.add_argument('--disable-extensions')
             chrome_options.add_argument('--disable-infobars')
             chrome_options.add_argument('--disable-notifications')
-            chrome_options.add_argument('--disable-web-security')
-            chrome_options.add_argument('--disable-features=VizDisplayCompositor')
-            chrome_options.add_argument('--mute-audio')
             
-            # 記憶體優化設定
-            chrome_options.add_argument('--memory-pressure-off')
-            chrome_options.add_argument('--max_old_space_size=2048')
-            chrome_options.add_argument('--disable-background-timer-throttling')
-            chrome_options.add_argument('--disable-backgrounding-occluded-windows')
-            chrome_options.add_argument('--disable-renderer-backgrounding')
-            
-            # 反爬蟲設定
+            # 🔥 反爬蟲設定 - 關鍵反偵測選項
             chrome_options.add_experimental_option("excludeSwitches", ["enable-automation"])
             chrome_options.add_experimental_option('useAutomationExtension', False)
             chrome_options.add_argument('--disable-blink-features=AutomationControlled')
             
-            # 設定真實的 User-Agent
-            chrome_options.add_argument('--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36')
-            
-            # 視窗設定
+            # 🔥 模擬真實瀏覽器行為
+            chrome_options.add_argument('--start-maximized')  # 最大化視窗
             chrome_options.add_argument('--window-size=1920,1080')
-            chrome_options.add_argument('--start-maximized')
             
-            # 靜默設定
-            chrome_options.add_argument('--log-level=3')
-            chrome_options.add_argument('--silent')
-            chrome_options.add_argument('--disable-logging')
+            # 🔥 記憶體優化設定
+            chrome_options.add_argument('--memory-pressure-off')
+            chrome_options.add_argument('--max_old_space_size=2048')
+            
+            # 🔥 設定真實的 User-Agent - 使用最新的 Chrome 版本
+            user_agents = [
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36",
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0.0.0 Safari/537.36"
+            ]
+            selected_ua = random.choice(user_agents)
+            chrome_options.add_argument(f'user-agent={selected_ua}')
             
             # 🚨 關鍵修復：設定唯一的 remote-debugging-port
             if thread_id is not None:
@@ -159,19 +155,14 @@ class WebDriverPool:
             except Exception as e:
                 print(f"⚠️ 臨時目錄創建失敗: {e}")
             
-            # 🚨 關鍵修復：禁用可能導致 renderer 問題的功能
-            chrome_options.add_argument('--disable-features=NetworkService,NetworkServiceInProcess')
-            chrome_options.add_argument('--disable-background-networking')
+            # 🔥 基本功能設定 - 保持瀏覽器正常行為
             chrome_options.add_argument('--disable-default-apps')
             chrome_options.add_argument('--disable-popup-blocking')
-            chrome_options.add_argument('--disable-sync')
-            chrome_options.add_argument('--disable-translate')
             
-            # 媒體設定
+            # 🔥 媒體設定 - 適度設定，避免過度限制
             prefs = {
                 "profile.default_content_setting_values.media_stream": 2,
                 "profile.default_content_settings.popups": 0,
-                "profile.managed_default_content_settings.images": 2,
                 "profile.default_content_setting_values.notifications": 2
             }
             chrome_options.add_experimental_option("prefs", prefs)
