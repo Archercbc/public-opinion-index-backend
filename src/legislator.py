@@ -669,6 +669,97 @@ def is_cloud_environment():
         
     return False
 
+@legislator_app.route('/<identifier>/pie-chart', methods=['GET'])
+def get_legislator_pie_chart(identifier):
+    """簡單的圓餅圖數據API端點
+    查詢參數：
+    - days: 天數 (預設365天)
+    """
+    try:
+        # 獲取查詢參數
+        days = request.args.get('days', '365')  # 預設365天
+        
+        print(f"🔍 圓餅圖API: 立委={identifier}, 天數={days}")
+        
+        # 驗證數據庫連接
+        if db is None:
+            return jsonify({"error": "數據庫連接不可用"}), 500
+        
+        # 獲取立委基本數據
+        legislator_data = get_legislator_by_name(identifier)
+        if not legislator_data:
+            return jsonify({"error": "立委不存在"}), 404
+        
+        # 映射天數到time_series_stats的鍵名
+        days_mapping = {
+            '7': 'recent_7_days_daily',
+            '14': 'recent_14_days_daily', 
+            '30': 'recent_30_days_daily',
+            '90': 'recent_90_days_daily',
+            '180': 'recent_180_days_daily',
+            '365': 'recent_365_days_daily'
+        }
+        
+        daily_key = days_mapping.get(days, 'recent_365_days_daily')
+        print(f"🔍 使用 daily_key: {daily_key}")
+        
+        # 檢查是否有時間序列統計數據
+        if 'time_series_stats' in legislator_data and daily_key in legislator_data['time_series_stats']:
+            daily_stats = legislator_data['time_series_stats'][daily_key]
+            if daily_stats and 'stats_points' in daily_stats:
+                # 計算該時段內的總和
+                # 注意：positive = 反對罷免，negative = 支持罷免
+                total_support = 0  # negative = 支持罷免
+                total_oppose = 0   # positive = 反對罷免
+                total_comments = 0
+                
+                for point in daily_stats['stats_points']:
+                    if 'sentiment_counts' in point:
+                        sentiment_counts = point['sentiment_counts']
+                        # 修正：positive = 反對罷免，negative = 支持罷免
+                        total_support += sentiment_counts.get('negative', 0)  # 支持罷免
+                        total_oppose += sentiment_counts.get('positive', 0)   # 反對罷免
+                        total_comments += sentiment_counts.get('total_comments', 0)
+                
+                total_people = total_support + total_oppose
+                
+                print(f"🎯 圓餅圖數據 ({days}天): 支持={total_support}, 反對={total_oppose}, 總計={total_people}人")
+                
+                return jsonify({
+                    "total_people": total_people,
+                    "support_count": total_support,
+                    "oppose_count": total_oppose,
+                    "total_comments": total_comments,
+                    "time_period": f"{days}天",
+                    "data_source": daily_key
+                })
+            else:
+                print(f"⚠️ {daily_key} 沒有 stats_points 數據")
+        else:
+            print(f"⚠️ 沒有 {daily_key} 時間序列數據")
+        
+        # 如果沒有時間序列數據，使用根級別數據
+        total_support = legislator_data.get('recall_support', 0)
+        total_oppose = legislator_data.get('recall_oppose', 0)
+        total_people = total_support + total_oppose
+        
+        print(f"⚠️ 圓餅圖使用根級別數據: 支持={total_support}, 反對={total_oppose}")
+        
+        return jsonify({
+            "total_people": total_people,
+            "support_count": total_support,
+            "oppose_count": total_oppose,
+            "total_comments": 0,
+            "time_period": "全部時間",
+            "data_source": "root_level"
+        })
+        
+    except Exception as e:
+        print(f"❌ Error in get_legislator_pie_chart: {e}")
+        import traceback
+        traceback.print_exc()
+        return jsonify({"error": f"Internal server error: {str(e)}"}), 500
+
 @legislator_app.route('/<identifier>/data', methods=['GET'])
 def get_legislator_unified_data(identifier):
     """統一的立委數據API端點
@@ -689,6 +780,14 @@ def get_legislator_unified_data(identifier):
         include_time_series = request.args.get('include_time_series', 'true').lower() == 'true'
         include_word_cloud = request.args.get('include_word_cloud', 'true').lower() == 'true'
         include_emotion = request.args.get('include_emotion', 'true').lower() == 'true'
+        
+        # 🔍 調試：輸出參數值
+        print(f"🔍 調試: API參數:")
+        print(f"  - days: {days}")
+        print(f"  - include_pie_chart: {include_pie_chart}")
+        print(f"  - include_time_series: {include_time_series}")
+        print(f"  - include_word_cloud: {include_word_cloud}")
+        print(f"  - include_emotion: {include_emotion}")
         
         # 驗證數據庫連接
         if db is None:
@@ -768,8 +867,9 @@ def get_legislator_unified_data(identifier):
                             # 使用 stats_points 中的 sentiment_counts 數據
                             if 'sentiment_counts' in point:
                                 sentiment_counts = point['sentiment_counts']
-                                support_count = sentiment_counts.get('support', 0)
-                                oppose_count = sentiment_counts.get('oppose', 0)
+                                # 注意：negative = 支持罷免，positive = 反對罷免
+                                support_count = sentiment_counts.get('negative', 0)  # 支持罷免
+                                oppose_count = sentiment_counts.get('positive', 0)   # 反對罷免
                             else:
                                 # 如果沒有 sentiment_counts，使用根級別的數據作為累計值
                                 support_count = legislator_data.get('recall_support', 0)
@@ -846,16 +946,81 @@ def get_legislator_unified_data(identifier):
                 print("⚠️ 沒有詞雲數據")
                 result["word_cloud"] = []
         
-        # 處理圓餅圖數據 - 放在根級別
+        # 處理圓餅圖數據 - 根據時間篩選顯示對應時段的數據
+        print(f"🔍 調試: 開始處理圓餅圖數據, include_pie_chart={include_pie_chart}")
         if include_pie_chart:
-            total_support = legislator_data.get('recall_support', 0)
-            total_oppose = legislator_data.get('recall_oppose', 0)
+            # 圓餅圖使用 _daily 數據（該時段內的實際數據總和）
+            # 時間序列圖表使用 _cumulative 數據（累積趨勢）
+            daily_key = days_mapping.get(days, 'recent_365_days_daily')
             
-            result["sentiment_analysis"] = {
-                "support_count": total_support,
-                "oppose_count": total_oppose
-            }
-            print(f"✅ 返回圓餅圖數據: 支持={total_support}, 反對={total_oppose}")
+            print(f"🔍 調試: 檢查 time_series_stats")
+            print(f"  - time_series_stats 存在: {'time_series_stats' in legislator_data}")
+            print(f"  - daily_key: {daily_key}")
+            print(f"  - daily_key 在 time_series_stats 中: {daily_key in legislator_data.get('time_series_stats', {})}")
+            
+            if 'time_series_stats' in legislator_data and daily_key in legislator_data['time_series_stats']:
+                daily_stats = legislator_data['time_series_stats'][daily_key]
+                if daily_stats and 'stats_points' in daily_stats:
+                    # 優先使用 totals 字段（如果有的話）
+                    if 'totals' in daily_stats:
+                        totals = daily_stats['totals']
+                        total_support = totals.get('total_support', 0)  # 支持罷免總數
+                        total_oppose = totals.get('total_oppose', 0)   # 反對罷免總數
+                        print(f"✅ 圓餅圖使用 {daily_key} totals 字段: 支持罷免={total_support}, 反對罷免={total_oppose}")
+                    else:
+                        # 如果沒有 totals 字段，手動計算該時段內的總和
+                        total_support = 0
+                        total_oppose = 0
+                        
+                        for point in daily_stats['stats_points']:
+                            if 'sentiment_counts' in point:
+                                sentiment_counts = point['sentiment_counts']
+                                # 注意：negative = 支持罷免，positive = 反對罷免
+                                total_support += sentiment_counts.get('negative', 0)  # 支持罷免
+                                total_oppose += sentiment_counts.get('positive', 0)   # 反對罷免
+                        
+                        print(f"✅ 圓餅圖手動計算 {daily_key} 總和: 支持罷免={total_support}, 反對罷免={total_oppose}")
+                    
+                    # 計算該時段內的總人數
+                    total_people = total_support + total_oppose
+                    
+                    result["sentiment_analysis"] = {
+                        "support_count": total_support,
+                        "oppose_count": total_oppose,
+                        "total_people": total_people,  # 添加總人數，用於圓餅圖標題
+                        "time_period": f"{days}天",    # 添加時間週期標識
+                        "data_source": daily_key        # 標識數據來源
+                    }
+                    
+                    print(f"🎯 圓餅圖數據 ({days}天): 支持={total_support}, 反對={total_oppose}, 總計={total_people}人")
+                else:
+                    # 如果沒有統計點，使用根級別數據
+                    total_support = legislator_data.get('recall_support', 0)
+                    total_oppose = legislator_data.get('recall_oppose', 0)
+                    total_people = total_support + total_oppose
+                    
+                    result["sentiment_analysis"] = {
+                        "support_count": total_support,
+                        "oppose_count": total_oppose,
+                        "total_people": total_people,  # 添加總人數，用於圓餅圖標題
+                        "time_period": "全部時間",      # 添加時間週期標識
+                        "data_source": "root_level"    # 標識數據來源
+                    }
+                    print(f"⚠️ 圓餅圖使用根級別數據: 支持={total_support}, 反對={total_oppose}")
+            else:
+                # 如果沒有時間序列數據，使用根級別數據
+                total_support = legislator_data.get('recall_support', 0)
+                total_oppose = legislator_data.get('recall_oppose', 0)
+                total_people = total_support + total_oppose
+                
+                result["sentiment_analysis"] = {
+                    "support_count": total_support,
+                    "oppose_count": total_oppose,
+                    "total_people": total_people,  # 添加總人數，用於圓餅圖標題
+                    "time_period": "全部時間",      # 添加時間週期標識
+                    "data_source": "root_level"    # 標識數據來源
+                }
+                print(f"⚠️ 圓餅圖使用根級別數據: 支持={total_support}, 反對={total_oppose}")
         
         # 添加日期範圍信息
         result["date_range"] = {

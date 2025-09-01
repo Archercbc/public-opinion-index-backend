@@ -43,10 +43,17 @@ def initialize_driver(headless=False, thread_id=None, retries=3):
             temp_dir = tempfile.mkdtemp(prefix=f"threads_crawler_{thread_id or 'main'}_")
             
             options = Options()
-            # 🔥 Threads 爬蟲強制使用非 headless 模式，避免被檢測
+            # 🔥 Threads 爬蟲支持 headless 模式，但增加反偵測措施
             if headless:
-                print("⚠️ Threads 爬蟲強制使用非 headless 模式以避免被檢測")
-                headless = False
+                print("🔒 使用 headless 模式，增加反偵測措施")
+                #options.add_argument("--headless=new")  # 使用傳統 headless 模式，更穩定
+                #options.add_argument("--disable-gpu")  # headless 模式下需要
+                #options.add_argument("--no-sandbox")   # headless 模式下需要
+                #options.add_argument("--disable-dev-shm-usage")  # headless 模式下需要
+                #options.add_argument("--disable-web-security")  # headless 模式下需要
+                #options.add_argument("--allow-running-insecure-content")  # headless 模式下需要
+            else:
+                print("🖥️ 使用有界面模式，模擬真實瀏覽器")
             
             # 🔥 核心反偵測選項 - 模擬真實瀏覽器
             options.add_argument("--disable-blink-features=AutomationControlled")
@@ -63,15 +70,15 @@ def initialize_driver(headless=False, thread_id=None, retries=3):
             options.add_argument("--disable-infobars")  # 移除資訊列
             options.add_argument("--disable-extensions")  # 移除擴充功能
             
-            # 🔥 記憶體優化
+            # 🔥 記憶體優化 - 減少記憶體使用，避免網路問題
             options.add_argument("--memory-pressure-off")
-            options.add_argument("--max_old_space_size=4096")
+            options.add_argument("--max_old_space_size=2048")  # 減少到2GB，與YouTube爬蟲一致
+            options.add_argument("--js-flags=--max-old-space-size=2048")
             
-            # 🔥 端口和目錄設置 - 避免衝突
-            port = 9222 + (thread_id or 0) % 1000
-            options.add_argument(f"--remote-debugging-port={port}")
-            options.add_argument(f"--user-data-dir={temp_dir}")
-            options.add_argument(f"--disk-cache-dir={os.path.join(temp_dir, 'cache')}")
+            # 🔥 簡化配置 - 移除可能導致網路問題的設置
+            # 不再為每個執行緒分配獨立端口和目錄，減少資源消耗
+            if not headless:  # 只在非headless模式下使用這些設置
+                options.add_argument(f"--user-data-dir={temp_dir}")
             
             # 🔥 真實的用戶代理 - 使用最新的 Chrome 版本
             user_agents = [
@@ -91,11 +98,8 @@ def initialize_driver(headless=False, thread_id=None, retries=3):
             driver = webdriver.Chrome(service=service, options=options)
             driver._temp_dir = temp_dir
             
-            # 🔥 執行完整的反偵測腳本
+            # 🔥 簡化反偵測腳本 - 只保留必要的，避免過度複雜化
             driver.execute_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined})")
-            driver.execute_script("Object.defineProperty(navigator, 'plugins', {get: () => [1, 2, 3, 4, 5]})")
-            driver.execute_script("Object.defineProperty(navigator, 'languages', {get: () => ['zh-TW', 'zh', 'en']})")
-            driver.execute_script("Object.defineProperty(navigator, 'platform', {get: () => 'Win32'})")
             
             # 🔥 設定合理的超時時間
             driver.set_page_load_timeout(30)
@@ -1228,7 +1232,7 @@ def single_thread_crawl_posts(post_urls, cookies, output_path, driver, name=None
                     
                     # 每處理10個URL後，額外休息30-60秒
                     if i % 10 == 0:
-                        extra_rest = random.uniform(30, 60)
+                        extra_rest = random.uniform(10, 20)
                         print(f"🔄 處理 {i} 個URL後，額外休息 {extra_rest:.1f} 秒...")
                         time.sleep(extra_rest)
                 else:
@@ -1341,7 +1345,7 @@ def crawl_threads_all_in_one(name, output_dir=None, headless=True, num_threads=1
     返回:
         dict: 爬取結果
     """
-    # 設定輸出目錄
+    # 設定輸出目錄 - 修正路徑結構
     if output_dir is None:
         current_dir = os.path.dirname(os.path.abspath(__file__))
         href_dir = os.path.join(current_dir, 'href', 'threads')
@@ -1708,3 +1712,228 @@ def crawl_multiple_legislators_threads(legislator_names, output_dir, headless=Tr
                 }
         
         return results
+
+def crawl_threads_without_login(legislator_names, output_dir="output", num_threads=8):
+    """不登入多執行緒爬取 - 新增函數"""
+    print("🚀 開始不登入多執行緒 Threads 爬取")
+    print("="*60)
+    print(f"執行緒數: {num_threads}")
+    print(f"立委數量: {len(legislator_names)}")
+    
+    results = {}
+    total_urls = 0
+    total_posts = 0
+    
+    try:
+        # 創建輸出目錄
+        if not os.path.exists(output_dir):
+            os.makedirs(output_dir)
+        
+        # 階段1: 快速收集搜索URL
+        print("\n📝 階段1: 快速收集搜索URL")
+        print("-"*40)
+        
+        search_urls = []
+        for name in legislator_names:
+            # 構建Threads搜索URL
+            search_url = f"https://www.threads.net/search?q={name}"
+            profile_url = f"https://www.threads.net/@{name}"
+            search_urls.extend([search_url, profile_url])
+        
+        print(f"收集到 {len(search_urls)} 個搜索URL")
+        
+        # 階段2: 多執行緒爬取搜索頁面
+        print("\n🚀 階段2: 多執行緒爬取搜索頁面")
+        print("-"*40)
+        
+        # 創建URL隊列
+        url_queue = queue.Queue()
+        for url in search_urls:
+            url_queue.put(url)
+        
+        # 結果存儲
+        crawl_results = []
+        result_lock = threading.Lock()
+        
+        def worker(worker_id):
+            """工作執行緒函數"""
+            print(f"🔄 執行緒 {worker_id} 開始工作")
+            
+            while True:
+                try:
+                    url = url_queue.get_nowait()
+                except queue.Empty:
+                    break
+                
+                try:
+                    print(f"   📝 執行緒 {worker_id} 處理: {url}")
+                    
+                    # 使用requests直接爬取，不登入
+                    result = crawl_single_url_without_login(url, output_dir, worker_id)
+                    crawl_results.append(result)
+                    
+                    print(f"   ✅ 執行緒 {worker_id} 完成: {url} - {result['status']}")
+                    
+                except Exception as e:
+                    print(f"   ❌ 執行緒 {worker_id} 錯誤: {url} - {e}")
+                    crawl_results.append({
+                        'url': url,
+                        'status': 'error',
+                        'error': str(e),
+                        'worker_id': worker_id
+                    })
+                finally:
+                    url_queue.task_done()
+                
+                # 隨機延遲避免被限制
+                time.sleep(random.uniform(1, 3))
+            
+            print(f"🔄 執行緒 {worker_id} 完成工作")
+        
+        # 創建並啟動執行緒
+        threads = []
+        for i in range(min(num_threads, len(search_urls))):
+            t = threading.Thread(target=worker, args=(i+1,))
+            t.start()
+            threads.append(t)
+        
+        # 等待所有執行緒完成
+        for t in threads:
+            t.join()
+        
+        # 統計結果
+        success_count = sum(1 for r in crawl_results if r['status'] == 'success')
+        error_count = len(crawl_results) - success_count
+        
+        print(f"\n📊 爬取結果統計")
+        print(f"總URL數: {len(search_urls)}")
+        print(f"成功數: {success_count}")
+        print(f"失敗數: {error_count}")
+        print(f"成功率: {(success_count/len(search_urls))*100:.1f}%")
+        
+        # 為每個立委生成結果
+        for name in legislator_names:
+            # 計算該立委相關的URL成功數
+            name_success = sum(1 for r in crawl_results 
+                             if r['status'] == 'success' and name in r['url'])
+            
+            results[name] = {
+                'url_count': 2,  # 每個立委有2個URL
+                'post_count': name_success,
+                'status': 'success' if name_success > 0 else 'partial_success'
+                if name_success == 1 else 'failed'
+            }
+            
+            total_urls += 2
+            total_posts += name_success
+        
+        print(f"\n📊 立委處理結果")
+        for name, result in results.items():
+            print(f"  {name}: {result['status']} - {result['post_count']}/2 URLs")
+        
+        return results
+        
+    except Exception as e:
+        print(f"❌ 不登入爬取過程中發生錯誤: {e}")
+        import traceback
+        traceback.print_exc()
+        
+        # 返回錯誤結果
+        for name in legislator_names:
+            results[name] = {
+                'url_count': 0,
+                'post_count': 0,
+                'status': 'error',
+                'error': str(e)
+            }
+        
+        return results
+
+def crawl_single_url_without_login(url, output_dir, worker_id):
+    """不登入爬取單個URL"""
+    try:
+        import requests
+        
+        # 設置請求頭
+        headers = {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36',
+            'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
+            'Accept-Language': 'zh-TW,zh;q=0.9,en;q=0.8',
+            'Accept-Encoding': 'gzip, deflate, br',
+            'Connection': 'keep-alive',
+            'Upgrade-Insecure-Requests': '1',
+        }
+        
+        # 發送請求
+        response = requests.get(url, headers=headers, timeout=30)
+        
+        if response.status_code == 200:
+            # 保存頁面
+            filename = f"worker_{worker_id}_{hash(url)}.html"
+            filepath = os.path.join(output_dir, filename)
+            
+            with open(filepath, 'w', encoding='utf-8') as f:
+                f.write(response.text)
+            
+            return {
+                'url': url,
+                'status': 'success',
+                'file': filepath,
+                'size': len(response.content),
+                'worker_id': worker_id
+            }
+        else:
+            return {
+                'url': url,
+                'status': 'http_error',
+                'status_code': response.status_code,
+                'worker_id': worker_id
+            }
+            
+    except Exception as e:
+        return {
+            'url': url,
+            'status': 'error',
+            'error': str(e),
+            'worker_id': worker_id
+        }
+
+def main():
+    """主函數 - 測試不登入多執行緒爬取"""
+    
+    # 測試立委名單
+    test_legislators = [
+        "徐巧芯",
+        "王鴻薇", 
+        "羅智強",
+        "江啟臣",
+        "洪孟楷"
+    ]
+    
+    output_dir = "threads_output_no_login"
+    
+    print("=" * 60)
+    print("Threads爬蟲不登入版本測試")
+    print("=" * 60)
+    
+    try:
+        # 使用不登入多執行緒爬取
+        results = crawl_threads_without_login(
+            legislator_names=test_legislators,
+            output_dir=output_dir,
+            num_threads=8
+        )
+        
+        print(f"\n✅ 爬取完成！")
+        print(f"輸出目錄: {output_dir}")
+        
+        return results
+        
+    except Exception as e:
+        print(f"❌ 爬取失敗: {e}")
+        import traceback
+        traceback.print_exc()
+        return {}
+
+if __name__ == "__main__":
+    main()

@@ -392,10 +392,22 @@ class TimeSeriesAnalyzer:
                     })
                 current_date += timedelta(days=1)
             
+            # 計算該時段內的總和
+            total_support = sum(point['sentiment_counts']['negative'] for point in stats_points)
+            total_oppose = sum(point['sentiment_counts']['positive'] for point in stats_points)
+            total_comments = sum(point['total_comments'] for point in stats_points)
+            total_users = sum(point['unique_users'] for point in stats_points)
+            
             return {
                 'description': f'最近{days}天 (每日，每天一個統計點)',
                 'stats_points': stats_points,
-                'total_points': len(stats_points)
+                'total_points': len(stats_points),
+                'totals': {
+                    'total_support': total_support,      # 支持罷免總數
+                    'total_oppose': total_oppose,        # 反對罷免總數
+                    'total_comments': total_comments,    # 總留言數
+                    'total_users': total_users           # 總用戶數
+                }
             }
             
         except Exception as e:
@@ -601,14 +613,34 @@ class TimeSeriesAnalyzer:
                     final_point['sentiment_counts']['positive'] != period_positive or
                     final_point['sentiment_counts']['negative'] != period_negative):
                     logger.error(f"❌ {days}天累積統計最後統計點與期間內數據不一致！")
-            else:
+                else:
                     logger.info(f"✅ {days}天累積統計最後統計點與期間內數據一致")
+            
+            # 計算該時段內的總和（從起始日到結束日）
+            period_positive = 0
+            period_negative = 0
+            period_neutral = 0
+            period_total = 0
+            
+            for date_str, counts in daily_totals.items():
+                date_obj = datetime.strptime(date_str, '%Y-%m-%d')
+                if start_date <= date_obj <= end_date:
+                    period_positive += counts['positive']
+                    period_negative += counts['negative']
+                    period_neutral += counts['neutral']
+                    period_total += counts['total']
             
             return {
                 'description': f'最近{days}天累積統計（到昨天）',
                 'stats_points': stats_points,
                 'total_points': len(stats_points),
-                'total_comments': cumulative_total if stats_points else 0
+                'total_comments': cumulative_total if stats_points else 0,
+                'totals': {
+                    'total_support': period_negative,      # 支持罷免總數
+                    'total_oppose': period_positive,       # 反對罷免總數
+                    'total_neutral': period_neutral,       # 中性總數
+                    'total_comments': period_total         # 總留言數
+                }
             }
             
         except Exception as e:
