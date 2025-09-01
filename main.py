@@ -303,6 +303,304 @@ class IntelligentSocialMediaAnalyzer:
         except Exception as e:
             logger.error(f"❌ 第五階段執行失敗: {e}")
             return False
+
+    def run_threads_optimized_crawler(self, legislators: List[str] = None, num_threads: int = 4) -> bool:
+        """
+        Threads爬蟲優化版本 - 不登入多執行緒爬取
+        
+        Args:
+            legislators: 要爬取的立委列表
+            num_threads: 執行緒數量
+            
+        Returns:
+            bool: 爬取是否成功
+        """
+        if legislators is None:
+            legislators = self.legislators
+        
+        logger.info(f"🚀 Threads爬蟲優化版本啟動")
+        logger.info(f"  - 立委數量: {len(legislators)}")
+        logger.info(f"  - 執行緒數: {num_threads}")
+        logger.info(f"  - 模式: 不登入多執行緒爬取（避免409錯誤）")
+        logger.info(f"  - 邏輯: 讀取href文件 → 分配URL給執行緒 → 使用single_thread_crawl_posts邏輯爬取")
+        
+        try:
+            # 步驟1: 收集所有立委的href文件中的URL，並記錄歸屬關係
+            all_urls = []  # 存儲所有URL
+            url_legislator_map = {}  # 存儲URL到立委的映射關係
+            href_dir = os.path.join(self.base_dir, 'crawler', 'href', 'threads')
+            
+            if not os.path.exists(href_dir):
+                logger.error(f"❌ href目錄不存在: {href_dir}")
+                return False
+            
+            logger.info(f"📁 讀取href目錄: {href_dir}")
+            
+            for legislator in legislators:
+                href_file = os.path.join(href_dir, f"{legislator}.json")
+                if os.path.exists(href_file):
+                    try:
+                        with open(href_file, 'r', encoding='utf-8') as f:
+                            post_urls = json.load(f)
+                        
+                        # 使用threads_crawler.py中已有的URL提取邏輯
+                        url_list = []
+                        for post_data in post_urls:
+                            if isinstance(post_data, dict) and 'url' in post_data:
+                                url = post_data['url']
+                                url_list.append(url)
+                                url_legislator_map[url] = legislator  # 記錄URL歸屬
+                            elif isinstance(post_data, str):
+                                url = post_data
+                                url_list.append(url)
+                                url_legislator_map[url] = legislator  # 記錄URL歸屬
+                        
+                        logger.info(f"✅ {legislator}: 讀取到 {len(url_list)} 個URL")
+                        all_urls.extend(url_list)
+                    except Exception as e:
+                        logger.warning(f"⚠️ {legislator}: 讀取href文件失敗: {e}")
+                else:
+                    logger.warning(f"⚠️ {legislator}: href文件不存在: {href_file}")
+            
+            if not all_urls:
+                logger.error("❌ 沒有找到任何URL，無法進行爬取")
+                return False
+            
+            logger.info(f"📊 總共收集到 {len(all_urls)} 個URL")
+            
+            # 步驟2: 逐個處理立委，每個立委使用多執行緒
+            logger.info(f"🔄 開始逐個處理立委，每個立委使用 {num_threads} 個執行緒...")
+            
+            # 步驟3: 逐個處理立委，每個立委使用多執行緒
+            logger.info("🚀 開始逐個處理立委...")
+            
+            import threading
+            import time
+            import random
+            
+            # 創建輸出目錄（在主執行緒中，避免競爭）- 修正路徑到正確的 crawler/data/threads
+            output_dir = os.path.join(self.base_dir, 'crawler', 'data', 'threads')
+            if not os.path.exists(output_dir):
+                os.makedirs(output_dir)
+                logger.info(f"📁 創建輸出目錄: {output_dir}")
+            
+            # 資料寫入鎖（防止多執行緒同時寫入同一個文件）
+            data_write_lock = threading.Lock()
+            
+            # 為每個立委創建獨立的資料文件路徑
+            legislator_files = {}
+            for legislator in legislators:
+                output_file = os.path.join(output_dir, f"{legislator}.json")
+                legislator_files[legislator] = output_file
+            
+            # 逐個處理立委
+            for legislator in legislators:
+                # 獲取該立委的URL列表
+                legislator_urls = []
+                for url in all_urls:
+                    if url_legislator_map.get(url) == legislator:
+                        legislator_urls.append(url)
+                
+                if not legislator_urls:
+                    logger.info(f"ℹ️ {legislator}: 沒有URL需要處理，跳過")
+                    continue
+                
+                logger.info(f"🚀 開始處理立委 {legislator}，共 {len(legislator_urls)} 個URL")
+                
+                # 將該立委的URL平均分配給執行緒
+                urls_per_thread = len(legislator_urls) // num_threads
+                remainder = len(legislator_urls) % num_threads
+                
+                thread_urls = []
+                start_idx = 0
+                
+                for i in range(num_threads):
+                    end_idx = start_idx + urls_per_thread + (1 if i < remainder else 0)
+                    thread_urls.append(legislator_urls[start_idx:end_idx])
+                    start_idx = end_idx
+                    if thread_urls[i]:  # 只記錄有URL的執行緒
+                        logger.info(f"  執行緒 {i+1}: 分配 {len(thread_urls[i])} 個URL")
+                
+                def worker(worker_id, urls):
+                    """工作執行緒函數 - 處理指定立委的URL"""
+                    if not urls:
+                        return
+                        
+                    logger.info(f"🔄 執行緒 {worker_id} 開始處理立委 {legislator}，共 {len(urls)} 個URL")
+                    
+                    # 為每個執行緒創建獨立的WebDriver（不登入）
+                    from crawler.thread_crawler import initialize_driver
+                    
+                    driver = None
+                    try:
+                        # 創建瀏覽器實例（不登入，減少網路影響）
+                        driver = initialize_driver(headless=True, thread_id=worker_id)
+                        if not driver:
+                            logger.error(f"❌ 執行緒 {worker_id}: 無法創建瀏覽器")
+                            return
+                        
+                        logger.info(f"✅ 執行緒 {worker_id}: 瀏覽器創建成功")
+                        
+                        # 設置超時時間（headless模式需要更長時間）
+                        driver.set_page_load_timeout(30)  # headless模式需要更長時間
+                        driver.implicitly_wait(15)        # headless模式需要更長時間
+                        
+                        # 網路保護：簡化網路設置，避免過度限制
+                        # 移除複雜的網路條件設置，讓瀏覽器使用預設網路行為
+                        
+                        # 處理該執行緒分配的URL
+                        for j, url in enumerate(urls, 1):
+                            try:
+                                logger.info(f"  執行緒 {worker_id}: 處理 {j}/{len(urls)} - {url}")
+                                
+                                # 跳轉到URL
+                                driver.get(url)
+                                
+                                # 等待頁面載入
+                                time.sleep(random.uniform(3, 6))
+                                
+                                # 使用threads_crawler.py中的crawl_single_url_via_profile方法
+                                from crawler.thread_crawler import crawl_single_url_via_profile
+                                
+                                # 嘗試獲取cookies（如果有的話）
+                                cookies = self._get_threads_cookies()
+                                
+                                post_data, error = crawl_single_url_via_profile(driver, url, cookies, f"worker_{worker_id}")
+                                
+                                if post_data:
+                                    # 立即儲存貼文資料到對應立委的文件中
+                                    self._save_post_data_immediately(post_data, worker_id, j, data_write_lock, legislator_files, url_legislator_map, url)
+                                    logger.info(f"  執行緒 {worker_id}: 成功爬取並儲存 {url}")
+                                else:
+                                    logger.warning(f"  執行緒 {worker_id}: 無法提取資料 {url} - {error}")
+                                
+                                # 網路保護：更保守的延遲策略
+                                if j < len(urls):
+                                    # 基本延遲：10-20秒（增加網路保護）
+                                    delay = random.uniform(10, 20)
+                                    logger.info(f"  執行緒 {worker_id}: 網路保護延遲 {delay:.1f} 秒...")
+                                    time.sleep(delay)
+                                    
+                                    # 每處理3個URL後，額外休息（更頻繁的休息）
+                                    if j % 3 == 0:
+                                        extra_rest = random.uniform(30, 60)  # 增加休息時間
+                                        logger.info(f"  執行緒 {worker_id}: 網路保護休息 {extra_rest:.1f} 秒...")
+                                        time.sleep(extra_rest)
+                                        
+                                        # 額外的網路檢查
+                                        logger.info(f"  執行緒 {worker_id}: 網路狀態檢查...")
+                                        
+                                        # 嘗試簡單的網路連接測試
+                                        try:
+                                            import requests
+                                            response = requests.get("https://www.google.com", timeout=5)
+                                            if response.status_code == 200:
+                                                logger.info(f"  執行緒 {worker_id}: 網路連接正常")
+                                            else:
+                                                logger.warning(f"  執行緒 {worker_id}: 網路連接異常，等待更長時間...")
+                                                time.sleep(random.uniform(60, 120))  # 等待1-2分鐘
+                                        except Exception as net_error:
+                                            logger.warning(f"  執行緒 {worker_id}: 網路連接失敗，等待恢復...")
+                                            time.sleep(random.uniform(120, 300))  # 等待2-5分鐘
+                                
+                            except Exception as e:
+                                logger.error(f"  執行緒 {worker_id}: 處理URL失敗 {url} - {e}")
+                        
+                        logger.info(f"🔄 執行緒 {worker_id} 完成處理立委 {legislator}，處理了 {len(urls)} 個URL")
+                        
+                    except Exception as e:
+                        logger.error(f"❌ 執行緒 {worker_id} 執行失敗: {e}")
+                    finally:
+                        # 關閉瀏覽器
+                        if driver:
+                            try:
+                                driver.quit()
+                                logger.info(f"✅ 執行緒 {worker_id}: 瀏覽器已關閉")
+                            except:
+                                pass
+                
+                # 創建並啟動執行緒處理該立委 - 分批啟動避免網路衝擊
+                threads = []
+                for i in range(num_threads):
+                    if thread_urls[i]:  # 只為有URL的執行緒創建線程
+                        t = threading.Thread(target=worker, args=(i+1, thread_urls[i]))
+                        threads.append(t)
+                
+                # 分批啟動執行緒，避免同時開啟所有瀏覽器
+                logger.info(f"🔄 分批啟動執行緒，避免網路衝擊...")
+                for i, t in enumerate(threads):
+                    t.start()
+                    logger.info(f"  啟動執行緒 {i+1}")
+                    # 每個執行緒啟動後等待一段時間，避免同時開啟瀏覽器
+                    time.sleep(random.uniform(3, 5))
+                
+                # 等待該立委的所有執行緒完成
+                for t in threads:
+                    t.join()
+                
+                logger.info(f"✅ 立委 {legislator} 處理完成")
+            
+            logger.info("🎉 所有立委處理完成！所有資料已即時儲存到對應的立委文件中")
+            return True
+                
+        except Exception as e:
+            logger.error(f"❌ Threads優化爬蟲執行失敗: {e}")
+            import traceback
+            logger.error(f"詳細錯誤: {traceback.format_exc()}")
+            return False
+    
+
+    
+    def _save_post_data_immediately(self, post_data, worker_id, url_index, data_write_lock, legislator_files, url_legislator_map, url):
+        """立即儲存貼文資料到對應立委的文件中 - 線程安全版本"""
+        try:
+            # 使用URL映射關係確定立委歸屬
+            target_legislator = url_legislator_map.get(url)
+            
+            if target_legislator:
+                output_file = legislator_files[target_legislator]
+                
+                # 線程安全地讀取、添加和寫入資料
+                with data_write_lock:
+                    # 讀取現有資料
+                    existing_data = []
+                    if os.path.exists(output_file):
+                        try:
+                            with open(output_file, 'r', encoding='utf-8') as f:
+                                existing_data = json.load(f)
+                        except Exception as e:
+                            logger.warning(f"⚠️ 讀取現有資料失敗: {e}")
+                    
+                    # 添加新資料
+                    existing_data.append(post_data)
+                    
+                    # 寫入更新後的資料
+                    with open(output_file, 'w', encoding='utf-8') as f:
+                        json.dump(existing_data, f, ensure_ascii=False, indent=2)
+                
+                logger.info(f"💾 執行緒 {worker_id}: 立即儲存貼文資料到 {target_legislator}")
+            else:
+                logger.warning(f"⚠️ 執行緒 {worker_id}: 無法確定貼文屬於哪個立委: {url}")
+            
+        except Exception as e:
+            logger.error(f"立即儲存貼文資料失敗: {e}")
+    
+    def _get_threads_cookies(self):
+        """獲取Threads的cookies（如果有的話）"""
+        try:
+            # 嘗試從現有的cookies文件讀取
+            cookies_file = os.path.join(self.base_dir, 'crawler', 'cookies', 'threads_cookies.json')
+            if os.path.exists(cookies_file):
+                with open(cookies_file, 'r', encoding='utf-8') as f:
+                    cookies = json.load(f)
+                    logger.info(f"✅ 載入現有cookies: {len(cookies)} 個")
+                    return cookies
+            else:
+                logger.info("ℹ️ 沒有找到現有cookies文件，將使用無cookies模式")
+                return None
+        except Exception as e:
+            logger.warning(f"⚠️ 載入cookies失敗: {e}")
+            return None
     
     def run_final_processing_stage(self, legislators: List[str] = None) -> bool:
         """
@@ -710,6 +1008,10 @@ def parse_arguments():
   python main.py --no-proxy                          # 不使用代理
   python main.py --skip-url-collection               # 跳過URL收集
   
+# Threads爬蟲優化選項：
+  python main.py --platforms threads --threads-no-login                    # 使用不登入多執行緒爬取Threads
+  python main.py --platforms threads --threads-no-login --threads-threads 12  # 使用12個執行緒
+  
 # 數據處理模式（三種選擇）：
   python main.py --process-only                      # 跳過爬蟲，執行完整數據處理（包含Gemini分析）
   python main.py --update-only                       # 跳過爬蟲和Gemini分析，只更新MongoDB和統計
@@ -759,6 +1061,15 @@ GPU加速選項：
                        help='跳過爬蟲和Gemini分析，只更新MongoDB用戶欄位和重新統計，適用於只想更新現有數據')
     parser.add_argument('--backup-only', action='store_true',
                        help='只執行備份，跳過其他所有步驟')
+    
+    # Threads爬蟲優化選項
+    parser.add_argument('--threads-no-login', action='store_true',
+                       help='使用Threads不登入多執行緒爬取（避免409錯誤）')
+    parser.add_argument('--threads-threads', type=int, default=4,
+                       help='Threads爬蟲執行緒數（預設：4）')
+    parser.add_argument('--network-protection', action='store_true',
+                       help='啟用網路保護模式（更長的延遲，避免網路斷開）')
+    
     parser.add_argument('--base-dir', default='.',
                        help='基礎目錄（預設：當前目錄）')
     parser.add_argument('--status', action='store_true',
@@ -921,6 +1232,29 @@ def main():
                 return 0
             else:
                 logger.error("❌ Gemini分析失敗！")
+                return 1
+        # 檢查是否使用Threads爬蟲優化模式
+        elif args.threads_no_login:
+            logger.info("🚀 Threads爬蟲優化模式啟動...")
+            logger.info("📋 模式：不登入多執行緒爬取（避免409錯誤）")
+            logger.info(f"🔄 執行緒數：{args.threads_threads}")
+            
+            logger.info(f"📋 完整爬取模式：處理 {len(args.legislators) if args.legislators else '所有'} 位立委")
+            success = analyzer.run_threads_optimized_crawler(
+                legislators=args.legislators,
+                num_threads=args.threads_threads
+            )
+            
+            if success:
+                logger.info("✅ Threads優化爬蟲執行成功！")
+                logger.info("🎯 優化版本特點：")
+                logger.info("  - 不登入，避免帳號風險")
+                logger.info("  - 多執行緒並行處理")
+                logger.info("  - 智能延遲避免被限制")
+                logger.info("  - 快速響應和處理")
+                return 0
+            else:
+                logger.error("❌ Threads優化爬蟲執行失敗！")
                 return 1
         else:
             # 執行智能完整流程
