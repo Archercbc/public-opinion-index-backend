@@ -55,14 +55,14 @@ class IntelligentSocialMediaAnalyzer:
         logger.info(f"🚀 智能社會媒體分析系統初始化完成")
         logger.info(f"  - 基礎目錄: {self.base_dir}")
         logger.info(f"  - 立委數量: {len(self.legislators)}")
-    
+    """            "林思銘", "陳超明", "邱鎮軍", "顏寬恒", "高虹安",
+            "楊瓊瓔", "廖偉翔", "黃建豪", "羅廷瑋", "江啟臣", "馬文君", "游顥", "謝衣鳳", "丁學忠", "傅崐萁", "黃建賓",
+            "洪孟楷", "葉元之", "張智倫", "林德福", "羅明才", "廖先翔", "王鴻薇", "李彥秀", "羅智強", 
+            "徐巧芯", "賴士葆", """
     def load_legislators(self) -> List[str]:
         """載入立委配置"""
         return [
-            "林思銘", "陳超明", "邱鎮軍", "顏寬恒", "高虹安",
-            "楊瓊瓔", "廖偉翔", "黃建豪", "羅廷瑋", "江啟臣", "馬文君", "游顥", "謝衣鳳", "丁學忠", "傅崐萁", "黃建賓",
-            "洪孟楷", "葉元之", "張智倫", "林德福", "羅明才", "廖先翔", "王鴻薇", "李彥秀", "羅智強", 
-            "徐巧芯", "賴士葆", "林沛祥", "牛煦庭", "涂權吉", "魯明哲", "萬美玲", "呂玉玲", "邱若華", "鄭正鈐", "徐欣瑩"
+           "林沛祥", "牛煦庭", "涂權吉", "魯明哲", "萬美玲", "呂玉玲", "邱若華", "鄭正鈐", "徐欣瑩"
         ]
     
     def validate_setup(self) -> bool:
@@ -477,13 +477,13 @@ class IntelligentSocialMediaAnalyzer:
                                 # 網路保護：更保守的延遲策略
                                 if j < len(urls):
                                     # 基本延遲：10-20秒（增加網路保護）
-                                    delay = random.uniform(10, 20)
+                                    delay = random.uniform(1, 5)
                                     logger.info(f"  執行緒 {worker_id}: 網路保護延遲 {delay:.1f} 秒...")
                                     time.sleep(delay)
                                     
                                     # 每處理3個URL後，額外休息（更頻繁的休息）
                                     if j % 3 == 0:
-                                        extra_rest = random.uniform(30, 60)  # 增加休息時間
+                                        extra_rest = random.uniform(5,10)  # 增加休息時間
                                         logger.info(f"  執行緒 {worker_id}: 網路保護休息 {extra_rest:.1f} 秒...")
                                         time.sleep(extra_rest)
                                         
