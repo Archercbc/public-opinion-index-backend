@@ -79,7 +79,8 @@ def health_check():
             "recall_list": "/api/legislators/recall",
             "visitor_count": "/api/visitor_counter/count",
             "ai_chat": "/api/ai/chat",
-            "ai_explain_word": "/api/ai/explain-word"
+            "ai_explain_word": "/api/ai/explain-word",
+            "platform_stats": "/api/platform/stats"
         },
         "unified_api_docs": {
             "endpoint": "/api/legislators/<name>/data",
