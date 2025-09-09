@@ -30,7 +30,9 @@ class GeminiAnalyzer:
     
     def __init__(self, base_dir="."):
         self.base_dir = base_dir
-        self.api_keys = self.load_api_keys()
+        # 載入API keys - 只使用第一個避免配額共享問題
+        all_api_keys = self.load_api_keys()
+        self.api_keys = [all_api_keys[0]] if all_api_keys else []
         self.temp_dir = os.path.join(base_dir, "temp")
         self.final_data_dir = os.path.join(base_dir, "crawler", "processed", "final_data")
         
@@ -39,9 +41,9 @@ class GeminiAnalyzer:
         self.db = None
         self.crawler_data_collection = None
         
-        # 並行處理配置
-        self.max_workers = min(len(self.api_keys),3)  # 限制最大並行數為3，避免配額限制
-        self.batch_size = 100 
+        # 並行處理配置 - 單一執行緒模式
+        self.max_workers = 1  # 只使用單一執行緒，避免配額限制
+        self.batch_size = 50  # 降低批次大小，避免單次請求過大 
         
         # 進度統計 - 使用線程安全的計數器
         self.progress_lock = threading.Lock()
@@ -51,11 +53,11 @@ class GeminiAnalyzer:
         # 立委數據隔離鎖 - 防止數據混淆
         self.legislator_locks = {}
         
-        # 初始化限流器
+        # 初始化限流器 - 針對 Flash-Lite 優化
         self.rate_limiter = GeminiRateLimiter(
-            requests_per_minute=15,    # 每分鐘15個請求
-            requests_per_hour=1500,    # 每小時1500個請求
-            requests_per_day=50        # 每天50個請求（免費版本限制）
+            requests_per_minute=20,     # 每分鐘20個請求 (Flash-Lite 配額更高)
+            requests_per_hour=1000,     # 每小時1000個請求
+            requests_per_day=10000      # 每天10000個請求
         )
         
         # 確保目錄存在
@@ -65,8 +67,8 @@ class GeminiAnalyzer:
         # 初始化MongoDB連接
         self.init_mongodb()
         
-        logger.info(f"🧠 Gemini 2.0 Flash 安全並行分析器初始化完成")
-        logger.info(f"  - 載入 {len(self.api_keys)} 個API keys")
+        logger.info(f"🧠 Gemini 2.5 Flash-Lite 單一執行緒分析器初始化完成")
+        logger.info(f"  - 載入 {len(self.api_keys)} 個API keys (單一執行緒模式)")
         logger.info(f"  - 最大並行數: {self.max_workers}")
         logger.info(f"  - 批次大小: {self.batch_size}")
         logger.info(f"  - 數據隔離: 啟用")
@@ -147,26 +149,76 @@ class GeminiAnalyzer:
         key_index = (batch_idx * 100 + record_idx) % len(self.api_keys)
         return self.api_keys[key_index]
     
-    def build_prompt(self, combined_content: str, user_name: str, person_name: str, 
-                     positive_party: str, negative_party: str) -> str:
+    def build_prompt(self, combined_content: str, user_name: str, target: str, 
+                     positive_party: str, negative_party: str, mode: str = "legislators") -> str:
         """構建Gemini分析提示詞"""
-        return f"""
-你是一位專業的語意理解與輿情分析員，任務是根據政治留言的語意、情緒與立場，判斷其對於「立法委員{person_name}罷免案的情緒與立場判斷」，並回傳格式正確的 JSON 結果。
-支持罷免{person_name}是負面(NEGATIVE)
-反對罷免{person_name}是正面(POSITIVE)
+        if mode == "events":
+            return f"""
+你是一位專業的語意理解與輿情分析員，任務是根據該{target}對於此議題、事件的語意、情緒與立場與看法，判斷其對於「{target}事件的情緒與立場判斷」，並回傳格式正確的 JSON 結果。
+支持{target}是正面(POSITIVE)
+反對{target}是負面(NEGATIVE)
 
 【分析任務】
 請根據下列使用者的所有留言內容，判斷：
 1. 該使用者的每一則留言，判斷整體立場（Label）：
-   - 是否支持罷免{person_name}（{positive_party}立委）NEGATIVE？
-   - 或是反對罷免（即支持{person_name}或批評{negative_party}）POSITIVE？
+   - 是否支持{target}（POSITIVE）？
+   - 或是反對{target}（NEGATIVE）？
+
+2. 該使用者留言情緒（Emotion）：從以下八種中選擇最接近的情緒。判斷原則：假如用戶偏向支持{target}則情緒請往正面情緒為優先，反之用戶反對{target}情緒則是負面情緒為優先。
+3. 最後說明評判的原因
+
+【立場分類規則】
+- POSITIVE：留言表達支持{target}，或正面評價相關政策、措施。
+- NEGATIVE：留言反對{target}，或負面評價相關政策、措施。
+- 若留言內容模糊或無法判斷，請以語氣傾向與上下文意圖推論最可能立場。
+
+【強化判讀重點】
+- 若出現嘲諷、反話、雙關語、鄉民語氣，需判斷是否為反語，並根據語境還原真實立場。
+- 留言若批評{target}相關內容傾向 NEGATIVE，支持{target}相關內容傾向 POSITIVE。
+- 若內容太模糊，可根據語氣合理推測立場，但不強行猜測。
+
+【情緒分類規則】
+請從以下八種英文小寫情緒中選擇最符合者：
+- anger: 氣、火大、無恥、去死、惱怒、抓狂、氣死人
+- disgust: 噁、垃圾、爛、快吐、髒、惡心、臭
+- fear: 怕、恐、好可怕、擔憂、不安、害怕
+- surprise: 竟然、傻眼、沒想到、驚呆、嚇到、不可思議
+- joy: 太好了、爽翻、開心、歡呼、開心到不行
+- trust: 支持、相信、挺你、信任、為你加油
+- anticipation: 期待、快點、拭目以待、等著瞧、有感覺
+- sadness: 可憐、難過、失望、痛心、心碎、悲傷
+
+【輸出格式】
+請務必以以下 JSON Schema 格式回傳，不要包含任何其他文字：
+{{
+  "Label": "POSITIVE" | "NEGATIVE",
+  "Emotion": "joy" | "trust" | "anticipation" | "sadness" | "surprise" | "disgust" | "fear" | "anger"
+}}
+
+【使用者留言內容】
+使用者：{user_name}
+留言內容：{combined_content}
+
+請分析並回傳 JSON 結果：
+        """
+        else:  # legislators mode
+            return f"""
+你是一位專業的語意理解與輿情分析員，任務是根據政治留言的語意、情緒與立場，判斷其對於「立法委員{target}罷免案的情緒與立場判斷」，並回傳格式正確的 JSON 結果。
+支持罷免{target}是負面(NEGATIVE)
+反對罷免{target}是正面(POSITIVE)
+
+【分析任務】
+請根據下列使用者的所有留言內容，判斷：
+1. 該使用者的每一則留言，判斷整體立場（Label）：
+   - 是否支持罷免{target}（{positive_party}立委）NEGATIVE？
+   - 或是反對罷免（即支持{target}或批評{negative_party}）POSITIVE？
 
 2. 該使用者留言情緒（Emotion）：從以下八種中選擇最接近的情緒。判斷原則：假如用戶偏向支持罷免則情緒請往負面情緒為優先，反之用戶反對罷免情緒則是正面情緒為優先。
 3. 最後說明評判的原因
 
 【立場分類規則】
-- NEGATIVE：留言表達支持罷免{person_name}，或批評{positive_party}、{person_name}本人，支持{negative_party}或其立場。
-- POSITIVE：留言反對罷免{person_name}，或批評{negative_party}、支持{positive_party}、或{person_name}本人。
+- NEGATIVE：留言表達支持罷免{target}，或批評{positive_party}、{target}本人，支持{negative_party}或其立場。
+- POSITIVE：留言反對罷免{target}，或批評{negative_party}、支持{positive_party}、或{target}本人。
 - 若留言內容模糊或無法判斷，請以語氣傾向與上下文意圖推論最可能立場。
 - 反對或批評{negative_party}為POSITIVE
 - 國民黨是藍營，民進黨是綠營，依據立委所屬政黨判斷是否支持罷免
@@ -175,7 +227,7 @@ class GeminiAnalyzer:
 
 【強化判讀重點】
 - 若出現嘲諷、反話、雙關語、鄉民語氣，需判斷是否為反語，並根據語境還原真實立場。
-- 留言若批評對象是"{negative_party}"、"總統"、"綠營"傾向 POSITIVE，批評"{positive_party}"、"{person_name}"、"藍營"傾向 NEGATIVE。
+- 留言若批評對象是"{negative_party}"、"總統"、"綠營"傾向 POSITIVE，批評"{positive_party}"、"{target}"、"藍營"傾向 NEGATIVE。
 - 若內容太模糊，可根據語氣合理推測立場，但不強行猜測。
 - 強調{positive_party}與共產黨合作的為負面
 - 如果有表達對政治人物的反感，則根據反感的陣營，判別是否支持罷免
@@ -202,10 +254,10 @@ class GeminiAnalyzer:
 """
     
     def analyze_user_comments(self, model, user_name: str, combined_content: str, 
-                             person_name: str, positive_party: str, negative_party: str,
-                             output_path: str, log_path: str, max_retries: int = 2) -> Dict[str, Any]:
+                             target: str, positive_party: str, negative_party: str,
+                             output_path: str, log_path: str, max_retries: int = 2, mode: str = "legislators") -> Dict[str, Any]:
         """分析單一使用者的留言內容"""
-        prompt = self.build_prompt(combined_content, user_name, person_name, positive_party, negative_party)
+        prompt = self.build_prompt(combined_content, user_name, target, positive_party, negative_party, mode)
         
         safety_settings = [
             {
@@ -298,7 +350,7 @@ class GeminiAnalyzer:
             except Exception as e:
                 logger.warning(f"Retry {attempt+1}: {e}")
                 if attempt < max_retries - 1:
-                    time.sleep(2)
+                    time.sleep(5)  # 增加延遲避免配額限制
         
         # 標記失敗用戶
         fail_result = {
@@ -322,22 +374,22 @@ class GeminiAnalyzer:
         return fail_result
     
     def run_batch(self, batch_index: int, batch_data: Dict[str, Any], api_key: str, 
-                  person_name: str, positive_party: str, negative_party: str) -> None:
+                  target: str, positive_party: str, negative_party: str, mode: str = "legislators") -> None:
         """處理一個批次的用戶數據"""
-        safe_name = person_name.replace(" ", "_")
+        safe_name = target.replace(" ", "_")
         temp_dir = os.path.join(self.temp_dir, safe_name)
         os.makedirs(temp_dir, exist_ok=True)
 
         output_path = os.path.join(temp_dir, f'batch_{batch_index}.json')
         log_path = os.path.join(temp_dir, f'log_{batch_index}.txt')
 
-        # 配置Gemini 2.0 Flash API
+        # 配置Gemini 2.5 Flash-Lite API
         genai.configure(api_key=api_key)
-        model = genai.GenerativeModel('gemini-2.5-flash')
-        logger.info(f"[{person_name}][Batch {batch_index}] 開始處理，共 {len(batch_data)} 位使用者")
+        model = genai.GenerativeModel('gemini-2.5-flash-lite')
+        logger.info(f"[{target}][Batch {batch_index}] 開始處理，共 {len(batch_data)} 位使用者")
 
-        # 🚀 並行處理批次內的所有用戶
-        with ThreadPoolExecutor(max_workers=min(8, len(batch_data))) as executor:
+        # 🚀 單一執行緒處理批次內的所有用戶
+        with ThreadPoolExecutor(max_workers=1) as executor:
             futures = []
             for user_name, user_info in batch_data.items():
                 # 準備用戶數據
@@ -355,8 +407,8 @@ class GeminiAnalyzer:
                 if combined_content.strip():
                     future = executor.submit(
                         self.analyze_user_comments,
-                        model, user_name, combined_content, person_name, 
-                        positive_party, negative_party, output_path, log_path
+                        model, user_name, combined_content, target, 
+                        positive_party, negative_party, output_path, log_path, 2, mode
                     )
                     futures.append((user_name, future))
             
@@ -364,9 +416,9 @@ class GeminiAnalyzer:
             for user_name, future in futures:
                 try:
                     result = future.result()
-                    logger.info(f"[{person_name}][Batch {batch_index}] ✅ {user_name} 處理完成")
+                    logger.info(f"[{target}][Batch {batch_index}] ✅ {user_name} 處理完成")
                 except Exception as e:
-                    logger.error(f"[{person_name}][Batch {batch_index}] ❌ {user_name} 處理失敗: {e}")
+                    logger.error(f"[{target}][Batch {batch_index}] ❌ {user_name} 處理失敗: {e}")
     
     def split_user_batches(self, user_data: Dict[str, Any], size: int) -> List[Dict[str, Any]]:
         """將使用者資料分批"""
@@ -405,13 +457,12 @@ class GeminiAnalyzer:
             batches = self.split_user_batches(user_data, batch_size)
             logger.info(f"📦 分為 {len(batches)} 個批次")
             
-            # 並行處理所有批次
-            api_key_cycle = cycle(self.api_keys)
+            # 單一執行緒處理所有批次
+            api_key = self.api_keys[0]  # 只使用第一個 API key
             
-            with ThreadPoolExecutor(max_workers=min(len(self.api_keys), len(batches))) as executor:
+            with ThreadPoolExecutor(max_workers=1) as executor:
                 futures = []
                 for batch_index, batch_data in enumerate(batches):
-                    api_key = next(api_key_cycle)
                     future = executor.submit(
                         self.run_batch,
                         batch_index,
@@ -437,13 +488,13 @@ class GeminiAnalyzer:
             logger.error(f"❌ {legislator_name} 情感分析失敗: {e}")
             return False
     
-    def merge_temp_results(self, person_name: str) -> bool:
+    def merge_temp_results(self, target: str) -> bool:
         """合併temp目錄中的分析結果到final_data"""
         try:
-            safe_name = person_name.replace(" ", "_")
+            safe_name = target.replace(" ", "_")
             temp_dir = os.path.join(self.temp_dir, safe_name)
-            output_file = os.path.join(self.final_data_dir, f'{person_name}_使用者分析.json')
-            log_output = os.path.join(self.final_data_dir, f'{person_name}_使用者分析_log.txt')
+            output_file = os.path.join(self.final_data_dir, f'{target}_使用者分析.json')
+            log_output = os.path.join(self.final_data_dir, f'{target}_使用者分析_log.txt')
             
             # 檢查temp目錄是否存在
             if not os.path.exists(temp_dir):
@@ -495,7 +546,7 @@ class GeminiAnalyzer:
             logger.error(f"❌ 合併結果失敗: {e}")
             return False
 
-    def get_need_rerun_records(self, legislators: List[str] = None) -> List[Dict]:
+    def get_need_rerun_records(self, targets: List[str] = None, mode: str = "legislators") -> List[Dict]:
         """
         從MongoDB獲取需要分析的記錄：
         1. need_reRun=true 的記錄
@@ -503,7 +554,8 @@ class GeminiAnalyzer:
         3. 情緒為空的記錄
         
         Args:
-            legislators: 要分析的立委列表，如果為None則分析所有立委
+            targets: 要分析的目標列表（立委或事件），如果為None則分析所有目標
+            mode: 分析模式，"legislators" 或 "events"
             
         Returns:
             List[Dict]: 需要重新分析的記錄列表
@@ -532,14 +584,14 @@ class GeminiAnalyzer:
                 ]
             }
             
-            if legislators:
-                query["name"] = {"$in": legislators}
+            if targets:
+                query["target"] = {"$in": targets}
             
             # 獲取記錄
             records = list(self.crawler_data_collection.find(query))
             
             # 統計各類需要分析的記錄數量
-            need_rerun_count = len(list(self.crawler_data_collection.find({"need_reRun": True, "name": {"$in": legislators} if legislators else {}})))
+            need_rerun_count = len(list(self.crawler_data_collection.find({"need_reRun": True, "target": {"$in": targets} if targets else {}})))
             missing_sentiment_count = len(list(self.crawler_data_collection.find({
                 "$or": [
                     {"情感標籤": {"$exists": False}},
@@ -547,7 +599,7 @@ class GeminiAnalyzer:
                     {"情感標籤": ""},
                     {"情感標籤": "null"}
                 ],
-                "name": {"$in": legislators} if legislators else {}
+                "target": {"$in": targets} if targets else {}
             })))
             missing_emotion_count = len(list(self.crawler_data_collection.find({
                 "$or": [
@@ -556,7 +608,7 @@ class GeminiAnalyzer:
                     {"情緒": ""},
                     {"情緒": "null"}
                 ],
-                "name": {"$in": legislators} if legislators else {}
+                "target": {"$in": targets} if targets else {}
             })))
             
             logger.info(f"📊 從MongoDB獲取到需要分析的記錄:")
@@ -571,7 +623,7 @@ class GeminiAnalyzer:
             logger.error(f"❌ 獲取MongoDB記錄失敗: {e}")
             return []
     
-    def analyze_mongodb_records(self, legislators: List[str] = None, batch_size: int = 10) -> bool:
+    def analyze_mongodb_records(self, targets: List[str] = None, mode: str = "legislators", batch_size: int = 10) -> bool:
         """
         分析MongoDB中需要重新分析的記錄：
         1. need_reRun=true 的記錄
@@ -579,7 +631,8 @@ class GeminiAnalyzer:
         3. 情緒為空的記錄
         
         Args:
-            legislators: 要分析的立委列表
+            targets: 要分析的目標列表（立委或事件）
+            mode: 分析模式，"legislators" 或 "events"
             batch_size: 批次大小
             
         Returns:
@@ -591,7 +644,7 @@ class GeminiAnalyzer:
         
         try:
             # 獲取需要分析的記錄
-            records = self.get_need_rerun_records(legislators)
+            records = self.get_need_rerun_records(targets, mode)
             
             if not records:
                 logger.info("✅ 沒有需要重新分析的記錄")
@@ -604,14 +657,14 @@ class GeminiAnalyzer:
             invalid_records = []
             
             for record in records:
-                name = record.get('name', '')
+                target = record.get('target', '')  # 使用 target 欄位
                 user_name = record.get('user_name', '')
                 content = record.get('留言內容', '')
                 
                 # 檢查記錄是否有效
-                if (name and name != 'unknown' and 
+                if (target and target != 'unknown' and 
                     user_name and content and 
-                    name.strip() and user_name.strip() and content.strip()):
+                    target.strip() and user_name.strip() and content.strip()):
                     valid_records.append(record)
                 else:
                     invalid_records.append(record)
@@ -627,7 +680,7 @@ class GeminiAnalyzer:
             # 按立委分組
             records_by_legislator = {}
             for record in valid_records:
-                legislator = record.get('name', 'unknown')
+                legislator = record.get('target', 'unknown')  # 使用 target 欄位
                 if legislator not in records_by_legislator:
                     records_by_legislator[legislator] = []
                 records_by_legislator[legislator].append(record)
@@ -707,7 +760,7 @@ class GeminiAnalyzer:
             batch_processed = 0
             batch_failed = 0
             
-            with ThreadPoolExecutor(max_workers=self.max_workers) as executor:
+            with ThreadPoolExecutor(max_workers=1) as executor:
                 # 提交所有批次任務
                 future_to_batch = {}
                 for batch_idx, batch_info in enumerate(batches):
@@ -903,7 +956,7 @@ class GeminiAnalyzer:
             record_id = record.get('_id')
             
             # 雙重驗證：確保記錄屬於正確的立委
-            record_legislator = record.get('name', '')
+            record_legislator = record.get('target', '')  # 使用 target 欄位
             if record_legislator != legislator:
                 logger.error(f"    🚨 數據安全警告：記錄 {record_id} 的立委不匹配!")
                 logger.error(f"      預期立委: {legislator}")
@@ -945,8 +998,8 @@ class GeminiAnalyzer:
                 
                 # 配額限制控制：每處理10條記錄後暫停2秒
                 if (record_idx + 1) % 20 == 0:
-                    logger.info(f"    ⏸️ 配額控制：暫停2秒...")
-                    time.sleep(2)
+                    logger.info(f"    ⏸️ 配額控制：暫停5秒...")
+                    time.sleep(5)  # 增加延遲避免配額限制
                         
             except Exception as e:
                 logger.error(f"    ❌ 分析用戶 {user_name} (立委: {legislator}) 失敗: {e}")
@@ -1006,7 +1059,7 @@ class GeminiAnalyzer:
                 logger.error(f"    ❌ 記錄不存在: {record_id}")
                 return False
             
-            actual_legislator = record.get('name', '')
+            actual_legislator = record.get('target', '')  # 使用 target 欄位
             if actual_legislator != expected_legislator:
                 logger.error(f"    🚨 數據安全警告：嘗試更新錯誤立委的記錄!")
                 logger.error(f"      記錄ID: {record_id}")
@@ -1026,7 +1079,7 @@ class GeminiAnalyzer:
             }
             
             result = self.crawler_data_collection.update_one(
-                {"_id": record_id, "name": expected_legislator},  # 雙重驗證
+                {"_id": record_id, "target": expected_legislator},  # 雙重驗證
                 update_data
             )
             
@@ -1085,15 +1138,15 @@ class GeminiAnalyzer:
         
         return party_mapping.get(legislator, {"positive_party": "國民黨", "negative_party": "民進黨"})
 
-    def analyze_user_content(self, content: str, user_name: str, person_name: str, 
-                           positive_party: str, negative_party: str) -> Dict:
+    def analyze_user_content(self, content: str, user_name: str, target: str, 
+                           positive_party: str, negative_party: str, mode: str = "legislators") -> Dict:
         """
         分析單個用戶的留言內容
         
         Args:
             content: 留言內容
             user_name: 用戶名稱
-            person_name: 立委姓名
+            target: 目標（立委或事件）
             positive_party: 正面政黨
             negative_party: 負面政黨
             
@@ -1102,19 +1155,19 @@ class GeminiAnalyzer:
         """
         try:
             # 構建提示詞
-            prompt = self.build_prompt(content, user_name, person_name, positive_party, negative_party)
+            prompt = self.build_prompt(content, user_name, target, positive_party, negative_party, mode)
             
             # 獲取API key
             if not self.api_keys:
                 logger.error("❌ 沒有可用的API keys")
                 return None
             
-            # 輪流使用API keys
-            api_key = next(cycle(self.api_keys))
+            # 使用單一 API key
+            api_key = self.api_keys[0]
             
-            # 配置Gemini 2.0 Flash
+            # 配置Gemini 2.5 Flash-Lite
             genai.configure(api_key=api_key)
-            model = genai.GenerativeModel('gemini-1.5-flash')
+            model = genai.GenerativeModel('gemini-2.5-flash-lite')
             
             # 發送請求（使用限流器）
             try:
@@ -1126,7 +1179,7 @@ class GeminiAnalyzer:
                 error_str = str(api_error)
                 if "429" in error_str or "quota" in error_str.lower():
                     logger.warning(f"  ⚠️ API配額限制: {user_name} - 等待重試...")
-                    time.sleep(10)  # 等待10秒後重試
+                    time.sleep(30)  # 等待30秒後重試 (增加延遲)
                     try:
                         response = self.rate_limiter.make_request(make_gemini_request)
                     except Exception as retry_error:
@@ -1284,7 +1337,7 @@ if __name__ == "__main__":
             print(f"✅ 數據隔離: 啟用")
             
             # 測試提示詞構建
-            prompt = analyzer.build_prompt("測試留言", "測試用戶", "測試立委", "國民黨", "民進黨")
+            prompt = analyzer.build_prompt("測試留言", "測試用戶", "測試立委", "國民黨", "民進黨", "legislators")
             print(f"✅ 提示詞構建成功，長度: {len(prompt)}")
             
             # 測試立委鎖機制

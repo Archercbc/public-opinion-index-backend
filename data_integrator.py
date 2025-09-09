@@ -8,9 +8,10 @@
 import os
 import json
 import logging
-from datetime import datetime
+import re
+from datetime import datetime, timedelta
 from collections import defaultdict
-from typing import Dict, List, Any
+from typing import Dict, List, Any, Optional
 
 # 設置日誌
 logging.basicConfig(level=logging.INFO, format='%(asctime)s [%(levelname)s] %(message)s')
@@ -35,7 +36,176 @@ class DataIntegrator:
         logger.info(f"  - 數據目錄: {self.data_dir}")
         logger.info(f"  - 處理目錄: {self.processed_dir}")
     
-    def integrate_all_platform_data(self, legislator_name: str) -> Dict[str, Any]:
+    def normalize_date_properly(self, date_str: str, platform: str, filename: str = "", crawl_date: str = None) -> Optional[str]:
+        """
+        正確的日期標準化函數 - 不使用今天日期作為預設值
+        
+        Args:
+            date_str: 原始日期字串
+            platform: 平台名稱
+            filename: 檔案名稱（用於提取日期）
+            crawl_date: 爬取日期（用於相對時間計算）
+            
+        Returns:
+            標準化的日期字串，如果無法解析則返回 None
+        """
+        if not date_str or date_str.strip() == '':
+            return None
+        
+        try:
+            # PTT日期格式處理
+            if platform == 'ptt':
+                # 處理 ISO 格式: "2025-06-14T11:06:00"
+                if 'T' in date_str and ':' in date_str:
+                    try:
+                        dt = datetime.fromisoformat(date_str.replace('Z', '+00:00'))
+                        return dt.strftime('%Y-%m-%d')
+                    except:
+                        pass
+                
+                # 處理舊格式: "2025/01/07 01:00"
+                if '/' in date_str and ' ' in date_str:
+                    date_part, time_part = date_str.split(' ', 1)
+                    year, month, day = date_part.split('/')
+                    return f"{year}-{month.zfill(2)}-{day.zfill(2)}"
+                elif '/' in date_str:
+                    year, month, day = date_str.split('/')
+                    return f"{year}-{month.zfill(2)}-{day.zfill(2)}"
+            
+            # Threads日期格式處理
+            elif platform == 'threads':
+                # 處理 "now" 相對時間
+                if date_str.lower() == 'now' and crawl_date:
+                    return self._parse_relative_time_with_base(date_str, crawl_date)
+                
+                # 處理標準格式: "2025-07-21"
+                if '-' in date_str and len(date_str) == 10:
+                    return date_str
+            
+            # YouTube日期格式處理
+            elif platform == 'youtube':
+                # 首先嘗試從文件名提取實際日期
+                if filename:
+                    parts = filename.replace('.json', '').split('_')
+                    if len(parts) >= 2:
+                        file_date = parts[1]  # 20250822
+                        try:
+                            year = file_date[:4]
+                            month = file_date[4:6]
+                            day = file_date[6:8]
+                            return f"{year}-{month}-{day}"
+                        except:
+                            pass
+                
+                # 如果有爬取日期，使用爬取日期作為基準計算相對時間
+                if crawl_date:
+                    return self._parse_relative_time_with_base(date_str, crawl_date)
+                else:
+                    # 如果沒有爬取日期，嘗試解析相對時間但不使用今天日期
+                    return self._parse_relative_time_safe(date_str)
+            
+            return date_str
+            
+        except Exception as e:
+            logger.warning(f"⚠️ 日期標準化失敗: {date_str} - {e}")
+            return None
+    
+    def _parse_relative_time_with_base(self, relative_time: str, base_date: str) -> Optional[str]:
+        """使用指定基準日期解析相對時間"""
+        if not relative_time or not base_date:
+            return None
+        
+        try:
+            # 解析基準日期 - 支援多種格式
+            if 'T' in base_date and '.' in base_date:
+                # 格式: "2025-08-05T17:21:41.888104"
+                base_datetime = datetime.fromisoformat(base_date.split('.')[0])
+            elif ' ' in base_date and ':' in base_date:
+                # 格式: "2025-09-05 17:53:00"
+                base_datetime = datetime.strptime(base_date, '%Y-%m-%d %H:%M:%S')
+            else:
+                # 格式: "2025-09-05"
+                base_datetime = datetime.strptime(base_date, '%Y-%m-%d')
+            
+            # 清理相對時間字串
+            cleaned_time = relative_time.strip()
+            if '：' in cleaned_time:
+                cleaned_time = cleaned_time.split('：')[-1].strip()
+            if ':' in cleaned_time:
+                cleaned_time = cleaned_time.split(':')[-1].strip()
+            
+            # 解析相對時間
+            if cleaned_time.lower() == 'now':
+                # "now" 表示爬取時間當天
+                return base_datetime.strftime('%Y-%m-%d')
+            elif "天前" in cleaned_time:
+                match = re.search(r'(\d+)\s*天前', cleaned_time)
+                if match:
+                    days = int(match.group(1))
+                    return (base_datetime - timedelta(days=days)).strftime('%Y-%m-%d')
+            elif "小時前" in cleaned_time:
+                match = re.search(r'(\d+)\s*小時前', cleaned_time)
+                if match:
+                    hours = int(match.group(1))
+                    return (base_datetime - timedelta(hours=hours)).strftime('%Y-%m-%d')
+            elif "分鐘前" in cleaned_time:
+                match = re.search(r'(\d+)\s*分鐘前', cleaned_time)
+                if match:
+                    minutes = int(match.group(1))
+                    return (base_datetime - timedelta(minutes=minutes)).strftime('%Y-%m-%d')
+            elif "週前" in cleaned_time or "周前" in cleaned_time:
+                match = re.search(r'(\d+)\s*[週周]前', cleaned_time)
+                if match:
+                    weeks = int(match.group(1))
+                    return (base_datetime - timedelta(weeks=weeks)).strftime('%Y-%m-%d')
+            elif "個月前" in cleaned_time:
+                match = re.search(r'(\d+)\s*個月前', cleaned_time)
+                if match:
+                    months = int(match.group(1))
+                    return (base_datetime - timedelta(days=months*30)).strftime('%Y-%m-%d')
+            if " 天前" in cleaned_time:
+                match = re.search(r'(\d+)\s*天前', cleaned_time)
+                if match:
+                    days = int(match.group(1))
+                    return (base_datetime - timedelta(days=days)).strftime('%Y-%m-%d')
+            elif " 小時前" in cleaned_time:
+                match = re.search(r'(\d+)\s*小時前', cleaned_time)
+                if match:
+                    hours = int(match.group(1))
+                    return (base_datetime - timedelta(hours=hours)).strftime('%Y-%m-%d')
+            elif " 分鐘前" in cleaned_time:
+                match = re.search(r'(\d+)\s*分鐘前', cleaned_time)
+                if match:
+                    minutes = int(match.group(1))
+                    return (base_datetime - timedelta(minutes=minutes)).strftime('%Y-%m-%d')
+            elif " 週前" in cleaned_time or " 周前" in cleaned_time:
+                match = re.search(r'(\d+)\s*[週周]前', cleaned_time)
+                if match:
+                    weeks = int(match.group(1))
+                    return (base_datetime - timedelta(weeks=weeks)).strftime('%Y-%m-%d')
+            elif " 個月前" in cleaned_time:
+                match = re.search(r'(\d+)\s*個月前', cleaned_time)
+                if match:
+                    months = int(match.group(1))
+                    return (base_datetime - timedelta(days=months*30)).strftime('%Y-%m-%d')
+            
+            return None
+            
+        except Exception as e:
+            logger.warning(f"⚠️ 相對時間解析失敗: {relative_time} - {e}")
+            return None
+    
+    def _parse_relative_time_safe(self, relative_time: str) -> Optional[str]:
+        """安全的相對時間解析 - 不返回今天日期"""
+        if not relative_time:
+            return None
+        
+        # 如果無法解析相對時間，返回 None 而不是今天日期
+        # 這樣可以避免錯誤地將無法解析的日期標記為今天
+        logger.warning(f"⚠️ 無法解析相對時間且無基準日期: {relative_time}")
+        return None
+    
+    def integrate_all_platform_data(self, legislator_name: str) -> List[Dict]:
         """
         整合所有平台的數據
         
@@ -43,11 +213,11 @@ class DataIntegrator:
             legislator_name: 立委姓名
             
         Returns:
-            Dict: 整合後的數據
+            List[Dict]: 整合後的標準化數據列表
         """
         logger.info(f"🔄 開始整合 {legislator_name} 的所有平台數據...")
         
-        integrated_data = {}
+        all_data = []
         
         # 整合各平台數據
         platforms = ['youtube', 'ptt', 'threads', 'facebook']
@@ -55,19 +225,45 @@ class DataIntegrator:
         for platform in platforms:
             platform_data = self.load_platform_data(legislator_name, platform)
             if platform_data:
-                integrated_data[platform] = platform_data
+                all_data.extend(platform_data)
                 logger.info(f"  ✅ {platform}: {len(platform_data)} 筆數據")
             else:
                 logger.info(f"  ⚠️ {platform}: 無數據")
         
         # 生成整合報告
-        total_records = sum(len(data) for data in integrated_data.values())
-        logger.info(f"📊 整合完成: {legislator_name} 共 {total_records} 筆數據")
+        logger.info(f"📊 整合完成: {legislator_name} 共 {len(all_data)} 筆數據")
         
-        return integrated_data
+        # 保存整合後的數據到 alldata 文件
+        if all_data:
+            self.save_integrated_data(legislator_name, all_data)
+        
+        return all_data
+    
+    def save_integrated_data(self, legislator_name: str, integrated_data: List[Dict]) -> None:
+        """
+        保存整合後的數據到 alldata 文件
+        
+        Args:
+            legislator_name: 立委姓名
+            integrated_data: 整合後的數據
+        """
+        try:
+            # 創建 alldata 目錄
+            alldata_dir = os.path.join(self.processed_dir, 'alldata')
+            os.makedirs(alldata_dir, exist_ok=True)
+            
+            # 保存整合後的數據
+            alldata_file = os.path.join(alldata_dir, f"{legislator_name}_alldata.json")
+            with open(alldata_file, 'w', encoding='utf-8') as f:
+                json.dump(integrated_data, f, ensure_ascii=False, indent=2)
+            
+            logger.info(f"💾 整合數據已保存: {alldata_file}")
+            
+        except Exception as e:
+            logger.error(f"❌ 保存整合數據失敗: {e}")
     
     def load_platform_data(self, legislator_name: str, platform: str) -> List[Dict]:
-        """載入特定平台的數據"""
+        """載入並標準化特定平台的數據"""
         platform_dir = os.path.join(self.data_dir, platform)
         if not os.path.exists(platform_dir):
             return []
@@ -79,17 +275,203 @@ class DataIntegrator:
         try:
             with open(data_file, 'r', encoding='utf-8') as f:
                 data = json.load(f)
-            return data if isinstance(data, list) else [data]
+            
+            # 標準化數據格式
+            normalized_data = self.normalize_platform_data(data, platform)
+            return normalized_data
         except Exception as e:
             logger.error(f"❌ 載入 {platform} 數據失敗: {e}")
             return []
     
-    def process_to_gemini_format(self, integrated_data: Dict[str, Any], legislator_name: str) -> Dict[str, Any]:
+    def normalize_platform_data(self, data: Any, platform: str) -> List[Dict]:
+        """標準化平台數據格式"""
+        try:
+            normalized = []
+            
+            if platform == 'youtube':
+                if isinstance(data, list):
+                    for video in data:
+                        if isinstance(video, dict):
+                            # 修復：使用實際的YouTube數據結構
+                            video_title = video.get('影片標題', '')
+                            video_url = video.get('影片網址', '')
+                            channel_name = video.get('頻道名稱', '')
+                            publish_time = video.get('發布時間', '')
+                            view_count = video.get('觀看次數', '0')
+                            
+                            # 提取爬取日期用於相對時間計算
+                            crawl_date = video.get('爬取時間', '')  # 爬取日期
+                            if not crawl_date:
+                                crawl_date = video.get('added_time', '')  # 備用日期
+                            if not crawl_date:
+                                crawl_date = video.get('post_time', '')  # 備用日期
+                            
+                            # 處理留言資料
+                            comments_data = video.get('留言資料', [])
+                            for comment in comments_data:
+                                if isinstance(comment, dict):
+                                    # 處理主留言
+                                    main_comment = comment.get('主留言', {})
+                                    if main_comment:
+                                        # 使用正確的日期標準化
+                                        comment_time = main_comment.get('留言時間', '')
+                                        normalized_time = self.normalize_date_properly(
+                                            comment_time, 'youtube', '', crawl_date
+                                        )
+                                        
+                                        if normalized_time:  # 只有當日期可以正確解析時才添加
+                                            normalized.append({
+                                                'platform': 'youtube',
+                                                'title': video_title,
+                                                'user': main_comment.get('用戶名', ''),
+                                                'content': main_comment.get('留言內容', ''),
+                                                'time': comment_time,  # 保留原始時間
+                                                'normalized_time': normalized_time,  # 添加標準化時間
+                                                'likes': main_comment.get('按讚數', '0'),
+                                                'video_url': video_url,
+                                                'channel_name': channel_name,
+                                                'publish_time': publish_time,
+                                                'view_count': view_count
+                                            })
+                                    
+                                    # 處理回覆
+                                    replies = comment.get('回覆', [])
+                                    for reply in replies:
+                                        if isinstance(reply, dict):
+                                            # 使用正確的日期標準化
+                                            reply_time = reply.get('回覆留言時間', '')
+                                            normalized_reply_time = self.normalize_date_properly(
+                                                reply_time, 'youtube', '', crawl_date
+                                            )
+                                            
+                                            if normalized_reply_time:  # 只有當日期可以正確解析時才添加
+                                                normalized.append({
+                                                    'platform': 'youtube',
+                                                    'title': video_title,
+                                                    'user': reply.get('回覆留言者', ''),
+                                                    'content': reply.get('回覆留言內容', ''),
+                                                    'time': reply_time,  # 保留原始時間
+                                                    'normalized_time': normalized_reply_time,  # 添加標準化時間
+                                                    'likes': reply.get('回覆按讚數', '0'),
+                                                    'video_url': video_url,
+                                                    'channel_name': channel_name,
+                                                    'publish_time': publish_time,
+                                                    'view_count': view_count,
+                                                    'is_reply': True
+                                                })
+            
+            elif platform == 'ptt':
+                if isinstance(data, list):
+                    for article in data:
+                        if isinstance(article, dict):
+                            # 提取爬取時間用於相對時間計算
+                            crawl_time = article.get('crawl_time', '')
+                            
+                            # 主文章 - 使用正確的日期標準化
+                            article_time = article.get('時間', '')
+                            normalized_article_time = self.normalize_date_properly(
+                                article_time, 'ptt', '', crawl_time
+                            )
+                            
+                            if normalized_article_time:  # 只有當日期可以正確解析時才添加
+                                normalized.append({
+                                    'platform': 'ptt',
+                                    'title': article.get('標題', ''),
+                                    'user': article.get('作者', ''),
+                                    'content': article.get('內容', ''),
+                                    'time': article_time,  # 保留原始時間
+                                    'normalized_time': normalized_article_time,  # 添加標準化時間
+                                    'url': article.get('url', ''),
+                                    'board': article.get('看板', '')
+                                })
+                            
+                            # 推文
+                            for comment in article.get('推文', []):
+                                comment_time = comment.get('時間', '')
+                                normalized_comment_time = self.normalize_date_properly(
+                                    comment_time, 'ptt', '', None
+                                )
+                                
+                                if normalized_comment_time:  # 只有當日期可以正確解析時才添加
+                                    normalized.append({
+                                        'platform': 'ptt',
+                                        'title': article.get('標題', ''),
+                                        'user': comment.get('用戶', ''),
+                                        'content': comment.get('內容', ''),
+                                        'time': comment_time,  # 保留原始時間
+                                        'normalized_time': normalized_comment_time,  # 添加標準化時間
+                                        'push_type': comment.get('推文類型', ''),
+                                        'url': article.get('url', ''),
+                                        'board': article.get('看板', ''),
+                                        'is_comment': True
+                                    })
+            
+            elif platform == 'threads':
+                # Threads數據格式處理
+                if isinstance(data, list):
+                    for post in data:
+                        if isinstance(post, dict):
+                            # 提取爬取時間用於相對時間計算
+                            crawl_time = post.get('抓取時間', '')
+                            
+                            # 處理主貼文
+                            main_post = post.get('主貼文', {})
+                            if main_post:
+                                post_time = main_post.get('時間', '')
+                                normalized_post_time = self.normalize_date_properly(
+                                    post_time, 'threads', '', crawl_time
+                                )
+                                
+                                if normalized_post_time:  # 只有當日期可以正確解析時才添加
+                                    normalized.append({
+                                        'platform': 'threads',
+                                        'title': main_post.get('內容', ''),
+                                        'user': main_post.get('用戶', ''),
+                                        'content': main_post.get('內容', ''),
+                                        'time': post_time,  # 保留原始時間
+                                        'normalized_time': normalized_post_time,  # 添加標準化時間
+                                        'likes': '0',  # 主貼文沒有按讚數
+                                        'url': post.get('threads_post_url', ''),
+                                        'post_id': post.get('threads_post_id', ''),
+                                        'crawl_time': crawl_time
+                                    })
+                            
+                            # 處理回覆
+                            replies = post.get('回覆', [])
+                            for reply in replies:
+                                if isinstance(reply, dict):
+                                    reply_time = reply.get('時間', '')
+                                    normalized_reply_time = self.normalize_date_properly(
+                                        reply_time, 'threads', '', crawl_time
+                                    )
+                                    
+                                    if normalized_reply_time:  # 只有當日期可以正確解析時才添加
+                                        normalized.append({
+                                            'platform': 'threads',
+                                            'title': main_post.get('內容', ''),
+                                            'user': reply.get('用戶', ''),
+                                            'content': reply.get('留言', ''),
+                                            'time': reply_time,  # 保留原始時間
+                                            'normalized_time': normalized_reply_time,  # 添加標準化時間
+                                            'likes': str(reply.get('按讚數', 0)),
+                                            'url': post.get('threads_post_url', ''),
+                                            'post_id': post.get('threads_post_id', ''),
+                                            'comment_id': reply.get('threads_comment_id', ''),
+                                            'crawl_time': crawl_time
+                                        })
+            
+            return normalized
+            
+        except Exception as e:
+            logger.error(f"❌ 標準化 {platform} 數據失敗: {e}")
+            return []
+    
+    def process_to_gemini_format(self, integrated_data: List[Dict], legislator_name: str) -> Dict[str, Any]:
         """
         將整合數據處理成Gemini分析格式
         
         Args:
-            integrated_data: 整合後的數據
+            integrated_data: 整合後的標準化數據列表
             legislator_name: 立委姓名
             
         Returns:
@@ -99,17 +481,20 @@ class DataIntegrator:
         
         gemini_data = {}
         
-        for platform, platform_data in integrated_data.items():
+        # 按平台分組處理數據
+        platform_data = {}
+        for item in integrated_data:
+            platform = item.get('platform', 'unknown')
+            if platform not in platform_data:
+                platform_data[platform] = []
+            platform_data[platform].append(item)
+        
+        for platform, data in platform_data.items():
             logger.info(f"  🔄 處理 {platform} 平台數據...")
             
-            if platform == 'youtube':
-                gemini_data.update(self.process_youtube_data(platform_data, platform))
-            elif platform == 'ptt':
-                gemini_data.update(self.process_ptt_data(platform_data, platform))
-            elif platform == 'threads':
-                gemini_data.update(self.process_threads_data(platform_data, platform))
-            elif platform == 'facebook':
-                gemini_data.update(self.process_facebook_data(platform_data, platform))
+            # 直接處理已標準化的數據
+            processed_users = self.process_normalized_data(data, platform)
+            gemini_data.update(processed_users)
         
         # 保存Gemini格式數據
         gemini_file = os.path.join(self.user_data_dir, f"{legislator_name}_gemini_format.json")
@@ -117,20 +502,79 @@ class DataIntegrator:
             json.dump(gemini_data, f, ensure_ascii=False, indent=2)
         
         logger.info(f"✅ Gemini格式數據已保存: {gemini_file}")
-        logger.info(f"📊 共處理 {len(gemini_data)} 位用戶")
+        
+        # 計算總用戶數
+        total_users = 0
+        for platform_data in gemini_data.values():
+            if isinstance(platform_data, dict):
+                total_users += len(platform_data)
+        
+        logger.info(f"📊 共處理 {total_users} 位用戶")
         
         return gemini_data
+    
+    def process_normalized_data(self, data: List[Dict], platform: str) -> Dict[str, Any]:
+        """處理已標準化的數據為Gemini格式"""
+        processed_users = {}
+        logger.info(f"  🔍 開始處理 {len(data)} 個{platform}項目...")
+        
+        for item in data:
+            try:
+                user_id = item.get('user', '').strip()
+                if not user_id:
+                    continue
+                
+                comment_text = item.get('content', '').strip()
+                if not comment_text:
+                    continue
+                
+                # 使用標準化後的時間
+                comment_time = item.get('normalized_time', item.get('time', ''))
+                
+                # 構建留言數據
+                comment_data = {
+                    '標題': item.get('title', ''),
+                    '留言內容': comment_text,
+                    '日期': comment_time,  # 使用標準化後的時間
+                    'source': platform
+                }
+                
+                # 添加到用戶數據
+                if user_id not in processed_users:
+                    processed_users[user_id] = {
+                        'comments': [],
+                        'latest_date': comment_time,
+                        'comment_count': 0
+                    }
+                
+                processed_users[user_id]['comments'].append(comment_data)
+                processed_users[user_id]['comment_count'] += 1
+                
+                # 更新最新日期
+                if comment_time and (not processed_users[user_id]['latest_date'] or comment_time > processed_users[user_id]['latest_date']):
+                    processed_users[user_id]['latest_date'] = comment_time
+                        
+            except Exception as e:
+                logger.warning(f"⚠️ 處理{platform}數據項目失敗: {e}")
+                continue
+        
+        logger.info(f"  ✅ {platform}數據處理完成，共處理 {len(processed_users)} 位用戶")
+        return processed_users
     
     def process_youtube_data(self, data: List[Dict], platform: str) -> Dict[str, Any]:
         """處理YouTube數據為Gemini格式"""
         processed_users = {}
+        logger.info(f"  🔍 開始處理 {len(data)} 個YouTube項目...")
         
         for item in data:
             try:
                 # 🔥 修復：使用實際的YouTube數據結構
                 comments_data = item.get('留言資料', [])
                 if not comments_data:
+                    logger.debug(f"  ⚠️ 項目無留言資料: {item.get('影片標題', 'Unknown')}")
                     continue
+                
+                logger.debug(f"  📝 處理 {len(comments_data)} 條留言...")
                 
                 # 處理每個留言
                 for comment_item in comments_data:
@@ -158,6 +602,7 @@ class DataIntegrator:
                 logger.warning(f"⚠️ 處理YouTube數據項目失敗: {e}")
                 continue
         
+        logger.info(f"  ✅ YouTube數據處理完成，共處理 {len(processed_users)} 位用戶")
         return processed_users
     
     def _process_single_comment(self, comment: Dict, platform: str, processed_users: Dict[str, Any]):
@@ -166,11 +611,13 @@ class DataIntegrator:
             # 提取用戶信息
             user_id = comment.get('用戶名', '').strip()
             if not user_id or user_id == '':
+                logger.debug(f"  ⚠️ 用戶名為空: {comment}")
                 return
             
             # 提取留言內容
             comment_text = comment.get('留言內容', '').strip()
             if not comment_text:
+                logger.debug(f"  ⚠️ 留言內容為空: {comment}")
                 return
             
             # 提取標題（從父級獲取）
@@ -263,21 +710,21 @@ class DataIntegrator:
         
         for item in data:
             try:
-                # 提取用戶信息
-                user_id = item.get('user_id') or item.get('author') or item.get('username', 'unknown')
+                # 提取用戶信息（使用標準化後的欄位）
+                user_id = item.get('user', 'unknown')
                 if not user_id or user_id == 'unknown':
                     continue
                 
                 # 提取留言內容
-                comment_text = item.get('comment_text') or item.get('text') or item.get('content', '')
+                comment_text = item.get('content', '')
                 if not comment_text.strip():
                     continue
                 
                 # 提取標題
-                title = item.get('post_title') or item.get('title', '')
+                title = item.get('title', '')
                 
                 # 提取時間
-                comment_time = item.get('comment_time') or item.get('time') or item.get('published_time', '')
+                comment_time = item.get('time', '')
                 
                 # 構建留言數據
                 comment_data = {
@@ -418,6 +865,63 @@ class DataIntegrator:
         
         logger.info(f"📊 統計報告已生成: {stats_file}")
         return statistics
+    
+    def integrate_all_legislators(self, legislators: List[str], platforms: List[str] = None) -> Dict[str, Any]:
+        """
+        整合所有立委的數據
+        
+        Args:
+            legislators: 立委姓名列表
+            platforms: 平台列表，預設為所有平台
+            
+        Returns:
+            Dict: 整合結果
+        """
+        logger.info(f"🔄 開始整合所有立委數據...")
+        logger.info(f"  - 立委數量: {len(legislators)}")
+        logger.info(f"  - 平台: {platforms or ['youtube', 'ptt', 'threads', 'facebook']}")
+        
+        if platforms is None:
+            platforms = ['youtube', 'ptt', 'threads', 'facebook']
+        
+        success_count = 0
+        failed_legislators = []
+        
+        for legislator_name in legislators:
+            try:
+                logger.info(f"🔄 整合 {legislator_name} 的數據...")
+                
+                # 整合所有平台數據
+                integrated_data = self.integrate_all_platform_data(legislator_name)
+                
+                if not integrated_data:
+                    logger.warning(f"⚠️ {legislator_name} 沒有找到任何平台數據")
+                    failed_legislators.append(legislator_name)
+                    continue
+                
+                # 處理為Gemini格式
+                gemini_data = self.process_to_gemini_format(integrated_data, legislator_name)
+                
+                # 生成統計報告
+                statistics = self.generate_statistics(gemini_data, legislator_name)
+                
+                logger.info(f"✅ {legislator_name} 數據整合完成")
+                success_count += 1
+                
+            except Exception as e:
+                logger.error(f"❌ {legislator_name} 數據整合失敗: {e}")
+                failed_legislators.append(legislator_name)
+        
+        result = {
+            'success': success_count > 0,
+            'total_legislators': len(legislators),
+            'success_count': success_count,
+            'failed_count': len(failed_legislators),
+            'failed_legislators': failed_legislators
+        }
+        
+        logger.info(f"🎉 數據整合完成: 成功 {success_count}/{len(legislators)} 位立委")
+        return result
 
 def integrate_legislator_data(legislator_name: str, base_dir: str = ".") -> Dict[str, Any]:
     """整合特定立委的所有數據"""
@@ -442,6 +946,31 @@ def integrate_legislator_data(legislator_name: str, base_dir: str = ".") -> Dict
         
     except Exception as e:
         logger.error(f"❌ {legislator_name} 數據整合失敗: {e}")
+        return {}
+
+def integrate_event_data(event_name: str, base_dir: str = ".") -> Dict[str, Any]:
+    """整合特定事件的所有數據"""
+    integrator = DataIntegrator(base_dir)
+    
+    try:
+        # 整合所有平台數據
+        integrated_data = integrator.integrate_all_platform_data(event_name)
+        
+        if not integrated_data:
+            logger.warning(f"⚠️ {event_name} 沒有找到任何平台數據")
+            return {}
+        
+        # 處理為Gemini格式
+        gemini_data = integrator.process_to_gemini_format(integrated_data, event_name)
+        
+        # 生成統計報告
+        statistics = integrator.generate_statistics(gemini_data, event_name)
+        
+        logger.info(f"✅ {event_name} 數據整合完成")
+        return gemini_data
+        
+    except Exception as e:
+        logger.error(f"❌ {event_name} 數據整合失敗: {e}")
         return {}
 
 if __name__ == "__main__":

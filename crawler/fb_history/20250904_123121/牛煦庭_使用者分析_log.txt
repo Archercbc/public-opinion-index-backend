@@ -1,0 +1,18 @@
+=== 牛煦庭 分析完成時間: 2025-09-04 02:06:56 ===
+總計分析用戶數: 499
+成功分析: 499
+分析失敗: 0
+
+情感分布:
+  anger: 40
+  anticipation: 1
+  disgust: 11
+  fear: 1
+  joy: 23
+  sadness: 2
+  surprise: 2
+  trust: 419
+
+立場分布:
+  NEGATIVE: 16
+  POSITIVE: 483

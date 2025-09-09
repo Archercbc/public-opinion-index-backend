@@ -1045,7 +1045,7 @@ class LegislatorsUpdater:
             
             # 如果legislators集合為空，從crawler_data獲取
             logger.warning("⚠️ legislators集合為空，從crawler_data獲取立委名稱")
-            legislators = self.local_crawler_data_collection.distinct("name")
+            legislators = self.local_crawler_data_collection.distinct("target")
             if legislators:
                 logger.info(f"✅ 從crawler_data載入 {len(legislators)} 位立委")
                 return legislators

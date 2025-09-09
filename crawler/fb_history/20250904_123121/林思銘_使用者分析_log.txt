@@ -1,0 +1,16 @@
+=== 林思銘 分析完成時間: 2025-09-04 02:06:56 ===
+總計分析用戶數: 50
+成功分析: 50
+分析失敗: 0
+
+情感分布:
+  anger: 4
+  anticipation: 1
+  fear: 1
+  joy: 3
+  sadness: 1
+  trust: 40
+
+立場分布:
+  NEGATIVE: 1
+  POSITIVE: 49

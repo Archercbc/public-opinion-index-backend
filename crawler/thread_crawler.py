@@ -211,7 +211,7 @@ def search_in_threads(driver, input_name):
         driver.get(search_url)
         time.sleep(3)
 
-def scrape_post_urls_with_time(driver, max_scroll_attempts=50, cutoff_date=None):
+def scrape_post_urls_with_time(driver, max_scroll_attempts=1000, cutoff_date=None):
     """收集 Threads 貼文URL並同時抓取發布時間 - 速度優化版本"""
     post_data = []
     processed_urls = set()
@@ -702,7 +702,7 @@ def crawl_single_url_via_search(driver, url, cookies, legislator_name):
             # 滾動搜尋結果頁面，尋找目標貼文
             post_found = False
             scroll_attempts = 0
-            max_scroll_attempts = 20
+            max_scroll_attempts = 100
             
             while not post_found and scroll_attempts < max_scroll_attempts:
                 scroll_attempts += 1
@@ -1423,7 +1423,7 @@ def crawl_threads_all_in_one(name, output_dir=None, headless=True, num_threads=1
             try:
                 search_in_threads(driver, name)
                 # 收集URL
-                post_urls = scrape_post_urls_with_time(driver, max_scroll_attempts=100, cutoff_date=last_crawled_time)
+                post_urls = scrape_post_urls_with_time(driver, max_scroll_attempts=1000, cutoff_date=last_crawled_time)
                 print(f"✅ URL收集完成，共收集到 {len(post_urls)} 個URL")
             except Exception as e:
                 print(f"❌ URL收集失敗: {e}")
@@ -1545,7 +1545,7 @@ def crawl_threads_all_in_one(name, output_dir=None, headless=True, num_threads=1
         elif ext_driver is not None:
             print("ℹ️ 瀏覽器由外部管理，不關閉")
 
-def crawl_multiple_legislators_threads(legislator_names, output_dir, headless=True, num_threads=4, last_crawled_time=None):
+def crawl_multiple_legislators_threads(legislator_names, output_dir, headless=True, num_threads=6, last_crawled_time=None):
     """
     爬取多個立委的 Threads 資料 - 單執行緒版本
     
@@ -1713,7 +1713,7 @@ def crawl_multiple_legislators_threads(legislator_names, output_dir, headless=Tr
         
         return results
 
-def crawl_threads_without_login(legislator_names, output_dir="output", num_threads=8):
+def crawl_threads_without_login(legislator_names, output_dir="output", num_threads=6):
     """不登入多執行緒爬取 - 新增函數"""
     print("🚀 開始不登入多執行緒 Threads 爬取")
     print("="*60)
@@ -1921,7 +1921,7 @@ def main():
         results = crawl_threads_without_login(
             legislator_names=test_legislators,
             output_dir=output_dir,
-            num_threads=8
+            num_threads=6
         )
         
         print(f"\n✅ 爬取完成！")

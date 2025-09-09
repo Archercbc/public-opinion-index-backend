@@ -145,6 +145,7 @@ class SmartDataProcessor:
         # 合併所有平台的留言內容
         all_comments = []
         platforms = []
+        latest_date = None
         
         for comment in user_data.get('comments', []):
             platform = comment.get('source', 'unknown')
@@ -157,17 +158,21 @@ class SmartDataProcessor:
                 comment_text += f"留言內容：{comment['留言內容']}\n"
             if comment.get('日期'):
                 comment_text += f"時間：{comment['日期']}\n"
+                # 記錄最新的日期
+                comment_date = comment.get('日期', '')
+                if comment_date and (not latest_date or comment_date > latest_date):
+                    latest_date = comment_date
             
             all_comments.append(comment_text)
         
         # 構建記錄
         record = {
-            "name": legislator,
+            "target": legislator,  # 使用 target 欄位
             "user_name": user_name,
             "留言內容": "\n---\n".join(all_comments),
             "情感標籤": "",
             "情緒": "",
-            "日期": datetime.now().strftime("%Y-%m-%d"),
+            "日期": latest_date or datetime.now().strftime("%Y-%m-%d"),  # 使用最新的留言日期
             "platform": ",".join(list(set(platforms))),
             "last_updated": datetime.utcnow(),
             "need_reRun": True  # 新數據需要重新運行Gemini分析
@@ -188,7 +193,7 @@ class SmartDataProcessor:
         try:
             # 查找現有記錄
             existing_record = self.crawler_data_collection.find_one({
-                "name": user_record["name"],
+                "target": user_record["target"],  # 使用 target 欄位
                 "user_name": user_record["user_name"],
                 "platform": user_record["platform"]
             })
@@ -210,10 +215,10 @@ class SmartDataProcessor:
                 )
                 
                 if result.modified_count > 0:
-                    logger.debug(f"  ✅ 更新現有用戶記錄: {user_record['name']} - {user_record['user_name']}")
+                    logger.debug(f"  ✅ 更新現有用戶記錄: {user_record['target']} - {user_record['user_name']}")
                     return True
                 else:
-                    logger.warning(f"  ⚠️ 更新現有用戶記錄失敗: {user_record['name']} - {user_record['user_name']}")
+                    logger.warning(f"  ⚠️ 更新現有用戶記錄失敗: {user_record['target']} - {user_record['user_name']}")
                     return False
             else:
                 # 插入新記錄 - 設置need_reRun = True
@@ -221,10 +226,10 @@ class SmartDataProcessor:
                 result = self.crawler_data_collection.insert_one(user_record)
                 
                 if result.inserted_id:
-                    logger.debug(f"  ✅ 插入新用戶記錄: {user_record['name']} - {user_record['user_name']}")
+                    logger.debug(f"  ✅ 插入新用戶記錄: {user_record['target']} - {user_record['user_name']}")
                     return True
                 else:
-                    logger.warning(f"  ⚠️ 插入新用戶記錄失敗: {user_record['name']} - {user_record['user_name']}")
+                    logger.warning(f"  ⚠️ 插入新用戶記錄失敗: {user_record['target']} - {user_record['user_name']}")
                     return False
                     
         except Exception as e:
@@ -365,17 +370,17 @@ class SmartDataProcessor:
                     logger.info(f"🔄 統計 {legislator} 的數據...")
                     
                     # 統計該立委的用戶數量
-                    user_count = self.crawler_data_collection.count_documents({"name": legislator})
+                    user_count = self.crawler_data_collection.count_documents({"target": legislator})
                     
                     # 統計need_reRun狀態
                     need_rerun_count = self.crawler_data_collection.count_documents({
-                        "name": legislator, 
+                        "target": legislator, 
                         "need_reRun": True
                     })
                     
                     # 統計情感標籤分布
                     sentiment_stats = self.crawler_data_collection.aggregate([
-                        {"$match": {"name": legislator}},
+                        {"$match": {"target": legislator}},
                         {"$group": {
                             "_id": "$情感標籤",
                             "count": {"$sum": 1}
