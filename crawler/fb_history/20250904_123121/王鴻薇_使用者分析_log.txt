@@ -1,0 +1,18 @@
+=== 王鴻薇 分析完成時間: 2025-09-04 02:06:56 ===
+總計分析用戶數: 918
+成功分析: 918
+分析失敗: 0
+
+情感分布:
+  anger: 230
+  anticipation: 8
+  disgust: 185
+  fear: 9
+  joy: 27
+  sadness: 5
+  surprise: 32
+  trust: 422
+
+立場分布:
+  NEGATIVE: 15
+  POSITIVE: 903

@@ -116,7 +116,7 @@ class TimeSeriesAnalyzer:
             logger.info(f"📊 資料庫中的集合: {collections}")
             
             # 查詢該立委的所有 crawler_data，先不限制欄位，看看完整結構
-            cursor = self.db.crawler_data.find({"name": legislator_name})
+            cursor = self.db.crawler_data.find({"target": legislator_name})
             
             data = list(cursor)
             logger.info(f"📊 從 crawler_data 獲取到 {len(data)} 條記錄")
@@ -142,7 +142,7 @@ class TimeSeriesAnalyzer:
                 # 檢查 processed 集合
                 if 'processed' in collections:
                     processed_cursor = self.db.processed.find(
-                        {"name": legislator_name},
+                        {"target": legislator_name},
                         {
                             "日期": 1,
                             "情感標籤": 1,
@@ -160,7 +160,7 @@ class TimeSeriesAnalyzer:
                 # 檢查 final_data 集合
                 if 'final_data' in collections:
                     final_cursor = self.db.final_data.find(
-                        {"name": legislator_name},
+                        {"target": legislator_name},
                         {
                             "日期": 1,
                             "情感標籤": 1,
@@ -684,22 +684,51 @@ class TimeSeriesAnalyzer:
         Returns:
             更新是否成功
         """
+        return self.update_target_statistics(legislator_name, "legislators")
+    
+    def update_event_statistics(self, event_name: str) -> bool:
+        """
+        更新事件的統計數據
+        
+        Args:
+            event_name: 事件名稱
+            
+        Returns:
+            更新是否成功
+        """
+        return self.update_target_statistics(event_name, "events")
+    
+    def update_target_statistics(self, target_name: str, mode: str = "legislators") -> bool:
+        """
+        更新目標的統計數據（立委或事件）
+        
+        Args:
+            target_name: 目標名稱
+            mode: 模式，"legislators" 或 "events"
+            
+        Returns:
+            更新是否成功
+        """
         try:
-            logger.info(f"🔄 開始更新立委 {legislator_name} 的統計數據")
+            target_type = "立委" if mode == "legislators" else "事件"
+            logger.info(f"🔄 開始更新{target_type} {target_name} 的統計數據")
             
             # 生成時間序列統計
-            time_series_stats = self.analyze_legislator_time_series(legislator_name)
+            time_series_stats = self.analyze_legislator_time_series(target_name)
             if not time_series_stats:
-                logger.warning(f"⚠️ 立委 {legislator_name} 沒有時間序列數據")
+                logger.warning(f"⚠️ {target_type} {target_name} 沒有時間序列數據")
                 return False
             
             # 計算總體統計
-            total_stats = self._calculate_total_stats(legislator_name)
+            total_stats = self._calculate_total_stats(target_name)
             
             # 計算recall_support和recall_oppose（與src/legislator.py的邏輯一致）
-            recall_stats = self._calculate_recall_stats(legislator_name, time_series_stats)
+            recall_stats = self._calculate_recall_stats(target_name, time_series_stats)
             
-            # 更新 legislators 集合
+            # 根據模式選擇集合
+            collection_name = "legislators" if mode == "legislators" else "events"
+            
+            # 更新對應的集合
             update_data = {
                         "time_series_stats": time_series_stats,
                         "total_stats": total_stats,
@@ -709,23 +738,24 @@ class TimeSeriesAnalyzer:
                     }
             
             logger.info(f"📝 準備更新 MongoDB 數據:")
+            logger.info(f"  - 集合: {collection_name}")
             logger.info(f"  - time_series_stats: {len(time_series_stats)} 個統計項目")
             logger.info(f"  - total_stats: {total_stats}")
             logger.info(f"  - negative: {recall_stats['negative']}")
             logger.info(f"  - positive: {recall_stats['positive']}")
             
-            update_result = self.db.legislators.update_one(
-                {"name": legislator_name},
+            update_result = getattr(self.db, collection_name).update_one(
+                {"target": target_name},
                 {"$set": update_data}
             )
             
             if update_result.modified_count > 0:
-                logger.info(f"✅ 立委 {legislator_name} 統計數據更新成功")
+                logger.info(f"✅ {target_type} {target_name} 統計數據更新成功")
                 logger.info(f"  - negative: {recall_stats['negative']}")
                 logger.info(f"  - positive: {recall_stats['positive']}")
                 
                 # 驗證更新是否成功
-                updated_doc = self.db.legislators.find_one({"name": legislator_name})
+                updated_doc = getattr(self.db, collection_name).find_one({"target": target_name})
                 if updated_doc:
                     logger.info(f"✅ MongoDB 驗證成功:")
                     logger.info(f"  - 更新後的 negative: {updated_doc.get('negative')}")
@@ -736,11 +766,11 @@ class TimeSeriesAnalyzer:
                 
                 return True
             else:
-                logger.warning(f"⚠️ 立委 {legislator_name} 統計數據沒有變化")
+                logger.warning(f"⚠️ {target_type} {target_name} 統計數據沒有變化")
                 return False
                 
         except Exception as e:
-            logger.error(f"❌ 更新立委 {legislator_name} 統計數據失敗: {e}")
+            logger.error(f"❌ 更新{target_type} {target_name} 統計數據失敗: {e}")
             return False
     
     def _calculate_recall_stats(self, legislator_name: str, time_series_stats: Dict[str, Any]) -> Dict[str, int]:
@@ -815,7 +845,7 @@ class TimeSeriesAnalyzer:
         try:
             # 使用 MongoDB 聚合管道計算總體統計
             pipeline = [
-                {"$match": {"name": legislator_name}},
+                {"$match": {"target": legislator_name}},
                 {"$group": {
                     "_id": None,
                     "total_comments": {"$sum": 1},

@@ -447,6 +447,61 @@ def process_all_legislators_final_data(base_dir: str = ".") -> bool:
         logger.error(f"❌ 處理所有立委最終數據失敗: {e}")
         return False
 
+def process_all_targets_final_data(base_dir: str = ".", mode: str = "legislators") -> bool:
+    """處理所有目標的最終數據（立委或事件）"""
+    processor = FinalProcessor(base_dir)
+    
+    try:
+        # 獲取所有目標列表
+        if os.path.exists(processor.final_data_dir):
+            if mode == "legislators":
+                final_files = [f for f in os.listdir(processor.final_data_dir) if f.endswith('_使用者分析.json')]
+                targets = [f.replace('_使用者分析.json', '') for f in final_files]
+            else:  # events mode
+                final_files = [f for f in os.listdir(processor.final_data_dir) if f.endswith('_使用者分析.json')]
+                targets = [f.replace('_使用者分析.json', '') for f in final_files]
+        else:
+            logger.warning(f"⚠️ 最終數據目錄不存在: {processor.final_data_dir}")
+            return False
+        
+        if not targets:
+            logger.warning(f"⚠️ 沒有找到任何{('立委' if mode == 'legislators' else '事件')}的最終分析結果")
+            return False
+        
+        logger.info(f"🔄 開始處理 {len(targets)} 個{('立委' if mode == 'legislators' else '事件')}的最終數據...")
+        
+        success_count = 0
+        for target in targets:
+            if mode == "legislators":
+                if process_legislator_final_data(target, base_dir):
+                    success_count += 1
+            else:  # events mode
+                if process_event_final_data(target, base_dir):
+                    success_count += 1
+        
+        logger.info(f"🎉 最終數據處理完成！成功處理 {success_count}/{len(targets)} 個{('立委' if mode == 'legislators' else '事件')}")
+        return success_count > 0
+        
+    except Exception as e:
+        logger.error(f"❌ 處理所有{('立委' if mode == 'legislators' else '事件')}最終數據失敗: {e}")
+        return False
+
+def process_event_final_data(event_name: str, base_dir: str = ".") -> bool:
+    """處理特定事件的最終數據"""
+    processor = FinalProcessor(base_dir)
+    
+    try:
+        # 處理事件的最終數據（類似立委處理，但統整到 events 集合）
+        logger.info(f"🔄 處理事件 {event_name} 的最終數據...")
+        
+        # 這裡可以添加事件特定的處理邏輯
+        # 目前先使用與立委相同的處理邏輯
+        return process_legislator_final_data(event_name, base_dir)
+        
+    except Exception as e:
+        logger.error(f"❌ 處理事件 {event_name} 最終數據失敗: {e}")
+        return False
+
 if __name__ == "__main__":
     # 測試最終處理器
     print("🧪 測試最終處理器...")

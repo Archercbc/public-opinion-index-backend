@@ -26,12 +26,12 @@ from contextlib import contextmanager
 class WebDriverPool:
     """修復版本的 WebDriver 池管理器"""
     
-    def __init__(self, max_instances=4, headless=True):
+    def __init__(self, max_instances=6, headless=True):
         """
         初始化 WebDriver 池
         
         Args:
-            max_instances: 最大 WebDriver 實例數 (設為4以支援多執行緒)
+            max_instances: 最大 WebDriver 實例數 (設為6以支援多執行緒)
             headless: 是否使用無頭模式
         """
         self.max_instances = max_instances
@@ -117,6 +117,7 @@ class WebDriverPool:
             chrome_options.add_argument('--disable-extensions')
             chrome_options.add_argument('--disable-infobars')
             chrome_options.add_argument('--disable-notifications')
+            chrome_options.add_argument('--mute-audio')
             
             # 🔥 反爬蟲設定 - 關鍵反偵測選項
             chrome_options.add_experimental_option("excludeSwitches", ["enable-automation"])
@@ -159,17 +160,34 @@ class WebDriverPool:
             chrome_options.add_argument('--disable-default-apps')
             chrome_options.add_argument('--disable-popup-blocking')
             
+            # 🚨 網路優化設定 - 減少網路流量
+            chrome_options.add_argument('--disable-images')  # 禁用圖片載入
+            chrome_options.add_argument('--disable-plugins')  # 禁用插件
+            chrome_options.add_argument('--disable-background-timer-throttling')
+            chrome_options.add_argument('--disable-renderer-backgrounding')
+            chrome_options.add_argument('--disable-backgrounding-occluded-windows')
+            chrome_options.add_argument('--disable-ipc-flooding-protection')
+            
             # 🔥 媒體設定 - 適度設定，避免過度限制
             prefs = {
                 "profile.default_content_setting_values.media_stream": 2,
                 "profile.default_content_settings.popups": 0,
-                "profile.default_content_setting_values.notifications": 2
+                "profile.default_content_setting_values.notifications": 2,
+                "profile.managed_default_content_settings.images": 2,  # 禁用圖片
+                "profile.default_content_setting_values.plugins": 2,  # 禁用插件
             }
             chrome_options.add_experimental_option("prefs", prefs)
             
-            # 建立 WebDriver
-            service = Service(ChromeDriverManager().install())
-            driver = webdriver.Chrome(service=service, options=chrome_options)
+            # 建立 WebDriver - 使用本地 ChromeDriver 避免網路下載
+            try:
+                # 嘗試使用本地 ChromeDriver
+                service = Service()  # 不指定路徑，讓 Selenium 自動尋找
+                driver = webdriver.Chrome(service=service, options=chrome_options)
+            except Exception as e:
+                print(f"⚠️ 本地 ChromeDriver 不可用，嘗試下載: {e}")
+                # 如果本地不可用，才使用 WebDriverManager
+                service = Service(ChromeDriverManager().install())
+                driver = webdriver.Chrome(service=service, options=chrome_options)
             
             # 存儲臨時目錄以便清理
             driver._temp_dir = temp_dir
@@ -400,7 +418,7 @@ class WebDriverPool:
 _global_pool = None
 _pool_lock = threading.Lock()
 
-def get_global_pool(max_instances=4, headless=True):
+def get_global_pool(max_instances=6, headless=True):
     """獲取全域 WebDriver 池"""
     global _global_pool
     with _pool_lock:
@@ -423,7 +441,7 @@ if __name__ == "__main__":
     print("🧪 測試修復版 WebDriver 池...")
     
     # 創建池
-    pool = WebDriverPool(max_instances=4, headless=True)
+    pool = WebDriverPool(max_instances=6, headless=True)
     
     # 測試獲取和歸還
     def test_worker(worker_id):
@@ -440,7 +458,7 @@ if __name__ == "__main__":
     # 並行測試
     import threading
     threads = []
-    for i in range(4):
+    for i in range(6):
         t = threading.Thread(target=test_worker, args=(i,))
         threads.append(t)
         t.start()
