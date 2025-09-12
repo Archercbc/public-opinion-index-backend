@@ -200,15 +200,16 @@ def initialize_driver(headless=True, retries=3):
                 print("達到最大重試次數，無法建立瀏覽器")
                 raise
 
-def search_youtube_videos(name, output_dir=None, headless=True, cutoff_date=None):
+def search_youtube_videos(name, output_dir=None, headless=True, cutoff_date=None, keywords=None):
     """
-    搜尋 YouTube 影片並收集 URL，支援日期篩選
+    搜尋 YouTube 影片並收集 URL，支援日期篩選和多關鍵字搜尋
     
     參數:
-        name: 搜尋關鍵字
+        name: 主要搜尋關鍵字
         output_dir: 輸出目錄
         headless: 是否使用無頭模式
         cutoff_date: 截止日期，只收集此日期之後的影片
+        keywords: 額外的搜尋關鍵字列表
     """
     # 如果沒有指定輸出目錄，使用標準路徑
     if output_dir is None:
@@ -227,7 +228,14 @@ def search_youtube_videos(name, output_dir=None, headless=True, cutoff_date=None
     driver.get("https://www.youtube.com/")
     time.sleep(3)
     
-    # 搜尋
+    # 準備搜尋關鍵字列表
+    search_keywords = [name]
+    if keywords:
+        search_keywords.extend(keywords)
+    
+    print(f"🔍 將使用 {len(search_keywords)} 個關鍵字進行搜尋: {search_keywords}")
+    
+    # 搜尋第一個關鍵字
     search_box = driver.find_element(By.NAME, "search_query")
     search_box.clear()
     search_box.send_keys(name)
@@ -250,8 +258,8 @@ def search_youtube_videos(name, output_dir=None, headless=True, cutoff_date=None
     video_data = []
     processed_urls = set()
     last_new_url_time = time.time()
-    max_scrolls = 500  # 🔥 優化：300→500 大幅增加滾動次數以收集更多影片
-    max_wait_time = 60  # 🔥 優化：45→60 增加等待時間，確保載入完整
+    max_scrolls = 5000  # 🔥 超級優化：500→5000 大幅增加滾動次數以收集更多影片
+    max_wait_time = 120  # 🔥 超級優化：60→120 增加等待時間，確保載入完整
     print(f"⚡ YouTube超速搜尋設置: 最大等待時間={max_wait_time}秒, 最大滾動次數={max_scrolls}")
     print(f"📏 每次下滑1200像素，總計最多下滑 {max_scrolls * 1200} 像素")
     print(f"🎯 目標：盡可能收集完整的影片列表")
@@ -264,40 +272,60 @@ def search_youtube_videos(name, output_dir=None, headless=True, cutoff_date=None
     
     # 超时控制
     timeout_start = time.time()
-    max_total_time = 600  # 🔥 超級優化：300→600秒 (10分鐘超時)
+    max_total_time = 2400  # 🔥 超級優化：600→2400秒 (40分鐘超時)
     
     print(f"🔍 開始收集 {name} 的YouTube影片URL...")
     print(f"⏰ URL收集超時設置: {max_total_time}秒（{max_total_time//60}分鐘）")
     
-    while counter <= max_scrolls:
-        # 檢查總時間超時
-        if time.time() - timeout_start > max_total_time:
-            print(f"⏰ YouTube搜尋超時（{max_total_time}秒），結束搜尋")
-            break
+    # 多關鍵字搜尋循環
+    for keyword_index, current_keyword in enumerate(search_keywords):
+        if keyword_index > 0:  # 不是第一個關鍵字，需要重新搜尋
+            print(f"🔄 切換到關鍵字 {keyword_index + 1}/{len(search_keywords)}: {current_keyword}")
             
-        try:
-            # 滾動頁面載入更多影片 - 🔥 超级优化
-            driver.execute_script("window.scrollBy(0, 1200)")  # 增加滚动距离：3000→1200
-            time.sleep(1)  # 减少等待：2→1
+            # 重新搜尋
+            driver.get("https://www.youtube.com/")
+            time.sleep(3)
+            search_box = driver.find_element(By.NAME, "search_query")
+            search_box.clear()
+            search_box.send_keys(current_keyword)
+            search_box.send_keys(Keys.RETURN)
+            time.sleep(5)
             
-            # 檢查是否有「沒有更多結果」的提示
-            no_more_results = driver.find_elements(By.XPATH, "//span[contains(text(), '沒有更多結果') or contains(text(), 'No more results')]")
-            if no_more_results:
-                print("📄 YouTube: 已到達搜尋結果底部")
+            # 重置計數器
+            counter = 0
+            last_new_url_time = time.time()
+        
+        print(f"🎯 使用關鍵字: {current_keyword}")
+        
+        # 單個關鍵字的搜尋循環
+        while counter <= max_scrolls:
+            # 檢查總時間超時
+            if time.time() - timeout_start > max_total_time:
+                print(f"⏰ YouTube搜尋超時（{max_total_time}秒），結束搜尋")
                 break
             
-            video_containers = driver.find_elements(By.CSS_SELECTOR, "ytd-video-renderer")
-            new_url_found = False
-            
-            print(f"🔍 YouTube: 第{counter+1}次滾動，找到 {len(video_containers)} 個影片容器")
-            
-            for container in video_containers:
-                try:
-                    thumbnail = container.find_element(By.CSS_SELECTOR, "a#thumbnail")
-                    url = thumbnail.get_attribute('href')
-                    
-                    # 獲取影片發布時間（重要：這裡要正確獲取）
+            try:
+                # 滾動頁面載入更多影片 - 🔥 超级优化
+                driver.execute_script("window.scrollBy(0, 1200)")  # 增加滚动距离：3000→1200
+                time.sleep(1)  # 减少等待：2→1
+                
+                # 檢查是否有「沒有更多結果」的提示
+                no_more_results = driver.find_elements(By.XPATH, "//span[contains(text(), '沒有更多結果') or contains(text(), 'No more results')]")
+                if no_more_results:
+                    print("📄 YouTube: 已到達搜尋結果底部")
+                    break
+                
+                video_containers = driver.find_elements(By.CSS_SELECTOR, "ytd-video-renderer")
+                new_url_found = False
+                
+                print(f"🔍 YouTube: 第{counter+1}次滾動，找到 {len(video_containers)} 個影片容器")
+                
+                for container in video_containers:
                     try:
+                        thumbnail = container.find_element(By.CSS_SELECTOR, "a#thumbnail")
+                        url = thumbnail.get_attribute('href')
+                        
+                        # 獲取影片發布時間（重要：這裡要正確獲取）
                         # 嘗試多種時間元素選擇器 - 修復版本
                         time_elements = [
                             ".//span[contains(@class, 'style-scope ytd-video-meta-block')][2]",
@@ -338,79 +366,69 @@ def search_youtube_videos(name, output_dir=None, headless=True, cutoff_date=None
                         else:
                             actual_date = convert_relative_time(upload_time)
                             
+                        if url and url not in processed_urls:
+                            # 過濾掉 YouTube Shorts
+                            if '/shorts/' in url:
+                                continue
+                            
+                            # 日期篩選（在URL收集階段）- 修復邏輯，使用精確時間比較
+                            if cutoff_date and upload_time != "Unknown":
+                                try:
+                                    # 獲取影片的精確時間（包含小時）
+                                    video_datetime = convert_relative_time_to_datetime(upload_time)
+                                    cutoff_date_only = cutoff_date.replace(hour=0, minute=0, second=0, microsecond=0)
+
+                                    # 修復：使用精確時間比較，收集 >= cutoff_date 的影片
+                                    if video_datetime >= cutoff_date_only:
+                                        print(f"✅ 收集新影片: {upload_time} ({actual_date}) - 精確時間: {video_datetime.strftime('%Y-%m-%d %H:%M')}")
+                                    else:
+                                        continue
+
+                                except Exception as date_err:
+                                    # 日期解析失敗，保留此影片
+                                    print(f"⚠️ 日期解析失敗: {actual_date} -> {date_err}，將保留此影片")
+                                    pass
+                                
+                            processed_urls.add(url)
+                            data_entry = {
+                                'url': url,
+                                'time': upload_time,
+                                'date': actual_date,
+                                'post_time': actual_date,  # 新增：用於快速篩選的標準化時間
+                                'added_time': datetime.now().strftime('%Y-%m-%d')
+                            }
+                            video_data.append(data_entry)
+                            new_url_found = True
+                            last_new_url_time = time.time()
+                            
+                            # 即時寫入href檔案（每收集5個URL就append一次）
+                            if len(video_data) % 5 == 0:
+                                # 使用append模式寫入新收集的完整數據結構
+                                current_batch = video_data[-5:] if len(video_data) >= 5 else video_data
+                                append_href_data_with_metadata("youtube", name, current_batch)
+                                print(f"📝 YouTube: 已收集 {len(video_data)} 個影片URL，append到href檔案")
+                            elif len(video_data) % 3 == 0:
+                                print(f"🔄 YouTube: 已收集 {len(video_data)} 個影片URL（持續搜尋中...）")
+                                
                     except Exception as e:
-                        upload_time = "Unknown"
-                        actual_date = datetime.now().strftime('%Y-%m-%d')
-                        if counter % 10 == 0:  # 每10次才輸出一次，避免日誌過多
-                            print(f"❌ 獲取時間失敗: {e}，使用當前日期: {actual_date}")
+                        print(f"⚠️  處理影片容器時出錯: {e}")
+                        continue
                     
-                    if url and url not in processed_urls:
-                        # 過濾掉 YouTube Shorts
-                        if '/shorts/' in url:
-                            continue
-                        
-                        # 日期篩選（在URL收集階段）- 修復邏輯，使用精確時間比較
-                        if cutoff_date and upload_time != "Unknown":
-                            try:
-                                # 獲取影片的精確時間（包含小時）
-                                video_datetime = convert_relative_time_to_datetime(upload_time)
-                                cutoff_date_only = cutoff_date.replace(hour=0, minute=0, second=0, microsecond=0)
-
-                                # 修復：使用精確時間比較，收集 >= cutoff_date 的影片
-                                if video_datetime >= cutoff_date_only:
-                                    print(f"✅ 收集新影片: {upload_time} ({actual_date}) - 精確時間: {video_datetime.strftime('%Y-%m-%d %H:%M')}")
-                                else:
-                                    continue
-
-                            except Exception as date_err:
-                                # 日期解析失敗，保留此影片
-                                print(f"⚠️ 日期解析失敗: {actual_date} -> {date_err}，將保留此影片")
-                                pass
-                            
-                        processed_urls.add(url)
-                        data_entry = {
-                            'url': url,
-                            'time': upload_time,
-                            'date': actual_date,
-                            'post_time': actual_date,  # 新增：用於快速篩選的標準化時間
-                            'added_time': datetime.now().strftime('%Y-%m-%d')
-                        }
-                        video_data.append(data_entry)
-                        new_url_found = True
-                        last_new_url_time = time.time()
-                        
-                        # 即時寫入href檔案（每收集5個URL就append一次）
-                        if len(video_data) % 5 == 0:
-                            # 使用append模式寫入新收集的完整數據結構
-                            current_batch = video_data[-5:] if len(video_data) >= 5 else video_data
-                            append_href_data_with_metadata("youtube", name, current_batch)
-                            print(f"📝 YouTube: 已收集 {len(video_data)} 個影片URL，append到href檔案")
-                        elif len(video_data) % 3 == 0:
-                            print(f"🔄 YouTube: 已收集 {len(video_data)} 個影片URL（持續搜尋中...）")
-                            
-                except Exception as e:
-                    print(f"⚠️  處理影片容器時出錯: {e}")
-                    continue
+                # 檢查是否需要繼續滾動
+                if not new_url_found and (time.time() - last_new_url_time) > max_wait_time:
+                    print(f"⏰ YouTube: {max_wait_time}秒內沒有新影片，結束當前關鍵字搜尋")
+                    break
+                
+                counter += 1
+                
+                # 每10次滾動輸出進度
+                if counter % 10 == 0:
+                    print(f"📄 YouTube: 已滾動 {counter} 次，收集到 {len(video_data)} 個影片")
                     
-            # 檢查是否需要繼續滾動
-            if not new_url_found and (time.time() - last_new_url_time) > max_wait_time:
-                print(f"⏰ YouTube: 60秒內沒有新影片，結束搜尋")  # 直接使用固定數字，避免變數問題
-                break
-            
-            # 檢查影片數量是否足夠
-            if len(video_data) >= 2000:  # 🔥 優化：1000→2000 增加最大影片數量限制
-                print(f"📊 YouTube: 已收集足夠影片數量({len(video_data)})，結束搜尋")
-                break
-                
-            counter += 1
-            
-            # 每10次滾動輸出進度
-            if counter % 10 == 0:
-                print(f"📄 YouTube: 已滾動 {counter} 次，收集到 {len(video_data)} 個影片")
-                
-        except Exception as e:
-            print(f"⚠️  YouTube滾動時發生錯誤: {e}")
-            time.sleep(2)
+            except Exception as e:
+                print(f"⚠️  YouTube滾動時發生錯誤: {e}")
+                time.sleep(2)
+        
     
     driver.quit()
     
@@ -444,7 +462,7 @@ def scroll_to_bottom(driver):
     # 🚨 新增：強制超時機制，防止卡住
     scroll_start_time = time.time()
     max_scroll_time = 60  # 最多滾動1分鐘
-    max_scroll_attempts = 30  # 最多滾動10次
+    max_scroll_attempts = 3000  # 最多滾動3000次
     scroll_attempts = 0
     
     print("🔥 超速滾動模式：大幅減少等待時間，極速處理")

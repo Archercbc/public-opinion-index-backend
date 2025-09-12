@@ -165,6 +165,31 @@ class SmartDataProcessor:
             
             all_comments.append(comment_text)
         
+
+        # 從留言中提取 target_type（如果有的話）
+        target_type = 'legislator'  # 預設為 legislator
+        for comment in user_data.get('comments', []):
+            if comment.get('target_type'):
+                target_type = comment.get('target_type')
+                break
+        
+        # 檢查是否已有情感標籤和情緒
+        has_sentiment = False
+        has_emotion = False
+        
+        # 從現有記錄中檢查情感標籤和情緒
+        existing_record = self.crawler_data_collection.find_one({
+            "target": legislator,
+            "user_name": user_name,
+            "platform": ",".join(list(set(platforms)))
+        })
+        
+        if existing_record:
+            sentiment = existing_record.get("情感標籤", "")
+            emotion = existing_record.get("情緒", "")
+            has_sentiment = sentiment and sentiment.strip() and sentiment not in ["", "null", None]
+            has_emotion = emotion and emotion.strip() and emotion not in ["", "null", None]
+        
         # 構建記錄
         record = {
             "target": legislator,  # 使用 target 欄位
@@ -174,8 +199,9 @@ class SmartDataProcessor:
             "情緒": "",
             "日期": latest_date or datetime.now().strftime("%Y-%m-%d"),  # 使用最新的留言日期
             "platform": ",".join(list(set(platforms))),
+            "target_type": target_type,  # 添加目標類型
             "last_updated": datetime.utcnow(),
-            "need_reRun": True  # 新數據需要重新運行Gemini分析
+            "need_reRun": not (has_sentiment and has_emotion)  # 如果已有情感標籤和情緒就設為false
         }
         
         return record
@@ -199,13 +225,19 @@ class SmartDataProcessor:
             })
             
             if existing_record:
-                # 更新現有記錄 - 不改變need_reRun狀態
+                # 檢查現有記錄的情感標籤和情緒狀態
+                existing_sentiment = existing_record.get("情感標籤", "")
+                existing_emotion = existing_record.get("情緒", "")
+                has_sentiment = existing_sentiment and existing_sentiment.strip() and existing_sentiment not in ["", "null", None]
+                has_emotion = existing_emotion and existing_emotion.strip() and existing_emotion not in ["", "null", None]
+                
+                # 更新現有記錄 - 根據情感標籤和情緒狀態決定need_reRun
                 update_data = {
                     "$set": {
                         "留言內容": user_record["留言內容"],
                         "日期": user_record["日期"],
-                        "last_updated": user_record["last_updated"]
-                        # 注意：不改變need_reRun狀態，保持原有值
+                        "last_updated": user_record["last_updated"],
+                        "need_reRun": not (has_sentiment and has_emotion)  # 如果已有情感標籤和情緒就設為false
                     }
                 }
                 
@@ -241,7 +273,7 @@ class SmartDataProcessor:
         從Gemini分析結果更新情感標籤
         
         Args:
-            legislators: 要更新的立委列表
+            legislators: 要更新的立委列表（也可以是事件列表）
             
         Returns:
             bool: 更新是否成功
@@ -254,33 +286,35 @@ class SmartDataProcessor:
             legislators = self.load_legislators()
         
         logger.info(f"🏷️ 開始從Gemini分析結果更新情感標籤...")
-        logger.info(f"  - 立委數量: {len(legislators)}")
+        logger.info(f"  - 目標數量: {len(legislators)}")
         
         success_count = 0
         
-        for legislator in legislators:
+        for target in legislators:
             try:
-                logger.info(f"🔄 更新 {legislator} 的情感標籤...")
+                logger.info(f"🔄 更新 {target} 的情感標籤...")
                 
                 # 讀取Gemini分析結果
-                final_file = f"{self.base_dir}/crawler/fb_data/final_data/{legislator}_使用者分析.json"
+                final_file = f"{self.base_dir}/crawler/processed/final_data/{target}_使用者分析.json"
+                
+                # 檢查文件是否存在
                 if not os.path.exists(final_file):
-                    logger.warning(f"  ⚠️ {legislator}: 無最終分析結果文件")
+                    logger.warning(f"  ⚠️ {target}: 無最終分析結果文件: {final_file}")
                     continue
                 
                 with open(final_file, 'r', encoding='utf-8') as f:
                     final_data = json.load(f)
                 
                 # 更新MongoDB中的情感標籤
-                updated_count = self.update_sentiment_labels_for_legislator(legislator, final_data)
+                updated_count = self.update_sentiment_labels_for_legislator(target, final_data)
                 
-                logger.info(f"  ✅ {legislator}: 更新完成，更新 {updated_count} 位用戶")
+                logger.info(f"  ✅ {target}: 更新完成，更新 {updated_count} 位用戶")
                 success_count += 1
                 
             except Exception as e:
-                logger.error(f"❌ {legislator} 情感標籤更新失敗: {e}")
+                logger.error(f"❌ {target} 情感標籤更新失敗: {e}")
         
-        logger.info(f"🎉 情感標籤更新完成！成功處理 {success_count}/{len(legislators)} 位立委")
+        logger.info(f"🎉 情感標籤更新完成！成功處理 {success_count}/{len(legislators)} 個目標")
         return success_count > 0
     
     def update_sentiment_labels_for_legislator(self, legislator: str, final_data: Dict) -> int:

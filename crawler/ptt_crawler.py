@@ -27,6 +27,13 @@ def setup_driver(headless=True, retries=3, thread_id=None):
     if headless:
         options.add_argument("--headless=new")
     
+    # 音頻靜音設定
+    options.add_argument("--mute-audio")
+    options.add_argument("--disable-audio")
+    options.add_argument("--disable-audio-output")
+    options.add_argument("--disable-sound")
+    options.add_argument("--autoplay-policy=no-user-gesture-required")
+    
     # 修正PTT爬蟲的穩定性設定
     options.add_argument("--no-sandbox")
     options.add_argument("--disable-dev-shm-usage")
@@ -465,13 +472,7 @@ def scrape_ptt_comments_with_title(driver, url):
     
     while retry_count < max_retries:
         try:
-            # 清除瀏覽器狀態
-            try:
-                driver.execute_script("window.localStorage.clear();")
-                driver.execute_script("window.sessionStorage.clear();")
-                driver.delete_all_cookies()
-            except Exception as clear_e:
-                print(f"清除瀏覽器狀態失敗: {clear_e}")
+            # 移除瀏覽器清理邏輯，保持瀏覽器狀態
             
             # 載入頁面
             driver.get(url)
@@ -797,13 +798,7 @@ def worker_function(worker_id):
                         url_queue.task_done()
                         continue
                 
-                # 清除瀏覽器狀態，避免之前頁面的影響
-                try:
-                    thread_driver.execute_script("window.localStorage.clear();")
-                    thread_driver.execute_script("window.sessionStorage.clear();")
-                    thread_driver.delete_all_cookies()
-                except Exception as clear_e:
-                    print(f"工作執行緒 {worker_id} 清除瀏覽器狀態失敗: {clear_e}")
+                # 移除瀏覽器清理邏輯，保持瀏覽器狀態
                 
                 # 使用重試機制處理URL
                 data = None
@@ -970,15 +965,16 @@ def scrape_and_save_ptt_data(urls, search_term, output_dir=None, num_threads=4, 
         
     return output_path
 
-def crawl_ptt(name, num_threads=5, last_crawled_time=None, headless=True):
+def crawl_ptt(name, num_threads=5, last_crawled_time=None, headless=True, keywords=None):
     """
-    爬取 PTT 特定關鍵字的文章和留言，支援增量式更新
+    爬取 PTT 特定關鍵字的文章和留言，支援增量式更新和多關鍵字搜尋
     
     參數:
-        name: 要搜尋的關鍵字
+        name: 主要搜尋關鍵字
         num_threads: 使用的執行緒數量
         last_crawled_time: 上次爬取的時間點 (datetime 物件)，如果提供，只爬取此時間後的文章
         headless: 是否使用無頭模式 (預設為True)
+        keywords: 額外的搜尋關鍵字列表
     
     返回:
         (url_json_file, data_json_file): URL 檔案路徑和資料檔案路徑
@@ -1039,6 +1035,13 @@ def crawl_ptt(name, num_threads=5, last_crawled_time=None, headless=True):
     # 計算一個月前的時間戳記，用於判斷是否需要重新檢查
     one_month_ago = (datetime.now() - timedelta(days=30)).timestamp()
     
+    # 準備搜尋關鍵字列表
+    search_keywords = [name]
+    if keywords:
+        search_keywords.extend(keywords)
+    
+    print(f"🔍 將使用 {len(search_keywords)} 個關鍵字進行PTT搜尋: {search_keywords}")
+    
     # 建立主瀏覽器實例
     print(f"為 '{name}' 爬蟲建立主瀏覽器 (headless={headless})")
     main_driver = None
@@ -1059,16 +1062,39 @@ def crawl_ptt(name, num_threads=5, last_crawled_time=None, headless=True):
         return url_json_file, data_json_file
     
     try:
-        if not search_article(main_driver, name):
-            return url_json_file, data_json_file
+        # 多關鍵字搜尋循環
+        all_urls = set()  # 使用set避免重複URL
+        
+        for keyword_index, current_keyword in enumerate(search_keywords):
+            print(f"🔄 使用關鍵字 {keyword_index + 1}/{len(search_keywords)}: {current_keyword}")
             
-        _, json_filename = fetch_ptt_links(main_driver, name)
-        if json_filename:
-            url_json_file = json_filename
-            
-        all_urls = read_urls_from_json(url_json_file)
+            if not search_article(main_driver, current_keyword):
+                print(f"⚠️ 關鍵字 '{current_keyword}' 搜尋失敗，跳過")
+                continue
+                
+            _, json_filename = fetch_ptt_links(main_driver, current_keyword)
+            if json_filename:
+                keyword_urls = read_urls_from_json(json_filename)
+                if keyword_urls:
+                    all_urls.update(keyword_urls)  # 使用update避免重複
+                    print(f"✅ 關鍵字 '{current_keyword}' 收集到 {len(keyword_urls)} 個URL，累計: {len(all_urls)} 個")
+                else:
+                    print(f"⚠️ 關鍵字 '{current_keyword}' 沒有收集到URL")
+            else:
+                print(f"⚠️ 關鍵字 '{current_keyword}' 沒有生成URL檔案")
+        
+        # 將set轉換為list並保存
+        all_urls = list(all_urls)
         if not all_urls:
+            print("❌ 所有關鍵字都沒有收集到URL")
             return url_json_file, data_json_file
+        
+        print(f"🎉 多關鍵字搜尋完成，總共收集到 {len(all_urls)} 個唯一URL")
+        
+        # 保存合併後的URL列表
+        os.makedirs(os.path.dirname(url_json_file), exist_ok=True)
+        with open(url_json_file, 'w', encoding='utf-8') as f:
+            json.dump(all_urls, f, ensure_ascii=False, indent=2)
         
         # 過濾需要處理的 URL
         filtered_urls = []
@@ -1131,14 +1157,7 @@ def crawl_ptt(name, num_threads=5, last_crawled_time=None, headless=True):
                         try:
                             print(f"檢查URL {url_index+1}/{len(current_batch)}: {url}")
                             
-                            # 每檢查5個URL，清除一次瀏覽器狀態
-                            if url_index > 0 and url_index % 5 == 0:
-                                try:
-                                    date_check_driver.execute_script("window.localStorage.clear();")
-                                    date_check_driver.execute_script("window.sessionStorage.clear();")
-                                    date_check_driver.delete_all_cookies()
-                                except Exception as clear_e:
-                                    print(f"清除瀏覽器狀態失敗: {clear_e}")
+                            # 移除瀏覽器清理邏輯，保持瀏覽器狀態
                             
                             # 使用重試機制加載頁面
                             load_success = False

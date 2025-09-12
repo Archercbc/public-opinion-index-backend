@@ -9,6 +9,7 @@ import os
 import sys
 import logging
 from datetime import datetime, timedelta
+from typing import List
 import json
 
 # 添加当前目录到路径
@@ -22,14 +23,15 @@ from thread_crawler import crawl_threads_all_in_one
 
 logger = logging.getLogger(__name__)
 
-def collect_urls_for_legislator(legislator: str, platform: str, days: int) -> int:
+def collect_urls_for_legislator(legislator: str, platform: str, days: int = None, keywords: List[str] = None) -> int:
     """
-    为指定立委和平台收集URL
+    为指定立委和平台收集URL，支持多关键字搜索
     
     Args:
-        legislator: 立委姓名
+        legislator: 立委姓名或事件名称
         platform: 平台名称 (youtube, ptt, threads)
-        days: 收集天数
+        days: 收集天数（None 表示爬取所有天數）
+        keywords: 额外的搜索关键字列表
         
     Returns:
         收集到的URL数量
@@ -38,11 +40,11 @@ def collect_urls_for_legislator(legislator: str, platform: str, days: int) -> in
         logger.info(f"📡 开始收集 {legislator}-{platform} 的URL，天数: {days}")
         
         if platform == 'youtube':
-            return collect_youtube_urls(legislator, days)
+            return collect_youtube_urls(legislator, days, keywords)
         elif platform == 'ptt':
-            return collect_ptt_urls(legislator, days)
+            return collect_ptt_urls(legislator, days, keywords)
         elif platform == 'threads':
-            return collect_threads_urls(legislator, days)
+            return collect_threads_urls(legislator, days, keywords)
         else:
             logger.warning(f"⚠️ 不支持的平台: {platform}")
             return 0
@@ -51,17 +53,19 @@ def collect_urls_for_legislator(legislator: str, platform: str, days: int) -> in
         logger.error(f"❌ 收集URL失败 {legislator}-{platform}: {e}")
         return 0
 
-def collect_youtube_urls(legislator: str, days: int) -> int:
-    """收集YouTube URL"""
+def collect_youtube_urls(legislator: str, days: int = None, keywords: List[str] = None) -> int:
+    """收集YouTube URL，支持多关键字搜索"""
     try:
         # 计算截止日期
         cutoff_date = None
-        if days > 0:
+        if days is not None and days > 0:
             cutoff_date = (datetime.now() - timedelta(days=days)).strftime('%Y-%m-%d')
             logger.info(f"📅 YouTube URL收集: {legislator}, 截止日期: {cutoff_date}")
+        else:
+            logger.info(f"📅 YouTube URL收集: {legislator}, 爬取所有天數")
         
-        # 调用YouTube搜索函数
-        result = search_youtube_videos(legislator, headless=True, cutoff_date=cutoff_date)
+        # 调用YouTube搜索函数，支持多关键字
+        result = search_youtube_videos(legislator, headless=True, cutoff_date=cutoff_date, keywords=keywords)
         
         if isinstance(result, tuple) and len(result) == 2:
             filename, video_data = result
@@ -76,8 +80,8 @@ def collect_youtube_urls(legislator: str, days: int) -> int:
         logger.error(f"❌ YouTube URL收集失败: {legislator} - {e}")
         return 0
 
-def collect_ptt_urls(legislator: str, days: int) -> int:
-    """收集PTT URL"""
+def collect_ptt_urls(legislator: str, days: int = None, keywords: List[str] = None) -> int:
+    """收集PTT URL，支持多关键字搜索"""
     try:
         logger.info(f"📰 PTT URL收集: {legislator}")
         
@@ -85,15 +89,35 @@ def collect_ptt_urls(legislator: str, days: int) -> int:
         driver = setup_driver(headless=True)
         
         try:
-            # 调用PTT链接获取函数
-            result = fetch_ptt_links(driver, legislator)
+            # 准备搜索关键字列表
+            search_keywords = [legislator]
+            if keywords:
+                search_keywords.extend(keywords)
             
-            if isinstance(result, tuple):
-                url_count = result[0]  # 第一个元素是URL数量
-            else:
-                url_count = result if result else 0
+            logger.info(f"🔍 将使用 {len(search_keywords)} 个关键字进行PTT搜索: {search_keywords}")
+            
+            all_urls = set()  # 使用set避免重复URL
+            
+            # 多关键字搜索循环
+            for keyword_index, current_keyword in enumerate(search_keywords):
+                logger.info(f"🔄 使用关键字 {keyword_index + 1}/{len(search_keywords)}: {current_keyword}")
                 
-            logger.info(f"✅ PTT URL收集完成: {legislator}, 收集到 {url_count} 个URL")
+                # 调用PTT链接获取函数
+                result = fetch_ptt_links(driver, current_keyword)
+                
+                if isinstance(result, tuple):
+                    keyword_urls = result[1]  # 第二个元素是URL列表
+                    if keyword_urls:
+                        all_urls.update(keyword_urls)  # 使用update避免重复
+                        logger.info(f"✅ 关键字 '{current_keyword}' 收集到 {len(keyword_urls)} 个URL，累计: {len(all_urls)} 个")
+                    else:
+                        logger.info(f"⚠️ 关键字 '{current_keyword}' 没有收集到URL")
+                else:
+                    logger.info(f"⚠️ 关键字 '{current_keyword}' 搜索失败")
+            
+            # 将set转换为list
+            url_count = len(all_urls)
+            logger.info(f"✅ PTT多关键字URL收集完成: {legislator}, 总共收集到 {url_count} 个唯一URL")
             return url_count
             
         finally:
@@ -106,14 +130,16 @@ def collect_ptt_urls(legislator: str, days: int) -> int:
         logger.error(f"❌ PTT URL收集失败: {legislator} - {e}")
         return 0
 
-def collect_threads_urls(legislator: str, days: int) -> int:
-    """收集Threads URL - 只收集URL，不爬取內容"""
+def collect_threads_urls(legislator: str, days: int = None, keywords: List[str] = None) -> int:
+    """收集Threads URL - 只收集URL，不爬取內容，支持多关键字搜索"""
     try:
         logger.info(f"🧵 Threads URL收集: {legislator}")
         cutoff_date = None
-        if days > 0:
+        if days is not None and days > 0:
             cutoff_date = (datetime.now() - timedelta(days=days)).strftime('%Y-%m-%d')
             logger.info(f"📅 Threads URL收集: {legislator}, 截止日期: {cutoff_date}")
+        else:
+            logger.info(f"📅 Threads URL收集: {legislator}, 爬取所有天數")
         
         # 只收集URL，不爬取內容
         from thread_crawler import initialize_driver, login_to_threads, search_in_threads, scrape_post_urls_with_time
@@ -126,11 +152,32 @@ def collect_threads_urls(legislator: str, days: int) -> int:
             # 登入Threads
             cookies = login_to_threads(driver, "REDACTED", "REDACTED")
             
-            # 搜尋關鍵字
-            search_in_threads(driver, legislator)
+            # 准备搜索关键字列表
+            search_keywords = [legislator]
+            if keywords:
+                search_keywords.extend(keywords)
             
-            # 收集URL
-            post_urls = scrape_post_urls_with_time(driver, max_scroll_attempts=100, cutoff_date=cutoff_date)
+            logger.info(f"🔍 将使用 {len(search_keywords)} 个关键字进行Threads搜索: {search_keywords}")
+            
+            all_post_urls = set()  # 使用set避免重复URL
+            
+            # 多关键字搜索循环
+            for keyword_index, current_keyword in enumerate(search_keywords):
+                logger.info(f"🔄 使用关键字 {keyword_index + 1}/{len(search_keywords)}: {current_keyword}")
+                
+                # 搜尋關鍵字
+                search_in_threads(driver, current_keyword)
+                
+                # 收集URL
+                keyword_urls = scrape_post_urls_with_time(driver, max_scroll_attempts=100, cutoff_date=cutoff_date)
+                if keyword_urls:
+                    all_post_urls.update(keyword_urls)  # 使用update避免重复
+                    logger.info(f"✅ 关键字 '{current_keyword}' 收集到 {len(keyword_urls)} 个URL，累计: {len(all_post_urls)} 个")
+                else:
+                    logger.info(f"⚠️ 关键字 '{current_keyword}' 没有收集到URL")
+            
+            # 将set转换为list
+            post_urls = list(all_post_urls)
             
             # 保存URL到href目錄
             current_dir = os.path.dirname(os.path.abspath(__file__))

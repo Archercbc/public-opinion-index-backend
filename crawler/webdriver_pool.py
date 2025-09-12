@@ -110,6 +110,13 @@ class WebDriverPool:
                 chrome_options.add_argument(f'--proxy-server={proxy}')
                 print(f"🌐 使用代理: {proxy}")
             
+            # 音頻靜音設定
+            chrome_options.add_argument('--mute-audio')
+            chrome_options.add_argument('--disable-audio')
+            chrome_options.add_argument('--disable-audio-output')
+            chrome_options.add_argument('--disable-sound')
+            chrome_options.add_argument('--autoplay-policy=no-user-gesture-required')
+            
             # 🔥 核心穩定性設定 - 模擬真實瀏覽器
             chrome_options.add_argument('--no-sandbox')
             chrome_options.add_argument('--disable-dev-shm-usage')
@@ -117,7 +124,6 @@ class WebDriverPool:
             chrome_options.add_argument('--disable-extensions')
             chrome_options.add_argument('--disable-infobars')
             chrome_options.add_argument('--disable-notifications')
-            chrome_options.add_argument('--mute-audio')
             
             # 🔥 反爬蟲設定 - 關鍵反偵測選項
             chrome_options.add_experimental_option("excludeSwitches", ["enable-automation"])

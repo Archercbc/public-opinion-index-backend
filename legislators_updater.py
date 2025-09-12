@@ -72,6 +72,7 @@ class LegislatorsUpdater:
         self.local_db = None
         self.local_crawler_data_collection = None
         self.local_legislators_collection = None
+        self.local_events_collection = None
         
         # Atlas MongoDB連接
         self.atlas_mongo_client = None
@@ -217,6 +218,7 @@ class LegislatorsUpdater:
             self.local_db = self.local_mongo_client['legislator_recall']
             self.local_crawler_data_collection = self.local_db['crawler_data']
             self.local_legislators_collection = self.local_db['legislators']
+            self.local_events_collection = self.local_db['events']
             logger.info("✅ 本地MongoDB連接成功: legislator_recall (使用config配置的連接池)")
         except Exception as e:
             logger.error(f"❌ 本地MongoDB連接失敗: {e}")
@@ -404,18 +406,17 @@ class LegislatorsUpdater:
                 logger.info(f"🔄 開始更新 {legislator} 的統計數據... (嘗試 {retry_count + 1}/{max_retries})")
                 
                                  # 1. 一次性查詢所有數據，避免重複查詢
-                logger.info(f"  📊 {legislator}: 一次性查詢所有數據...")
+                # 查詢數據，包含 target_type 欄位
                 all_data = list(self.local_crawler_data_collection.find(
-                     {"name": legislator},
-                     {"留言內容": 1, "情感標籤": 1, "情緒": 1, "日期": 1, "_id": 0}
+                     {"target": legislator},
+                     {"留言內容": 1, "情感標籤": 1, "情緒": 1, "日期": 1, "target_type": 1, "_id": 0}
                  ))
                 
                 if not all_data:
                     logger.warning(f"  ⚠️ {legislator}: 沒有數據，跳過更新")
                     return False
                 
-                # 2. 在內存中進行所有統計計算
-                logger.info(f"  🔄 {legislator}: 在內存中進行統計計算...")
+                # 統計計算
                 
                 # 基本統計
                 user_count = len(all_data)
@@ -458,24 +459,47 @@ class LegislatorsUpdater:
                 # 注意：time_series_stats 將由外部 TimeSeriesAnalyzer 提供
                 # 這裡不設置，避免重複計算
                 
-                # 更新legislators集合 - 只更新現有記錄，不創建新記錄
-                result = self.local_legislators_collection.update_one(
-                    {"name": legislator},
+                # 根據 target_type 選擇正確的 collection
+                target_type = all_data[0].get('target_type', 'legislator') if all_data else 'legislator'
+                collection_name = "events" if target_type == "event" else "legislators"
+                collection = self.local_events_collection if target_type == "event" else self.local_legislators_collection
+                
+                # 更新對應的集合
+                # 統一使用 name 欄位，但需要確保事件記錄有正確的 name 欄位
+                query_filter = {"name": legislator}
+                
+                # 如果是事件且記錄不存在，需要先創建基本記錄
+                if target_type == "event":
+                    existing_event = collection.find_one({"name": legislator})
+                    if not existing_event:
+                        # 創建新的事件記錄
+                        new_event = {
+                            "name": legislator,
+                            "target": legislator,
+                            "target_type": "event",
+                            "created_at": datetime.utcnow(),
+                            "last_updated": datetime.utcnow()
+                        }
+                        collection.insert_one(new_event)
+                        logger.info(f"  📝 創建新事件記錄: {legislator}")
+                
+                result = collection.update_one(
+                    query_filter,
                     update_data,
-                    upsert=False
+                    upsert=True  # 允許創建新記錄
                 )
                 
                 if result.modified_count > 0:
-                    logger.info(f"  ✅ {legislator}: 更新成功")
+                    logger.info(f"  ✅ {legislator}: 更新成功 ({collection_name})")
                     logger.info(f"    - 用戶數: {user_count}")
                     logger.info(f"    - 留言數: {comment_count}")
                     logger.info(f"    - 文字雲詞彙: {len(wordcloud_data)}")
                     return True
                 elif result.matched_count > 0:
-                    logger.info(f"  ✅ {legislator}: 數據已是最新，無需更新")
+                    logger.info(f"  ✅ {legislator}: 數據已是最新，無需更新 ({collection_name})")
                     return True
                 else:
-                    logger.warning(f"  ⚠️ {legislator}: 在legislators集合中未找到，跳過更新")
+                    logger.warning(f"  ⚠️ {legislator}: 在{collection_name}集合中未找到，跳過更新")
                     return False
                     
             except Exception as e:

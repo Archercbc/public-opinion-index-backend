@@ -611,6 +611,12 @@ class GeminiAnalyzer:
                 "target": {"$in": targets} if targets else {}
             })))
             
+            # 為沒有 target_type 字段的記錄添加預設值
+            for record in records:
+                if 'target_type' not in record:
+                    record['target_type'] = 'legislator'  # 預設為 legislator
+                    logger.debug(f"  🔧 為記錄 {record.get('_id')} 添加預設 target_type: legislator")
+            
             logger.info(f"📊 從MongoDB獲取到需要分析的記錄:")
             logger.info(f"  - need_reRun=true: {need_rerun_count} 條")
             logger.info(f"  - 情感標籤為空: {missing_sentiment_count} 條")
@@ -632,7 +638,7 @@ class GeminiAnalyzer:
         
         Args:
             targets: 要分析的目標列表（立委或事件）
-            mode: 分析模式，"legislators" 或 "events"
+            mode: 分析模式，"legislators" 或 "events"（會被 target_type 覆蓋）
             batch_size: 批次大小
             
         Returns:
@@ -643,8 +649,8 @@ class GeminiAnalyzer:
             return False
         
         try:
-            # 獲取需要分析的記錄
-            records = self.get_need_rerun_records(targets, mode)
+            # 獲取需要分析的記錄（不按 mode 過濾，因為我們要根據 target_type 動態選擇）
+            records = self.get_need_rerun_records(targets, None)  # 傳入 None 表示不過濾 mode
             
             if not records:
                 logger.info("✅ 沒有需要重新分析的記錄")
@@ -677,32 +683,49 @@ class GeminiAnalyzer:
                 logger.warning("⚠️ 沒有有效的記錄需要分析")
                 return False
             
-            # 按立委分組
-            records_by_legislator = {}
+            # 按目標和類型分組
+            records_by_target = {}
             for record in valid_records:
-                legislator = record.get('target', 'unknown')  # 使用 target 欄位
-                if legislator not in records_by_legislator:
-                    records_by_legislator[legislator] = []
-                records_by_legislator[legislator].append(record)
+                target = record.get('target', 'unknown')  # 使用 target 欄位
+                target_type = record.get('target_type', 'legislator')  # 獲取目標類型
+                
+                if target not in records_by_target:
+                    records_by_target[target] = {
+                        'records': [],
+                        'target_type': target_type
+                    }
+                records_by_target[target]['records'].append(record)
             
-            # 逐個立委處理
+            # 逐個目標處理
             success_count = 0
-            for legislator, legislator_records in records_by_legislator.items():
+            for target, target_data in records_by_target.items():
                 try:
-                    logger.info(f"🔄 分析立委 {legislator} 的 {len(legislator_records)} 條記錄...")
+                    target_type = target_data['target_type']
+                    target_records = target_data['records']
                     
-                    # 分析該立委的所有記錄 - 使用新的並行處理方法
-                    if self.analyze_legislator_records_parallel_safe(legislator, legislator_records):
-                        success_count += 1
-                        logger.info(f"✅ {legislator} 分析完成")
+                    logger.info(f"🔄 分析{target_type} {target} 的 {len(target_records)} 條記錄...")
+                    
+                    # 根據 target_type 選擇分析模式
+                    if target_type == 'event':
+                        # 事件分析
+                        if self.analyze_event_records_parallel_safe(target, target_records):
+                            success_count += 1
+                            logger.info(f"✅ 事件 {target} 分析完成")
+                        else:
+                            logger.error(f"❌ 事件 {target} 分析失敗")
                     else:
-                        logger.error(f"❌ {legislator} 分析失敗")
+                        # 立委分析（預設）
+                        if self.analyze_legislator_records_parallel_safe(target, target_records):
+                            success_count += 1
+                            logger.info(f"✅ 立委 {target} 分析完成")
+                        else:
+                            logger.error(f"❌ 立委 {target} 分析失敗")
                         
                 except Exception as e:
-                    logger.error(f"❌ 分析立委 {legislator} 失敗: {e}")
+                    logger.error(f"❌ 分析目標 {target} 失敗: {e}")
                     continue
             
-            logger.info(f"🎉 MongoDB記錄分析完成！成功處理 {success_count}/{len(records_by_legislator)} 位立委")
+            logger.info(f"🎉 MongoDB記錄分析完成！成功處理 {success_count}/{len(records_by_target)} 個目標")
             
             # 如果有無效記錄，建議清理
             if invalid_records:
@@ -850,6 +873,188 @@ class GeminiAnalyzer:
             
         except Exception as e:
             logger.error(f"❌ 安全並行分析立委 {legislator} 記錄失敗: {e}")
+            return False
+    
+    def analyze_event_records_parallel_safe(self, event: str, records: List[Dict]) -> bool:
+        """
+        安全並行分析指定事件的記錄 - 確保數據隔離
+        
+        Args:
+            event: 事件名稱
+            records: 該事件的記錄列表
+            
+        Returns:
+            bool: 分析是否成功
+        """
+        try:
+            logger.info(f"  🔒 開始安全並行分析事件 {event} 的 {len(records)} 條記錄...")
+            
+            # 計算批次數
+            total_batches = (len(records) + self.batch_size - 1) // self.batch_size
+            
+            logger.info(f"  📊 安全並行處理配置:")
+            logger.info(f"    - 事件名稱: {event}")
+            logger.info(f"    - 總記錄數: {len(records)}")
+            logger.info(f"    - 批次大小: {self.batch_size}")
+            logger.info(f"    - 總批次數: {total_batches}")
+            logger.info(f"    - 並行數: {self.max_workers}")
+            logger.info(f"    - 數據隔離: 啟用")
+            
+            # 將記錄分批 - 確保每個批次都包含事件信息
+            batches = []
+            for i in range(0, len(records), self.batch_size):
+                batch = records[i:i + self.batch_size]
+                # 為每個批次添加事件信息
+                for record in batch:
+                    record['_event'] = event
+                batches.append(batch)
+            
+            # 使用單一執行緒處理（避免API配額問題）
+            success_count = 0
+            for i, batch in enumerate(batches):
+                try:
+                    logger.info(f"  🔄 處理事件 {event} 第 {i+1}/{total_batches} 批次...")
+                    
+                    # 處理批次
+                    batch_success = self._process_event_batch_safe(batch, event)
+                    if batch_success:
+                        success_count += len(batch)
+                        logger.info(f"  ✅ 事件 {event} 第 {i+1} 批次處理成功")
+                    else:
+                        logger.warning(f"  ⚠️ 事件 {event} 第 {i+1} 批次處理失敗")
+                    
+                    # 批次間延遲
+                    if i < total_batches - 1:
+                        time.sleep(2)
+                        
+                except Exception as e:
+                    logger.error(f"  ❌ 處理事件 {event} 第 {i+1} 批次失敗: {e}")
+                    continue
+            
+            success_rate = (success_count / len(records)) * 100 if records else 0
+            logger.info(f"  🎉 事件 {event} 安全並行分析完成: {success_count}/{len(records)} ({success_rate:.1f}%)")
+            
+            # 生成事件分析結果文件
+            if success_count > 0:
+                self._save_event_analysis_results(event, records, success_count, total_batches)
+            
+            return success_count > 0
+            
+        except Exception as e:
+            logger.error(f"  ❌ 安全並行分析事件 {event} 失敗: {e}")
+            return False
+    
+    def _save_event_analysis_results(self, event: str, records: List[Dict], success_count: int, total_batches: int) -> bool:
+        """
+        保存事件分析結果到文件
+        
+        Args:
+            event: 事件名稱
+            records: 記錄列表
+            success_count: 成功處理的記錄數
+            total_batches: 總批次數
+            
+        Returns:
+            bool: 保存是否成功
+        """
+        try:
+            # 從 MongoDB 查詢已分析的事件數據
+            analyzed_records = list(self.db.crawler_data.find(
+                {"target": event, "情感標籤": {"$exists": True, "$ne": ""}},
+                {"user_name": 1, "留言內容": 1, "情感標籤": 1, "情緒": 1, "platform": 1, "日期": 1}
+            ))
+            
+            if not analyzed_records:
+                logger.warning(f"  ⚠️ 事件 {event} 沒有找到已分析的記錄")
+                return False
+            
+            # 按用戶分組
+            user_analysis = {}
+            for record in analyzed_records:
+                user_name = record.get('user_name', '')
+                if not user_name:
+                    continue
+                
+                if user_name not in user_analysis:
+                    user_analysis[user_name] = {
+                        'user_name': user_name,
+                        'total_comments': 0,
+                        'comments': [],
+                        'platforms': set(),
+                        'sentiment_summary': {
+                            'positive': 0,
+                            'negative': 0,
+                            'neutral': 0
+                        },
+                        'emotion_summary': {}
+                    }
+                
+                # 添加留言
+                comment_data = {
+                    'content': record.get('留言內容', ''),
+                    'platform': record.get('platform', ''),
+                    'date': record.get('日期', ''),
+                    'sentiment': record.get('情感標籤', ''),
+                    'emotion': record.get('情緒', '')
+                }
+                user_analysis[user_name]['comments'].append(comment_data)
+                user_analysis[user_name]['total_comments'] += 1
+                user_analysis[user_name]['platforms'].add(record.get('platform', ''))
+                
+                # 統計情感
+                sentiment = record.get('情感標籤', '').upper()
+                if sentiment in ['POSITIVE', '正面']:
+                    user_analysis[user_name]['sentiment_summary']['positive'] += 1
+                elif sentiment in ['NEGATIVE', '負面']:
+                    user_analysis[user_name]['sentiment_summary']['negative'] += 1
+                else:
+                    user_analysis[user_name]['sentiment_summary']['neutral'] += 1
+                
+                # 統計情緒
+                emotion = record.get('情緒', '')
+                if emotion:
+                    if emotion not in user_analysis[user_name]['emotion_summary']:
+                        user_analysis[user_name]['emotion_summary'][emotion] = 0
+                    user_analysis[user_name]['emotion_summary'][emotion] += 1
+            
+            # 轉換 platforms 為列表
+            for user_data in user_analysis.values():
+                user_data['platforms'] = list(user_data['platforms'])
+            
+            # 生成最終數據
+            final_data = {
+                'event': event,
+                'analysis_date': datetime.utcnow().isoformat(),
+                'total_users': len(user_analysis),
+                'users': user_analysis,
+                'processing_stats': {
+                    'total_records': len(records),
+                    'processed_count': success_count,
+                    'success_rate': (success_count / len(records)) * 100 if records else 0,
+                    'api_keys_used': len(self.api_keys),
+                    'parallel_batches': total_batches,
+                    'batch_size': self.batch_size,
+                    'data_isolation': 'enabled'
+                }
+            }
+            
+            # 保存到文件
+            safe_event_name = event.replace(" ", "_").replace("/", "_")
+            output_file = os.path.join(self.final_data_dir, f"{safe_event_name}_使用者分析.json")
+            
+            # 臨時文件寫入，然後原子性重命名
+            temp_output_file = output_file + ".tmp"
+            with open(temp_output_file, 'w', encoding='utf-8') as f:
+                json.dump(final_data, f, ensure_ascii=False, indent=2, default=str)
+            
+            # 原子性重命名，避免寫入衝突
+            os.replace(temp_output_file, output_file)
+            
+            logger.info(f"  💾 事件分析結果已安全保存: {output_file}")
+            return True
+            
+        except Exception as e:
+            logger.error(f"  ❌ 保存事件 {event} 分析結果失敗: {e}")
             return False
     
     def analyze_legislator_records(self, legislator: str, records: List[Dict]) -> bool:
@@ -1011,6 +1216,62 @@ class GeminiAnalyzer:
         logger.info(f"      - 失敗: {batch_result['failed']} 條")
         
         return batch_result
+    
+    def _process_event_batch_safe(self, batch: List[Dict], event: str) -> bool:
+        """
+        安全處理事件批次 - 確保數據隔離
+        
+        Args:
+            batch: 批次記錄列表
+            event: 事件名稱
+            
+        Returns:
+            bool: 處理是否成功
+        """
+        try:
+            logger.info(f"    🔒 開始安全處理事件 {event} 批次 ({len(batch)} 條記錄)")
+            
+            success_count = 0
+            for record in batch:
+                try:
+                    user_name = record.get('user_name', '')
+                    content = record.get('留言內容', '')
+                    record_id = record.get('_id')
+                    
+                    if not user_name or not content or not record_id:
+                        logger.warning(f"    ⚠️ 跳過無效記錄: {user_name}")
+                        continue
+                    
+                    # 分析用戶內容（使用事件模式）
+                    analysis_result = self.analyze_user_content(
+                        content=content,
+                        user_name=user_name,
+                        target=event,
+                        positive_party="支持",  # 事件分析不需要政黨信息
+                        negative_party="反對",
+                        mode="events"  # 使用事件模式
+                    )
+                    
+                    if analysis_result:
+                        # 更新MongoDB中的情感標籤
+                        self.update_mongodb_sentiment(record_id, analysis_result)
+                        success_count += 1
+                        logger.debug(f"    ✅ 事件 {event} 用戶 {user_name} 分析成功")
+                    else:
+                        logger.warning(f"    ⚠️ 事件 {event} 用戶 {user_name} 分析失敗")
+                        
+                except Exception as e:
+                    logger.error(f"    ❌ 分析事件 {event} 用戶 {user_name} 失敗: {e}")
+                    continue
+            
+            success_rate = (success_count / len(batch)) * 100 if batch else 0
+            logger.info(f"    🎉 事件 {event} 批次處理完成: {success_count}/{len(batch)} ({success_rate:.1f}%)")
+            
+            return success_count > 0
+            
+        except Exception as e:
+            logger.error(f"    ❌ 安全處理事件 {event} 批次失敗: {e}")
+            return False
     
     def update_mongodb_sentiment(self, record_id, analysis_result: Dict):
         """

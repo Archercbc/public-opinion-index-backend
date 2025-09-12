@@ -6,6 +6,7 @@ import threading
 import time
 from flask_cors import CORS
 from src.legislator import legislator_app, ensure_database_indexes
+from src.events import events_app  # 導入事件API藍圖
 from dotenv import load_dotenv
 from config import CurrentConfig
 #from cls_data_to_mongo import main as cls_data_to_mongo
@@ -60,6 +61,9 @@ CORS(app,
 #     return response
 
 app.register_blueprint(legislator_app, url_prefix='/api/legislators')
+
+# 註冊事件API藍圖
+app.register_blueprint(events_app, url_prefix='/api/events')
 
 # 註冊訪問統計藍圖
 app.register_blueprint(visitor_counter_bp, url_prefix='/api/visitor')
