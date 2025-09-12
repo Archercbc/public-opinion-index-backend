@@ -74,7 +74,7 @@ class TimeSeriesAnalyzer:
         Returns:
             包含時間序列統計的字典
         """
-        logger.info(f"📊 開始分析立委 {legislator_name} 的時間序列數據")
+        # 開始分析時間序列數據
         
         try:
             # 1. 從 crawler_data 撈出該立委所有資料
@@ -85,12 +85,7 @@ class TimeSeriesAnalyzer:
             
             # 2. 按日期降序排列 
             sorted_data = self._sort_data_by_date(crawler_data)
-            if sorted_data:
-                logger.info(f"📅 獲取到 {len(sorted_data)} 條數據，日期範圍: {sorted_data[0]['parsed_date'].date()} 到 {sorted_data[-1]['parsed_date'].date()}")
-            else:
-                logger.warning("⚠️ 沒有有效的排序數據")
-                return {}
-            
+
             # 3. 生成時間序列統計
             time_series_stats = self._generate_time_series_stats(sorted_data)
             
@@ -111,69 +106,15 @@ class TimeSeriesAnalyzer:
             立委的 crawler_data 列表
         """
         try:
-            # 先檢查資料庫中有哪些集合
-            collections = self.db.list_collection_names()
-            logger.info(f"📊 資料庫中的集合: {collections}")
-            
-            # 查詢該立委的所有 crawler_data，先不限制欄位，看看完整結構
+            # 查詢該立委的所有 crawler_data
             cursor = self.db.crawler_data.find({"target": legislator_name})
-            
             data = list(cursor)
-            logger.info(f"📊 從 crawler_data 獲取到 {len(data)} 條記錄")
-            
-            # 檢查數據結構
-            if data:
-                sample_item = data[0]
-                logger.info(f"📋 數據範例: {list(sample_item.keys())}")
-                logger.info(f"📋 完整數據範例: {sample_item}")
-                if '日期' in sample_item:
-                    logger.info(f"📅 日期欄位範例: {sample_item['日期']}")
-                else:
-                    logger.warning(f"⚠️ 數據中沒有 '日期' 欄位")
-                    # 檢查是否有其他可能的日期欄位
-                    for key, value in sample_item.items():
-                        if 'date' in key.lower() or 'time' in key.lower():
-                            logger.info(f"🔍 發現可能的日期欄位: {key} = {value}")
+            # 獲取到記錄
             
             # 如果沒有找到數據，嘗試其他可能的集合
             if not data:
-                logger.info(f"🔍 嘗試在其他集合中查找 {legislator_name} 的數據...")
-                
-                # 檢查 processed 集合
-                if 'processed' in collections:
-                    processed_cursor = self.db.processed.find(
-                        {"target": legislator_name},
-                        {
-                            "日期": 1,
-                            "情感標籤": 1,
-                            "情緒": 1,
-                            "user_name": 1,
-                            "留言內容": 1,
-                            "platform": 1
-                        }
-                    )
-                    processed_data = list(processed_cursor)
-                    if processed_data:
-                        logger.info(f"📊 從 processed 集合獲取到 {len(processed_data)} 條記錄")
-                        return processed_data
-                
-                # 檢查 final_data 集合
-                if 'final_data' in collections:
-                    final_cursor = self.db.final_data.find(
-                        {"target": legislator_name},
-                        {
-                            "日期": 1,
-                            "情感標籤": 1,
-                            "情緒": 1,
-                            "user_name": 1,
-                            "留言內容": 1,
-                            "platform": 1
-                        }
-                    )
-                    final_data = list(final_cursor)
-                    if final_data:
-                        logger.info(f"📊 從 final_data 集合獲取到 {len(final_data)} 條記錄")
-                        return final_data
+                logger.warning(f"⚠️ 未找到 {legislator_name} 的數據")
+                return []
             
             return data
             
@@ -206,7 +147,6 @@ class TimeSeriesAnalyzer:
                 return []
             
             date_field = '日期'
-            logger.info("📅 使用 '日期' 欄位")
             
             # 過濾掉沒有日期的數據
             valid_data = []
@@ -226,6 +166,22 @@ class TimeSeriesAnalyzer:
                                 parsed_date = datetime.strptime(date_value, '%Y-%m-%d')
                                 item['parsed_date'] = parsed_date
                                 valid_data.append(item)
+                            elif len(date_value) == 16 and ' ' in date_value:  # YYYY-MM-DD HH:MM 格式
+                                parsed_date = datetime.strptime(date_value, '%Y-%m-%d %H:%M')
+                                item['parsed_date'] = parsed_date
+                                valid_data.append(item)
+                            elif len(date_value) == 19 and ' ' in date_value:  # YYYY-MM-DD HH:MM:SS 格式
+                                parsed_date = datetime.strptime(date_value, '%Y-%m-%d %H:%M:%S')
+                                item['parsed_date'] = parsed_date
+                                valid_data.append(item)
+                            elif len(date_value) == 16 and '/' in date_value and ' ' in date_value:  # YYYY/MM/DD HH:MM 格式
+                                parsed_date = datetime.strptime(date_value, '%Y/%m/%d %H:%M')
+                                item['parsed_date'] = parsed_date
+                                valid_data.append(item)
+                            elif len(date_value) == 19 and '/' in date_value and ' ' in date_value:  # YYYY/MM/DD HH:MM:SS 格式
+                                parsed_date = datetime.strptime(date_value, '%Y/%m/%d %H:%M:%S')
+                                item['parsed_date'] = parsed_date
+                                valid_data.append(item)
                             else:
                                 logger.warning(f"⚠️ 無法解析日期格式: {date_value}")
                         except Exception as e:
@@ -235,17 +191,12 @@ class TimeSeriesAnalyzer:
                         item['parsed_date'] = date_value
                         valid_data.append(item)
             
-            logger.info(f"📅 找到 {len(valid_data)} 條有效日期記錄")
-            
             if not valid_data:
                 logger.warning("⚠️ 沒有有效的日期數據")
                 return []
             
             # 按解析後的日期降序排列（最新的在前）
             sorted_data = sorted(valid_data, key=lambda x: x['parsed_date'], reverse=True)
-            
-            logger.info(f"📅 數據排序完成，共 {len(sorted_data)} 條有效記錄")
-            logger.info(f"📅 日期範圍: {sorted_data[0]['parsed_date'].date()} 到 {sorted_data[-1]['parsed_date'].date()}")
             
             return sorted_data
             
@@ -272,7 +223,7 @@ class TimeSeriesAnalyzer:
             earliest_date = sorted_data[-1]['parsed_date']
             latest_date = sorted_data[0]['parsed_date']
             
-            logger.info(f"📅 數據日期範圍: {earliest_date.date()} 到 {latest_date.date()}")
+            # 數據日期範圍已計算
             
             # 生成時間序列統計
             time_series_stats = {
@@ -451,24 +402,6 @@ class TimeSeriesAnalyzer:
             
             # 保持完整的統計期間，即使某些日期沒有數據
             # 這樣可以確保365天統計從一年前開始，有完整的時間序列
-            logger.info(f"📅 {days}天累積統計邏輯：")
-            logger.info(f"   今天: {today}")
-            logger.info(f"   開始日期: {start_date.date()} (昨天回推{days}天)")
-            logger.info(f"   結束日期: {end_date.date()} (昨天)")
-            logger.info(f"   數據最早日期: {earliest_date.date()}")
-            logger.info(f"   數據最晚日期: {latest_date.date()}")
-            
-            # 如果開始日期早於數據最早日期，這是正常的
-            # 我們會為沒有數據的日期設置0值，保持完整的時間序列
-            if start_date < earliest_date:
-                logger.info(f"ℹ️ 開始日期 {start_date.date()} 早於數據最早日期 {earliest_date.date()}")
-                logger.info(f"   這表示統計期間包含一些沒有數據的日期，這是正常的")
-                logger.info(f"   我們會為這些日期設置0值，保持完整的時間序列")
-            
-            logger.info(f"📅 {days}天累積統計邏輯：")
-            logger.info(f"   今天: {today}")
-            logger.info(f"   開始日期: {start_date.date()} (昨天回推{days}天)")
-            logger.info(f"   結束日期: {end_date.date()} (昨天)")
             
             # 按日期分組所有數據
             daily_totals = defaultdict(lambda: {
@@ -520,12 +453,7 @@ class TimeSeriesAnalyzer:
                 historical_neutral += start_counts['neutral']
                 historical_total += start_counts['total']
             
-            if has_historical_data:
-                logger.info(f"📊 起始值設定：從 {start_date.date()} 開始")
-                logger.info(f"   起始點當日 + 前面數據總和：正面 {historical_positive}，負面 {historical_negative}，中性 {historical_neutral}")
-            else:
-                logger.info(f"📊 起始值設定：從 {start_date.date()} 開始，起始點之前無數據，起始值 = 0")
-                logger.info(f"   正面：{historical_positive}，負面：{historical_negative}，中性：{historical_neutral}")
+            # 設定起始值
             
             # 生成統計點日期列表
             point_dates = self._generate_point_dates_for_cumulative(start_date, end_date, days)
@@ -600,35 +528,11 @@ class TimeSeriesAnalyzer:
                         period_neutral += counts['neutral']
                         period_total += counts['total']
                 
-                logger.info(f"📊 驗證最後統計點：")
-                logger.info(f"   最後統計點總數：{final_point['cumulative_count']}")
-                logger.info(f"   期間內數據總數：{period_total}")
-                logger.info(f"   最後統計點正面：{final_point['sentiment_counts']['positive']}")
-                logger.info(f"   期間內正面：{period_positive}")
-                logger.info(f"   最後統計點負面：{final_point['sentiment_counts']['negative']}")
-                logger.info(f"   期間內負面：{period_negative}")
-                
-                # 檢查是否一致
+                # 檢查數據一致性（移除重複計算）
                 if (final_point['cumulative_count'] != period_total or
                     final_point['sentiment_counts']['positive'] != period_positive or
                     final_point['sentiment_counts']['negative'] != period_negative):
-                    logger.error(f"❌ {days}天累積統計最後統計點與期間內數據不一致！")
-                else:
-                    logger.info(f"✅ {days}天累積統計最後統計點與期間內數據一致")
-            
-            # 計算該時段內的總和（從起始日到結束日）
-            period_positive = 0
-            period_negative = 0
-            period_neutral = 0
-            period_total = 0
-            
-            for date_str, counts in daily_totals.items():
-                date_obj = datetime.strptime(date_str, '%Y-%m-%d')
-                if start_date <= date_obj <= end_date:
-                    period_positive += counts['positive']
-                    period_negative += counts['negative']
-                    period_neutral += counts['neutral']
-                    period_total += counts['total']
+                    logger.warning(f"⚠️ {days}天累積統計數據不一致，但繼續處理")
             
             return {
                 'description': f'最近{days}天累積統計（到昨天）',
@@ -710,6 +614,15 @@ class TimeSeriesAnalyzer:
             更新是否成功
         """
         try:
+            # 自動檢測目標類型
+            if mode == "auto":
+                # 從 crawler_data 查詢 target_type
+                sample_data = self.db.crawler_data.find_one({"target": target_name}, {"target_type": 1})
+                if sample_data and sample_data.get('target_type') == 'event':
+                    mode = "events"
+                else:
+                    mode = "legislators"
+            
             target_type = "立委" if mode == "legislators" else "事件"
             logger.info(f"🔄 開始更新{target_type} {target_name} 的統計數據")
             
@@ -737,33 +650,15 @@ class TimeSeriesAnalyzer:
                         "last_updated": datetime.utcnow()
                     }
             
-            logger.info(f"📝 準備更新 MongoDB 數據:")
-            logger.info(f"  - 集合: {collection_name}")
-            logger.info(f"  - time_series_stats: {len(time_series_stats)} 個統計項目")
-            logger.info(f"  - total_stats: {total_stats}")
-            logger.info(f"  - negative: {recall_stats['negative']}")
-            logger.info(f"  - positive: {recall_stats['positive']}")
+            # 準備更新 MongoDB 數據
             
             update_result = getattr(self.db, collection_name).update_one(
-                {"target": target_name},
+                {"name": target_name},
                 {"$set": update_data}
             )
             
             if update_result.modified_count > 0:
                 logger.info(f"✅ {target_type} {target_name} 統計數據更新成功")
-                logger.info(f"  - negative: {recall_stats['negative']}")
-                logger.info(f"  - positive: {recall_stats['positive']}")
-                
-                # 驗證更新是否成功
-                updated_doc = getattr(self.db, collection_name).find_one({"target": target_name})
-                if updated_doc:
-                    logger.info(f"✅ MongoDB 驗證成功:")
-                    logger.info(f"  - 更新後的 negative: {updated_doc.get('negative')}")
-                    logger.info(f"  - 更新後的 positive: {updated_doc.get('positive')}")
-                    logger.info(f"  - 更新後的 last_updated: {updated_doc.get('last_updated')}")
-                else:
-                    logger.error(f"❌ MongoDB 驗證失敗: 找不到更新後的文檔")
-                
                 return True
             else:
                 logger.warning(f"⚠️ {target_type} {target_name} 統計數據沒有變化")

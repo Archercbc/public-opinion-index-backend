@@ -48,3 +48,6 @@ api.json
 
 # Large data files
 *.json.backup
+
+/crawler/fb_data/
+/crawler/fb_history/

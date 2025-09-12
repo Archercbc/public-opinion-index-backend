@@ -47,7 +47,23 @@ class SimpleCrawlerManager:
         # 🚀 优化配置 - 降低并发避免资源竞争
         self.max_url_workers = 4  # URL收集執行緒數 8→4 (减少资源竞争)
         self.max_webdriver_instances = 8  # WebDriver實例數 16→8 (减少浏览器实例)
-        self.max_ptt_threads = 8  # PTT執行緒數 
+        self.max_ptt_threads = 8  # PTT執行緒數
+        
+        # 多关键字配置
+        self.event_keywords = {
+            "普發10000": [
+                "普發10000",
+                "普發一萬",
+                "普發現金",
+                "現金發放",
+                "10000元",
+                "一萬元",
+                "特別預算",
+                "5700億",
+                "卓榮泰",
+                "行政院"
+            ]
+        }
         self.max_youtube_threads = 4  # YouTube執行緒數 6→4 (根据您的需求调整)
         self.legislator_batch_size = 3  # 🔥 新增：每批处理的立委数量
         self.max_retries = 3  # 最大重試次數
@@ -67,14 +83,18 @@ class SimpleCrawlerManager:
             "batch_size": 5,                # 批处理大小
             "priority_recent": True         # 优先最新视频
         }
+    
+    def get_keywords_for_target(self, target: str) -> List[str]:
+        """获取目标的多关键字配置"""
+        return self.event_keywords.get(target, [])
         
-    def crawl_all_legislators(self, legislators: List[str], days: int = 30, platforms: List[str] = None, process_only: bool = False, skip_url_collection: bool = False, youtube_only_analysis: bool = False, processed_user_ids: Dict[str, set] = None, use_proxy: bool = False) -> Dict:
+    def crawl_all_legislators(self, legislators: List[str], days: int = None, platforms: List[str] = None, process_only: bool = False, skip_url_collection: bool = False, youtube_only_analysis: bool = False, processed_user_ids: Dict[str, set] = None, use_proxy: bool = False) -> Dict:
         """
         執行完整的爬蟲流程 - 超级优化版本
 
         Args:
             legislators: 立委列表
-            days: 爬取天數
+            days: 爬取天數（None 表示爬取所有天數）
             platforms: 平台列表
             process_only: 是否跳過爬蟲階段，直接執行數據處理
             skip_url_collection: 是否跳過URL收集階段，直接進行數據抓取
@@ -103,7 +123,7 @@ class SimpleCrawlerManager:
         else:
             self.logger.info("ℹ️ 使用直連模式 - 不使用代理IP")
             
-        self.logger.info(f"🚀 開始超速爬蟲流程: {len(legislators)}位立委, {days}天, 平台: {platforms}")
+        self.logger.info(f"🚀 開始超速爬蟲流程: {len(legislators)}位立委, {'所有天數' if days is None else f'{days}天'}, 平台: {platforms}")
         self.logger.info(f"🔥 超级配置: PTT執行緒={self.max_ptt_threads}, YouTube執行緒={self.max_youtube_threads}")
         self.logger.info(f"⚡ YouTube优化: 滚动次数{self.youtube_ultra_config['max_scrolls']}, 按钮点击{self.youtube_ultra_config['max_button_clicks']}")
         self.logger.info("🚀 已移除超時機制，允許長時間處理")
@@ -296,13 +316,18 @@ class SimpleCrawlerManager:
         # 創建單個瀏覽器實例，所有立委共用
         from crawler.thread_crawler import initialize_driver, login_to_threads
         driver = None
+        cookies = None
         
         try:
-            # 初始化瀏覽器並登入（只執行一次）
-            self.logger.info("🔐 初始化瀏覽器並登入 Threads...")
-            driver = initialize_driver(headless=True, thread_id=1)
-            cookies = login_to_threads(driver, "a102358575@gmail.com", "A1B2C3D4E5F6G7H8I9")
-            self.logger.info("✅ 瀏覽器初始化完成，開始處理立委...")
+            if not skip_url_collection:
+                # 初始化瀏覽器並登入（只執行一次）
+                self.logger.info("🔐 初始化瀏覽器並登入 Threads...")
+                driver = initialize_driver(headless=True, thread_id=1)
+                cookies = login_to_threads(driver, "a102358575@gmail.com", "A1B2C3D4E5F6G7H8I9")
+                self.logger.info("✅ 瀏覽器初始化完成，開始處理立委...")
+            else:
+                # 跳過URL收集，直接進行內容爬取
+                self.logger.info("⏭️ 跳過URL收集，直接進行內容爬取...")
             
             # 一個立委一個立委處理，共用同一個瀏覽器
             for i, legislator in enumerate(legislators, 1):
@@ -314,8 +339,8 @@ class SimpleCrawlerManager:
                     result = crawl_threads_all_in_one(
                         name=legislator,
                         headless=False,  # 🔥 強制使用非 headless 模式，提高 Threads 爬取成功率
-                        ext_driver=driver,      # 傳遞已初始化的瀏覽器
-                        ext_cookies=cookies,    # 傳遞已登入的 cookies
+                        ext_driver=driver if not skip_url_collection else None,      # 只有非跳過URL收集時才傳遞瀏覽器
+                        ext_cookies=cookies if not skip_url_collection else None,    # 只有非跳過URL收集時才傳遞cookies
                         skip_url_collection=skip_url_collection
                     )
                     
@@ -486,7 +511,7 @@ class SimpleCrawlerManager:
         # 改為順序執行，避免並行WebDriver衝突
         for i, (legislator, platform, days) in enumerate(url_tasks, 1):
             try:
-                self.logger.info(f"📡 开始收集 {legislator}-{platform} 的URL，天数: {days}")
+                self.logger.info(f"📡 开始收集 {legislator}-{platform} 的URL，天数: {'所有天數' if days is None else days}")
                 url_count = self._collect_urls_only(legislator, platform, days)
                 
                 url_results.append({
@@ -515,7 +540,9 @@ class SimpleCrawlerManager:
     def _collect_urls_only(self, legislator: str, platform: str, days: int) -> int:
         """收集單個立委單個平台的URL"""
         try:
-            url_count = collect_urls_for_legislator(legislator, platform, days)
+            # 获取多关键字配置
+            keywords = self.get_keywords_for_target(legislator)
+            url_count = collect_urls_for_legislator(legislator, platform, days, keywords)
             return url_count if url_count else 0
         except Exception as e:
             self.logger.error(f"URL收集失敗 {legislator}-{platform}: {e}")

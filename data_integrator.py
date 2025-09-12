@@ -74,6 +74,22 @@ class DataIntegrator:
             
             # Threads日期格式處理
             elif platform == 'threads':
+                # 處理 ISO 格式: "2025-09-09T06:25:20.000Z"
+                if 'T' in date_str and 'Z' in date_str:
+                    try:
+                        dt = datetime.fromisoformat(date_str.replace('Z', '+00:00'))
+                        return dt.strftime('%Y-%m-%d')
+                    except:
+                        pass
+                
+                # 處理 ISO 格式: "2025-09-09T06:25:20"
+                if 'T' in date_str and ':' in date_str:
+                    try:
+                        dt = datetime.fromisoformat(date_str)
+                        return dt.strftime('%Y-%m-%d')
+                    except:
+                        pass
+                
                 # 處理 "now" 相對時間
                 if date_str.lower() == 'now' and crawl_date:
                     return self._parse_relative_time_with_base(date_str, crawl_date)
@@ -362,103 +378,110 @@ class DataIntegrator:
             
             elif platform == 'ptt':
                 if isinstance(data, list):
-                    for article in data:
-                        if isinstance(article, dict):
+                    for comment in data:
+                        if isinstance(comment, dict):
                             # 提取爬取時間用於相對時間計算
-                            crawl_time = article.get('crawl_time', '')
+                            crawl_time = comment.get('crawl_time', '')
                             
-                            # 主文章 - 使用正確的日期標準化
-                            article_time = article.get('時間', '')
-                            normalized_article_time = self.normalize_date_properly(
-                                article_time, 'ptt', '', crawl_time
+                            # 處理評論時間（優先使用 comment_date）
+                            comment_time = comment.get('comment_date', '')
+                            if not comment_time:
+                                comment_time = comment.get('post_date', '')
+                            if not comment_time:
+                                comment_time = comment.get('時間', '')
+                            
+                            normalized_comment_time = self.normalize_date_properly(
+                                comment_time, 'ptt', '', crawl_time
                             )
                             
-                            if normalized_article_time:  # 只有當日期可以正確解析時才添加
+                            if normalized_comment_time:  # 只有當日期可以正確解析時才添加
                                 normalized.append({
                                     'platform': 'ptt',
-                                    'title': article.get('標題', ''),
-                                    'user': article.get('作者', ''),
-                                    'content': article.get('內容', ''),
-                                    'time': article_time,  # 保留原始時間
-                                    'normalized_time': normalized_article_time,  # 添加標準化時間
-                                    'url': article.get('url', ''),
-                                    'board': article.get('看板', '')
+                                    'title': comment.get('post_title', ''),
+                                    'user': comment.get('comment_author', ''),
+                                    'content': comment.get('comment_content', ''),
+                                    'time': comment_time,  # 保留原始時間
+                                    'normalized_time': normalized_comment_time,  # 添加標準化時間
+                                    'url': comment.get('url', ''),
+                                    'board': comment.get('看板', ''),
+                                    'comment_tag': comment.get('comment_tag', ''),
+                                    'post_id': comment.get('post_id', '')
                                 })
-                            
-                            # 推文
-                            for comment in article.get('推文', []):
-                                comment_time = comment.get('時間', '')
-                                normalized_comment_time = self.normalize_date_properly(
-                                    comment_time, 'ptt', '', None
-                                )
-                                
-                                if normalized_comment_time:  # 只有當日期可以正確解析時才添加
-                                    normalized.append({
-                                        'platform': 'ptt',
-                                        'title': article.get('標題', ''),
-                                        'user': comment.get('用戶', ''),
-                                        'content': comment.get('內容', ''),
-                                        'time': comment_time,  # 保留原始時間
-                                        'normalized_time': normalized_comment_time,  # 添加標準化時間
-                                        'push_type': comment.get('推文類型', ''),
-                                        'url': article.get('url', ''),
-                                        'board': article.get('看板', ''),
-                                        'is_comment': True
-                                    })
             
             elif platform == 'threads':
-                # Threads數據格式處理
+                # Threads數據格式處理 - 支援新格式
                 if isinstance(data, list):
                     for post in data:
                         if isinstance(post, dict):
-                            # 提取爬取時間用於相對時間計算
-                            crawl_time = post.get('抓取時間', '')
-                            
-                            # 處理主貼文
-                            main_post = post.get('主貼文', {})
-                            if main_post:
-                                post_time = main_post.get('時間', '')
+                            # 檢查是否為新格式（直接包含內容）
+                            if 'content' in post and 'user' in post:
+                                # 新格式：直接處理
+                                post_time = post.get('time', '')
                                 normalized_post_time = self.normalize_date_properly(
-                                    post_time, 'threads', '', crawl_time
+                                    post_time, 'threads', '', ''
                                 )
                                 
                                 if normalized_post_time:  # 只有當日期可以正確解析時才添加
                                     normalized.append({
                                         'platform': 'threads',
-                                        'title': main_post.get('內容', ''),
-                                        'user': main_post.get('用戶', ''),
-                                        'content': main_post.get('內容', ''),
-                                        'time': post_time,  # 保留原始時間
-                                        'normalized_time': normalized_post_time,  # 添加標準化時間
-                                        'likes': '0',  # 主貼文沒有按讚數
-                                        'url': post.get('threads_post_url', ''),
-                                        'post_id': post.get('threads_post_id', ''),
-                                        'crawl_time': crawl_time
+                                        'title': post.get('content', '')[:100] + '...' if len(post.get('content', '')) > 100 else post.get('content', ''),
+                                        'user': post.get('user', ''),
+                                        'content': post.get('content', ''),
+                                        'time': post_time,
+                                        'normalized_time': normalized_post_time,
+                                        'url': post.get('url', ''),
+                                        'likes': post.get('likes', 0),
+                                        'comments': post.get('comments', 0),
+                                        'shares': post.get('shares', 0),
+                                        'is_reply': post.get('is_reply', False)
                                     })
-                            
-                            # 處理回覆
-                            replies = post.get('回覆', [])
-                            for reply in replies:
-                                if isinstance(reply, dict):
-                                    reply_time = reply.get('時間', '')
-                                    normalized_reply_time = self.normalize_date_properly(
-                                        reply_time, 'threads', '', crawl_time
+                            else:
+                                # 舊格式：處理主貼文
+                                crawl_time = post.get('抓取時間', '')
+                                main_post = post.get('主貼文', {})
+                                if main_post:
+                                    post_time = main_post.get('時間', '')
+                                    normalized_post_time = self.normalize_date_properly(
+                                        post_time, 'threads', '', crawl_time
                                     )
                                     
-                                    if normalized_reply_time:  # 只有當日期可以正確解析時才添加
+                                    if normalized_post_time:  # 只有當日期可以正確解析時才添加
                                         normalized.append({
                                             'platform': 'threads',
                                             'title': main_post.get('內容', ''),
-                                            'user': reply.get('用戶', ''),
-                                            'content': reply.get('留言', ''),
-                                            'time': reply_time,  # 保留原始時間
-                                            'normalized_time': normalized_reply_time,  # 添加標準化時間
-                                            'likes': str(reply.get('按讚數', 0)),
+                                            'user': main_post.get('用戶', ''),
+                                            'content': main_post.get('內容', ''),
+                                            'time': post_time,  # 保留原始時間
+                                            'normalized_time': normalized_post_time,  # 添加標準化時間
+                                            'likes': '0',  # 主貼文沒有按讚數
                                             'url': post.get('threads_post_url', ''),
                                             'post_id': post.get('threads_post_id', ''),
-                                            'comment_id': reply.get('threads_comment_id', ''),
                                             'crawl_time': crawl_time
                                         })
+                                
+                                # 處理回覆
+                                replies = post.get('回覆', [])
+                                for reply in replies:
+                                    if isinstance(reply, dict):
+                                        reply_time = reply.get('時間', '')
+                                        normalized_reply_time = self.normalize_date_properly(
+                                            reply_time, 'threads', '', crawl_time
+                                        )
+                                        
+                                        if normalized_reply_time:  # 只有當日期可以正確解析時才添加
+                                            normalized.append({
+                                                'platform': 'threads',
+                                                'title': main_post.get('內容', ''),
+                                                'user': reply.get('用戶', ''),
+                                                'content': reply.get('留言', ''),
+                                                'time': reply_time,  # 保留原始時間
+                                                'normalized_time': normalized_reply_time,  # 添加標準化時間
+                                                'likes': str(reply.get('按讚數', 0)),
+                                                'url': post.get('threads_post_url', ''),
+                                                'post_id': post.get('threads_post_id', ''),
+                                                'comment_id': reply.get('threads_comment_id', ''),
+                                                'crawl_time': crawl_time
+                                            })
             
             return normalized
             
@@ -536,7 +559,8 @@ class DataIntegrator:
                     '標題': item.get('title', ''),
                     '留言內容': comment_text,
                     '日期': comment_time,  # 使用標準化後的時間
-                    'source': platform
+                    'source': platform,
+                    'target_type': item.get('target_type', 'legislator')  # 添加目標類型
                 }
                 
                 # 添加到用戶數據
@@ -935,6 +959,11 @@ def integrate_legislator_data(legislator_name: str, base_dir: str = ".") -> Dict
             logger.warning(f"⚠️ {legislator_name} 沒有找到任何平台數據")
             return {}
         
+        # 為每個數據項目添加 target_type 字段（如果沒有則設為 legislator）
+        for item in integrated_data:
+            if 'target_type' not in item:
+                item['target_type'] = 'legislator'
+        
         # 處理為Gemini格式
         gemini_data = integrator.process_to_gemini_format(integrated_data, legislator_name)
         
@@ -959,6 +988,11 @@ def integrate_event_data(event_name: str, base_dir: str = ".") -> Dict[str, Any]
         if not integrated_data:
             logger.warning(f"⚠️ {event_name} 沒有找到任何平台數據")
             return {}
+        
+        # 為每個數據項目添加 target_type 字段（如果沒有則設為 event）
+        for item in integrated_data:
+            if 'target_type' not in item:
+                item['target_type'] = 'event'
         
         # 處理為Gemini格式
         gemini_data = integrator.process_to_gemini_format(integrated_data, event_name)
