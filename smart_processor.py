@@ -65,12 +65,12 @@ class SmartDataProcessor:
             logger.error(f"❌ MongoDB連接失敗: {e}")
             self.mongo_client = None
     
-    def update_mongodb_crawler_data_smart(self, legislators: List[str] = None, base_dir: str = ".") -> bool:
+    def update_mongodb_crawler_data_smart(self, targets: List[str] = None, base_dir: str = ".") -> bool:
         """
-        智能更新MongoDB crawler_data
+        智能更新MongoDB crawler_data（新邏輯：使用 upsert 避免重複）
         
         Args:
-            legislators: 要更新的立委列表
+            targets: 要更新的目標列表（立委或事件）
             base_dir: 基礎目錄
             
         Returns:
@@ -83,25 +83,25 @@ class SmartDataProcessor:
         # 更新base_dir以使用傳入的參數
         self.base_dir = base_dir
         
-        if legislators is None:
-            legislators = self.load_legislators()  # 修正：直接使用load_legislators()，它現在返回字符串列表
+        if targets is None:
+            targets = self.load_legislators()  # 修正：直接使用load_legislators()，它現在返回字符串列表
         
         logger.info(f"🗄️ 開始智能更新MongoDB crawler_data...")
-        logger.info(f"  - 立委數量: {len(legislators)}")
+        logger.info(f"  - 目標數量: {len(targets)}")
         logger.info(f"  - 基礎目錄: {self.base_dir}")
         
         success_count = 0
         
-        for legislator in legislators:
+        for target in targets:
             try:
-                logger.info(f"🔄 處理 {legislator} 的數據...")
+                logger.info(f"🔄 處理 {target} 的數據...")
                 
                 # 讀取gemini格式數據
-                gemini_file = os.path.join(self.base_dir, "crawler", "processed", "user_data", f"{legislator}_gemini_format.json")
+                gemini_file = os.path.join(self.base_dir, "crawler", "processed", "user_data", f"{target}_gemini_format.json")
                 logger.info(f"  🔍 嘗試讀取文件: {gemini_file}")
                 logger.info(f"  🔍 文件是否存在: {os.path.exists(gemini_file)}")
                 if not os.path.exists(gemini_file):
-                    logger.warning(f"  ⚠️ {legislator}: 無gemini格式數據文件")
+                    logger.warning(f"  ⚠️ {target}: 無gemini格式數據文件")
                     continue
                 
                 with open(gemini_file, 'r', encoding='utf-8') as f:
@@ -112,7 +112,7 @@ class SmartDataProcessor:
                 for user_name, user_data in gemini_data.items():
                     try:
                         # 構建用戶數據
-                        user_record = self.build_user_record(legislator, user_name, user_data)
+                        user_record = self.build_user_record(target, user_name, user_data)
                         
                         # 智能更新MongoDB
                         if self.smart_update_user_record(user_record):
@@ -121,21 +121,21 @@ class SmartDataProcessor:
                     except Exception as e:
                         logger.error(f"  ❌ 處理用戶 {user_name} 失敗: {e}")
                 
-                logger.info(f"  ✅ {legislator}: 處理完成，更新 {user_count} 位用戶")
+                logger.info(f"  ✅ {target}: 處理完成，更新 {user_count} 位用戶")
                 success_count += 1
                 
             except Exception as e:
-                logger.error(f"❌ {legislator} 處理失敗: {e}")
+                logger.error(f"❌ {target} 處理失敗: {e}")
         
-        logger.info(f"🎉 MongoDB crawler_data智能更新完成！成功處理 {success_count}/{len(legislators)} 位立委")
+        logger.info(f"🎉 MongoDB crawler_data智能更新完成！成功處理 {success_count}/{len(targets)} 個目標")
         return success_count > 0
     
-    def build_user_record(self, legislator: str, user_name: str, user_data: Dict) -> Dict:
+    def build_user_record(self, target: str, user_name: str, user_data: Dict) -> Dict:
         """
         構建用戶記錄
         
         Args:
-            legislator: 立委姓名
+            target: 目標名稱（立委或事件）
             user_name: 用戶名稱
             user_data: 用戶數據
             
@@ -147,9 +147,13 @@ class SmartDataProcessor:
         platforms = []
         latest_date = None
         
+        # 使用用戶層級的 platform 欄位
+        user_platform = user_data.get('platform', 'unknown')
+        platforms = [user_platform] if user_platform else ['unknown']
+        
         for comment in user_data.get('comments', []):
-            platform = comment.get('source', 'unknown')
-            platforms.append(platform)
+            # comments 中不再有 source 欄位，使用用戶層級的 platform
+            platform = user_platform
             
             comment_text = f"平台：{platform}\n"
             if comment.get('標題'):
@@ -179,7 +183,7 @@ class SmartDataProcessor:
         
         # 從現有記錄中檢查情感標籤和情緒
         existing_record = self.crawler_data_collection.find_one({
-            "target": legislator,
+            "target": target,
             "user_name": user_name,
             "platform": ",".join(list(set(platforms)))
         })
@@ -192,7 +196,7 @@ class SmartDataProcessor:
         
         # 構建記錄
         record = {
-            "target": legislator,  # 使用 target 欄位
+            "target": target,  # 使用 target 欄位
             "user_name": user_name,
             "留言內容": "\n---\n".join(all_comments),
             "情感標籤": "",
@@ -241,39 +245,44 @@ class SmartDataProcessor:
                     }
                 }
                 
+                # 新邏輯：使用 upsert 操作，避免重複資料
                 result = self.crawler_data_collection.update_one(
-                    {"_id": existing_record["_id"]},
-                    update_data
+                    {
+                        "target": user_record["target"],
+                        "user_name": user_record["user_name"],
+                        "platform": user_record["platform"],
+                        "日期": user_record.get("日期", "")
+                    },
+                    {
+                        "$set": {
+                            "留言內容": user_record["留言內容"],
+                            "情感標籤": user_record.get("情感標籤", ""),
+                            "情緒": user_record.get("情緒", ""),
+                            "last_updated": datetime.now(),
+                            "need_reRun": not (has_sentiment and has_emotion)
+                        }
+                    },
+                    upsert=True
                 )
                 
-                if result.modified_count > 0:
-                    logger.debug(f"  ✅ 更新現有用戶記錄: {user_record['target']} - {user_record['user_name']}")
+                if result.upserted_id or result.modified_count > 0:
+                    action = "插入" if result.upserted_id else "更新"
+                    logger.debug(f"  ✅ {action}用戶記錄: {user_record['target']} - {user_record['user_name']}")
                     return True
                 else:
-                    logger.warning(f"  ⚠️ 更新現有用戶記錄失敗: {user_record['target']} - {user_record['user_name']}")
-                    return False
-            else:
-                # 插入新記錄 - 設置need_reRun = True
-                user_record["need_reRun"] = True  # 新記錄需要重新分析
-                result = self.crawler_data_collection.insert_one(user_record)
-                
-                if result.inserted_id:
-                    logger.debug(f"  ✅ 插入新用戶記錄: {user_record['target']} - {user_record['user_name']}")
-                    return True
-                else:
-                    logger.warning(f"  ⚠️ 插入新用戶記錄失敗: {user_record['target']} - {user_record['user_name']}")
+                    logger.warning(f"  ⚠️ 操作用戶記錄失敗: {user_record['target']} - {user_record['user_name']}")
                     return False
                     
         except Exception as e:
             logger.error(f"  ❌ 智能更新用戶記錄失敗: {e}")
             return False
     
-    def update_sentiment_labels_from_gemini(self, legislators: List[str] = None) -> bool:
+    def update_sentiment_labels_from_gemini(self, targets: List[str] = None) -> bool:
         """
-        從Gemini分析結果更新情感標籤
+        從Gemini分析結果更新情感標籤（新邏輯：只處理新用戶）
         
         Args:
-            legislators: 要更新的立委列表（也可以是事件列表）
+            targets: 要更新的目標列表（立委或事件）
             
         Returns:
             bool: 更新是否成功
@@ -282,15 +291,15 @@ class SmartDataProcessor:
             logger.error("❌ MongoDB未連接，無法更新")
             return False
         
-        if legislators is None:
-            legislators = self.load_legislators()
+        if targets is None:
+            targets = self.load_legislators()
         
         logger.info(f"🏷️ 開始從Gemini分析結果更新情感標籤...")
-        logger.info(f"  - 目標數量: {len(legislators)}")
+        logger.info(f"  - 目標數量: {len(targets)}")
         
         success_count = 0
         
-        for target in legislators:
+        for target in targets:
             try:
                 logger.info(f"🔄 更新 {target} 的情感標籤...")
                 
@@ -314,15 +323,15 @@ class SmartDataProcessor:
             except Exception as e:
                 logger.error(f"❌ {target} 情感標籤更新失敗: {e}")
         
-        logger.info(f"🎉 情感標籤更新完成！成功處理 {success_count}/{len(legislators)} 個目標")
+        logger.info(f"🎉 情感標籤更新完成！成功處理 {success_count}/{len(targets)} 個目標")
         return success_count > 0
     
-    def update_sentiment_labels_for_legislator(self, legislator: str, final_data: Dict) -> int:
+    def update_sentiment_labels_for_legislator(self, target: str, final_data: Dict) -> int:
         """
-        更新指定立委的情感標籤
+        更新指定目標的情感標籤
         
         Args:
-            legislator: 立委姓名
+            target: 目標名稱（立委或事件）
             final_data: 最終分析數據
             
         Returns:
@@ -361,7 +370,7 @@ class SmartDataProcessor:
                     
                     result = self.crawler_data_collection.update_one(
                         {
-                            "name": legislator,
+                            "target": target,
                             "user_name": user_name
                         },
                         update_data
@@ -372,16 +381,16 @@ class SmartDataProcessor:
                         logger.debug(f"  ✅ 更新情感標籤: {user_name} - {sentiment_label} - {emotion}")
             
         except Exception as e:
-            logger.error(f"  ❌ 更新立委 {legislator} 情感標籤失敗: {e}")
+            logger.error(f"  ❌ 更新目標 {target} 情感標籤失敗: {e}")
         
         return updated_count
     
-    def generate_legislators_statistics(self, legislators: List[str] = None) -> bool:
+    def generate_legislators_statistics(self, targets: List[str] = None) -> bool:
         """
-        生成立委統計報告
+        生成目標統計報告
         
         Args:
-            legislators: 要統計的立委列表
+            targets: 要統計的目標列表（立委或事件）
             
         Returns:
             bool: 統計是否成功
@@ -390,31 +399,31 @@ class SmartDataProcessor:
             logger.error("❌ MongoDB未連接，無法生成統計")
             return False
         
-        if legislators is None:
-            legislators = self.load_legislators()
+        if targets is None:
+            targets = self.load_legislators()
         
-        logger.info(f"📊 開始生成立委統計報告...")
-        logger.info(f"  - 立委數量: {len(legislators)}")
+        logger.info(f"📊 開始生成目標統計報告...")
+        logger.info(f"  - 目標數量: {len(targets)}")
         
         try:
             statistics = {}
             
-            for legislator in legislators:
+            for target in targets:
                 try:
-                    logger.info(f"🔄 統計 {legislator} 的數據...")
+                    logger.info(f"🔄 統計 {target} 的數據...")
                     
-                    # 統計該立委的用戶數量
-                    user_count = self.crawler_data_collection.count_documents({"target": legislator})
+                    # 統計該目標的用戶數量
+                    user_count = self.crawler_data_collection.count_documents({"target": target})
                     
                     # 統計need_reRun狀態
                     need_rerun_count = self.crawler_data_collection.count_documents({
-                        "target": legislator, 
+                        "target": target, 
                         "need_reRun": True
                     })
                     
                     # 統計情感標籤分布
                     sentiment_stats = self.crawler_data_collection.aggregate([
-                        {"$match": {"target": legislator}},
+                        {"$match": {"target": target}},
                         {"$group": {
                             "_id": "$情感標籤",
                             "count": {"$sum": 1}
@@ -425,18 +434,18 @@ class SmartDataProcessor:
                     for stat in sentiment_stats:
                         sentiment_distribution[stat["_id"] or "未標記"] = stat["count"]
                     
-                    # 構建立委統計
-                    statistics[legislator] = {
+                    # 構建目標統計
+                    statistics[target] = {
                         "total_users": user_count,
                         "need_rerun_count": need_rerun_count,
                         "sentiment_distribution": sentiment_distribution,
                         "last_updated": datetime.utcnow()
                     }
                     
-                    logger.info(f"  ✅ {legislator}: 統計完成，共 {user_count} 位用戶")
+                    logger.info(f"  ✅ {target}: 統計完成，共 {user_count} 位用戶")
                     
                 except Exception as e:
-                    logger.error(f"❌ {legislator} 統計失敗: {e}")
+                    logger.error(f"❌ {target} 統計失敗: {e}")
                     continue
             
             # 保存本地統計報告
@@ -463,9 +472,9 @@ class SmartDataProcessor:
         """
         try:
             # 更新或插入統計數據到MongoDB
-            for legislator, stats in statistics.items():
+            for target, stats in statistics.items():
                 self.db.legislators_statistics.update_one(
-                    {"name": legislator},
+                    {"name": target},
                     {"$set": {
                         **stats,
                         "last_updated": datetime.utcnow()
@@ -482,7 +491,7 @@ class SmartDataProcessor:
         """載入立委配置 - 返回完整的立委名稱列表"""
         return [
             "林思銘", "陳超明", "邱鎮軍", "顏寬恒", "高虹安",
-            "楊瓊瓔", "廖偉翔", "黃建豪", "羅廷瑋", "江啟臣", "馬文君", "游顥", "謝衣鳳", "丁學忠", "傅崐萁", "黃建賓",
+            "楊瓊瓔", "廖偉翔", "黃健豪", "羅廷瑋", "江啟臣", "馬文君", "游顥", "謝衣鳳", "丁學忠", "傅崐萁", "黃建賓",
             "洪孟楷", "葉元之", "張智倫", "林德福", "羅明才", "廖先翔", "王鴻薇", "李彥秀", "羅智強", 
             "徐巧芯", "賴士葆", "林沛祥", "牛煦庭", "涂權吉", "魯明哲", "萬美玲", "呂玉玲", "邱若華", "鄭正鈐", "徐欣瑩"
         ]
@@ -520,7 +529,7 @@ class SmartDataProcessor:
             {"name": "徐巧芯", "positive_party": "國民黨", "negative_party": "民進黨"},
             {"name": "陳超明", "positive_party": "國民黨", "negative_party": "民進黨"},
             {"name": "邱鎮軍", "positive_party": "國民黨", "negative_party": "民進黨"},
-            {"name": "黃建豪", "positive_party": "國民黨", "negative_party": "民進黨"},
+            {"name": "黃健豪", "positive_party": "國民黨", "negative_party": "民進黨"},
             {"name": "羅廷瑋", "positive_party": "國民黨", "negative_party": "民進黨"},
             {"name": "馬文君", "positive_party": "國民黨", "negative_party": "民進黨"},
             {"name": "謝衣鳳", "positive_party": "國民黨", "negative_party": "民進黨"},
@@ -535,26 +544,26 @@ class SmartDataProcessor:
             logger.info("🔌 MongoDB連接已關閉")
 
 # 導出函數
-def update_mongodb_crawler_data_smart(legislators: List[str] = None, base_dir: str = ".") -> bool:
+def update_mongodb_crawler_data_smart(targets: List[str] = None, base_dir: str = ".") -> bool:
     """智能更新MongoDB crawler_data"""
     processor = SmartDataProcessor(base_dir)
     try:
-        return processor.update_mongodb_crawler_data_smart(legislators, base_dir)
+        return processor.update_mongodb_crawler_data_smart(targets, base_dir)
     finally:
         processor.close()
 
-def update_sentiment_labels_from_gemini(legislators: List[str] = None, base_dir: str = ".") -> bool:
+def update_sentiment_labels_from_gemini(targets: List[str] = None, base_dir: str = ".") -> bool:
     """從Gemini分析結果更新情感標籤"""
     processor = SmartDataProcessor(base_dir)
     try:
-        return processor.update_sentiment_labels_from_gemini(legislators)
+        return processor.update_sentiment_labels_from_gemini(targets)
     finally:
         processor.close()
 
-def generate_legislators_statistics(legislators: List[str] = None, base_dir: str = ".") -> bool:
-    """生成立委統計報告"""
+def generate_legislators_statistics(targets: List[str] = None, base_dir: str = ".") -> bool:
+    """生成目標統計報告"""
     processor = SmartDataProcessor(base_dir)
     try:
-        return processor.generate_legislators_statistics(legislators)
+        return processor.generate_legislators_statistics(targets)
     finally:
         processor.close()

@@ -52,11 +52,7 @@ class IntelligentSocialMediaAnalyzer:
         self.events = self.load_events()
         self.crawler_manager = None
         self.backup_manager = None
-        
-        logger.info(f"🚀 智能社會媒體分析系統初始化完成")
-        logger.info(f"  - 基礎目錄: {self.base_dir}")
-        logger.info(f"  - 立委數量: {len(self.legislators)}")
-        logger.info(f"  - 事件數量: {len(self.events)}")
+
     """      0   "呂玉玲", "邱若華", "鄭正鈐", "徐欣瑩", 
             "林思銘", "陳超明", "邱鎮軍", "顏寬恒", "楊瓊瓔", "高虹安","廖偉翔", "黃建豪", "羅廷瑋", "江啟臣", "馬文君", "游顥", "謝衣鳳","""
     def load_legislators(self) -> List[str]:
@@ -98,14 +94,12 @@ class IntelligentSocialMediaAnalyzer:
 
             if os.getenv('GEMINI_API_KEY'):
                 has_api_key = True
-                logger.info("✅ 使用環境變數中的GEMINI_API_KEY")
             elif os.path.exists('api.json'):
                 try:
                     with open('api.json', 'r', encoding='utf-8') as f:
                         api_data = json.load(f)
                         if api_data.get('api_keys') and len(api_data['api_keys']) > 0:
                             has_api_key = True
-                            logger.info(f"✅ 使用api.json中的API keys ({len(api_data['api_keys'])}個)")
                 except Exception as e:
                     logger.warning(f"⚠️ 讀取api.json失敗: {e}")
 
@@ -120,7 +114,6 @@ class IntelligentSocialMediaAnalyzer:
             for dir_path in required_dirs:
                 if not os.path.exists(dir_path):
                     os.makedirs(dir_path, exist_ok=True)
-                    logger.info(f"📁 創建目錄: {dir_path}")
             
             return True
             
@@ -130,17 +123,18 @@ class IntelligentSocialMediaAnalyzer:
 
     def run_crawling_stage(self, days: int = None, platforms: List[str] = None, 
                           targets: List[str] = None, mode: str = "legislators", use_proxy: bool = True,
-                          skip_url_collection: bool = False) -> bool:
+                          skip_url_collection: bool = False, url_collection_platforms: List[str] = None) -> bool:
         """
         第一階段：爬蟲數據收集
         
         Args:
             days: 爬取天數（None 表示爬取所有天數）
-            platforms: 要爬取的平台列表
+            platforms: 要爬取的平台列表（資料爬取階段）
             targets: 要爬取的目標列表（立委或事件）
             mode: 爬取模式，"legislators" 或 "events"
             use_proxy: 是否使用代理（已棄用，保留參數兼容性）
             skip_url_collection: 是否跳過URL收集
+            url_collection_platforms: URL收集階段的平台列表（如果為None則使用platforms）
             
         Returns:
             bool: 爬蟲是否成功
@@ -148,16 +142,13 @@ class IntelligentSocialMediaAnalyzer:
         if platforms is None:
             platforms = ['ptt', 'youtube', 'threads']
         
+        # 設定URL收集平台（如果未指定則使用資料爬取平台）
+        if url_collection_platforms is None:
+            url_collection_platforms = platforms
+        
         if targets is None:
             targets = self.legislators if mode == "legislators" else self.events
-        
-        logger.info(f"🕷️ 第一階段：開始執行爬蟲數據收集...")
-        logger.info(f"  - 天數: {'所有天數' if days is None else days}")
-        logger.info(f"  - 平台: {platforms}")
-        logger.info(f"  - 目標: {len(targets)} 個")
-        logger.info(f"  - 模式: {mode}")
-        logger.info(f"  - 代理: 不使用（已棄用）")
-        logger.info(f"  - URL收集: {'跳過' if skip_url_collection else '執行'}")
+
         
         try:
             # 初始化爬蟲管理器
@@ -169,6 +160,7 @@ class IntelligentSocialMediaAnalyzer:
                 days=days,
                 platforms=platforms,
                 skip_url_collection=skip_url_collection,
+                url_collection_platforms=url_collection_platforms,
                 use_proxy=True  # 啟用代理功能
             )
             
@@ -715,7 +707,7 @@ class IntelligentSocialMediaAnalyzer:
         
         try:
             # 生成最終數據
-            success1 = process_all_targets_final_data(self.base_dir, mode)
+            success1 = process_all_legislators_final_data(self.base_dir, mode)
             
             if not success1:
                 logger.warning("⚠️ 最終數據生成失敗")
@@ -801,7 +793,6 @@ class IntelligentSocialMediaAnalyzer:
             logger.info("⏭️ 跳過備份管理")
             return True
         
-        logger.info(f"💾 執行備份管理...")
         
         try:
             self.backup_manager = BackupManager()
@@ -814,7 +805,6 @@ class IntelligentSocialMediaAnalyzer:
             backup_result = self.backup_manager.backup_all_legislators()
             
             if backup_result:
-                logger.info(f"✅ 備份管理完成！")
                 return True
             else:
                 logger.warning(f"⚠️ 備份管理部分失敗")
@@ -841,11 +831,6 @@ class IntelligentSocialMediaAnalyzer:
             if not targets:
                 logger.warning(f"⚠️ 沒有找到任何可用的{('立委' if mode == 'legislators' else '事件')}數據文件")
                 return False
-        
-        logger.info(f"🔄 開始執行數據處理階段（跳過爬蟲）...")
-        logger.info(f"  - 流程：數據整合 → MongoDB智能更新 → Gemini分析 → 情感更新 → 最終處理")
-        logger.info(f"  - 目標數量: {len(targets)}")
-        logger.info(f"  - 模式: {mode}")
         
         try:
             # 1. 數據整合階段
@@ -922,10 +907,7 @@ class IntelligentSocialMediaAnalyzer:
                 
                 # 分別處理事件和立委
                 if event_targets and legislator_targets:
-                    logger.info("🔄 檢測到混合目標，將分別處理立委和事件")
-                    logger.info(f"  - 立委: {len(legislator_targets)} 個")
-                    logger.info(f"  - 事件: {len(event_targets)} 個")
-                    
+
                     # 先處理立委
                     legislator_success = True
                     if legislator_targets:
@@ -952,16 +934,13 @@ class IntelligentSocialMediaAnalyzer:
             legislator_targets = [target for target in targets if target not in self.events]
             
             if event_targets and legislator_targets:
-                logger.info("🔄 檢測到混合目標，將分別處理立委和事件")
                 # 先處理立委
                 legislator_success = True
                 if legislator_targets:
-                    logger.info(f"🔄 處理立委: {legislator_targets}")
                     legislator_success = self._update_legislators_only(legislator_targets)
                 # 再處理事件
                 event_success = True
                 if event_targets:
-                    logger.info(f"🔄 處理事件: {event_targets}")
                     event_success = self._update_events_only(event_targets)
                 return legislator_success and event_success
             elif event_targets:
@@ -971,10 +950,6 @@ class IntelligentSocialMediaAnalyzer:
                 mode = "legislators"
                 targets = legislator_targets
         
-        logger.info(f"🔄 開始執行更新階段（跳過爬蟲和Gemini分析）...")
-        logger.info(f"  - 流程：情感標籤更新 → 時間序列統計 → 目標數據更新")
-        logger.info(f"  - 目標數量: {len(targets)}")
-        logger.info(f"  - 模式: {mode}")
         
         try:
             # 1. 情感標籤更新階段（從現有的final_data文件）
@@ -1135,13 +1110,13 @@ class IntelligentSocialMediaAnalyzer:
                                legislators: List[str] = None, targets: List[str] = None,
                                mode: str = "legislators", use_proxy: bool = True,
                                skip_url_collection: bool = False, no_backup: bool = False,
-                               reset_youtube: bool = False) -> bool:
+                               reset_youtube: bool = False, url_collection_platforms: List[str] = None) -> bool:
         """
         執行智能完整流程
         
         Args:
             days: 爬取天數（None 表示爬取所有天數）
-            platforms: 要爬取的平台列表
+            platforms: 要爬取的平台列表（資料爬取階段）
             legislators: 要處理的立委列表（已棄用，使用targets替代）
             targets: 要處理的目標列表（立委或事件）
             mode: 處理模式（"legislators" 或 "events"）
@@ -1149,12 +1124,11 @@ class IntelligentSocialMediaAnalyzer:
             skip_url_collection: 是否跳過URL收集
             no_backup: 是否跳過備份
             reset_youtube: 是否重置YouTube數據
+            url_collection_platforms: URL收集階段的平台列表（如果為None則使用platforms）
             
         Returns:
             bool: 流程是否成功
         """
-        logger.info(f"🚀 開始執行智能完整流程...")
-        logger.info(f"  - 流程：爬蟲 → 整合 → MongoDB智能更新 → Gemini分析 → 情感更新 → 最終處理")
         
         try:
             # 0. 備份管理（可選）
@@ -1166,7 +1140,7 @@ class IntelligentSocialMediaAnalyzer:
                 targets = self.legislators if mode == "legislators" else self.events
             
             # 1. 爬蟲階段
-            if not self.run_crawling_stage(days, platforms, targets, mode, False, skip_url_collection):
+            if not self.run_crawling_stage(days, platforms, targets, mode, False, skip_url_collection, url_collection_platforms):
                 logger.error("❌ 第一階段失敗：爬蟲數據收集失敗，停止執行")
                 return False
             
@@ -1296,6 +1270,9 @@ GPU加速選項：
     # 其他參數
     parser.add_argument('--skip-url-collection', action='store_true',
                        help='跳過URL收集，只抓數據和處理')
+    parser.add_argument('--url-collection-platforms', nargs='+',
+                       choices=['ptt', 'youtube', 'threads'],
+                       help='指定URL收集階段的平台（如果未指定則使用--platforms）')
     parser.add_argument('--gemini-only', action='store_true',
                        help='只執行Gemini分析，分析need_reRun=true或情感標籤/情緒為空的用戶，跳過爬蟲和數據整合')
     parser.add_argument('--process-only', action='store_true',
@@ -1522,7 +1499,8 @@ def main():
                 use_proxy=True,  # 啟用代理功能
                 skip_url_collection=args.skip_url_collection,
                 no_backup=args.no_backup,
-                reset_youtube=args.reset_youtube_data
+                reset_youtube=args.reset_youtube_data,
+                url_collection_platforms=args.url_collection_platforms
             )
             
             if success:

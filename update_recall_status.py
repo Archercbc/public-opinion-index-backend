@@ -34,7 +34,7 @@ RECALL_STATUS_UPDATES = {
     "傅崐萁": {"status": "罷免失敗", "description": "7月26日投票，罷免不通過", "voting_date": "2024-07-26"},
     "李彥秀": {"status": "罷免失敗", "description": "7月26日投票，罷免不通過", "voting_date": "2024-07-26"},
     "萬美玲": {"status": "罷免失敗", "description": "7月26日投票，罷免不通過", "voting_date": "2024-07-26"},
-    "黃建豪": {"status": "罷免失敗", "description": "7月26日投票，罷免不通過", "voting_date": "2024-07-26"},
+    "黃健豪": {"status": "罷免失敗", "description": "7月26日投票，罷免不通過", "voting_date": "2024-07-26"},
     "丁學忠": {"status": "罷免失敗", "description": "7月26日投票，罷免不通過", "voting_date": "2024-07-26"},
     "張智倫": {"status": "罷免失敗", "description": "7月26日投票，罷免不通過", "voting_date": "2024-07-26"},
     "涂權吉": {"status": "罷免失敗", "description": "7月26日投票，罷免不通過", "voting_date": "2024-07-26"},
