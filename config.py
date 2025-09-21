@@ -61,7 +61,7 @@ class Config:
     "游毓蘭": {"district": "台北市第八選舉區", "electoral_count": 281424},
     "黃仁": {"district": "台中市第五選舉區", "electoral_count": 328423},
     "黃國書": {"district": "台中市第七選舉區", "electoral_count": 339084},
-    "黃建豪": {"district": "新竹市選舉區", "electoral_count": 356870},
+    "黃健豪": {"district": "新竹市選舉區", "electoral_count": 356870},
     "楊瓊瓔": {"district": "台中市第四選舉區", "electoral_count": 334423},
     "萬美玲": {"district": "桃園市第四選舉區", "electoral_count": 282373},
     "葉元之": {"district": "新北市第十選舉區", "electoral_count": 279889},

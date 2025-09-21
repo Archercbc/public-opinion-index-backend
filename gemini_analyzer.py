@@ -30,9 +30,9 @@ class GeminiAnalyzer:
     
     def __init__(self, base_dir="."):
         self.base_dir = base_dir
-        # 載入API keys - 只使用第一個避免配額共享問題
+        # 載入API keys - 支援多個 API keys 提高並行處理能力
         all_api_keys = self.load_api_keys()
-        self.api_keys = [all_api_keys[0]] if all_api_keys else []
+        self.api_keys = all_api_keys if all_api_keys else []
         self.temp_dir = os.path.join(base_dir, "temp")
         self.final_data_dir = os.path.join(base_dir, "crawler", "processed", "final_data")
         
@@ -41,9 +41,9 @@ class GeminiAnalyzer:
         self.db = None
         self.crawler_data_collection = None
         
-        # 並行處理配置 - 單一執行緒模式
-        self.max_workers = 1  # 只使用單一執行緒，避免配額限制
-        self.batch_size = 50  # 降低批次大小，避免單次請求過大 
+        # 並行處理配置 - 多執行緒模式
+        self.max_workers = 4  # 使用4個執行緒，提高處理速度
+        self.batch_size = 20  # 降低批次大小，避免單次請求過大 
         
         # 進度統計 - 使用線程安全的計數器
         self.progress_lock = threading.Lock()
@@ -53,11 +53,11 @@ class GeminiAnalyzer:
         # 立委數據隔離鎖 - 防止數據混淆
         self.legislator_locks = {}
         
-        # 初始化限流器 - 針對 Flash-Lite 優化
+        # 初始化限流器 - 針對 Flash-Lite 優化（多執行緒模式）
         self.rate_limiter = GeminiRateLimiter(
-            requests_per_minute=20,     # 每分鐘20個請求 (Flash-Lite 配額更高)
-            requests_per_hour=1000,     # 每小時1000個請求
-            requests_per_day=10000      # 每天10000個請求
+            requests_per_minute=60,     # 每分鐘60個請求 (4執行緒 x 15請求/分鐘)
+            requests_per_hour=2000,     # 每小時2000個請求
+            requests_per_day=20000      # 每天20000個請求
         )
         
         # 確保目錄存在
@@ -67,8 +67,8 @@ class GeminiAnalyzer:
         # 初始化MongoDB連接
         self.init_mongodb()
         
-        logger.info(f"🧠 Gemini 2.5 Flash-Lite 單一執行緒分析器初始化完成")
-        logger.info(f"  - 載入 {len(self.api_keys)} 個API keys (單一執行緒模式)")
+        logger.info(f"🧠 Gemini 2.5 Flash-Lite 多執行緒分析器初始化完成 (執行緒數: {self.max_workers})")
+        logger.info(f"  - 載入 {len(self.api_keys)} 個API keys (多執行緒模式)")
         logger.info(f"  - 最大並行數: {self.max_workers}")
         logger.info(f"  - 批次大小: {self.batch_size}")
         logger.info(f"  - 數據隔離: 啟用")
@@ -278,22 +278,24 @@ class GeminiAnalyzer:
             }
         ]
 
-        # 初始化平台变量
-        platform = 'unknown'
-        
-        # 從留言內容中提取平台信息（格式：平台：xxx）
-        platform_match = re.search(r'平台：([^\n]+)', combined_content)
-        if platform_match:
-            platform = platform_match.group(1).strip()
-            # 標準化平台名稱
-            if platform.lower() in ['youtube', 'yt']:
-                platform = 'yt'
-            elif platform.lower() in ['ptt']:
-                platform = 'ptt'
-            elif platform.lower() in ['threads', 'thread']:
-                platform = 'threads'
-            elif platform.lower() in ['facebook', 'fb']:
-                platform = 'fb'
+        # 從MongoDB記錄中獲取平台信息
+        platform = record.get('platform', 'unknown')
+        if not platform or platform == 'unknown':
+            # 如果MongoDB中沒有平台信息，嘗試從留言內容中提取
+            platform_match = re.search(r'平台：([^\n]+)', combined_content)
+            if platform_match:
+                platform = platform_match.group(1).strip()
+                # 標準化平台名稱
+                if platform.lower() in ['youtube', 'yt']:
+                    platform = 'youtube'
+                elif platform.lower() in ['ptt']:
+                    platform = 'ptt'
+                elif platform.lower() in ['threads', 'thread']:
+                    platform = 'threads'
+                elif platform.lower() in ['facebook', 'fb']:
+                    platform = 'facebook'
+            else:
+                platform = 'unknown'
 
         for attempt in range(max_retries):
             try:
@@ -388,8 +390,8 @@ class GeminiAnalyzer:
         model = genai.GenerativeModel('gemini-2.5-flash-lite')
         logger.info(f"[{target}][Batch {batch_index}] 開始處理，共 {len(batch_data)} 位使用者")
 
-        # 🚀 單一執行緒處理批次內的所有用戶
-        with ThreadPoolExecutor(max_workers=1) as executor:
+        # 🚀 多執行緒處理批次內的所有用戶
+        with ThreadPoolExecutor(max_workers=self.max_workers) as executor:
             futures = []
             for user_name, user_info in batch_data.items():
                 # 準備用戶數據
@@ -457,10 +459,10 @@ class GeminiAnalyzer:
             batches = self.split_user_batches(user_data, batch_size)
             logger.info(f"📦 分為 {len(batches)} 個批次")
             
-            # 單一執行緒處理所有批次
-            api_key = self.api_keys[0]  # 只使用第一個 API key
+            # 多執行緒處理所有批次
+            api_key = self.api_keys[0] if self.api_keys else None  # 使用第一個 API key
             
-            with ThreadPoolExecutor(max_workers=1) as executor:
+            with ThreadPoolExecutor(max_workers=self.max_workers) as executor:
                 futures = []
                 for batch_index, batch_data in enumerate(batches):
                     future = executor.submit(
@@ -565,22 +567,31 @@ class GeminiAnalyzer:
             return []
         
         try:
-            # 構建查詢條件：need_reRun=true 或 情感標籤為空 或 情緒為空
+            # 構建查詢條件：只獲取真正需要分析的記錄
+            # 1. need_reRun=true 且 (情感標籤為空 或 情緒為空)
+            # 2. 或者 need_reRun 不存在/為空 且 (情感標籤為空 或 情緒為空)
             query = {
-                "$or": [
-                    {"need_reRun": True},
-                    {"$or": [
-                        {"情感標籤": {"$exists": False}},
-                        {"情感標籤": None},
-                        {"情感標籤": ""},
-                        {"情感標籤": "null"}
-                    ]},
-                    {"$or": [
-                        {"情緒": {"$exists": False}},
-                        {"情緒": None},
-                        {"情緒": ""},
-                        {"情緒": "null"}
-                    ]}
+                "$and": [
+                    {
+                        "$or": [
+                            {"need_reRun": True},
+                            {"need_reRun": {"$exists": False}},
+                            {"need_reRun": None},
+                            {"need_reRun": ""}
+                        ]
+                    },
+                    {
+                        "$or": [
+                            {"情感標籤": {"$exists": False}},
+                            {"情感標籤": None},
+                            {"情感標籤": ""},
+                            {"情感標籤": "null"},
+                            {"情緒": {"$exists": False}},
+                            {"情緒": None},
+                            {"情緒": ""},
+                            {"情緒": "null"}
+                        ]
+                    }
                 ]
             }
             
@@ -658,9 +669,10 @@ class GeminiAnalyzer:
             
             logger.info(f"🚀 開始分析 {len(records)} 條MongoDB記錄...")
             
-            # 過濾有效記錄
+            # 過濾有效記錄並檢查是否需要分析
             valid_records = []
             invalid_records = []
+            already_analyzed_records = []
             
             for record in records:
                 target = record.get('target', '')  # 使用 target 欄位
@@ -671,12 +683,31 @@ class GeminiAnalyzer:
                 if (target and target != 'unknown' and 
                     user_name and content and 
                     target.strip() and user_name.strip() and content.strip()):
-                    valid_records.append(record)
+                    
+                    # 檢查是否已經有情感和情緒標籤
+                    sentiment = record.get('情感標籤', '')
+                    emotion = record.get('情緒', '')
+                    
+                    # 如果已經有情感和情緒標籤，則不需要重新分析
+                    if (sentiment and sentiment.strip() and sentiment not in ['null', ''] and
+                        emotion and emotion.strip() and emotion not in ['null', '']):
+                        already_analyzed_records.append(record)
+                        # 將 need_reRun 設為 False
+                        try:
+                            self.crawler_data_collection.update_one(
+                                {"_id": record["_id"]},
+                                {"$set": {"need_reRun": False}}
+                            )
+                        except Exception as e:
+                            logger.warning(f"⚠️ 更新 need_reRun 失敗: {e}")
+                    else:
+                        valid_records.append(record)
                 else:
                     invalid_records.append(record)
             
             logger.info(f"📊 記錄過濾結果:")
-            logger.info(f"  - 有效記錄: {len(valid_records)}")
+            logger.info(f"  - 需要分析記錄: {len(valid_records)}")
+            logger.info(f"  - 已分析記錄: {len(already_analyzed_records)} (已設 need_reRun=False)")
             logger.info(f"  - 無效記錄: {len(invalid_records)}")
             
             if not valid_records:
@@ -783,7 +814,7 @@ class GeminiAnalyzer:
             batch_processed = 0
             batch_failed = 0
             
-            with ThreadPoolExecutor(max_workers=1) as executor:
+            with ThreadPoolExecutor(max_workers=self.max_workers) as executor:
                 # 提交所有批次任務
                 future_to_batch = {}
                 for batch_idx, batch_info in enumerate(batches):
@@ -1017,9 +1048,15 @@ class GeminiAnalyzer:
                         user_analysis[user_name]['emotion_summary'][emotion] = 0
                     user_analysis[user_name]['emotion_summary'][emotion] += 1
             
-            # 轉換 platforms 為列表
+            # 轉換 platforms 為列表並添加單一 platform 欄位
             for user_data in user_analysis.values():
-                user_data['platforms'] = list(user_data['platforms'])
+                platforms = list(user_data['platforms'])
+                user_data['platforms'] = platforms
+                # 添加單一 platform 欄位（使用第一個平台或合併）
+                if platforms:
+                    user_data['platform'] = ','.join(platforms) if len(platforms) > 1 else platforms[0]
+                else:
+                    user_data['platform'] = 'unknown'
             
             # 生成最終數據
             final_data = {
@@ -1186,6 +1223,7 @@ class GeminiAnalyzer:
                         'emotion_analysis': analysis_result,
                         'record_id': str(record_id),
                         'legislator': legislator,  # 添加立委信息
+                        'platform': record.get('platform', 'unknown'),  # 添加平台信息
                         'last_analyzed': datetime.utcnow()
                     }
                     
@@ -1284,8 +1322,8 @@ class GeminiAnalyzer:
         try:
             update_data = {
                 "$set": {
-                    "情感標籤": analysis_result.get('Label', ''),
-                    "情緒": analysis_result.get('Emotion', ''),
+                    "情感標籤": analysis_result.get('Label') if analysis_result.get('Label') else None,
+                    "情緒": analysis_result.get('Emotion') if analysis_result.get('Emotion') else None,
                     "need_reRun": False,  # 分析完成，不需要重新運行
                     "last_updated": datetime.utcnow()
                 }
@@ -1331,8 +1369,8 @@ class GeminiAnalyzer:
             # 安全更新
             update_data = {
                 "$set": {
-                    "情感標籤": analysis_result.get('Label', ''),
-                    "情緒": analysis_result.get('Emotion', ''),
+                    "情感標籤": analysis_result.get('Label') if analysis_result.get('Label') else None,
+                    "情緒": analysis_result.get('Emotion') if analysis_result.get('Emotion') else None,
                     "need_reRun": False,  # 分析完成，不需要重新運行
                     "last_updated": datetime.utcnow(),
                     "last_analyzer": "gemini_2.0_flash_parallel"  # 標記分析器版本
@@ -1389,7 +1427,7 @@ class GeminiAnalyzer:
             "徐巧芯": {"positive_party": "國民黨", "negative_party": "民進黨"},
             "陳超明": {"positive_party": "國民黨", "negative_party": "民進黨"},
             "邱鎮軍": {"positive_party": "國民黨", "negative_party": "民進黨"},
-            "黃建豪": {"positive_party": "國民黨", "negative_party": "民進黨"},
+            "黃健豪": {"positive_party": "國民黨", "negative_party": "民進黨"},
             "羅廷瑋": {"positive_party": "國民黨", "negative_party": "民進黨"},
             "馬文君": {"positive_party": "國民黨", "negative_party": "民進黨"},
             "謝衣鳳": {"positive_party": "國民黨", "negative_party": "民進黨"},

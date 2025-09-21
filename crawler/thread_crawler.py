@@ -170,8 +170,9 @@ def login_to_threads(driver, username, password):
         
         # 🔥 等待登入過程完成
         print("⏳ 等待登入完成...")
+        time.sleep(10)
         time.sleep(random.uniform(12, 18))  # 隨機等待時間
-        
+        time.sleep(10)
         # 獲取並返回 cookies
         cookies = driver.get_cookies()
         print(f"✅ 成功獲取 {len(cookies)} 個 cookies")
@@ -186,7 +187,7 @@ def login_to_threads(driver, username, password):
         return []
 
 def search_in_threads(driver, input_name):
-    """在 Threads 中搜尋關鍵字"""
+    """在 Threads 中搜尋關鍵字並點擊「最近」按鈕"""
     try:
         driver.get("https://www.threads.net/search")
         time.sleep(3)
@@ -209,8 +210,60 @@ def search_in_threads(driver, input_name):
             print(f"   ❌ 搜尋失敗: {e}")
             search_url = f"https://www.threads.net/search?q={input_name}"
             driver.get(search_url)
-            time.sleep(3)
+            time.sleep(10)
             print(f"   ✅ 直接導航到搜尋結果頁面")
+        
+        # 點擊「最近」按鈕 - 使用多種選擇器嘗試
+        try:
+            print("🕒 點擊「最近」按鈕以獲取最新內容...")
+            
+            # 嘗試多種選擇器
+            selectors = [
+                '//*[@id="barcelona-page-layout"]/div/div/div[2]/div[1]/div[1]/div/div[1]/div[2]/a',  # 用戶提供的 XPath
+                'a[aria-label="最近"]',
+                'a[aria-current="page"][aria-label="最近"]',
+                'a[href*="sort=recent"]',
+                'button[aria-label="最近"]',
+                'div[role="tab"]:contains("最近")',
+                'a:contains("最近")'
+            ]
+            
+            recent_button = None
+            for selector in selectors:
+                try:
+                    if selector.startswith('//'):
+                        # XPath 選擇器
+                        recent_button = WebDriverWait(driver, 3).until(
+                            EC.element_to_be_clickable((By.XPATH, selector))
+                        )
+                    elif ':contains(' in selector:
+                        # 使用 XPath 處理包含文字的選擇器
+                        xpath = f"//a[contains(text(), '最近')]"
+                        recent_button = WebDriverWait(driver, 3).until(
+                            EC.element_to_be_clickable((By.XPATH, xpath))
+                        )
+                    else:
+                        # CSS 選擇器
+                        recent_button = WebDriverWait(driver, 3).until(
+                            EC.element_to_be_clickable((By.CSS_SELECTOR, selector))
+                        )
+                    print(f"   ✅ 使用選擇器找到按鈕: {selector}")
+                    break
+                except Exception as e:
+                    print(f"   ⚠️ 選擇器失敗: {selector} - {e}")
+                    continue
+            
+            if recent_button:
+                # 使用 JavaScript 點擊，更穩定
+                driver.execute_script("arguments[0].click();", recent_button)
+                time.sleep(3)
+                print("   ✅ 成功點擊「最近」按鈕")
+            else:
+                raise Exception("找不到「最近」按鈕")
+                
+        except Exception as e:
+            print(f"   ⚠️ 無法點擊「最近」按鈕: {e}")
+            print("   ℹ️ 繼續使用預設排序")
             
     except Exception as e:
         print(f"   ❌ 搜尋過程發生錯誤: {e}")
@@ -219,20 +272,36 @@ def search_in_threads(driver, input_name):
         time.sleep(3)
 
 def scrape_post_urls_with_time(driver, max_scroll_attempts=10000, cutoff_date=None):
-    """收集 Threads 貼文URL並同時抓取發布時間 - 速度優化版本，最多抓取兩小時"""
+    """收集 Threads 貼文URL並同時抓取發布時間 - 帶日期檢查的版本"""
     import time
-    from datetime import datetime, timedelta
+    from datetime import datetime, timedelta, date
     
     post_data = []
     processed_urls = set()
     start_time = time.time()
     max_duration = 2 * 60 * 60  # 最多兩小時（秒）
     
+    # 轉換 cutoff_date 為 date 對象
+    if cutoff_date:
+        if isinstance(cutoff_date, str):
+            cutoff_date = datetime.fromisoformat(cutoff_date).date()
+        elif isinstance(cutoff_date, datetime):
+            cutoff_date = cutoff_date.date()
+        elif not isinstance(cutoff_date, date):
+            print(f"⚠️ 無效的 cutoff_date 類型: {type(cutoff_date)}")
+            cutoff_date = None
+    
     print(f"🔍 開始收集 Threads 貼文，最多下滑 {max_scroll_attempts} 次，最多抓取 {max_duration//3600} 小時")
+    if cutoff_date:
+        print(f"📅 日期過濾：只收集 {cutoff_date} 之後的貼文")
     
     # 智能停止機制 - 調整為更寬鬆，收集更多URL
     no_new_content_count = 0
     max_no_new_content = 10  # 連續10次沒有新內容才停止
+    
+    # 日期檢查機制
+    consecutive_old_posts = 0  # 連續超出日期的貼文數量
+    max_consecutive_old_posts = 3  # 連續3次超出日期就停止
     
     # 滾動策略優化 - 平衡速度和覆蓋範圍
     scroll_distances = [2000, 3000, 4000, 5000]  # 適中的滾動距離
@@ -309,16 +378,50 @@ def scrape_post_urls_with_time(driver, max_scroll_attempts=10000, cutoff_date=No
             
             new_posts = driver.execute_script(js_code)
             
-            # 檢查是否有新內容
+            # 檢查是否有新內容並進行日期過濾
             new_urls_count = 0
+            old_posts_in_this_round = 0  # 這一輪中超出日期的貼文數量
+            
             for post in new_posts:
                 url = post['url']
                 if url in processed_urls:
                     continue
                 processed_urls.add(url)
+                
+                # 日期檢查
+                if cutoff_date and post['time']:
+                    try:
+                        # 解析貼文時間
+                        post_time = datetime.fromisoformat(post['time'].replace('Z', '+00:00'))
+                        post_date = post_time.date()
+                        
+                        # 檢查是否在截止日期之後
+                        if post_date < cutoff_date:
+                            old_posts_in_this_round += 1
+                            print(f"⏰ 貼文超出日期範圍: {url} ({post['time']}) - 跳過")
+                            continue
+                        else:
+                            print(f"✅ 收集到貼文: {url} ({post['time']})")
+                    except Exception as e:
+                        print(f"⚠️ 解析貼文時間失敗: {post['time']}, 錯誤: {e}")
+                        # 如果時間解析失敗，仍然收集該貼文
+                        print(f"✅ 收集到貼文（時間解析失敗）: {url}")
+                else:
+                    print(f"✅ 收集到貼文: {url} ({post['time']})")
+                
                 post_data.append(post)
                 new_urls_count += 1
-                print(f"✅ 收集到貼文: {url} ({post['time']})")
+            
+            # 檢查連續超出日期的情況
+            if cutoff_date and old_posts_in_this_round > 0:
+                consecutive_old_posts += 1
+                print(f"📅 第 {i+1} 次滾動：發現 {old_posts_in_this_round} 個超出日期的貼文 (連續 {consecutive_old_posts}/{max_consecutive_old_posts})")
+                
+                if consecutive_old_posts >= max_consecutive_old_posts:
+                    print(f"🛑 連續 {max_consecutive_old_posts} 次滾動都發現超出日期的貼文，停止收集")
+                    break
+            else:
+                consecutive_old_posts = 0  # 重置計數器
 
             # 智能停止檢查 - 更合理的條件
             if new_urls_count == 0:
@@ -1369,9 +1472,10 @@ def crawl_threads_all_in_one(name, output_dir=None, headless=True, num_threads=1
     返回:
         dict: 爬取結果
     """
-    # 設定輸出目錄 - 修正路徑結構
+    # 設定輸出目錄 - 儲存到 backend/crawler 目錄下
     if output_dir is None:
         current_dir = os.path.dirname(os.path.abspath(__file__))
+        # 使用當前 crawler 目錄
         href_dir = os.path.join(current_dir, 'href', 'threads')
         data_dir = os.path.join(current_dir, 'data', 'threads')
     else:
@@ -1449,7 +1553,7 @@ def crawl_threads_all_in_one(name, output_dir=None, headless=True, num_threads=1
             
             print(f"🔍 將使用 {len(search_keywords)} 個關鍵字進行Threads搜尋: {search_keywords}")
             
-            all_post_urls = set()  # 使用set避免重複URL
+            all_post_urls = []  # 使用list儲存字典物件
             
             try:
                 for keyword_index, current_keyword in enumerate(search_keywords):
@@ -1459,13 +1563,23 @@ def crawl_threads_all_in_one(name, output_dir=None, headless=True, num_threads=1
                     # 收集URL
                     keyword_urls = scrape_post_urls_with_time(driver, max_scroll_attempts=1000, cutoff_date=last_crawled_time)
                     if keyword_urls:
-                        all_post_urls.update(keyword_urls)  # 使用update避免重複
+                        # 避免重複URL - 使用 set 來追蹤已存在的 URL
+                        existing_urls = set()
+                        for existing_item in all_post_urls:
+                            if isinstance(existing_item, dict) and 'url' in existing_item:
+                                existing_urls.add(existing_item['url'])
+                        
+                        for item in keyword_urls:
+                            if isinstance(item, dict) and 'url' in item:
+                                if item['url'] not in existing_urls:
+                                    all_post_urls.append(item)
+                                    existing_urls.add(item['url'])
                         print(f"✅ 關鍵字 '{current_keyword}' 收集到 {len(keyword_urls)} 個URL，累計: {len(all_post_urls)} 個")
                     else:
                         print(f"⚠️ 關鍵字 '{current_keyword}' 沒有收集到URL")
                 
-                # 將set轉換為list
-                post_urls = list(all_post_urls)
+                # 直接使用list
+                post_urls = all_post_urls
                 print(f"🎉 多關鍵字搜尋完成，總共收集到 {len(post_urls)} 個唯一URL")
                 
             except Exception as e:
@@ -1584,6 +1698,201 @@ def crawl_threads_all_in_one(name, output_dir=None, headless=True, num_threads=1
     finally:
         # 瀏覽器已經在步驟3中退出，這裡不需要再關閉
         print("ℹ️ 瀏覽器已在步驟3中退出，清理完成")
+
+def crawl_multiple_legislators_threads_single_login(legislator_names, output_dir, headless=True, num_threads=6, last_crawled_time=None, skip_url_collection=False):
+    """
+    爬取多個立委的 Threads 資料 - 一次性登入版本
+    
+    採用一次性登入策略：
+    1. 一次性登入 Threads
+    2. 順序處理所有立委的資料
+    
+    參數:
+        legislator_names: 立委名稱列表
+        output_dir: 輸出目錄
+        headless: 是否使用無頭模式
+        num_threads: 執行緒數量（已棄用，改為單執行緒）
+        last_crawled_time: 上次爬取時間
+        skip_url_collection: 是否跳過URL收集
+        
+    返回:
+        dict: 爬取結果統計
+    """
+    print(f"🚀 開始一次性登入爬取 {len(legislator_names)} 個立委的 Threads 資料")
+    print(f"📋 立委列表: {', '.join(legislator_names)}")
+    print(f"🔧 配置: headless={headless}, 一次性登入策略")
+    
+    results = {}
+    total_urls = 0
+    total_posts = 0
+    
+    # 初始化單個 WebDriver 和登入
+    driver = None
+    cookies = None
+    
+    try:
+        if not skip_url_collection:
+            # 階段1: 一次性登入並收集所有立委的 URL
+            print("\n" + "="*60)
+            print("🔍 階段1: 一次性登入並收集所有立委的 URL")
+            print("="*60)
+            
+            # 初始化 WebDriver 並登入
+            print("🔐 初始化 WebDriver 並登入 Threads...")
+            driver = initialize_driver(headless=headless, thread_id=1)
+            cookies = login_to_threads(driver, "REDACTED", "REDACTED")
+            
+            if not cookies:
+                print("❌ 登入失敗，無法繼續")
+                return {}
+            
+            print("✅ 登入成功，開始收集 URL...")
+            
+            # 順序收集每個立委的 URL
+            for i, name in enumerate(legislator_names, 1):
+                print(f"\n📊 收集第 {i}/{len(legislator_names)} 個立委的 URL: {name}")
+                
+                try:
+                    # 搜尋並收集 URL
+                    search_in_threads(driver, name)
+                    keyword_urls = scrape_post_urls_with_time(driver, max_scroll_attempts=1000, cutoff_date=last_crawled_time)
+                    
+                    if keyword_urls:
+                        # 儲存 URL 到文件
+                        current_dir = os.path.dirname(os.path.abspath(__file__))
+                        href_dir = os.path.join(current_dir, 'href', 'threads')
+                        os.makedirs(href_dir, exist_ok=True)
+                        
+                        href_file_path = os.path.join(href_dir, f"{name}.json")
+                        with open(href_file_path, 'w', encoding='utf-8') as f:
+                            json.dump(keyword_urls, f, ensure_ascii=False, indent=2)
+                        
+                        url_count = len(keyword_urls)
+                        total_urls += url_count
+                        print(f"✅ {name}: 收集到 {url_count} 個 URL")
+                        
+                        results[name] = {
+                            'status': 'url_collected',
+                            'url_count': url_count,
+                            'post_count': 0
+                        }
+                    else:
+                        print(f"⚠️ {name}: 沒有收集到 URL")
+                        results[name] = {
+                            'status': 'no_urls',
+                            'url_count': 0,
+                            'post_count': 0
+                        }
+                        
+                except Exception as e:
+                    print(f"❌ 收集 {name} URL 失敗: {e}")
+                    results[name] = {
+                        'status': 'error',
+                        'error': str(e),
+                        'url_count': 0,
+                        'post_count': 0
+                    }
+        
+        # 階段2: 一次性登入並爬取所有立委的資料
+        print("\n" + "="*60)
+        print("📝 階段2: 一次性登入並爬取所有立委的資料")
+        print("="*60)
+        
+        # 如果還沒有登入，現在登入
+        if not driver or not cookies:
+            print("🔐 初始化 WebDriver 並登入 Threads...")
+            driver = initialize_driver(headless=headless, thread_id=1)
+            cookies = login_to_threads(driver, "REDACTED", "REDACTED")
+            
+            if not cookies:
+                print("❌ 登入失敗，無法繼續")
+                return results
+        
+        print("✅ 登入成功，開始爬取資料...")
+        
+        # 順序爬取每個立委的資料
+        for i, name in enumerate(legislator_names, 1):
+            print(f"\n📊 爬取第 {i}/{len(legislator_names)} 個立委的資料: {name}")
+            
+            try:
+                # 讀取 URL 文件
+                current_dir = os.path.dirname(os.path.abspath(__file__))
+                href_file_path = os.path.join(current_dir, 'href', 'threads', f"{name}.json")
+                
+                if not os.path.exists(href_file_path):
+                    print(f"⚠️ {name}: 沒有找到 URL 文件，跳過")
+                    if name not in results:
+                        results[name] = {'status': 'no_urls', 'url_count': 0, 'post_count': 0}
+                    continue
+                
+                with open(href_file_path, 'r', encoding='utf-8') as f:
+                    post_urls = json.load(f)
+                
+                if not post_urls:
+                    print(f"⚠️ {name}: URL 文件為空，跳過")
+                    if name not in results:
+                        results[name] = {'status': 'no_urls', 'url_count': 0, 'post_count': 0}
+                    continue
+                
+                print(f"📝 {name}: 開始爬取 {len(post_urls)} 個 URL 的資料...")
+                
+                # 爬取資料
+                post_count = single_thread_crawl_posts(
+                    post_urls, 
+                    cookies, 
+                    os.path.join(current_dir, 'data', 'threads', f"{name}.json"),
+                    driver,
+                    name=name,
+                    last_crawled_time=last_crawled_time
+                )
+                
+                total_posts += post_count
+                print(f"✅ {name}: 爬取到 {post_count} 個貼文")
+                
+                if name in results:
+                    results[name]['post_count'] = post_count
+                    results[name]['status'] = 'completed'
+                else:
+                    results[name] = {
+                        'status': 'completed',
+                        'url_count': len(post_urls),
+                        'post_count': post_count
+                    }
+                    
+            except Exception as e:
+                print(f"❌ 爬取 {name} 資料失敗: {e}")
+                if name in results:
+                    results[name]['status'] = 'error'
+                    results[name]['error'] = str(e)
+                else:
+                    results[name] = {
+                        'status': 'error',
+                        'error': str(e),
+                        'url_count': 0,
+                        'post_count': 0
+                    }
+    
+    finally:
+        # 清理 WebDriver
+        if driver:
+            try:
+                driver.quit()
+                print("🧹 WebDriver 已關閉")
+            except:
+                pass
+    
+    # 統計結果
+    print("\n" + "="*60)
+    print("📊 爬取完成統計")
+    print("="*60)
+    print(f"🎯 總立委數: {len(legislator_names)}")
+    print(f"🔗 總 URL 數: {total_urls}")
+    print(f"📝 總貼文數: {total_posts}")
+    
+    success_count = sum(1 for r in results.values() if r.get('status') == 'completed')
+    print(f"✅ 成功: {success_count}/{len(legislator_names)}")
+    
+    return results
 
 def crawl_multiple_legislators_threads(legislator_names, output_dir, headless=True, num_threads=6, last_crawled_time=None, skip_url_collection=False):
     """

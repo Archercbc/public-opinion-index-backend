@@ -252,7 +252,7 @@ def extract_links(driver, search_term):
         href_list = [element.get_attribute('href') for element in elements]
         today = datetime.now().strftime("%Y%m%d")
         
-        # 使用當前crawler目錄下的href路徑，統一命名為立委.json
+        # 使用 crawler 目錄下的href路徑，統一命名為立委.json
         current_dir = os.path.dirname(os.path.abspath(__file__))
         href_dir = os.path.join(current_dir, "href", "ptt")
         json_filename = os.path.join(href_dir, f"{search_term}.json")
@@ -694,13 +694,19 @@ url_lock = Lock()
 data_lock = Lock()
 combined_data = []
 
-def worker_function(worker_id):
+def worker_function(worker_id, existing_urls=None, existing_post_ids=None):
     """
-    工作執行緒函數，負責從佈局中獲取 URL 並處理
+    工作執行緒函數，負責從佈局中獲取 URL 並處理（新邏輯：支援去重）
     
     參數:
         worker_id: 工作執行緒 ID
+        existing_urls: 已存在的 URL 集合
+        existing_post_ids: 已存在的 Post ID 集合
     """
+    if existing_urls is None:
+        existing_urls = set()
+    if existing_post_ids is None:
+        existing_post_ids = set()
     thread_driver = None
     max_retries = 3
     retry_count = 0
@@ -739,6 +745,11 @@ def worker_function(worker_id):
                 url_queue.task_done()
                 print(f"工作執行緒 {worker_id} 收到退出信號")
                 break
+            
+            # 新邏輯：檢查 URL 是否已存在
+            if url in existing_urls:
+                url_queue.task_done()
+                continue
                 
             with url_lock:
                 # 檢查 URL 是否已經處理過
@@ -849,7 +860,7 @@ def worker_function(worker_id):
             except Exception as quit_e:
                 print(f"工作執行緒 {worker_id} 關閉瀏覽器時發生錯誤: {quit_e}")
 
-def scrape_and_save_ptt_data(urls, search_term, output_dir=None, num_threads=4, existing_data=None):
+def scrape_and_save_ptt_data(urls, search_term, output_dir=None, num_threads=4, existing_data=None, existing_urls=None, existing_post_ids=None):
     """
     多執行緒抓取 PTT 文章及留言，並儲存為 JSON 檔案
     
@@ -867,6 +878,12 @@ def scrape_and_save_ptt_data(urls, search_term, output_dir=None, num_threads=4, 
     url_queue = queue.Queue()
     processed_urls = set()
     combined_data = []
+    
+    # 處理現有數據參數
+    if existing_urls is None:
+        existing_urls = set()
+    if existing_post_ids is None:
+        existing_post_ids = set()
     
     # 設定預設輸出目錄
     if output_dir is None:
@@ -895,10 +912,10 @@ def scrape_and_save_ptt_data(urls, search_term, output_dir=None, num_threads=4, 
         
     print(f"開始使用 {adjusted_num_threads} 個執行緒爬取 {len(urls)} 個URL...")
     
-    # 使用分批啟動執行緒的方式，避免同時啟動過多瀏覽器造成資源競爭
+    # 使用分批啟動執行緒的方式，避免同時啟動過多瀏覽器造成資源競爭（新邏輯：傳遞去重集合）
     threads = []
     for i in range(adjusted_num_threads):
-        thread = threading.Thread(target=worker_function, args=(i+1,))
+        thread = threading.Thread(target=worker_function, args=(i+1, existing_urls, existing_post_ids))
         thread.daemon = True
         threads.append(thread)
         
@@ -965,9 +982,9 @@ def scrape_and_save_ptt_data(urls, search_term, output_dir=None, num_threads=4, 
         
     return output_path
 
-def crawl_ptt(name, num_threads=5, last_crawled_time=None, headless=True, keywords=None):
+def crawl_ptt(name, num_threads=5, last_crawled_time=None, headless=True, keywords=None, skip_url_collection=False):
     """
-    爬取 PTT 特定關鍵字的文章和留言，支援增量式更新和多關鍵字搜尋
+    爬取 PTT 特定關鍵字的文章和留言，支援增量式更新和多關鍵字搜尋（新邏輯：讀取現有資料並去重）
     
     參數:
         name: 主要搜尋關鍵字
@@ -979,13 +996,35 @@ def crawl_ptt(name, num_threads=5, last_crawled_time=None, headless=True, keywor
     返回:
         (url_json_file, data_json_file): URL 檔案路徑和資料檔案路徑
     """
-    href_dir = "href/ptt"
-    output_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "ptt")
+    current_dir = os.path.dirname(os.path.abspath(__file__))
+    href_dir = os.path.join(current_dir, "href", "ptt")
+    output_dir = os.path.join(current_dir, "data", "ptt")
     url_json_file = f"{href_dir}/{name}.json"  # 統一命名為立委.json
     data_json_file = f"{output_dir}/{name}.json"  # 統一命名為立委.json
     
-    # 讀取已存在的資料，用於檢查重複和增量更新
+    # 讀取已存在的資料，用於檢查重複和增量更新（新邏輯）
     existing_data = []
+    existing_urls = set()
+    existing_post_ids = set()
+    
+    if os.path.exists(data_json_file):
+        try:
+            with open(data_json_file, 'r', encoding='utf-8') as f:
+                existing_data = json.load(f)
+                print(f"📖 讀取現有資料: {len(existing_data)} 筆")
+                
+                # 建立去重集合
+                for item in existing_data:
+                    if 'url' in item:
+                        existing_urls.add(item['url'])
+                    if 'post_id' in item:
+                        existing_post_ids.add(item['post_id'])
+                        
+                print(f"🔍 已存在 URL: {len(existing_urls)} 個")
+                print(f"🔍 已存在 Post ID: {len(existing_post_ids)} 個")
+        except Exception as e:
+            print(f"⚠️ 讀取現有資料失敗: {e}")
+            existing_data = []
     processed_post_ids = set()
     
     if os.path.exists(data_json_file):
@@ -1062,39 +1101,74 @@ def crawl_ptt(name, num_threads=5, last_crawled_time=None, headless=True, keywor
         return url_json_file, data_json_file
     
     try:
-        # 多關鍵字搜尋循環
-        all_urls = set()  # 使用set避免重複URL
-        
-        for keyword_index, current_keyword in enumerate(search_keywords):
-            print(f"🔄 使用關鍵字 {keyword_index + 1}/{len(search_keywords)}: {current_keyword}")
-            
-            if not search_article(main_driver, current_keyword):
-                print(f"⚠️ 關鍵字 '{current_keyword}' 搜尋失敗，跳過")
-                continue
+        # 檢查是否跳過 URL 收集
+        if skip_url_collection:
+            print("⏭️ 跳過 URL 收集階段，直接使用現有 URL 文件")
+            if os.path.exists(url_json_file):
+                # 直接讀取原始文件，保持複雜格式
+                with open(url_json_file, 'r', encoding='utf-8') as f:
+                    url_data = json.load(f)
                 
-            _, json_filename = fetch_ptt_links(main_driver, current_keyword)
-            if json_filename:
-                keyword_urls = read_urls_from_json(json_filename)
-                if keyword_urls:
-                    all_urls.update(keyword_urls)  # 使用update避免重複
-                    print(f"✅ 關鍵字 '{current_keyword}' 收集到 {len(keyword_urls)} 個URL，累計: {len(all_urls)} 個")
-                else:
-                    print(f"⚠️ 關鍵字 '{current_keyword}' 沒有收集到URL")
+                # 提取 URL 列表用於後續處理
+                all_urls = []
+                if isinstance(url_data, list):
+                    for item in url_data:
+                        if isinstance(item, str):
+                            all_urls.append(item)
+                        elif isinstance(item, dict) and "url" in item:
+                            all_urls.append(item["url"])
+                
+                print(f"📚 從現有文件讀取 {len(all_urls)} 個 URL")
+                
+                # 保持原始複雜格式用於後續日期過濾
+                original_url_data = url_data
             else:
-                print(f"⚠️ 關鍵字 '{current_keyword}' 沒有生成URL檔案")
-        
-        # 將set轉換為list並保存
-        all_urls = list(all_urls)
-        if not all_urls:
-            print("❌ 所有關鍵字都沒有收集到URL")
-            return url_json_file, data_json_file
-        
-        print(f"🎉 多關鍵字搜尋完成，總共收集到 {len(all_urls)} 個唯一URL")
-        
-        # 保存合併後的URL列表
-        os.makedirs(os.path.dirname(url_json_file), exist_ok=True)
-        with open(url_json_file, 'w', encoding='utf-8') as f:
-            json.dump(all_urls, f, ensure_ascii=False, indent=2)
+                print("❌ 沒有現有 URL 文件，無法跳過 URL 收集")
+                return url_json_file, data_json_file
+        else:
+            # 多關鍵字搜尋循環
+            all_urls = set()  # 使用set避免重複URL
+            
+            for keyword_index, current_keyword in enumerate(search_keywords):
+                print(f"🔄 使用關鍵字 {keyword_index + 1}/{len(search_keywords)}: {current_keyword}")
+                
+                if not search_article(main_driver, current_keyword):
+                    print(f"⚠️ 關鍵字 '{current_keyword}' 搜尋失敗，跳過")
+                    continue
+                    
+                _, json_filename = fetch_ptt_links(main_driver, current_keyword)
+                if json_filename:
+                    keyword_urls = read_urls_from_json(json_filename)
+                    if keyword_urls:
+                        all_urls.update(keyword_urls)  # 使用update避免重複
+                        print(f"✅ 關鍵字 '{current_keyword}' 收集到 {len(keyword_urls)} 個URL，累計: {len(all_urls)} 個")
+                    else:
+                        print(f"⚠️ 關鍵字 '{current_keyword}' 沒有收集到URL")
+                else:
+                    print(f"⚠️ 關鍵字 '{current_keyword}' 沒有生成URL檔案")
+            
+            # 將set轉換為list並保存
+            all_urls = list(all_urls)
+            if not all_urls:
+                print("❌ 所有關鍵字都沒有收集到URL")
+                return url_json_file, data_json_file
+            
+            print(f"🎉 多關鍵字搜尋完成，總共收集到 {len(all_urls)} 個唯一URL")
+            
+            # 保存合併後的URL列表（只有在非跳過模式時才保存）
+            if not skip_url_collection:
+                os.makedirs(os.path.dirname(url_json_file), exist_ok=True)
+                # 轉換為複雜格式：每個URL都是物件
+                complex_urls = []
+                for url in all_urls:
+                    complex_urls.append({
+                        "url": url,
+                        "post_time": "",
+                        "added_time": datetime.now().isoformat(),
+                        "status": "pending"
+                    })
+                with open(url_json_file, 'w', encoding='utf-8') as f:
+                    json.dump(complex_urls, f, ensure_ascii=False, indent=2)
         
         # 過濾需要處理的 URL
         filtered_urls = []
@@ -1112,18 +1186,70 @@ def crawl_ptt(name, num_threads=5, last_crawled_time=None, headless=True, keywor
         
         print(f"找到 {len(urls_to_check)} 個未處理過的URL，準備檢查日期...")
         
-        # 如果指定了日期篩選，需要額外爬取文章頁面獲取發布時間
+        # 如果指定了日期篩選，需要檢查URL的發布時間
         if last_timestamp and urls_to_check:
-            print(f"需要檢查 {len(urls_to_check)} 個URL的發布時間，建立日期檢查瀏覽器")
+            print(f"需要檢查 {len(urls_to_check)} 個URL的發布時間")
+            
+            # 在 skip_url_collection 模式下，url_data 已經讀取過了
+            if not skip_url_collection:
+                # 讀取現有的URL資料檔案
+                url_data_file = f"{href_dir}/{name}.json"
+                url_data = []
+                if os.path.exists(url_data_file):
+                    try:
+                        with open(url_data_file, 'r', encoding='utf-8') as f:
+                            url_data = json.load(f)
+                        print(f"📖 讀取URL資料: {len(url_data)} 個URL的資訊")
+                    except Exception as e:
+                        print(f"⚠️ 讀取URL資料失敗: {e}")
+                        url_data = []
+            else:
+                # 使用已讀取的原始複雜格式資料
+                url_data = original_url_data
+                print(f"📖 使用已讀取的URL資料: {len(url_data)} 個URL的資訊")
+            
+            # 建立URL到日期的映射
+            url_to_date = {}
+            for item in url_data:
+                if 'url' in item and 'post_time' in item:
+                    url_to_date[item['url']] = item['post_time']
+            
+            # 檢查URL資料中是否已有日期資訊
+            urls_need_date_check = []
+            for url, post_id in urls_to_check:
+                if url in url_to_date:
+                    # URL資料中已有日期資訊，直接使用
+                    post_time_str = url_to_date[url]
+                    try:
+                        # 處理日期格式：可能是 "2025-07-27" 或 "2025-07-27 12:00:00"
+                        if ' ' in post_time_str:
+                            post_time = datetime.strptime(post_time_str, "%Y-%m-%d %H:%M:%S")
+                        else:
+                            post_time = datetime.strptime(post_time_str, "%Y-%m-%d")
+                        post_timestamp = post_time.timestamp()
+                        if post_timestamp > last_timestamp:
+                            print(f"URL {url} 發布於 {post_time.strftime('%Y-%m-%d')}，符合篩選條件（來自URL資料）")
+                            filtered_urls.append(url)
+                        else:
+                            print(f"URL {url} 發布於 {post_time.strftime('%Y-%m-%d')}，早於篩選日期，跳過（來自URL資料）")
+                    except Exception as e:
+                        print(f"解析URL資料日期失敗: {e}，需要重新檢查")
+                        urls_need_date_check.append((url, post_id))
+                else:
+                    # URL資料中沒有日期資訊，需要檢查
+                    urls_need_date_check.append((url, post_id))
+            
+            print(f"URL資料中已有 {len(urls_to_check) - len(urls_need_date_check)} 個URL的日期資訊")
+            print(f"需要檢查 {len(urls_need_date_check)} 個URL的發布時間，建立日期檢查瀏覽器")
             
             # 使用分批處理來減少瀏覽器實例的生命週期
             batch_size = 5  # 進一步減少每批處理的URL數量
-            total_batches = (len(urls_to_check) + batch_size - 1) // batch_size  # 向上取整
+            total_batches = (len(urls_need_date_check) + batch_size - 1) // batch_size  # 向上取整
             
             for batch_idx in range(total_batches):
                 start_idx = batch_idx * batch_size
-                end_idx = min((batch_idx + 1) * batch_size, len(urls_to_check))
-                current_batch = urls_to_check[start_idx:end_idx]
+                end_idx = min((batch_idx + 1) * batch_size, len(urls_need_date_check))
+                current_batch = urls_need_date_check[start_idx:end_idx]
                 
                 print(f"處理批次 {batch_idx+1}/{total_batches}，共 {len(current_batch)} 個URL")
                 
@@ -1143,9 +1269,8 @@ def crawl_ptt(name, num_threads=5, last_crawled_time=None, headless=True, keywor
                 
                 if date_check_driver is None:
                     print(f"無法為批次 {batch_idx+1} 建立瀏覽器，跳過此批URL")
-                    # 如果無法建立瀏覽器，預設將此批URL全部加入處理列表
-                    for url, _ in current_batch:
-                        filtered_urls.append(url)
+                    # 如果無法建立瀏覽器，跳過此批URL
+                    print(f"跳過批次 {batch_idx+1} 的 {len(current_batch)} 個URL")
                     continue
                 
                 try:
@@ -1206,9 +1331,8 @@ def crawl_ptt(name, num_threads=5, last_crawled_time=None, headless=True, keywor
                                         print(f"無法載入頁面 {url}: {load_e}")
                             
                             if not load_success:
-                                # 載入失敗，預設處理此URL
-                                print(f"無法載入 URL {url}，將預設處理")
-                                filtered_urls.append(url)
+                                # 載入失敗，跳過此URL
+                                print(f"無法載入 URL {url}，跳過此URL")
                                 continue
                             
                             # 獲取文章發布時間
@@ -1237,26 +1361,42 @@ def crawl_ptt(name, num_threads=5, last_crawled_time=None, headless=True, keywor
                                         continue
                                 
                                 if post_time:
+                                    # 更新URL資料中的日期資訊
+                                    url_found = False
+                                    for item in url_data:
+                                        if item.get('url') == url:
+                                            item['post_time'] = post_time.strftime("%Y-%m-%d")
+                                            url_found = True
+                                            break
+                                    
+                                    # 如果URL不在現有資料中，新增到資料中
+                                    if not url_found:
+                                        url_data.append({
+                                            'url': url,
+                                            'post_time': post_time.strftime("%Y-%m-%d"),
+                                            'added_time': datetime.now().strftime("%Y-%m-%d")
+                                        })
+                                    
                                     post_timestamp = post_time.timestamp()
-                                    # 判斷文章是否在篩選日期之後
-                                    if post_timestamp >= last_timestamp:
+                                    # 判斷文章是否在篩選日期之後（使用 > 而不是 >=）
+                                    if post_timestamp > last_timestamp:
                                         print(f"URL {url} 發布於 {post_time.strftime('%Y-%m-%d')}，符合篩選條件")
                                         filtered_urls.append(url)
                                     else:
-                                        print(f"URL {url} 發布於 {post_time.strftime('%Y-%m-%d')}，早於篩選日期，跳過")
+                                        print(f"URL {url} 發布於 {post_time.strftime('%Y-%m-%d')}，早於或等於篩選日期，跳過")
                                 else:
-                                    print(f"無法解析 URL {url} 的發布時間，預設處理")
-                                    filtered_urls.append(url)
+                                    print(f"無法解析 URL {url} 的發布時間，跳過此URL")
+                                    # 不再預設處理，而是跳過無法解析時間的URL
                                     
                             except Exception as date_e:
                                 print(f"檢查 URL {url} 日期時發生錯誤: {date_e}")
-                                # 如果無法檢查日期，預設處理此URL
-                                filtered_urls.append(url)
+                                # 如果無法檢查日期，跳過此URL
+                                print(f"跳過無法檢查日期的 URL: {url}")
                                 
                         except Exception as url_e:
                             print(f"處理 URL {url} 時發生錯誤: {url_e}")
-                            # 如果處理失敗，預設處理此URL
-                            filtered_urls.append(url)
+                            # 如果處理失敗，跳過此URL
+                            print(f"跳過處理失敗的 URL: {url}")
                             continue
                 
                 finally:
@@ -1274,6 +1414,14 @@ def crawl_ptt(name, num_threads=5, last_crawled_time=None, headless=True, keywor
                     print(f"等待 {delay_time:.1f} 秒後處理下一批...")
                     time.sleep(delay_time)
             
+            # 儲存URL資料
+            try:
+                with open(url_data_file, 'w', encoding='utf-8') as f:
+                    json.dump(url_data, f, ensure_ascii=False, indent=2)
+                print(f"💾 已儲存URL資料: {len(url_data)} 個URL的資訊")
+            except Exception as e:
+                print(f"⚠️ 儲存URL資料失敗: {e}")
+            
             # 確保關閉主瀏覽器
             if main_driver:
                 try:
@@ -1287,7 +1435,7 @@ def crawl_ptt(name, num_threads=5, last_crawled_time=None, headless=True, keywor
         
         if filtered_urls:
             # 處理新的 URL 並與現有資料合併
-            output_file = scrape_and_save_ptt_data(filtered_urls, name, output_dir, num_threads, existing_data if len(processed_post_ids) > 0 else None)
+            output_file = scrape_and_save_ptt_data(filtered_urls, name, output_dir, num_threads, existing_data if len(processed_post_ids) > 0 else None, existing_urls, existing_post_ids)
             return url_json_file, output_file
         else:
             print(f"沒有新的 URL 需要處理，保留現有資料 {data_json_file}")
@@ -1409,6 +1557,52 @@ def crawl_ptt_with_pool(name, webdriver_pool, last_crawled_time=None, max_thread
         if cutoff_timestamp:
             print(f"只處理 {datetime.fromtimestamp(cutoff_timestamp).strftime('%Y-%m-%d')} 之後的文章")
             
+            # 讀取現有的URL資料檔案
+            url_data_file = f"{href_dir}/{name}.json"
+            url_data = []
+            if os.path.exists(url_data_file):
+                try:
+                    with open(url_data_file, 'r', encoding='utf-8') as f:
+                        url_data = json.load(f)
+                    print(f"📖 讀取URL資料: {len(url_data)} 個URL的資訊")
+                except Exception as e:
+                    print(f"⚠️ 讀取URL資料失敗: {e}")
+                    url_data = []
+            
+            # 建立URL到日期的映射
+            url_to_date = {}
+            for item in url_data:
+                if 'url' in item and 'post_time' in item:
+                    url_to_date[item['url']] = item['post_time']
+            
+            # 檢查URL資料中是否已有日期資訊
+            urls_need_date_check = []
+            for url in urls_to_process:
+                if url in url_to_date:
+                    # URL資料中已有日期資訊，直接使用
+                    post_time_str = url_to_date[url]
+                    try:
+                        # 處理日期格式：可能是 "2025-07-27" 或 "2025-07-27 12:00:00"
+                        if ' ' in post_time_str:
+                            post_time = datetime.strptime(post_time_str, "%Y-%m-%d %H:%M:%S")
+                        else:
+                            post_time = datetime.strptime(post_time_str, "%Y-%m-%d")
+                        post_timestamp = post_time.timestamp()
+                        if post_timestamp > cutoff_timestamp:
+                            print(f"URL {url} 發布於 {post_time.strftime('%Y-%m-%d')}，符合篩選條件（來自URL資料）")
+                            filtered_urls.append(url)
+                        else:
+                            print(f"URL {url} 發布於 {post_time.strftime('%Y-%m-%d')}，早於篩選日期，跳過（來自URL資料）")
+                    except Exception as e:
+                        print(f"解析URL資料日期失敗: {e}，需要重新檢查")
+                        urls_need_date_check.append(url)
+                else:
+                    # URL資料中沒有日期資訊，需要檢查
+                    urls_need_date_check.append(url)
+            
+            print(f"URL資料中已有 {len(urls_to_process) - len(urls_need_date_check)} 個URL的日期資訊")
+            print(f"需要檢查 {len(urls_need_date_check)} 個URL的發布時間")
+            
             # 使用池中的driver檢查文章日期
             def check_article_date(url):
                 try:
@@ -1428,25 +1622,41 @@ def crawl_ptt_with_pool(name, webdriver_pool, last_crawled_time=None, max_thread
                                 post_time_str = value.text
                                 try:
                                     post_time = datetime.strptime(post_time_str, "%a %b %d %H:%M:%S %Y")
-                                    if post_time.timestamp() >= cutoff_timestamp:
+                                    # 更新URL資料中的日期資訊
+                                    url_found = False
+                                    for item in url_data:
+                                        if item.get('url') == url:
+                                            item['post_time'] = post_time.strftime("%Y-%m-%d")
+                                            url_found = True
+                                            break
+                                    
+                                    # 如果URL不在現有資料中，新增到資料中
+                                    if not url_found:
+                                        url_data.append({
+                                            'url': url,
+                                            'post_time': post_time.strftime("%Y-%m-%d"),
+                                            'added_time': datetime.now().strftime("%Y-%m-%d")
+                                        })
+                                    
+                                    if post_time.timestamp() > cutoff_timestamp:
                                         return url
                                     else:
                                         return None
                                 except:
-                                    return url  # 解析失敗時預設包含
+                                    return None  # 解析失敗時跳過
                                 break
-                        return url  # 找不到時間時預設包含
+                        return None  # 找不到時間時跳過
                 except:
-                    return url  # 檢查失敗時預設包含
+                    return None  # 檢查失敗時跳過
             
             # 並行檢查文章日期（批次處理以避免資源衝突）
             batch_size = min(20, max_threads * 2)  # 動態批次大小
-            total_urls = len(urls_to_process)
+            total_urls = len(urls_need_date_check)
             print(f"將檢查 {total_urls} 個URL的發布時間，批次大小: {batch_size}")
             
             with ThreadPoolExecutor(max_workers=min(3, max_threads)) as date_executor:
                 for i in range(0, total_urls, batch_size):
-                    batch_urls = urls_to_process[i:i+batch_size]
+                    batch_urls = urls_need_date_check[i:i+batch_size]
                     print(f"檢查批次 {i//batch_size + 1}/{(total_urls + batch_size - 1)//batch_size}: {len(batch_urls)} 個URL")
                     
                     future_to_url = {
@@ -1458,6 +1668,14 @@ def crawl_ptt_with_pool(name, webdriver_pool, last_crawled_time=None, max_thread
                         result = future.result()
                         if result:
                             filtered_urls.append(result)
+            
+            # 儲存URL資料
+            try:
+                with open(url_data_file, 'w', encoding='utf-8') as f:
+                    json.dump(url_data, f, ensure_ascii=False, indent=2)
+                print(f"💾 已儲存URL資料: {len(url_data)} 個URL的資訊")
+            except Exception as e:
+                print(f"⚠️ 儲存URL資料失敗: {e}")
             
             urls_to_process = filtered_urls
             print(f"📅 日期篩選後剩餘 {len(urls_to_process)} 個URL")
@@ -1511,14 +1729,21 @@ def crawl_ptt_with_pool(name, webdriver_pool, last_crawled_time=None, max_thread
             except Exception as e:
                 print(f"❌ 線程執行失敗: {e}")
     
-    # 第三步：合併並保存結果
+    # 第三步：合併並保存結果（新邏輯：合併現有資料和新資料）
     if all_comments or existing_data:
-        # 使用執行緒安全的方式保存結果
+        # 合併現有資料和新資料
+        merged_data = existing_data + all_comments
         print(f"💾 正在保存 {name} 的資料到 {data_json_file}")
+        print(f"📊 現有資料: {len(existing_data)} 筆，新資料: {len(all_comments)} 筆，合併後: {len(merged_data)} 筆")
 
-        # 使用執行緒安全的append_json_data函數
-        if append_json_data(data_json_file, all_comments, unique_key='ptt_comment_id'):
-            print(f"✅ 成功保存 {len(all_comments)} 條新留言到 {os.path.basename(data_json_file)}")
+        # 直接保存合併後的資料
+        try:
+            with open(data_json_file, 'w', encoding='utf-8') as f:
+                json.dump(merged_data, f, ensure_ascii=False, indent=2)
+            print(f"✅ 成功保存 {len(merged_data)} 條留言到 {os.path.basename(data_json_file)}")
+        except Exception as e:
+            print(f"❌ 保存資料失敗: {e}")
+            return None, None
         else:
             print(f"❌ 保存資料失敗: {data_json_file}")
             return {
@@ -1748,4 +1973,4 @@ def get_url_stats(legislator: str) -> dict:
 
 if __name__ == "__main__":
     # 使用headless模式執行爬蟲
-    crawl_ptt('葉元之', num_threads=5, headless=True)
+    crawl_ptt('葉元之', num_threads=5, headless=True, skip_url_collection=False)

@@ -519,6 +519,34 @@ class DataIntegrator:
             processed_users = self.process_normalized_data(data, platform)
             gemini_data.update(processed_users)
         
+        # 為每個用戶添加平台信息並清理 comments 中的 source
+        for user_name, user_data in gemini_data.items():
+            if isinstance(user_data, dict) and 'comments' in user_data:
+                # 提取平台信息
+                platforms = set()
+                for comment in user_data['comments']:
+                    if 'source' in comment:
+                        platforms.add(comment['source'])
+                        # 移除 comments 中的 source 欄位
+                        del comment['source']
+                
+                # 設置用戶層級的 platform
+                user_data['platform'] = ','.join(sorted(platforms)) if platforms else 'unknown'
+        
+        # 為每個用戶添加平台信息並清理 comments 中的 source
+        for user_name, user_data in gemini_data.items():
+            if isinstance(user_data, dict) and 'comments' in user_data:
+                # 提取平台信息
+                platforms = set()
+                for comment in user_data['comments']:
+                    if 'source' in comment:
+                        platforms.add(comment['source'])
+                        # 移除 comments 中的 source 欄位
+                        del comment['source']
+                
+                # 設置用戶層級的 platform
+                user_data['platform'] = ','.join(sorted(platforms)) if platforms else 'unknown'
+        
         # 保存Gemini格式數據
         gemini_file = os.path.join(self.user_data_dir, f"{legislator_name}_gemini_format.json")
         with open(gemini_file, 'w', encoding='utf-8') as f:
@@ -568,7 +596,8 @@ class DataIntegrator:
                     processed_users[user_id] = {
                         'comments': [],
                         'latest_date': comment_time,
-                        'comment_count': 0
+                        'comment_count': 0,
+                        'platform': platform  # 添加平台欄位
                     }
                 
                 processed_users[user_id]['comments'].append(comment_data)
@@ -712,7 +741,8 @@ class DataIntegrator:
                     processed_users[user_id] = {
                         'comments': [],
                         'latest_date': comment_time,
-                        'comment_count': 0
+                        'comment_count': 0,
+                        'platform': platform  # 添加平台欄位
                     }
                 
                 processed_users[user_id]['comments'].append(comment_data)
@@ -763,7 +793,8 @@ class DataIntegrator:
                     processed_users[user_id] = {
                         'comments': [],
                         'latest_date': comment_time,
-                        'comment_count': 0
+                        'comment_count': 0,
+                        'platform': platform  # 添加平台欄位
                     }
                 
                 processed_users[user_id]['comments'].append(comment_data)
@@ -814,7 +845,8 @@ class DataIntegrator:
                     processed_users[user_id] = {
                         'comments': [],
                         'latest_date': comment_time,
-                        'comment_count': 0
+                        'comment_count': 0,
+                        'platform': platform  # 添加平台欄位
                     }
                 
                 processed_users[user_id]['comments'].append(comment_data)

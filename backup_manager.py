@@ -29,13 +29,12 @@ class BackupManager:
             self.backup_dir = self.base_dir / "backups"
             self.original_temp_dir = self.base_dir / "temp"
         
-        # 備份目錄結構
-        self.history_dir = self.backup_dir / "CRAWLER_HISTORY"
-        self.data_history_dir = self.history_dir / "data_history"
-        self.href_history_dir = self.history_dir / "href_history"
-        self.processed_history_dir = self.history_dir / "processed_history"
-        self.temp_history_dir = self.history_dir / "temp_history"
-        self.fb_history_dir = self.history_dir / "fb_data_history"
+        # 簡化備份目錄結構
+        self.data_history_dir = self.backup_dir / "data"
+        self.href_history_dir = self.backup_dir / "href"
+        self.processed_history_dir = self.backup_dir / "final_data"
+        self.temp_history_dir = self.backup_dir / "temp"
+        self.fb_history_dir = self.backup_dir / "fb_data"
         
         # 原始資料目錄
         self.original_data_dir = self.crawler_dir / "data"
@@ -43,13 +42,6 @@ class BackupManager:
         self.original_processed_dir = self.crawler_dir / "processed"
         self.original_fb_dir = self.crawler_dir / "fb_data"
         
-        print(f"🔍 備份管理器初始化:")
-        print(f"  - 當前目錄: {current_dir}")
-        print(f"  - 基礎目錄: {self.base_dir}")
-        print(f"  - 爬蟲目錄: {self.crawler_dir}")
-        print(f"  - 資料目錄: {self.original_data_dir}")
-        print(f"  - 備份目錄: {self.backup_dir}")
-
         
         self._ensure_directories()
         
@@ -57,50 +49,47 @@ class BackupManager:
         """確保所有必要的目錄存在"""
         directories = [
             self.backup_dir,
-            self.history_dir,
             self.data_history_dir,
             self.href_history_dir,
             self.processed_history_dir,
             self.temp_history_dir,
-            self.fb_history_dir  # 新增fb_data備份目錄
+            self.fb_history_dir
         ]
         
         for directory in directories:
             directory.mkdir(parents=True, exist_ok=True)
-            print(f"✅ 確保目錄存在: {directory}")
-    
+
     def _get_timestamp_filename(self, legislator_name: str) -> str:
-        """生成時間戳檔案名：執行年月日_{立委}.json"""
+        """生成時間戳檔案名：執行年月日_{立委}.json（僅用於 final_data）"""
         today = datetime.datetime.now().strftime("%Y%m%d")
         return f"{today}_{legislator_name}.json"
     
+    def _get_simple_filename(self, legislator_name: str) -> str:
+        """生成簡單檔案名：{立委}.json（用於 JSON 和 URL 檔案）"""
+        return f"{legislator_name}.json"
+    
     def backup_all_legislators(self):
         """備份所有立委的資料"""
-        print("🔄 開始備份所有立委資料...")
-        
+
         # 獲取所有立委列表
         legislators = self._get_all_legislators()
         
         if not legislators:
             print("✅ 未找到任何立委資料，跳過備份步驟")
             return
-        
-        print(f"📋 找到 {len(legislators)} 位立委，開始備份...")
-        
+
         for legislator in legislators:
             try:
                 backup_paths = self.backup_existing_data(legislator)
-                print(f"✅ {legislator} 備份完成")
             except Exception as e:
                 print(f"❌ {legislator} 備份失敗: {e}")
         
-        print("🎉 所有立委備份完成！")
     
     def _get_all_legislators(self) -> List[str]:
         """獲取所有立委列表"""
         legislators = set()
         
-        print(f"🔍 快速檢查是否有現有資料...")
+
         
         # 快速檢查是否有任何數據
         has_data = False
@@ -160,162 +149,235 @@ class BackupManager:
             return []
         
         legislators_list = list(legislators)
-        print(f"🎯 找到 {len(legislators_list)} 位立委資料需要備份: {legislators_list}")
         return legislators_list
     
-    def backup_existing_data(self, legislator_name: str) -> Dict[str, str]:
+    def backup_data_and_final_data(self) -> Dict[str, str]:
         """
-        備份現有資料到歷史記錄，並刪除原檔案
+        備份 data 和 final_data 目錄的資料（新邏輯）
+        
+        Returns:
+            Dict: 備份的檔案路徑
+        """
+        backup_paths = {}
+        timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+        
+
+        # 備份 data 目錄
+        if self.original_data_dir.exists():
+            data_backup_dir = self.data_history_dir / f"data_backup_{timestamp}"
+            data_backup_dir.mkdir(parents=True, exist_ok=True)
+            
+            # 複製整個 data 目錄
+            shutil.copytree(self.original_data_dir, data_backup_dir / "data")
+            backup_paths['data'] = str(data_backup_dir)
+
+        # 備份 final_data 目錄
+        final_data_dir = self.original_processed_dir / "final_data"
+        if final_data_dir.exists():
+            final_data_backup_dir = self.processed_history_dir / f"final_data_backup_{timestamp}"
+            final_data_backup_dir.mkdir(parents=True, exist_ok=True)
+            
+            # 複製整個 final_data 目錄
+            shutil.copytree(final_data_dir, final_data_backup_dir / "final_data")
+            backup_paths['final_data'] = str(final_data_backup_dir)
+            print(f"  ✅ final_data 目錄已備份到: {final_data_backup_dir}")
+        
+        return backup_paths
+
+    def backup_existing_data(self, target_name: str, clear_urls: bool = True) -> Dict[str, str]:
+        """
+        備份現有資料到歷史記錄，並刪除原檔案（舊邏輯，保留向後兼容）
         
         Args:
-            legislator_name: 立委姓名
+            target_name: 目標名稱（立委或事件）
+            clear_urls: 是否清理檔案（預設True，data目錄清理所有平台，href目錄排除PTT）
             
         Returns:
             Dict: 備份的檔案路徑
         """
         backup_paths = {}
-        timestamp_filename = self._get_timestamp_filename(legislator_name)
-        
-        print(f"🔄 開始備份 {legislator_name} 的現有資料...")
-        
-        # 1. 備份 data 目錄
+        timestamp_filename = self._get_timestamp_filename(target_name)
+
+        # 1. 備份 data 目錄 - 增量式備份
         backup_paths['data'] = self._backup_platform_data(
             self.original_data_dir, 
             self.data_history_dir, 
-            legislator_name, 
+            target_name, 
             timestamp_filename
         )
         
-        # 2. 備份 href 目錄
+        # 2. 備份 href 目錄 - 增量式備份
         backup_paths['href'] = self._backup_platform_data(
             self.original_href_dir, 
             self.href_history_dir, 
-            legislator_name, 
+            target_name, 
             timestamp_filename
         )
 
-        # 3. 備份 fb_data 目錄
-        backup_paths['fb_data'] = self._backup_fb_data(
-            legislator_name, 
-            timestamp_filename
-        )
         
-        # 3. 備份 processed 目錄
+        # 4. 備份 final_data - 增量式備份
         backup_paths['processed'] = self._backup_processed_data(
-            legislator_name, 
+            target_name, 
             timestamp_filename
         )
         
-        # 4. 備份 temp 目錄
+        # 5. 備份 temp 目錄 - 增量式備份
         backup_paths['temp'] = self._backup_temp_data(
-            legislator_name, 
+            target_name, 
             timestamp_filename
         )
         
-        # 5. 備份完成後，刪除原檔案
-        print(f"🧹 備份完成，開始清理原檔案...")
-        self.clear_existing_data(legislator_name)
+        # 6. 備份完成後，刪除原檔案
+        self.clear_existing_data(target_name, clear_urls)
         
-        print(f"✅ 備份完成！備份檔案：{backup_paths}")
+
         return backup_paths
     
     def _backup_platform_data(self, source_dir: Path, target_dir: Path, 
-                             legislator_name: str, timestamp_filename: str) -> str:
-        """備份平台資料（data 和 href）"""
+                             target_name: str, timestamp_filename: str) -> str:
+        """備份平台資料（data 和 href）- 增量式備份"""
         backup_files = []
         
         # 遍歷所有平台目錄
         for platform_dir in source_dir.iterdir():
             if platform_dir.is_dir():
                 platform_name = platform_dir.name
-                legislator_file = platform_dir / f"{legislator_name}.json"
+                target_file = platform_dir / f"{target_name}.json"
                 
-                if legislator_file.exists():
-                    # 🆕 PTT URL文件不需要备份，保持累积
-                    if platform_name == "ptt" and source_dir.name == "href":
-                        print(f"  📁 跳过PTT URL备份: {platform_name}/{legislator_name}.json (持续累积)")
-                        continue
-                    
-                    # 創建備份檔案路徑
-                    backup_file = target_dir / f"{platform_name}_{timestamp_filename}"
+                if target_file.exists():
+                    # 創建備份檔案路徑（保持現有結構：platform/legislator.json）
+                    backup_platform_dir = target_dir / platform_name
+                    backup_platform_dir.mkdir(parents=True, exist_ok=True)
+                    backup_file = backup_platform_dir / f"{target_name}.json"
                     
                     try:
-                        # 複製檔案
-                        shutil.copy2(legislator_file, backup_file)
+                        # 增量式備份：合併現有備份和新資料
+                        self._incremental_backup_json(target_file, backup_file)
                         backup_files.append(str(backup_file))
-                        print(f"  📁 備份 {platform_name}/{legislator_name}.json → {backup_file.name}")
+
                     except Exception as e:
-                        print(f"  ❌ 備份 {platform_name}/{legislator_name}.json 失敗: {e}")
+                        print(f"  ❌ 備份 {platform_name}/{target_name}.json 失敗: {e}")
         
         return ", ".join(backup_files) if backup_files else "無資料"
     
-    def _backup_processed_data(self, legislator_name: str, timestamp_filename: str) -> str:
-        """備份處理後的資料（processed）"""
+    def _backup_processed_data(self, target_name: str, timestamp_filename: str) -> str:
+        """備份處理後的資料（processed）- 增量式備份"""
         backup_files = []
         
-        # 備份 alldata
-        alldata_file = self.original_processed_dir / "alldata" / f"{legislator_name}.json"
-        if alldata_file.exists():
-            backup_file = self.processed_history_dir / f"alldata_{timestamp_filename}"
-            try:
-                shutil.copy2(alldata_file, backup_file)
-                backup_files.append(str(backup_file))
-                print(f"  📁 備份 alldata/{legislator_name}.json → {backup_file.name}")
-            except Exception as e:
-                print(f"  ❌ 備份 alldata/{legislator_name}.json 失敗: {e}")
-        
-        # 備份 user_data
-        user_data_file = self.original_processed_dir / "user_data" / f"{legislator_name}.json"
-        if user_data_file.exists():
-            backup_file = self.processed_history_dir / f"user_data_{timestamp_filename}"
-            try:
-                shutil.copy2(user_data_file, backup_file)
-                backup_files.append(str(backup_file))
-                print(f"  📁 備份 user_data/{legislator_name}.json → {backup_file.name}")
-            except Exception as e:
-                print(f"  ❌ 備份 user_data/{legislator_name}.json 失敗: {e}")
-        
-        # 備份 final_data
-        final_data_file = self.original_processed_dir / "final_data" / f"{legislator_name}.json"
+        # 備份 final_data - 增量式備份
+        final_data_file = self.original_processed_dir / "final_data" / f"{target_name}.json"
         if final_data_file.exists():
-            backup_file = self.processed_history_dir / f"final_data_{timestamp_filename}"
+            backup_file = self.processed_history_dir / f"{target_name}.json"
             try:
-                shutil.copy2(final_data_file, backup_file)
+                # 增量式備份：合併現有備份和新資料
+                self._incremental_backup_json(final_data_file, backup_file)
                 backup_files.append(str(backup_file))
-                print(f"  📁 備份 final_data/{legislator_name}.json → {backup_file.name}")
+
             except Exception as e:
-                print(f"  ❌ 備份 final_data/{legislator_name}.json 失敗: {e}")
+                print(f"  ❌ 備份 final_data/{target_name}.json 失敗: {e}")
         
         return ", ".join(backup_files) if backup_files else "無資料"
     
-    def _backup_temp_data(self, legislator_name: str, timestamp_filename: str) -> str:
-        """備份temp目錄資料"""
+    def _incremental_backup_json(self, source_file: Path, backup_file: Path):
+        """增量式備份JSON文件 - 合併現有備份和新資料"""
+        try:
+            # 讀取新資料
+            with open(source_file, 'r', encoding='utf-8') as f:
+                new_data = json.load(f)
+            
+            # 如果備份文件存在，讀取現有資料
+            if backup_file.exists():
+                with open(backup_file, 'r', encoding='utf-8') as f:
+                    existing_data = json.load(f)
+                
+                # 合併資料（根據資料結構決定合併策略）
+                if isinstance(new_data, dict) and isinstance(existing_data, dict):
+                    # 如果是字典，合併所有鍵值
+                    merged_data = {**existing_data, **new_data}
+                elif isinstance(new_data, list) and isinstance(existing_data, list):
+                    # 如果是列表，合併並去重
+                    merged_data = existing_data + new_data
+                    # 簡單去重（基於字符串表示）
+                    seen = set()
+                    unique_data = []
+                    for item in merged_data:
+                        item_str = json.dumps(item, sort_keys=True, ensure_ascii=False)
+                        if item_str not in seen:
+                            seen.add(item_str)
+                            unique_data.append(item)
+                    merged_data = unique_data
+                else:
+                    # 其他情況，使用新資料
+                    merged_data = new_data
+            else:
+                # 備份文件不存在，直接使用新資料
+                merged_data = new_data
+            
+            # 寫入合併後的資料
+            with open(backup_file, 'w', encoding='utf-8') as f:
+                json.dump(merged_data, f, ensure_ascii=False, indent=2)
+                
+        except Exception as e:
+            print(f"  ❌ 增量式備份失敗: {e}")
+            # 如果增量備份失敗，回退到簡單複製
+            shutil.copy2(source_file, backup_file)
+    
+    def _incremental_backup_directory(self, source_dir: Path, backup_dir: Path):
+        """增量式備份目錄 - 合併目錄內容"""
+        try:
+            # 確保備份目錄存在
+            backup_dir.mkdir(parents=True, exist_ok=True)
+            
+            # 遍歷源目錄中的所有文件
+            for item in source_dir.iterdir():
+                if item.is_file():
+                    # 如果是JSON文件，使用增量式備份
+                    if item.suffix == '.json':
+                        backup_file = backup_dir / item.name
+                        self._incremental_backup_json(item, backup_file)
+                    else:
+                        # 其他文件直接複製
+                        backup_file = backup_dir / item.name
+                        shutil.copy2(item, backup_file)
+                elif item.is_dir():
+                    # 如果是子目錄，遞歸處理
+                    backup_subdir = backup_dir / item.name
+                    self._incremental_backup_directory(item, backup_subdir)
+                    
+        except Exception as e:
+            print(f"  ❌ 目錄增量式備份失敗: {e}")
+            # 如果增量備份失敗，回退到簡單複製
+            if backup_dir.exists():
+                shutil.rmtree(backup_dir)
+            shutil.copytree(source_dir, backup_dir)
+    
+    def _backup_temp_data(self, target_name: str, timestamp_filename: str) -> str:
+        """備份temp目錄資料 - 增量式備份"""
         backup_files = []
         
         if not self.original_temp_dir.exists():
             return "temp目錄不存在"
         
         # 備份立委的temp子目錄
-        safe_name = legislator_name.replace(" ", "_")
+        safe_name = target_name.replace(" ", "_")
         temp_legislator_dir = self.original_temp_dir / safe_name
         
         if temp_legislator_dir.exists():
-            # 創建備份目錄
-            backup_legislator_dir = self.temp_history_dir / f"{safe_name}_{timestamp_filename}"
+            # 創建備份目錄（使用簡單檔案名，增量式備份）
+            backup_legislator_dir = self.temp_history_dir / f"{safe_name}"
             
             try:
-                # 複製整個目錄
-                import shutil
-                shutil.copytree(temp_legislator_dir, backup_legislator_dir)
+                # 增量式備份：合併目錄內容
+                self._incremental_backup_directory(temp_legislator_dir, backup_legislator_dir)
                 backup_files.append(str(backup_legislator_dir))
-                print(f"  📁 備份 temp/{safe_name}/ → {backup_legislator_dir.name}")
+
             except Exception as e:
                 print(f"  ❌ 備份 temp/{safe_name}/ 失敗: {e}")
         
         return ", ".join(backup_files) if backup_files else "無temp資料"
 
-    def _backup_fb_data(self, legislator_name: str, timestamp_filename: str) -> str:
-        """備份fb_data目錄資料"""
+    def _backup_fb_data(self, target_name: str, timestamp_filename: str) -> str:
+        """備份fb_data目錄資料 - 增量式備份"""
         backup_files = []
         
         if not self.original_fb_dir.exists():
@@ -325,118 +387,171 @@ class BackupManager:
         backup_files_found = []
         
         # 查找所有相關的檔案
-        for pattern in [f"{legislator_name}_使用者分析.json", f"{legislator_name}_使用者分析_log.txt"]:
+        for pattern in [f"{target_name}_使用者分析.json", f"{target_name}_使用者分析_log.txt"]:
             file_path = self.original_fb_dir / pattern
             if file_path.exists():
-                # 創建備份檔案路徑
-                backup_file = self.fb_history_dir / f"{legislator_name}_{timestamp_filename}_{pattern}"
+                # 創建備份檔案路徑（使用簡單檔案名，增量式備份）
+                backup_file = self.fb_history_dir / f"{target_name}_{pattern}"
                 
                 try:
-                    # 複製檔案
-                    shutil.copy2(file_path, backup_file)
+                    # 增量式備份：合併現有備份和新資料
+                    if pattern.endswith('.json'):
+                        self._incremental_backup_json(file_path, backup_file)
+                    else:
+                        # 對於txt文件，使用簡單複製
+                        shutil.copy2(file_path, backup_file)
                     backup_files_found.append(str(backup_file))
-                    print(f"  📁 備份 fb_data/{pattern} → {backup_file.name}")
+
                 except Exception as e:
                     print(f"  ❌ 備份 fb_data/{pattern} 失敗: {e}")
         
         return ", ".join(backup_files_found) if backup_files_found else "無fb_data資料"
         
     
-    def clear_existing_data(self, legislator_name: str):
+    def clear_existing_data(self, target_name: str, clear_urls: bool = True):
         """
         清理現有資料（備份後執行）
         
         Args:
-            legislator_name: 立委姓名
+            target_name: 目標名稱（立委或事件）
+            clear_urls: 是否清理檔案（預設True，data目錄清理所有平台，href目錄排除PTT）
         """
-        print(f"🧹 清理 {legislator_name} 的現有資料...")
+
+        # 清理 data 目錄（爬取資料：增量備份後刪除所有平台）
+        if clear_urls:
+            print(f"  🔍 開始清理爬取資料檔案（所有平台）...")
+            self._clear_platform_data(self.original_data_dir, target_name)
+        else:
+            print(f"  📁 跳過爬取資料檔案清理（保持累積）")
         
-        # 清理 data 目錄
-        self._clear_platform_data(self.original_data_dir, legislator_name)
-        
-        # 清理 href 目錄
-        self._clear_platform_data(self.original_href_dir, legislator_name)
+        # 清理 href 目錄（URL資料：增量備份後刪除，但PTT除外）
+        if clear_urls:
+            print(f"  🔍 開始清理URL檔案（PTT平台除外）...")
+            self._clear_platform_data(self.original_href_dir, target_name)
+        else:
+            print(f"  📁 跳過URL檔案清理（保持累積）")
         
         # 清理 processed 目錄
-        self._clear_processed_data(legislator_name)
+        self._clear_processed_data(target_name)
         
         # 清理 temp 目錄
-        self._clear_temp_data(legislator_name)
-
-        # 清理 fb_data 目錄
-        self._clear_fb_data(legislator_name)
+        self._clear_temp_data(target_name)
         
-        print(f"✅ 清理完成！")
+        # 清理 fb_data 目錄 (跳過，不清理)
+        print(f"  📁 跳過fb_data清理")
+
+
     
-    def _clear_platform_data(self, source_dir: Path, legislator_name: str):
+    def _clear_platform_data(self, source_dir: Path, target_name: str):
         """清理平台資料"""
         for platform_dir in source_dir.iterdir():
             if platform_dir.is_dir():
                 platform_name = platform_dir.name
-                legislator_file = platform_dir / f"{legislator_name}.json"
+                target_file = platform_dir / f"{target_name}.json"
                 
-                if legislator_file.exists():
-                    # 🆕 PTT URL文件不需要清理，保持累积
-                    if platform_name == "ptt" and source_dir.name == "href":
-                        print(f"  📁 保留PTT URL文件: {platform_name}/{legislator_name}.json (持续累积)")
+                if target_file.exists():
+                    # 檢查是否為href目錄（URL資料）
+                    if source_dir.name == "href":
+                        # URL資料：增量備份後刪除原始檔案
+                        self._clear_url_file(target_file, platform_name, target_name)
+                    # 檢查是否為data目錄（爬取資料）
+                    elif source_dir.name == "data":
+                        # 爬取資料：增量備份後刪除原始檔案
+                        self._clear_data_file(target_file, platform_name, target_name)
+                    else:
+                        # 其他資料：保持累積，不刪除原檔案
+                        print(f"  📁 保持累積: {platform_name}/{target_name}.json")
                         continue
-                    
-                    try:
-                        legislator_file.unlink()
-                        print(f"  🗑️ 刪除 {platform_name}/{legislator_name}.json")
-                    except Exception as e:
-                        print(f"  ❌ 刪除 {platform_name}/{legislator_name}.json 失敗: {e}")
     
-    def _clear_processed_data(self, legislator_name: str):
+    def _clear_url_file(self, target_file: Path, platform_name: str, target_name: str):
+        """清理URL檔案"""
+        try:
+            # 檢查是否為PTT平台，PTT不刪除
+            if self._is_ptt_platform(platform_name):
+                print(f"  📁 跳過PTT URL檔案清理: {platform_name}/{target_name}.json")
+                return
+            
+            # 檢查檔案大小，避免刪除重要資料
+            file_size = target_file.stat().st_size
+            if file_size == 0:
+                print(f"  ⚠️ 跳過空檔案: {platform_name}/{target_name}.json")
+                return
+            
+            # 刪除URL檔案
+            target_file.unlink()
+            print(f"  🗑️ 已刪除URL檔案: {platform_name}/{target_name}.json (大小: {file_size} bytes)")
+            
+        except Exception as e:
+            print(f"  ❌ 刪除URL檔案失敗: {platform_name}/{target_name}.json - {e}")
+    
+    def _clear_data_file(self, target_file: Path, platform_name: str, target_name: str):
+        """清理爬取資料檔案"""
+        try:
+            # 檢查檔案大小，避免刪除重要資料
+            file_size = target_file.stat().st_size
+            if file_size == 0:
+                print(f"  ⚠️ 跳過空檔案: {platform_name}/{target_name}.json")
+                return
+            
+            # 刪除資料檔案（所有平台都刪除）
+            target_file.unlink()
+            print(f"  🗑️ 已刪除資料檔案: {platform_name}/{target_name}.json (大小: {file_size} bytes)")
+            
+        except Exception as e:
+            print(f"  ❌ 刪除資料檔案失敗: {platform_name}/{target_name}.json - {e}")
+    
+    def _is_ptt_platform(self, platform_name: str) -> bool:
+        """檢查是否為PTT平台"""
+        ptt_identifiers = ["ptt", "ptt_crawler", "ptt_crawler_data"]
+        return platform_name.lower() in ptt_identifiers
+    
+    def _clear_processed_data(self, target_name: str):
         """清理處理後的資料"""
         processed_subdirs = ["alldata", "user_data", "final_data"]
         
         for subdir in processed_subdirs:
-            file_path = self.original_processed_dir / subdir / f"{legislator_name}.json"
+            file_path = self.original_processed_dir / subdir / f"{target_name}.json"
             if file_path.exists():
                 try:
                     file_path.unlink()
-                    print(f"  🗑️ 刪除 {subdir}/{legislator_name}.json")
                 except Exception as e:
-                    print(f"  ❌ 刪除 {subdir}/{legislator_name}.json 失敗: {e}")
+                    pass
     
-    def _clear_temp_data(self, legislator_name: str):
+    def _clear_temp_data(self, target_name: str):
         """清理temp目錄資料"""
-        safe_name = legislator_name.replace(" ", "_")
+        safe_name = target_name.replace(" ", "_")
         temp_legislator_dir = self.original_temp_dir / safe_name
         
         if temp_legislator_dir.exists():
             try:
                 import shutil
                 shutil.rmtree(temp_legislator_dir)
-                print(f"  🗑️ 刪除 temp/{safe_name}/")
             except Exception as e:
-                print(f"  ❌ 刪除 temp/{safe_name}/ 失敗: {e}")
+                pass
     
-    def _clear_fb_data(self, legislator_name: str):
+    def _clear_fb_data(self, target_name: str):
         """清理fb_data目錄資料"""
         # 清理立委的fb_data檔案
         files_deleted = 0
         
         # 查找所有相關的檔案
-        for pattern in [f"{legislator_name}_使用者分析.json", f"{legislator_name}_使用者分析_log.txt"]:
+        for pattern in [f"{target_name}_使用者分析.json", f"{target_name}_使用者分析_log.txt"]:
             file_path = self.original_fb_dir / pattern
             if file_path.exists():
                 try:
                     file_path.unlink()
                     files_deleted += 1
-                    print(f"  🗑️ 刪除 fb_data/{pattern}")
                 except Exception as e:
                     print(f"  ❌ 刪除 fb_data/{pattern} 失敗: {e}")
         
         if files_deleted == 0:
-            print(f"  📁 未找到 fb_data 中的 {legislator_name} 相關檔案")
-    def get_processed_user_ids(self, legislator_name: str) -> Dict[str, Dict]:
+            print(f"  📁 未找到 fb_data 中的 {target_name} 相關檔案")
+    def get_processed_user_ids(self, target_name: str) -> Dict[str, Dict]:
         """
         獲取已處理的用戶ID和最新分析時間，用於增量更新
         
         Args:
-            legislator_name: 立委姓名
+            target_name: 目標名稱（立委或事件）
             
         Returns:
             Dict: {用戶ID: {'last_analysis_time': '2025-07-20', 'comment_count': 5}}
@@ -444,7 +559,7 @@ class BackupManager:
         user_info = {}
         
         # 從歷史記錄中讀取所有已處理的用戶ID
-        for backup_file in self.processed_history_dir.glob(f"*_{legislator_name}.json"):
+        for backup_file in self.processed_history_dir.glob(f"*_{target_name}.json"):
             try:
                 with open(backup_file, 'r', encoding='utf-8') as f:
                     data = json.load(f)
@@ -491,18 +606,18 @@ class BackupManager:
         print(f"📋 找到 {len(user_info)} 個已處理的用戶ID")
         return user_info
     
-    def get_latest_processed_data(self, legislator_name: str) -> Optional[Dict]:
+    def get_latest_processed_data(self, target_name: str) -> Optional[Dict]:
         """
         獲取最新的處理後資料，用於增量更新
         
         Args:
-            legislator_name: 立委姓名
+            target_name: 目標名稱（立委或事件）
             
         Returns:
             Optional[Dict]: 最新的處理後資料
         """
         # 找到最新的備份檔案
-        backup_files = list(self.processed_history_dir.glob(f"*_{legislator_name}.json"))
+        backup_files = list(self.processed_history_dir.glob(f"*_{target_name}.json"))
         if not backup_files:
             return None
         

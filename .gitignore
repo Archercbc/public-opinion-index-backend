@@ -49,5 +49,95 @@ api.json
 # Large data files
 *.json.backup
 
+# Crawler data directories
 /crawler/fb_data/
 /crawler/fb_history/
+/mongodb_backup_20250912_162258/
+/crawler/分析PYTHON/
+/crawler/href/ptt/
+
+# Data analysis files
+*.xlsx
+*.xls
+*.csv
+
+# JSON data files (but keep config files)
+*.json
+!config.json
+!package.json
+!package-lock.json
+!tsconfig*.json
+!angular.json
+
+# Log files
+*.log
+
+# Excel temporary files
+~$*.xlsx
+~$*.xls
+
+# Analysis results
+*分析報告*
+*分析結果*
+*報告*
+*結果*
+
+# Backup files
+*_backup*
+*backup_*
+*.backup
+
+# Generated files
+*_generated*
+*generated_*
+
+# Temporary analysis files
+*_temp*
+*temp_*
+*_tmp*
+*tmp_*
+
+# User analysis files
+*用戶分析*
+*用戶發言分析*
+*跨立委用戶分析*
+
+# Sentiment analysis files
+*情緒分析*
+*情感分析*
+*sentiment*
+
+# Word cloud files
+*文字雲*
+*wordcloud*
+
+# Statistics files
+*統計*
+*statistics*
+
+# Final data files
+*final_data*
+*merged_data*
+*labeled_*
+
+# Cross platform analysis
+*跨平台*
+*cross_*
+
+# Legislator analysis
+*立委*
+*legislator*
+
+# Platform specific
+*PTT*
+*Facebook*
+*YouTube*
+*Threads*
+*THREADS*
+*YOUTUBE*
+
+# Python analysis scripts output
+/analysis_output/
+/analysis_results/
+/results/
+/output/
