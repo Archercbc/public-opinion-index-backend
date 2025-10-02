@@ -33,10 +33,10 @@ def get_mongo_connection_string(base_dir: str) -> str:
             return f"{mongo_uri}{db_name}"
         else:
             # 默認連接字符串
-            return "mongodb://localhost:27017/social_media_analysis"
+            return "mongodb://localhost:27017/legislator_recall"
     except Exception as e:
         print(f"⚠️ 配置文件讀取失敗，使用默認連接: {e}")
-        return "mongodb://localhost:27017/social_media_analysis"
+        return "mongodb://localhost:27017/legislator_recall"
 
 # 配置日誌
 logging.basicConfig(level=logging.INFO)
@@ -362,14 +362,15 @@ class TimeSeriesAnalyzer:
             earliest_date = sorted_data[-1]['parsed_date']
             latest_date = sorted_data[0]['parsed_date']
             
-            # 設定統計範圍
-            # 最後統計點：今天 - 1 = 昨天
-            from datetime import date
-            today = date.today()
-            end_date = datetime.combine(today, datetime.min.time()) - timedelta(days=1)
-            
-            # 開始日期：昨天回推X天
-            start_date = end_date - timedelta(days=days-1)
+            # 設定統計範圍 - 與daily統計保持一致
+            if days == 365:
+                # 365天：統計所有數據（從最早日期到最新日期）
+                start_date = earliest_date
+                end_date = latest_date
+            else:
+                # 其他天數：從最新日期回推指定天數
+                start_date = latest_date - timedelta(days=days-1)
+                end_date = latest_date
             
             # 保持完整的統計期間，即使某些日期沒有數據
             # 這樣可以確保365天統計從一年前開始，有完整的時間序列
@@ -480,23 +481,23 @@ class TimeSeriesAnalyzer:
                     }
                 })
             
+            # 計算期間內的數據總和（從起始日到結束日）
+            period_positive = 0
+            period_negative = 0
+            period_neutral = 0
+            period_total = 0
+            
+            for date_str, counts in daily_totals.items():
+                date_obj = datetime.strptime(date_str, '%Y-%m-%d')
+                if start_date <= date_obj <= end_date:
+                    period_positive += counts['positive']
+                    period_negative += counts['negative']
+                    period_neutral += counts['neutral']
+                    period_total += counts['total']
+            
             # 驗證最後統計點是否等於期間內數據總和
             if stats_points:
                 final_point = stats_points[-1]
-                
-                # 計算期間內的數據總和（從起始日到結束日）
-                period_positive = 0
-                period_negative = 0
-                period_neutral = 0
-                period_total = 0
-                
-                for date_str, counts in daily_totals.items():
-                    date_obj = datetime.strptime(date_str, '%Y-%m-%d')
-                    if start_date <= date_obj <= end_date:
-                        period_positive += counts['positive']
-                        period_negative += counts['negative']
-                        period_neutral += counts['neutral']
-                        period_total += counts['total']
                 
                 # 檢查數據一致性：最後一個統計點的累積數據應該等於歷史數據 + 期間內數據
                 # 期間內數據包括起始日期到結束日期的所有數據
@@ -521,10 +522,10 @@ class TimeSeriesAnalyzer:
                 'total_points': len(stats_points),
                 'total_comments': cumulative_total if stats_points else 0,
                 'totals': {
-                    'total_support': period_negative,      # 支持罷免總數
-                    'total_oppose': period_positive,       # 反對罷免總數
-                    'total_neutral': period_neutral,       # 中性總數
-                    'total_comments': period_total         # 總留言數
+                    'total_support': period_negative,      # 支持罷免總數（該時段內的實際資料總和）
+                    'total_oppose': period_positive,       # 反對罷免總數（該時段內的實際資料總和）
+                    'total_neutral': period_neutral,       # 中性總數（該時段內的實際資料總和）
+                    'total_comments': period_total         # 總留言數（該時段內的實際資料總和）
                 }
             }
             

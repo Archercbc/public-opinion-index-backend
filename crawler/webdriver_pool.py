@@ -41,52 +41,9 @@ class WebDriverPool:
         self.lock = threading.Lock()
         self.created_count = 0
         
-        # 啟動時強制清理所有 Chrome 進程
-        self.force_kill_chrome_processes()
         
-        print(f"🏊 修復版 WebDriver 池初始化完成，最大實例數: {max_instances}")
+        pass
     
-    def force_kill_chrome_processes(self):
-        """強制終止所有 Chrome 相關進程"""
-        try:
-            system = platform.system()
-            killed_count = 0
-            
-            if system == "Windows":
-                # Windows 系統：強制終止所有 Chrome 相關進程
-                chrome_processes = [
-                    'chrome.exe', 'chromedriver.exe', 'chrome-win32.exe',
-                    'chrome-win64.exe', 'chrome-win.exe'
-                ]
-                
-                for process_name in chrome_processes:
-                    try:
-                        result = subprocess.run(
-                            ['taskkill', '/f', '/im', process_name], 
-                            capture_output=True, 
-                            check=False,
-                            timeout=10
-                        )
-                        if result.returncode == 0:
-                            killed_count += 1
-                    except:
-                        pass
-                        
-            elif system in ["Linux", "Darwin"]:  # Linux 或 macOS
-                try:
-                    subprocess.run(['pkill', '-9', '-f', 'chrome'], 
-                                 capture_output=True, check=False, timeout=10)
-                    subprocess.run(['pkill', '-9', '-f', 'chromedriver'], 
-                                 capture_output=True, check=False, timeout=10)
-                    killed_count += 1
-                except:
-                    pass
-            
-            print(f"🧹 強制清理完成，終止了 {killed_count} 個 Chrome 進程")
-            time.sleep(3)  # 等待進程完全結束
-            
-        except Exception as e:
-            print(f"⚠️ 進程清理時出錯: {e}")
     
     def _create_driver(self, proxy=None, headless=None, thread_id=None):
         """創建新的 WebDriver 實例 - 修復版本"""
@@ -158,9 +115,9 @@ class WebDriverPool:
                 temp_dir = tempfile.mkdtemp(prefix=f"chrome_pool_{thread_id or 'main'}_")
                 chrome_options.add_argument(f'--user-data-dir={temp_dir}')
                 chrome_options.add_argument(f'--disk-cache-dir={os.path.join(temp_dir, "cache")}')
-                print(f"📁 執行緒 {thread_id} 使用臨時目錄: {temp_dir}")
+                pass
             except Exception as e:
-                print(f"⚠️ 臨時目錄創建失敗: {e}")
+                pass
             
             # 🔥 基本功能設定 - 保持瀏覽器正常行為
             chrome_options.add_argument('--disable-default-apps')
@@ -190,7 +147,6 @@ class WebDriverPool:
                 service = Service()  # 不指定路徑，讓 Selenium 自動尋找
                 driver = webdriver.Chrome(service=service, options=chrome_options)
             except Exception as e:
-                print(f"⚠️ 本地 ChromeDriver 不可用，嘗試下載: {e}")
                 # 如果本地不可用，才使用 WebDriverManager
                 service = Service(ChromeDriverManager().install())
                 driver = webdriver.Chrome(service=service, options=chrome_options)
@@ -210,12 +166,11 @@ class WebDriverPool:
             driver.implicitly_wait(15)
             
             self.created_count += 1
-            print(f"🚗 執行緒 {thread_id} 成功創建 WebDriver 實例 #{self.created_count}")
+            pass
             
             return driver
             
         except SessionNotCreatedException as e:
-            print(f"❌ 執行緒 {thread_id} SessionNotCreatedException: {e}")
             # 清理臨時目錄
             if temp_dir and os.path.exists(temp_dir):
                 try:
@@ -224,7 +179,6 @@ class WebDriverPool:
                     pass
             raise
         except Exception as e:
-            print(f"❌ 執行緒 {thread_id} 創建 WebDriver 失敗: {e}")
             # 清理臨時目錄
             if temp_dir and os.path.exists(temp_dir):
                 try:
@@ -245,26 +199,24 @@ class WebDriverPool:
             # 嘗試從池中獲取
             try:
                 driver = self.pool.get_nowait()
-                print(f"♻️ 執行緒 {thread_id} 從池中獲取 WebDriver")
+                pass
             except Empty:
                 # 池為空，檢查是否可以創建新實例
                 with self.lock:
                     current_active = len(self.active_drivers)
-                    print(f"🔍 執行緒 {thread_id} 當前活躍驅動數: {current_active}/{self.max_instances}")
 
                     if current_active < self.max_instances:
                         driver = self._create_driver(proxy, headless, thread_id)
                         temp_dir = getattr(driver, '_temp_dir', None)
-                        print(f"🆕 執行緒 {thread_id} 創建新 WebDriver，總數: {current_active + 1}/{self.max_instances}")
+                        pass
                     else:
                         # 等待可用實例
-                        print(f"⏳ 執行緒 {thread_id} 等待可用的 WebDriver...")
+                        pass
                         try:
                             driver = self.pool.get(timeout=15)
                             temp_dir = getattr(driver, '_temp_dir', None)
                         except Empty:
                             # 如果等待超時，強制清理並重新創建
-                            print(f"⚠️ 執行緒 {thread_id} 等待超時，強制清理WebDriver池...")
                             self._force_cleanup()
                             driver = self._create_driver(proxy, headless, thread_id)
                             temp_dir = getattr(driver, '_temp_dir', None)
@@ -276,7 +228,7 @@ class WebDriverPool:
             yield driver
             
         except Exception as e:
-            print(f"❌ 執行緒 {thread_id} WebDriver 使用時出錯: {e}")
+            pass
             
             # 如果出錯，嘗試重新創建
             if driver:
@@ -297,12 +249,12 @@ class WebDriverPool:
                     # 檢查驅動是否仍然可用
                     if self._is_driver_healthy(driver):
                         self.pool.put_nowait(driver)
-                        print(f"🔄 執行緒 {thread_id} WebDriver 歸還到池中")
+                        pass
                     else:
                         # 驅動不健康，關閉它
                         try:
                             driver.quit()
-                            print(f"🗑️ 執行緒 {thread_id} 不健康的 WebDriver 已關閉")
+                            pass
                         except:
                             pass
                         # 清理臨時目錄
@@ -346,7 +298,7 @@ class WebDriverPool:
                     pass
             self.active_drivers.clear()
 
-        print("✅ 強制清理完成，重置WebDriver池")
+        pass
 
     def _cleanup_driver(self, driver):
         """清理單個 WebDriver 實例"""
@@ -407,9 +359,6 @@ class WebDriverPool:
             self.active_drivers.clear()
             self.created_count = 0
         
-        # 最終清理
-        self.force_kill_chrome_processes()
-    
     def get_status(self):
         """獲取池狀態"""
         with self.lock:

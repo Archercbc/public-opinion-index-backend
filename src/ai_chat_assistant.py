@@ -29,11 +29,11 @@ class AiChatAssistant:
         self.model = None
         self._setup_gemini()
         
-        # 初始化限流器
+        # 初始化限流器 - 付費用戶 v1 等級
         self.rate_limiter = GeminiRateLimiter(
-            requests_per_minute=15,    # 每分鐘15個請求
-            requests_per_hour=1500,    # 每小時1500個請求
-            requests_per_day=50        # 每天50個請求（免費版本限制）
+            requests_per_minute=100,   # 每分鐘100個請求
+            requests_per_hour=5000,    # 每小時5000個請求
+            requests_per_day=50000     # 每天50000個請求
         )
         
         # 載入知識庫

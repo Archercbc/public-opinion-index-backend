@@ -88,7 +88,7 @@ class SimpleCrawlerManager:
         """获取目标的多关键字配置"""
         return self.event_keywords.get(target, [])
         
-    def crawl_all_legislators(self, legislators: List[str], days: int = None, platforms: List[str] = None, process_only: bool = False, skip_url_collection: bool = False, youtube_only_analysis: bool = False, processed_user_ids: Dict[str, set] = None, use_proxy: bool = False, url_collection_platforms: List[str] = None) -> Dict:
+    def crawl_all_legislators(self, legislators: List[str], days: int = None, platforms: List[str] = None, process_only: bool = False, skip_url_collection: bool = False, youtube_only_analysis: bool = False, use_proxy: bool = False, url_collection_platforms: List[str] = None, target_type: str = "legislator", event_keywords: Dict[str, List[str]] = None) -> Dict:
         """
         執行完整的爬蟲流程 - 超级优化版本
 
@@ -99,9 +99,10 @@ class SimpleCrawlerManager:
             process_only: 是否跳過爬蟲階段，直接執行數據處理
             skip_url_collection: 是否跳過URL收集階段，直接進行數據抓取
             youtube_only_analysis: 是否只分析YouTube數據（與現有PTT合併但不重新分析PTT）
-            processed_user_ids: 已處理的用戶ID字典 {立委名: 用戶ID集合}
             use_proxy: 是否使用代理IP進行爬取（已棄用，保留參數兼容性）
             url_collection_platforms: URL收集階段的平台列表（如果為None則使用platforms）
+            target_type: 目標類型，"legislator"、"politician" 或 "event"
+            event_keywords: 事件關鍵詞映射 {事件名: [關鍵詞列表]}
 
         Returns:
             處理結果統計
@@ -113,8 +114,13 @@ class SimpleCrawlerManager:
         if url_collection_platforms is None:
             url_collection_platforms = platforms
             
-        if processed_user_ids is None:
-            processed_user_ids = {}
+        # 處理事件關鍵詞
+        if event_keywords:
+            self.event_keywords.update(event_keywords)
+            self.logger.info(f"📝 使用傳入的事件關鍵詞: {list(event_keywords.keys())}")
+        
+        # 記錄目標類型
+        self.logger.info(f"🎯 目標類型: {target_type}")
             
         # YouTube專用分析模式
         if youtube_only_analysis:
@@ -122,15 +128,9 @@ class SimpleCrawlerManager:
             
 
 
-        # 顯示重複用戶處理信息
-        total_processed_users = sum(len(users) for users in processed_user_ids.values())
-        if total_processed_users > 0:
-            self.logger.info(f"📋 重複用戶處理: 找到 {total_processed_users} 個已處理用戶，將避免重複分析")
-        else:
-            pass
         if process_only:
             self.logger.info("⏭️ 跳過爬蟲階段，直接執行數據處理...")
-            return self._process_data_only(legislators, platforms, youtube_only_analysis, processed_user_ids)
+            return self._process_data_only(legislators, platforms, youtube_only_analysis, target_type)
 
         # 階段1: URL收集 (如果需要)
         if not skip_url_collection:
@@ -185,7 +185,7 @@ class SimpleCrawlerManager:
                 all_results.extend(other_results)
 
         # 階段3-6: 数据处理流程
-        return self._complete_data_processing(legislators, platforms, all_results, youtube_only_analysis, processed_user_ids)
+        return self._complete_data_processing(legislators, platforms, all_results, youtube_only_analysis, target_type)
 
     def _ultra_fast_youtube_crawling(self, legislators: List[str]) -> List[Dict]:
         """順序YouTube爬取 - 一個立委一個立委處理，但每個立委用8個執行緒並行處理URL"""
@@ -786,7 +786,9 @@ class SimpleCrawlerManager:
             return 0
 
     def _parallel_url_collection(self, legislators: List[str], days: int, platforms: List[str], url_collection_platforms: List[str] = None) -> List[Dict]:
-        """階段1A: 順序收集URL - 改為單執行緒避免WebDriver衝突"""
+        """階段1A: 並行收集URL - 使用多執行緒提升效率"""
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+        
         # 使用 URL 收集平台列表，如果未指定則使用所有平台
         collection_platforms = url_collection_platforms if url_collection_platforms is not None else platforms
         
@@ -795,35 +797,50 @@ class SimpleCrawlerManager:
             for platform in collection_platforms:
                 url_tasks.append((legislator, platform, days))
 
-
+        self.logger.info(f"🚀 開始並行收集URL: {len(url_tasks)} 個任務")
+        
         url_results = []
         
-        # 改為順序執行，避免並行WebDriver衝突
-        for i, (legislator, platform, days) in enumerate(url_tasks, 1):
-            try:
+        # 使用多執行緒並行處理URL收集
+        max_workers = min(8, len(url_tasks))  # 最多8個執行緒，避免過度並行
+        self.logger.info(f"📊 使用 {max_workers} 個執行緒並行收集URL")
+        
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            # 提交所有任務
+            future_to_task = {
+                executor.submit(self._collect_urls_only, legislator, platform, days): (legislator, platform)
+                for legislator, platform, days in url_tasks
+            }
+            
+            # 收集結果
+            completed_tasks = 0
+            total_tasks = len(future_to_task)
+            
+            for future in as_completed(future_to_task):
+                legislator, platform = future_to_task[future]
+                completed_tasks += 1
                 
-                url_count = self._collect_urls_only(legislator, platform, days)
-                
-                url_results.append({
-                    'legislator': legislator,
-                    'platform': platform,
-                    'url_count': url_count,
-                    'status': 'completed'
-                })
+                try:
+                    url_count = future.result()
+                    url_results.append({
+                        'legislator': legislator,
+                        'platform': platform,
+                        'url_count': url_count,
+                        'status': 'completed'
+                    })
+                    self.logger.info(f"✅ {legislator}-{platform}: 收集到 {url_count} 個URL ({completed_tasks}/{total_tasks})")
+                    
+                except Exception as e:
+                    self.logger.error(f"❌ URL收集失敗 {legislator}-{platform}: {e}")
+                    url_results.append({
+                        'legislator': legislator,
+                        'platform': platform,
+                        'url_count': 0,
+                        'status': 'failed',
+                        'error': str(e)
+                    })
 
-                # 每個任務完成後稍作延遲，避免資源競爭
-                time.sleep(2)
-                
-            except Exception as e:
-                self.logger.error(f"❌ URL收集失敗 {legislator}-{platform}: {e}")
-                url_results.append({
-                    'legislator': legislator,
-                    'platform': platform,
-                    'url_count': 0,
-                    'status': 'failed',
-                    'error': str(e)
-                })
-
+        self.logger.info(f"🎉 URL收集完成: {len(url_results)} 個任務")
         return url_results
 
     def _collect_urls_only(self, legislator: str, platform: str, days: int) -> int:
@@ -837,10 +854,8 @@ class SimpleCrawlerManager:
             self.logger.error(f"URL收集失敗 {legislator}-{platform}: {e}")
             return 0
 
-    def _process_data_only(self, legislators: List[str], platforms: List[str], youtube_only_analysis: bool = False, processed_user_ids: Dict[str, set] = None) -> Dict:
+    def _process_data_only(self, legislators: List[str], platforms: List[str], youtube_only_analysis: bool = False, target_type: str = "legislator") -> Dict:
         """僅執行數據處理階段"""
-        if processed_user_ids is None:
-            processed_user_ids = {}
             
         try:
             self.logger.info("🔄 開始數據處理階段...")
@@ -856,45 +871,14 @@ class SimpleCrawlerManager:
                 merge_platforms = platforms
                 
             data_integrator = DataIntegrator()
-            integration_results = data_integrator.integrate_all_legislators(legislators, merge_platforms)
+            integration_results = data_integrator.integrate_all_legislators(legislators, merge_platforms, target_type)
             
             if not integration_results.get('success', False):
                 self.logger.error("❌ 數據統整失敗")
                 return {'success': False, 'stage': 'integration'}
 
-            # 階段3.5: 用戶數據處理 - 新增步驟，支援重複用戶處理
-            if youtube_only_analysis:
-                self.logger.info("👥 階段3.5: YouTube專用用戶數據處理...")
-                self.logger.info("📋 只處理YouTube數據，但保留與PTT的合併結果")
-            else:
-                self.logger.info("👥 階段3.5: 用戶數據處理...")
-                
-            try:
-                from user_data_processor import process_legislators_data
-                
-                # 顯示重複用戶處理信息
-                total_processed_users = sum(len(users) for users in processed_user_ids.values())
-                if total_processed_users > 0:
-                    self.logger.info(f"📋 重複用戶處理: 將跳過 {total_processed_users} 個已處理用戶")
-                    for legislator, users in processed_user_ids.items():
-                        if users:
-                            self.logger.info(f"  - {legislator}: {len(users)} 個已處理用戶")
-                
-                # 傳遞processed_user_ids給用戶數據處理器
-                user_data_success = process_legislators_data(
-                    specific_legislators=legislators,
-                    force_reprocess=False,
-                    quiet=True,
-                    processed_user_ids=processed_user_ids  # 新增參數
-                )
-                if not user_data_success:
-                    self.logger.warning("⚠️ 用戶數據處理部分失敗，但繼續進行")
-                else:
-                    self.logger.info("✅ 用戶數據處理完成")
-            except ImportError as e:
-                self.logger.warning(f"⚠️ 無法導入用戶數據處理模組: {e}")
-            except Exception as e:
-                self.logger.error(f"❌ 用戶數據處理失敗: {e}")
+            # 階段3.5: 用戶數據處理 - 已整合到其他階段
+            self.logger.info("✅ 用戶數據處理已整合到數據統整階段")
 
             # 阶段4: 用户分析 (Gemini) - 已禁用
             self.logger.info("⚠️ 階段4: Gemini用戶分析已禁用（模組未安裝）")
@@ -925,7 +909,7 @@ class SimpleCrawlerManager:
         self.logger.warning("⚠️ YouTube專用Gemini分析已禁用（模組未安裝）")
         return {'success': True, 'message': 'YouTube專用Gemini分析已禁用'}
 
-    def _complete_data_processing(self, legislators: List[str], platforms: List[str], crawl_results: List[Dict], youtube_only_analysis: bool, processed_user_ids: Dict[str, set]) -> Dict:
+    def _complete_data_processing(self, legislators: List[str], platforms: List[str], crawl_results: List[Dict], youtube_only_analysis: bool, target_type: str = "legislator") -> Dict:
         """完整的数据处理流程 - 阶段3-6"""
         try:
             # 统计爬取结果
@@ -933,7 +917,7 @@ class SimpleCrawlerManager:
             self.logger.info(f"📊 爬取完成: 總共 {total_crawled} 條數據")
 
             # 执行数据处理 (阶段3-6)
-            return self._process_data_only(legislators, platforms, youtube_only_analysis, processed_user_ids)
+            return self._process_data_only(legislators, platforms, youtube_only_analysis, target_type)
             
         except Exception as e:
             self.logger.error(f"❌ 完整數據處理失敗: {e}")

@@ -42,8 +42,8 @@ class GeminiAnalyzer:
         self.crawler_data_collection = None
         
         # 並行處理配置 - 多執行緒模式
-        self.max_workers = 4  # 使用4個執行緒，提高處理速度
-        self.batch_size = 20  # 降低批次大小，避免單次請求過大 
+        self.max_workers = 8  # 使用8個執行緒，大幅提高處理速度
+        self.batch_size = 50  # 增加批次大小，提高效率 
         
         # 進度統計 - 使用線程安全的計數器
         self.progress_lock = threading.Lock()
@@ -53,11 +53,11 @@ class GeminiAnalyzer:
         # 立委數據隔離鎖 - 防止數據混淆
         self.legislator_locks = {}
         
-        # 初始化限流器 - 針對 Flash-Lite 優化（多執行緒模式）
+        # 初始化限流器 - 針對付費用戶 v1 優化（大幅提升速度）
         self.rate_limiter = GeminiRateLimiter(
-            requests_per_minute=60,     # 每分鐘60個請求 (4執行緒 x 15請求/分鐘)
-            requests_per_hour=2000,     # 每小時2000個請求
-            requests_per_day=20000      # 每天20000個請求
+            requests_per_minute=300,    # 每分鐘300個請求 (付費用戶 v1 等級)
+            requests_per_hour=10000,    # 每小時10000個請求
+            requests_per_day=100000     # 每天100000個請求
         )
         
         # 確保目錄存在
@@ -176,6 +176,56 @@ class GeminiAnalyzer:
 - 若出現嘲諷、反話、雙關語、鄉民語氣，需判斷是否為反語，並根據語境還原真實立場。
 - 留言若批評{target}相關內容傾向 NEGATIVE，支持{target}相關內容傾向 POSITIVE。
 - 若內容太模糊，可根據語氣合理推測立場，但不強行猜測。
+
+【情緒分類規則】
+請從以下八種英文小寫情緒中選擇最符合者：
+- anger: 氣、火大、無恥、去死、惱怒、抓狂、氣死人
+- disgust: 噁、垃圾、爛、快吐、髒、惡心、臭
+- fear: 怕、恐、好可怕、擔憂、不安、害怕
+- surprise: 竟然、傻眼、沒想到、驚呆、嚇到、不可思議
+- joy: 太好了、爽翻、開心、歡呼、開心到不行
+- trust: 支持、相信、挺你、信任、為你加油
+- anticipation: 期待、快點、拭目以待、等著瞧、有感覺
+- sadness: 可憐、難過、失望、痛心、心碎、悲傷
+
+【輸出格式】
+請務必以以下 JSON Schema 格式回傳，不要包含任何其他文字：
+{{
+  "Label": "POSITIVE" | "NEGATIVE",
+  "Emotion": "joy" | "trust" | "anticipation" | "sadness" | "surprise" | "disgust" | "fear" | "anger"
+}}
+
+【使用者留言內容】
+使用者：{user_name}
+留言內容：{combined_content}
+
+請分析並回傳 JSON 結果：
+        """
+        elif mode == "politician":
+            return f"""
+你是一位專業的語意理解與輿情分析員，任務是根據政治留言的語意、情緒與立場，判斷其對於「政治人物{target}的情緒與立場判斷」，並回傳格式正確的 JSON 結果。
+支持{target}是正面(POSITIVE)
+反對{target}是負面(NEGATIVE)
+
+【分析任務】
+請根據下列使用者的所有留言內容，判斷：
+1. 該使用者的每一則留言，判斷整體立場（Label）：
+   - 是否支持{target}（POSITIVE）？
+   - 或是反對{target}（NEGATIVE）？
+
+2. 該使用者留言情緒（Emotion）：從以下八種中選擇最接近的情緒。判斷原則：假如用戶偏向支持{target}則情緒請往正面情緒為優先，反之用戶反對{target}情緒則是負面情緒為優先。
+3. 最後說明評判的原因
+
+【立場分類規則】
+- POSITIVE：留言表達支持{target}，或正面評價{target}的政策、言論、行為。
+- NEGATIVE：留言反對{target}，或負面評價{target}的政策、言論、行為。
+- 若留言內容模糊或無法判斷，請以語氣傾向與上下文意圖推論最可能立場。
+
+【強化判讀重點】
+- 若出現嘲諷、反話、雙關語、鄉民語氣，需判斷是否為反語，並根據語境還原真實立場。
+- 留言若批評{target}相關內容傾向 NEGATIVE，支持{target}相關內容傾向 POSITIVE。
+- 若內容太模糊，可根據語氣合理推測立場，但不強行猜測。
+- 忽略新聞網站來源文字
 
 【情緒分類規則】
 請從以下八種英文小寫情緒中選擇最符合者：
@@ -433,7 +483,7 @@ class GeminiAnalyzer:
     
     def analyze_legislator_emotions(self, legislator_name: str, user_data: Dict[str, Any], 
                                   positive_party: str = "國民黨", negative_party: str = "民進黨",
-                                  batch_size: int = 500) -> bool:
+                                  batch_size: int = 1000) -> bool:
         """
         分析特定立委的情感資料
         
@@ -548,7 +598,7 @@ class GeminiAnalyzer:
             logger.error(f"❌ 合併結果失敗: {e}")
             return False
 
-    def get_need_rerun_records(self, targets: List[str] = None, mode: str = "legislators") -> List[Dict]:
+    def get_need_rerun_records(self, targets: List[str] = None, target_type: str = "legislator") -> List[Dict]:
         """
         從MongoDB獲取需要分析的記錄：
         1. need_reRun=true 的記錄
@@ -557,7 +607,7 @@ class GeminiAnalyzer:
         
         Args:
             targets: 要分析的目標列表（立委或事件），如果為None則分析所有目標
-            mode: 分析模式，"legislators" 或 "events"
+            target_type: 目標類型，"legislator"、"politician" 或 "event"
             
         Returns:
             List[Dict]: 需要重新分析的記錄列表
@@ -584,7 +634,7 @@ class GeminiAnalyzer:
                         "$or": [
                             {"情感標籤": {"$exists": False}},
                             {"情感標籤": None},
-                            {"情感標籤": ""},
+                            {"情感標籤": "未分析"},
                             {"情感標籤": "null"},
                             {"情緒": {"$exists": False}},
                             {"情緒": None},
@@ -598,6 +648,10 @@ class GeminiAnalyzer:
             if targets:
                 query["target"] = {"$in": targets}
             
+            # 添加 target_type 過濾
+            if target_type:
+                query["target_type"] = target_type
+            
             # 獲取記錄
             records = list(self.crawler_data_collection.find(query))
             
@@ -607,7 +661,7 @@ class GeminiAnalyzer:
                 "$or": [
                     {"情感標籤": {"$exists": False}},
                     {"情感標籤": None},
-                    {"情感標籤": ""},
+                    {"情感標籤": "未分析"},
                     {"情感標籤": "null"}
                 ],
                 "target": {"$in": targets} if targets else {}
@@ -640,7 +694,7 @@ class GeminiAnalyzer:
             logger.error(f"❌ 獲取MongoDB記錄失敗: {e}")
             return []
     
-    def analyze_mongodb_records(self, targets: List[str] = None, mode: str = "legislators", batch_size: int = 10) -> bool:
+    def analyze_mongodb_records(self, targets: List[str] = None, target_type: str = "legislator", batch_size: int = 50) -> bool:
         """
         分析MongoDB中需要重新分析的記錄：
         1. need_reRun=true 的記錄
@@ -649,7 +703,7 @@ class GeminiAnalyzer:
         
         Args:
             targets: 要分析的目標列表（立委或事件）
-            mode: 分析模式，"legislators" 或 "events"（會被 target_type 覆蓋）
+            target_type: 目標類型，"legislator"、"politician" 或 "event"
             batch_size: 批次大小
             
         Returns:
@@ -660,8 +714,8 @@ class GeminiAnalyzer:
             return False
         
         try:
-            # 獲取需要分析的記錄（不按 mode 過濾，因為我們要根據 target_type 動態選擇）
-            records = self.get_need_rerun_records(targets, None)  # 傳入 None 表示不過濾 mode
+            # 獲取需要分析的記錄（根據 target_type 過濾）
+            records = self.get_need_rerun_records(targets, target_type)
             
             if not records:
                 logger.info("✅ 沒有需要重新分析的記錄")
@@ -744,6 +798,13 @@ class GeminiAnalyzer:
                             logger.info(f"✅ 事件 {target} 分析完成")
                         else:
                             logger.error(f"❌ 事件 {target} 分析失敗")
+                    elif target_type == 'politician':
+                        # 政治人物分析
+                        if self.analyze_politician_records_parallel_safe(target, target_records):
+                            success_count += 1
+                            logger.info(f"✅ 政治人物 {target} 分析完成")
+                        else:
+                            logger.error(f"❌ 政治人物 {target} 分析失敗")
                     else:
                         # 立委分析（預設）
                         if self.analyze_legislator_records_parallel_safe(target, target_records):
@@ -975,6 +1036,75 @@ class GeminiAnalyzer:
             logger.error(f"  ❌ 安全並行分析事件 {event} 失敗: {e}")
             return False
     
+    def analyze_politician_records_parallel_safe(self, politician: str, records: List[Dict]) -> bool:
+        """
+        安全並行分析指定政治人物的記錄 - 確保數據隔離
+        
+        Args:
+            politician: 政治人物姓名
+            records: 該政治人物的記錄列表
+            
+        Returns:
+            bool: 分析是否成功
+        """
+        try:
+            logger.info(f"  🔒 開始安全並行分析政治人物 {politician} 的 {len(records)} 條記錄...")
+            
+            # 計算批次數
+            total_batches = (len(records) + self.batch_size - 1) // self.batch_size
+            
+            logger.info(f"  📊 安全並行處理配置:")
+            logger.info(f"    - 政治人物姓名: {politician}")
+            logger.info(f"    - 總記錄數: {len(records)}")
+            logger.info(f"    - 批次大小: {self.batch_size}")
+            logger.info(f"    - 總批次數: {total_batches}")
+            logger.info(f"    - 並行數: {self.max_workers}")
+            logger.info(f"    - 數據隔離: 啟用")
+            
+            # 將記錄分批 - 確保每個批次都包含政治人物信息
+            batches = []
+            for i in range(0, len(records), self.batch_size):
+                batch = records[i:i + self.batch_size]
+                # 為每個批次添加政治人物信息
+                for record in batch:
+                    record['_politician'] = politician
+                batches.append(batch)
+            
+            # 使用單一執行緒處理（避免API配額問題）
+            success_count = 0
+            for i, batch in enumerate(batches):
+                try:
+                    logger.info(f"  🔄 處理政治人物 {politician} 第 {i+1}/{total_batches} 批次...")
+                    
+                    # 處理批次
+                    batch_success = self._process_politician_batch_safe(batch, politician)
+                    if batch_success:
+                        success_count += len(batch)
+                        logger.info(f"  ✅ 政治人物 {politician} 第 {i+1} 批次處理成功")
+                    else:
+                        logger.warning(f"  ⚠️ 政治人物 {politician} 第 {i+1} 批次處理失敗")
+                    
+                    # 批次間延遲
+                    if i < total_batches - 1:
+                        time.sleep(2)  # 2秒延遲
+                        
+                except Exception as e:
+                    logger.error(f"  ❌ 政治人物 {politician} 第 {i+1} 批次處理異常: {e}")
+                    continue
+            
+            success_rate = (success_count / len(records)) * 100 if records else 0
+            logger.info(f"  🎉 政治人物 {politician} 安全並行分析完成: {success_count}/{len(records)} ({success_rate:.1f}%)")
+            
+            # 生成政治人物分析結果文件
+            if success_count > 0:
+                self._save_politician_analysis_results(politician, records, success_count, total_batches)
+            
+            return success_count > 0
+            
+        except Exception as e:
+            logger.error(f"  ❌ 安全並行分析政治人物 {politician} 失敗: {e}")
+            return False
+    
     def _save_event_analysis_results(self, event: str, records: List[Dict], success_count: int, total_batches: int) -> bool:
         """
         保存事件分析結果到文件
@@ -1092,6 +1222,115 @@ class GeminiAnalyzer:
             
         except Exception as e:
             logger.error(f"  ❌ 保存事件 {event} 分析結果失敗: {e}")
+            return False
+    
+    def _save_politician_analysis_results(self, politician: str, records: List[Dict], success_count: int, total_batches: int) -> bool:
+        """
+        保存政治人物分析結果到文件
+        
+        Args:
+            politician: 政治人物姓名
+            records: 記錄列表
+            success_count: 成功處理的記錄數
+            total_batches: 總批次數
+            
+        Returns:
+            bool: 保存是否成功
+        """
+        try:
+            # 從 MongoDB 查詢已分析的政治人物數據
+            analyzed_records = list(self.db.crawler_data.find(
+                {"target": politician, "情感標籤": {"$exists": True, "$ne": ""}},
+                {"user_name": 1, "留言內容": 1, "情感標籤": 1, "情緒": 1, "platform": 1, "日期": 1}
+            ))
+            
+            if not analyzed_records:
+                logger.warning(f"  ⚠️ 政治人物 {politician} 沒有找到已分析的記錄")
+                return False
+            
+            # 按用戶分組
+            user_analysis = {}
+            for record in analyzed_records:
+                user_name = record.get('user_name', '')
+                if not user_name:
+                    continue
+                
+                if user_name not in user_analysis:
+                    user_analysis[user_name] = {
+                        'user_name': user_name,
+                        'total_comments': 0,
+                        'comments': [],
+                        'platforms': set(),
+                        'sentiment_summary': {
+                            'positive': 0,
+                            'negative': 0,
+                            'neutral': 0
+                        },
+                        'emotion_summary': {}
+                    }
+                
+                # 添加留言
+                comment_data = {
+                    'content': record.get('留言內容', ''),
+                    'platform': record.get('platform', ''),
+                    'date': record.get('日期', ''),
+                    'sentiment': record.get('情感標籤', ''),
+                    'emotion': record.get('情緒', '')
+                }
+                
+                user_analysis[user_name]['comments'].append(comment_data)
+                user_analysis[user_name]['total_comments'] += 1
+                user_analysis[user_name]['platforms'].add(record.get('platform', ''))
+                
+                # 統計情感和情緒
+                sentiment = record.get('情感標籤', '').lower()
+                emotion = record.get('情緒', '').lower()
+                
+                if sentiment == 'positive':
+                    user_analysis[user_name]['sentiment_summary']['positive'] += 1
+                elif sentiment == 'negative':
+                    user_analysis[user_name]['sentiment_summary']['negative'] += 1
+                else:
+                    user_analysis[user_name]['sentiment_summary']['neutral'] += 1
+                
+                if emotion:
+                    user_analysis[user_name]['emotion_summary'][emotion] = user_analysis[user_name]['emotion_summary'].get(emotion, 0) + 1
+            
+            # 轉換 platforms 為列表
+            for user_name, data in user_analysis.items():
+                data['platforms'] = list(data['platforms'])
+            
+            # 構建最終數據
+            final_data = {
+                'politician': politician,
+                'analysis_summary': {
+                    'total_users': len(user_analysis),
+                    'total_comments': sum(data['total_comments'] for data in user_analysis.values()),
+                    'success_rate': (success_count / len(records)) * 100 if records else 0,
+                    'api_keys_used': len(self.api_keys),
+                    'parallel_batches': total_batches,
+                    'batch_size': self.batch_size,
+                    'data_isolation': 'enabled'
+                }
+            }
+            
+            # 保存到文件
+            safe_politician_name = politician.replace(" ", "_").replace("/", "_")
+            output_file = os.path.join(self.final_data_dir, f"{safe_politician_name}_使用者分析.json")
+            
+            # 臨時文件寫入，然後原子性重命名
+            temp_output_file = output_file + ".tmp"
+            with open(temp_output_file, 'w', encoding='utf-8') as f:
+                json.dump(final_data, f, ensure_ascii=False, indent=2, default=str)
+            
+            # 原子性重命名，避免寫入衝突
+            os.replace(temp_output_file, output_file)
+            
+            logger.info(f"  💾 政治人物分析結果已安全保存: {output_file}")
+            return True
+            
+        except Exception as e:
+            logger.error(f"  ❌ 保存政治人物 {politician} 分析結果失敗: {e}")
             return False
     
     def analyze_legislator_records(self, legislator: str, records: List[Dict]) -> bool:
@@ -1309,6 +1548,62 @@ class GeminiAnalyzer:
             
         except Exception as e:
             logger.error(f"    ❌ 安全處理事件 {event} 批次失敗: {e}")
+            return False
+    
+    def _process_politician_batch_safe(self, batch: List[Dict], politician: str) -> bool:
+        """
+        安全處理政治人物批次 - 確保數據隔離
+        
+        Args:
+            batch: 批次記錄列表
+            politician: 政治人物姓名
+            
+        Returns:
+            bool: 處理是否成功
+        """
+        try:
+            logger.info(f"    🔒 開始安全處理政治人物 {politician} 批次 ({len(batch)} 條記錄)")
+            
+            success_count = 0
+            for record in batch:
+                try:
+                    user_name = record.get('user_name', '')
+                    content = record.get('留言內容', '')
+                    record_id = record.get('_id')
+                    
+                    if not user_name or not content or not record_id:
+                        logger.warning(f"    ⚠️ 跳過無效記錄: {user_name}")
+                        continue
+                    
+                    # 分析用戶內容（使用政治人物模式）
+                    analysis_result = self.analyze_user_content(
+                        content=content,
+                        user_name=user_name,
+                        target=politician,
+                        positive_party="支持",  # 政治人物分析不需要政黨信息
+                        negative_party="反對",
+                        mode="politician"  # 使用政治人物模式
+                    )
+                    
+                    if analysis_result:
+                        # 更新MongoDB中的情感標籤
+                        self.update_mongodb_sentiment(record_id, analysis_result)
+                        success_count += 1
+                        logger.debug(f"    ✅ 政治人物 {politician} 用戶 {user_name} 分析成功")
+                    else:
+                        logger.warning(f"    ⚠️ 政治人物 {politician} 用戶 {user_name} 分析失敗")
+                        
+                except Exception as e:
+                    logger.error(f"    ❌ 分析政治人物 {politician} 用戶 {user_name} 失敗: {e}")
+                    continue
+            
+            success_rate = (success_count / len(batch)) * 100 if batch else 0
+            logger.info(f"    🎉 政治人物 {politician} 批次處理完成: {success_count}/{len(batch)} ({success_rate:.1f}%)")
+            
+            return success_count > 0
+            
+        except Exception as e:
+            logger.error(f"    ❌ 安全處理政治人物 {politician} 批次失敗: {e}")
             return False
     
     def update_mongodb_sentiment(self, record_id, analysis_result: Dict):
@@ -1553,7 +1848,7 @@ class GeminiAnalyzer:
         self.legislator_locks.clear()
         logger.info("🔒 立委數據隔離鎖已清理")
 
-def analyze_legislators_emotions(legislators: List[str] = None, batch_size: int = 500, 
+def analyze_legislators_emotions(legislators: List[str] = None, batch_size: int = 1000, 
                                  quiet: bool = False, incremental: bool = True, 
                                  platform_filter: str = None, base_dir: str = ".") -> bool:
     """

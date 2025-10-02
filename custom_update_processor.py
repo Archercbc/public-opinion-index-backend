@@ -62,6 +62,7 @@ class CustomUpdateProcessor:
             self.mongo_client.close()
             logger.info("🔌 MongoDB連接已關閉")
     
+    
     def process_legislator_final_data(self, legislator: str) -> bool:
         """
         處理單個立委的最終資料
@@ -115,7 +116,10 @@ class CustomUpdateProcessor:
                 emotion = user_data.get('情緒', '')
                 content = user_data.get('整合留言內容', '')
                 platform = 'facebook'
-                date = user_data.get('日期', '')
+                raw_date = user_data.get('日期', '')
+                
+                # 直接使用原始日期（已經是標準格式）
+                date = raw_date
                 
                 if not user_name:
                     logger.warning(f"  ⚠️ 跳過無用戶名的資料")
@@ -129,7 +133,7 @@ class CustomUpdateProcessor:
                     self._update_existing_document(existing_doc['_id'], sentiment_label, emotion)
                     logger.debug(f"  ✅ 更新現有資料: {user_name}")
                 else:
-                    # 插入新資料
+                    # 插入新資料（已分析完成，不需要重新判斷）
                     self._insert_new_document(legislator, user_name, sentiment_label, emotion, content, platform, date)
                     logger.debug(f"  ✅ 插入新資料: {user_name}")
                 
@@ -292,9 +296,10 @@ class CustomUpdateProcessor:
         if legislators is None:
             legislators = self.legislators
         
-        logger.info(f"🚀 開始執行自定義更新流程...")
-        logger.info(f"  - 流程：處理final_data → 更新MongoDB → 生成統計數據")
+        logger.info(f"🚀 開始執行Facebook資料更新流程...")
+        logger.info(f"  - 流程：讀取fb_data → 更新MongoDB → 生成統計數據")
         logger.info(f"  - 立委數量: {len(legislators)}")
+        logger.info(f"  - 所有資料已分析完成，直接更新到MongoDB")
         
         try:
             # 1. 處理final_data並更新MongoDB
