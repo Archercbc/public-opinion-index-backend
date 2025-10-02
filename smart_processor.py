@@ -9,8 +9,9 @@ import os
 import sys
 import json
 import logging
+import re
 from typing import List, Dict, Any, Optional
-from datetime import datetime
+from datetime import datetime, timedelta
 import pymongo
 from pymongo import MongoClient
 
@@ -65,7 +66,7 @@ class SmartDataProcessor:
             logger.error(f"❌ MongoDB連接失敗: {e}")
             self.mongo_client = None
     
-    def update_mongodb_crawler_data_smart(self, targets: List[str] = None, base_dir: str = ".") -> bool:
+    def update_mongodb_crawler_data_smart(self, targets: List[str] = None, base_dir: str = ".", target_type: str = "legislator") -> bool:
         """
         智能更新MongoDB crawler_data（新邏輯：使用 upsert 避免重複）
         
@@ -98,8 +99,6 @@ class SmartDataProcessor:
                 
                 # 讀取gemini格式數據
                 gemini_file = os.path.join(self.base_dir, "crawler", "processed", "user_data", f"{target}_gemini_format.json")
-                logger.info(f"  🔍 嘗試讀取文件: {gemini_file}")
-                logger.info(f"  🔍 文件是否存在: {os.path.exists(gemini_file)}")
                 if not os.path.exists(gemini_file):
                     logger.warning(f"  ⚠️ {target}: 無gemini格式數據文件")
                     continue
@@ -113,7 +112,6 @@ class SmartDataProcessor:
                     try:
                         # 構建用戶數據
                         user_record = self.build_user_record(target, user_name, user_data)
-                        
                         # 智能更新MongoDB
                         if self.smart_update_user_record(user_record):
                             user_count += 1
@@ -149,11 +147,19 @@ class SmartDataProcessor:
         
         # 使用用戶層級的 platform 欄位
         user_platform = user_data.get('platform', 'unknown')
-        platforms = [user_platform] if user_platform else ['unknown']
+        platforms = [user_platform] if user_platform and user_platform != 'unknown' else []
+        
+        # 調試日誌
+        logger.debug(f"🔍 用戶 {user_name} 的初始平台信息: user_platform={user_platform}, platforms={platforms}")
         
         for comment in user_data.get('comments', []):
-            # comments 中不再有 source 欄位，使用用戶層級的 platform
-            platform = user_platform
+            # 優先使用 comment 中的 platform 欄位，如果沒有則使用用戶層級的 platform
+            platform = comment.get('platform', user_platform)
+            
+            # 將平台添加到 platforms 列表中
+            if platform and platform != 'unknown' and platform not in platforms:
+                platforms.append(platform)
+                logger.debug(f"🔍 添加平台 {platform} 到用戶 {user_name} 的平台列表")
             
             comment_text = f"平台：{platform}\n"
             if comment.get('標題'):
@@ -170,12 +176,13 @@ class SmartDataProcessor:
             all_comments.append(comment_text)
         
 
-        # 從留言中提取 target_type（如果有的話）
-        target_type = 'legislator'  # 預設為 legislator
-        for comment in user_data.get('comments', []):
-            if comment.get('target_type'):
-                target_type = comment.get('target_type')
-                break
+        # 從 user_data 頂層或留言中提取 target_type（如果有的話）
+        target_type = user_data.get('target_type', 'legislator')  # 先檢查頂層，預設為 legislator
+        if target_type == 'legislator':  # 如果頂層沒有，再從 comments 中提取
+            for comment in user_data.get('comments', []):
+                if comment.get('target_type'):
+                    target_type = comment.get('target_type')
+                    break
         
         # 檢查是否已有情感標籤和情緒
         has_sentiment = False
@@ -194,21 +201,107 @@ class SmartDataProcessor:
             has_sentiment = sentiment and sentiment.strip() and sentiment not in ["", "null", None]
             has_emotion = emotion and emotion.strip() and emotion not in ["", "null", None]
         
+        # 處理日期：如果是相對時間格式，轉換為標準日期
+        processed_date = latest_date
+        if latest_date and self._is_relative_date(latest_date):
+            processed_date = self._convert_relative_date_to_absolute(latest_date)
+
         # 構建記錄
+        final_platform = ",".join(list(set(platforms))) if platforms else 'unknown'
+        logger.debug(f"🔍 用戶 {user_name} 的最終平台信息: platforms={platforms}, final_platform={final_platform}")
+        
         record = {
             "target": target,  # 使用 target 欄位
             "user_name": user_name,
             "留言內容": "\n---\n".join(all_comments),
             "情感標籤": "",
             "情緒": "",
-            "日期": latest_date or datetime.now().strftime("%Y-%m-%d"),  # 使用最新的留言日期
-            "platform": ",".join(list(set(platforms))),
+            "日期": processed_date or datetime.now().strftime("%Y-%m-%d"),  # 使用處理後的日期
+            "platform": final_platform,
             "target_type": target_type,  # 添加目標類型
             "last_updated": datetime.utcnow(),
             "need_reRun": not (has_sentiment and has_emotion)  # 如果已有情感標籤和情緒就設為false
         }
         
         return record
+    
+    def _convert_relative_date_to_absolute(self, relative_date: str) -> str:
+        """
+        將相對日期轉換為絕對日期
+        
+        Args:
+            relative_date: 相對日期字符串，如"1 個月前"、"2 週前"等
+            
+        Returns:
+            str: 絕對日期字符串，格式為"YYYY-MM-DD"
+        """
+        try:
+            # 移除可能的編輯標記和空格
+            clean_date = re.sub(r'\s*\(已編輯\)', '', relative_date.strip())
+            
+            # 獲取當前日期
+            now = datetime.now()
+            
+            # 處理不同的相對時間格式
+            if '小時前' in clean_date or '小時' in clean_date:
+                hours = int(re.search(r'(\d+)', clean_date).group(1))
+                target_date = now - timedelta(hours=hours)
+            elif '天前' in clean_date or '天' in clean_date:
+                days = int(re.search(r'(\d+)', clean_date).group(1))
+                target_date = now - timedelta(days=days)
+            elif '週前' in clean_date or '週' in clean_date:
+                weeks = int(re.search(r'(\d+)', clean_date).group(1))
+                target_date = now - timedelta(weeks=weeks)
+            elif '個月前' in clean_date or '個月' in clean_date:
+                months = int(re.search(r'(\d+)', clean_date).group(1))
+                # 簡化處理：1個月約等於30天
+                target_date = now - timedelta(days=months * 30)
+            elif '年前' in clean_date or '年' in clean_date:
+                years = int(re.search(r'(\d+)', clean_date).group(1))
+                target_date = now - timedelta(days=years * 365)
+            elif ' 小時前' in clean_date or '小時' in clean_date:
+                hours = int(re.search(r'(\d+)', clean_date).group(1))
+                target_date = now - timedelta(hours=hours)
+            elif ' 天前' in clean_date or '天' in clean_date:
+                days = int(re.search(r'(\d+)', clean_date).group(1))
+                target_date = now - timedelta(days=days)
+            elif ' 週前' in clean_date or '週' in clean_date:
+                weeks = int(re.search(r'(\d+)', clean_date).group(1))
+                target_date = now - timedelta(weeks=weeks)
+            elif ' 個月前' in clean_date or '個月' in clean_date:
+                months = int(re.search(r'(\d+)', clean_date).group(1))
+                # 簡化處理：1個月約等於30天
+                target_date = now - timedelta(days=months * 30)
+            elif ' 年前' in clean_date or '年' in clean_date:
+                years = int(re.search(r'(\d+)', clean_date).group(1))
+                target_date = now - timedelta(days=years * 365)
+            else:
+                # 如果無法解析，使用當前日期
+                logger.warning(f"無法解析日期格式: {relative_date}，使用當前日期")
+                target_date = now
+            
+            return target_date.strftime('%Y-%m-%d')
+            
+        except Exception as e:
+            logger.warning(f"日期轉換失敗: {relative_date}，錯誤: {e}，使用當前日期")
+            return datetime.now().strftime('%Y-%m-%d')
+    
+    def _is_relative_date(self, date_str: str) -> bool:
+        """
+        檢查是否為相對日期格式
+        
+        Args:
+            date_str: 日期字符串
+            
+        Returns:
+            bool: 是否為相對日期格式
+        """
+        if not date_str or not isinstance(date_str, str):
+            return False
+        
+        # 檢查是否包含相對時間關鍵詞
+        relative_keywords = ['前', '小時', '天', '週', '個月', '年']
+        return any(keyword in date_str for keyword in relative_keywords)
     
     def smart_update_user_record(self, user_record: Dict) -> bool:
         """
@@ -228,50 +321,40 @@ class SmartDataProcessor:
                 "platform": user_record["platform"]
             })
             
-            if existing_record:
-                # 檢查現有記錄的情感標籤和情緒狀態
-                existing_sentiment = existing_record.get("情感標籤", "")
-                existing_emotion = existing_record.get("情緒", "")
-                has_sentiment = existing_sentiment and existing_sentiment.strip() and existing_sentiment not in ["", "null", None]
-                has_emotion = existing_emotion and existing_emotion.strip() and existing_emotion not in ["", "null", None]
-                
-                # 更新現有記錄 - 根據情感標籤和情緒狀態決定need_reRun
-                update_data = {
+            # 檢查現有記錄的情感標籤和情緒狀態
+            existing_sentiment = existing_record.get("情感標籤", "") if existing_record else ""
+            existing_emotion = existing_record.get("情緒", "") if existing_record else ""
+            has_sentiment = existing_sentiment and existing_sentiment.strip() and existing_sentiment not in ["", "null", None]
+            has_emotion = existing_emotion and existing_emotion.strip() and existing_emotion not in ["", "null", None]
+            
+            # 使用 upsert 操作，避免重複資料
+            result = self.crawler_data_collection.update_one(
+                {
+                    "target": user_record["target"],
+                    "user_name": user_record["user_name"],
+                    "platform": user_record["platform"]
+                },
+                {
                     "$set": {
                         "留言內容": user_record["留言內容"],
-                        "日期": user_record["日期"],
-                        "last_updated": user_record["last_updated"],
-                        "need_reRun": not (has_sentiment and has_emotion)  # 如果已有情感標籤和情緒就設為false
+                        "日期": user_record.get("日期", ""),
+                        "情感標籤": user_record.get("情感標籤", ""),
+                        "情緒": user_record.get("情緒", ""),
+                        "target_type": user_record.get("target_type", "legislator"),
+                        "last_updated": datetime.now(),
+                        "need_reRun": not (has_sentiment and has_emotion)
                     }
-                }
-                
-                # 新邏輯：使用 upsert 操作，避免重複資料
-                result = self.crawler_data_collection.update_one(
-                    {
-                        "target": user_record["target"],
-                        "user_name": user_record["user_name"],
-                        "platform": user_record["platform"],
-                        "日期": user_record.get("日期", "")
-                    },
-                    {
-                        "$set": {
-                            "留言內容": user_record["留言內容"],
-                            "情感標籤": user_record.get("情感標籤", ""),
-                            "情緒": user_record.get("情緒", ""),
-                            "last_updated": datetime.now(),
-                            "need_reRun": not (has_sentiment and has_emotion)
-                        }
-                    },
-                    upsert=True
-                )
-                
-                if result.upserted_id or result.modified_count > 0:
-                    action = "插入" if result.upserted_id else "更新"
-                    logger.debug(f"  ✅ {action}用戶記錄: {user_record['target']} - {user_record['user_name']}")
-                    return True
-                else:
-                    logger.warning(f"  ⚠️ 操作用戶記錄失敗: {user_record['target']} - {user_record['user_name']}")
-                    return False
+                },
+                upsert=True
+            )
+            
+            if result.upserted_id or result.modified_count > 0:
+                action = "插入" if result.upserted_id else "更新"
+                logger.info(f"  ✅ {action}用戶記錄: {user_record['target']} - {user_record['user_name']}")
+                return True
+            else:
+                logger.warning(f"  ⚠️ 操作用戶記錄失敗: {user_record['target']} - {user_record['user_name']}")
+                return False
                     
         except Exception as e:
             logger.error(f"  ❌ 智能更新用戶記錄失敗: {e}")
@@ -544,11 +627,11 @@ class SmartDataProcessor:
             logger.info("🔌 MongoDB連接已關閉")
 
 # 導出函數
-def update_mongodb_crawler_data_smart(targets: List[str] = None, base_dir: str = ".") -> bool:
+def update_mongodb_crawler_data_smart(targets: List[str] = None, base_dir: str = ".", target_type: str = "legislator") -> bool:
     """智能更新MongoDB crawler_data"""
     processor = SmartDataProcessor(base_dir)
     try:
-        return processor.update_mongodb_crawler_data_smart(targets, base_dir)
+        return processor.update_mongodb_crawler_data_smart(targets, base_dir, target_type)
     finally:
         processor.close()
 

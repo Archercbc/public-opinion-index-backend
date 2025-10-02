@@ -36,6 +36,78 @@ class DataIntegrator:
         logger.info(f"  - 數據目錄: {self.data_dir}")
         logger.info(f"  - 處理目錄: {self.processed_dir}")
     
+    def get_existing_mongodb_data(self, target_name: str, target_type: str) -> List[Dict]:
+        """
+        從MongoDB獲取現有資料
+        
+        Args:
+            target_name: 目標名稱
+            target_type: 目標類型
+            
+        Returns:
+            List[Dict]: 現有資料列表
+        """
+        try:
+            from pymongo import MongoClient
+            client = MongoClient('mongodb://localhost:27017/')
+            db = client['legislator_recall']
+            collection = db['crawler_data']
+            
+            # 查詢現有資料
+            query = {
+                'target': target_name,
+                'target_type': target_type
+            }
+            
+            existing_data = list(collection.find(query))
+            logger.info(f"🔍 從MongoDB找到 {len(existing_data)} 條 {target_type} 資料")
+            
+            return existing_data
+            
+        except Exception as e:
+            logger.error(f"❌ 獲取MongoDB資料失敗: {e}")
+            return []
+    
+    def copy_to_politicians_collection(self, legislator_data: List[Dict], target_name: str) -> bool:
+        """
+        將legislator資料複製到politicians collection
+        
+        Args:
+            legislator_data: legislator資料列表
+            target_name: 目標名稱
+            
+        Returns:
+            bool: 複製是否成功
+        """
+        try:
+            from pymongo import MongoClient
+            client = MongoClient('mongodb://localhost:27017/')
+            db = client['legislator_recall']
+            politicians_collection = db['politicians']
+            
+            # 準備複製的資料
+            politician_data = []
+            for item in legislator_data:
+                # 創建副本，修改target_type
+                politician_item = item.copy()
+                politician_item['target_type'] = 'politician'
+                politician_item['original_target_type'] = 'legislator'  # 記錄原始類型
+                politician_item['copied_at'] = datetime.now().isoformat()
+                politician_data.append(politician_item)
+            
+            # 批量插入到politicians collection
+            if politician_data:
+                politicians_collection.insert_many(politician_data)
+                logger.info(f"✅ 成功複製 {len(politician_data)} 條資料到politicians collection")
+                return True
+            else:
+                logger.warning(f"⚠️ 沒有資料需要複製")
+                return False
+                
+        except Exception as e:
+            logger.error(f"❌ 複製到politicians collection失敗: {e}")
+            return False
+    
     def normalize_date_properly(self, date_str: str, platform: str, filename: str = "", crawl_date: str = None) -> Optional[str]:
         """
         正確的日期標準化函數 - 不使用今天日期作為預設值
@@ -221,12 +293,13 @@ class DataIntegrator:
         logger.warning(f"⚠️ 無法解析相對時間且無基準日期: {relative_time}")
         return None
     
-    def integrate_all_platform_data(self, legislator_name: str) -> List[Dict]:
+    def integrate_all_platform_data(self, legislator_name: str, target_type: str = "legislator") -> List[Dict]:
         """
         整合所有平台的數據
         
         Args:
-            legislator_name: 立委姓名
+            legislator_name: 立委或政治人物姓名
+            target_type: 目標類型，"legislator" 或 "politician"
             
         Returns:
             List[Dict]: 整合後的標準化數據列表
@@ -239,7 +312,7 @@ class DataIntegrator:
         platforms = ['youtube', 'ptt', 'threads', 'facebook']
         
         for platform in platforms:
-            platform_data = self.load_platform_data(legislator_name, platform)
+            platform_data = self.load_platform_data(legislator_name, platform, target_type)
             if platform_data:
                 all_data.extend(platform_data)
                 logger.info(f"  ✅ {platform}: {len(platform_data)} 筆數據")
@@ -278,7 +351,7 @@ class DataIntegrator:
         except Exception as e:
             logger.error(f"❌ 保存整合數據失敗: {e}")
     
-    def load_platform_data(self, legislator_name: str, platform: str) -> List[Dict]:
+    def load_platform_data(self, legislator_name: str, platform: str, target_type: str = "legislator") -> List[Dict]:
         """載入並標準化特定平台的數據"""
         platform_dir = os.path.join(self.data_dir, platform)
         if not os.path.exists(platform_dir):
@@ -293,13 +366,13 @@ class DataIntegrator:
                 data = json.load(f)
             
             # 標準化數據格式
-            normalized_data = self.normalize_platform_data(data, platform)
+            normalized_data = self.normalize_platform_data(data, platform, target_type)
             return normalized_data
         except Exception as e:
             logger.error(f"❌ 載入 {platform} 數據失敗: {e}")
             return []
     
-    def normalize_platform_data(self, data: Any, platform: str) -> List[Dict]:
+    def normalize_platform_data(self, data: Any, platform: str, target_type: str = "legislator") -> List[Dict]:
         """標準化平台數據格式"""
         try:
             normalized = []
@@ -347,7 +420,8 @@ class DataIntegrator:
                                                 'video_url': video_url,
                                                 'channel_name': channel_name,
                                                 'publish_time': publish_time,
-                                                'view_count': view_count
+                                                'view_count': view_count,
+                                                'target_type': target_type
                                             })
                                     
                                     # 處理回覆
@@ -405,7 +479,8 @@ class DataIntegrator:
                                     'url': comment.get('url', ''),
                                     'board': comment.get('看板', ''),
                                     'comment_tag': comment.get('comment_tag', ''),
-                                    'post_id': comment.get('post_id', '')
+                                    'post_id': comment.get('post_id', ''),
+                                    'target_type': target_type
                                 })
             
             elif platform == 'threads':
@@ -433,7 +508,8 @@ class DataIntegrator:
                                         'likes': post.get('likes', 0),
                                         'comments': post.get('comments', 0),
                                         'shares': post.get('shares', 0),
-                                        'is_reply': post.get('is_reply', False)
+                                        'is_reply': post.get('is_reply', False),
+                                        'target_type': target_type
                                     })
                             else:
                                 # 舊格式：處理主貼文
@@ -489,7 +565,7 @@ class DataIntegrator:
             logger.error(f"❌ 標準化 {platform} 數據失敗: {e}")
             return []
     
-    def process_to_gemini_format(self, integrated_data: List[Dict], legislator_name: str) -> Dict[str, Any]:
+    def process_to_gemini_format(self, integrated_data: List[Dict], legislator_name: str, target_type: str = "legislator") -> Dict[str, Any]:
         """
         將整合數據處理成Gemini分析格式
         
@@ -516,36 +592,22 @@ class DataIntegrator:
             logger.info(f"  🔄 處理 {platform} 平台數據...")
             
             # 直接處理已標準化的數據
-            processed_users = self.process_normalized_data(data, platform)
+            processed_users = self.process_normalized_data(data, platform, target_type)
             gemini_data.update(processed_users)
         
-        # 為每個用戶添加平台信息並清理 comments 中的 source
+        # 為每個用戶添加平台信息（統一使用 platform 欄位）
         for user_name, user_data in gemini_data.items():
             if isinstance(user_data, dict) and 'comments' in user_data:
                 # 提取平台信息
                 platforms = set()
                 for comment in user_data['comments']:
-                    if 'source' in comment:
-                        platforms.add(comment['source'])
-                        # 移除 comments 中的 source 欄位
-                        del comment['source']
+                    if 'platform' in comment:
+                        platforms.add(comment['platform'])
                 
                 # 設置用戶層級的 platform
-                user_data['platform'] = ','.join(sorted(platforms)) if platforms else 'unknown'
-        
-        # 為每個用戶添加平台信息並清理 comments 中的 source
-        for user_name, user_data in gemini_data.items():
-            if isinstance(user_data, dict) and 'comments' in user_data:
-                # 提取平台信息
-                platforms = set()
-                for comment in user_data['comments']:
-                    if 'source' in comment:
-                        platforms.add(comment['source'])
-                        # 移除 comments 中的 source 欄位
-                        del comment['source']
-                
-                # 設置用戶層級的 platform
-                user_data['platform'] = ','.join(sorted(platforms)) if platforms else 'unknown'
+                final_platform = ','.join(sorted(platforms)) if platforms else 'unknown'
+                user_data['platform'] = final_platform
+                logger.debug(f"🔍 用戶 {user_name} 的平台信息: platforms={platforms}, final_platform={final_platform}")
         
         # 保存Gemini格式數據
         gemini_file = os.path.join(self.user_data_dir, f"{legislator_name}_gemini_format.json")
@@ -564,7 +626,7 @@ class DataIntegrator:
         
         return gemini_data
     
-    def process_normalized_data(self, data: List[Dict], platform: str) -> Dict[str, Any]:
+    def process_normalized_data(self, data: List[Dict], platform: str, target_type: str = "legislator") -> Dict[str, Any]:
         """處理已標準化的數據為Gemini格式"""
         processed_users = {}
         logger.info(f"  🔍 開始處理 {len(data)} 個{platform}項目...")
@@ -587,9 +649,10 @@ class DataIntegrator:
                     '標題': item.get('title', ''),
                     '留言內容': comment_text,
                     '日期': comment_time,  # 使用標準化後的時間
-                    'source': platform,
-                    'target_type': item.get('target_type', 'legislator')  # 添加目標類型
+                    'platform': platform,
+                    'target_type': item.get('target_type', target_type)  # 使用傳入的 target_type
                 }
+                logger.debug(f"🔍 設置 comment_data platform: {platform} for user {user_id}")
                 
                 # 添加到用戶數據
                 if user_id not in processed_users:
@@ -684,7 +747,7 @@ class DataIntegrator:
                 '標題': title,
                 '留言內容': comment_text,
                 '日期': comment_time,
-                'source': platform
+                'platform': platform
             }
             
             # 添加到用戶數據
@@ -733,7 +796,7 @@ class DataIntegrator:
                     '標題': title,
                     '留言內容': comment_text,
                     '日期': comment_time,
-                    'source': platform
+                    'platform': platform
                 }
                 
                 # 添加到用戶數據
@@ -785,7 +848,7 @@ class DataIntegrator:
                     '標題': title,
                     '留言內容': comment_text,
                     '日期': comment_time,
-                    'source': platform
+                    'platform': platform
                 }
                 
                 # 添加到用戶數據
@@ -837,7 +900,7 @@ class DataIntegrator:
                     '標題': title,
                     '留言內容': comment_text,
                     '日期': comment_time,
-                    'source': platform
+                    'platform': platform
                 }
                 
                 # 添加到用戶數據
@@ -890,7 +953,7 @@ class DataIntegrator:
         platform_stats = defaultdict(int)
         for user_info in gemini_data.values():
             for comment in user_info['comments']:
-                platform = comment.get('source', 'unknown')
+                platform = comment.get('platform', 'unknown')
                 platform_stats[platform] += 1
         
         # 日期統計
@@ -922,7 +985,7 @@ class DataIntegrator:
         logger.info(f"📊 統計報告已生成: {stats_file}")
         return statistics
     
-    def integrate_all_legislators(self, legislators: List[str], platforms: List[str] = None) -> Dict[str, Any]:
+    def integrate_all_legislators(self, legislators: List[str], platforms: List[str] = None, target_type: str = "legislator") -> Dict[str, Any]:
         """
         整合所有立委的數據
         
@@ -948,7 +1011,7 @@ class DataIntegrator:
                 logger.info(f"🔄 整合 {legislator_name} 的數據...")
                 
                 # 整合所有平台數據
-                integrated_data = self.integrate_all_platform_data(legislator_name)
+                integrated_data = self.integrate_all_platform_data(legislator_name, target_type)
                 
                 if not integrated_data:
                     logger.warning(f"⚠️ {legislator_name} 沒有找到任何平台數據")
@@ -956,7 +1019,7 @@ class DataIntegrator:
                     continue
                 
                 # 處理為Gemini格式
-                gemini_data = self.process_to_gemini_format(integrated_data, legislator_name)
+                gemini_data = self.process_to_gemini_format(integrated_data, legislator_name, target_type)
                 
                 # 生成統計報告
                 statistics = self.generate_statistics(gemini_data, legislator_name)
@@ -979,25 +1042,33 @@ class DataIntegrator:
         logger.info(f"🎉 數據整合完成: 成功 {success_count}/{len(legislators)} 位立委")
         return result
 
-def integrate_legislator_data(legislator_name: str, base_dir: str = ".") -> Dict[str, Any]:
-    """整合特定立委的所有數據"""
+def integrate_legislator_data(legislator_name: str, base_dir: str = ".", target_type: str = "legislator") -> Dict[str, Any]:
+    """整合特定立委或政治人物的所有數據"""
     integrator = DataIntegrator(base_dir)
     
     try:
         # 整合所有平台數據
-        integrated_data = integrator.integrate_all_platform_data(legislator_name)
+        integrated_data = integrator.integrate_all_platform_data(legislator_name, target_type=target_type)
+        
+        # 如果是politician類型，同時處理MongoDB中現有的legislator資料
+        if target_type == "politician":
+            existing_legislator_data = integrator.get_existing_mongodb_data(legislator_name, "legislator")
+            if existing_legislator_data:
+                logger.info(f"🔄 找到 {len(existing_legislator_data)} 條現有legislator資料，將複製到politicians collection")
+                # 複製legislator資料到politicians collection（不修改原始資料）
+                integrator.copy_to_politicians_collection(existing_legislator_data, legislator_name)
         
         if not integrated_data:
             logger.warning(f"⚠️ {legislator_name} 沒有找到任何平台數據")
             return {}
         
-        # 為每個數據項目添加 target_type 字段（如果沒有則設為 legislator）
+        # 為每個數據項目添加 target_type 字段
         for item in integrated_data:
             if 'target_type' not in item:
-                item['target_type'] = 'legislator'
+                item['target_type'] = target_type
         
         # 處理為Gemini格式
-        gemini_data = integrator.process_to_gemini_format(integrated_data, legislator_name)
+        gemini_data = integrator.process_to_gemini_format(integrated_data, legislator_name, target_type)
         
         # 生成統計報告
         statistics = integrator.generate_statistics(gemini_data, legislator_name)
@@ -1015,7 +1086,7 @@ def integrate_event_data(event_name: str, base_dir: str = ".") -> Dict[str, Any]
     
     try:
         # 整合所有平台數據
-        integrated_data = integrator.integrate_all_platform_data(event_name)
+        integrated_data = integrator.integrate_all_platform_data(event_name, "event")
         
         if not integrated_data:
             logger.warning(f"⚠️ {event_name} 沒有找到任何平台數據")
@@ -1027,7 +1098,7 @@ def integrate_event_data(event_name: str, base_dir: str = ".") -> Dict[str, Any]
                 item['target_type'] = 'event'
         
         # 處理為Gemini格式
-        gemini_data = integrator.process_to_gemini_format(integrated_data, event_name)
+        gemini_data = integrator.process_to_gemini_format(integrated_data, event_name, "event")
         
         # 生成統計報告
         statistics = integrator.generate_statistics(gemini_data, event_name)

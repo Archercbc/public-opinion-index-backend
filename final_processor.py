@@ -416,23 +416,14 @@ def process_legislator_final_data(legislator_name: str, base_dir: str = ".") -> 
         logger.error(f"❌ {legislator_name} 最終數據處理失敗: {e}")
         return False
 
-def process_all_legislators_final_data(base_dir: str = ".", mode: str = "legislators") -> bool:
+def process_all_legislators_final_data(base_dir: str = ".", target_type: str = "legislator") -> bool:
     """處理所有立委的最終數據"""
     processor = FinalProcessor(base_dir)
     
     try:
-        # 根據模式獲取目標列表
-        if mode == "legislators":
-            # 獲取所有立委列表
-            if os.path.exists(processor.final_data_dir):
-                final_files = [f for f in os.listdir(processor.final_data_dir) if f.endswith('_使用者分析.json')]
-                legislators = [f.replace('_使用者分析.json', '') for f in final_files]
-            else:
-                logger.warning(f"⚠️ 最終數據目錄不存在: {processor.final_data_dir}")
-                return False
-        elif mode == "events":
-            # 處理事件模式（如果有特殊邏輯）
-            logger.info("📅 事件模式：處理事件相關的最終數據")
+        # 根據目標類型獲取目標列表
+        if target_type in ["legislator", "politician", "event"]:
+            # 獲取所有目標列表
             if os.path.exists(processor.final_data_dir):
                 final_files = [f for f in os.listdir(processor.final_data_dir) if f.endswith('_使用者分析.json')]
                 legislators = [f.replace('_使用者分析.json', '') for f in final_files]
@@ -440,14 +431,14 @@ def process_all_legislators_final_data(base_dir: str = ".", mode: str = "legisla
                 logger.warning(f"⚠️ 最終數據目錄不存在: {processor.final_data_dir}")
                 return False
         else:
-            logger.error(f"❌ 不支援的模式: {mode}")
+            logger.error(f"❌ 不支援的目標類型: {target_type}")
             return False
         
         if not legislators:
             logger.warning("⚠️ 沒有找到任何立委的最終分析結果")
             return False
         
-        logger.info(f"🔄 開始處理 {len(legislators)} 位立委的最終數據... (模式: {mode})")
+        logger.info(f"🔄 開始處理 {len(legislators)} 位立委的最終數據... (目標類型: {target_type})")
         
         success_count = 0
         for legislator in legislators:

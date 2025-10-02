@@ -116,7 +116,7 @@ def setup_driver(headless=True, retries=3, thread_id=None):
             
         return driver
     except Exception as e:
-        print(f"❌ PTT瀏覽器初始化失敗: {e}")
+        pass
         if retries > 0:
             print(f"重試初始化瀏覽器 ({retries} 次剩餘)")
             time.sleep(2)
@@ -321,7 +321,7 @@ def extract_links(driver, search_term):
             from json_utils import write_json_file
             write_json_file(json_filename, existing_data)
 
-            print(f"🔄 PTT: 當前頁面新增 {len(new_urls)} 個連結（已添加status字段）")
+            pass
         
         # 重新讀取總數統計
         all_data = read_json_file(json_filename, [])
@@ -338,16 +338,16 @@ def fetch_ptt_links(driver, search_term):
     json_filename = None
 
     # 首先執行搜尋
-    print(f"🔍 開始搜尋PTT關鍵字: {search_term}")
+    print(f"開始搜尋PTT關鍵字: {search_term}")
     try:
         # 導航到PTT並執行搜尋
         driver.get("https://www.ptt.cc/bbs/Gossiping/index.html")
-        print("📄 開啟PTT頁面，等待載入...")
+        print("開啟PTT頁面，等待載入...")
         time.sleep(10)
 
         # 處理年齡確認
         if not handle_age_verification(driver):
-            print("❌ 年齡確認失敗，無法繼續搜尋")
+            print("年齡確認失敗，無法繼續搜尋")
             return 0
 
         # 等待搜尋框出現並執行搜尋
@@ -358,11 +358,11 @@ def fetch_ptt_links(driver, search_term):
         search_input.send_keys(search_term)
         search_input.send_keys(Keys.RETURN)
 
-        print(f"✅ 搜尋完成，開始收集連結...")
+        print(f"搜尋完成，開始收集連結...")
         time.sleep(3)
 
     except Exception as e:
-        print(f"❌ PTT搜尋初始化失敗: {e}")
+        print(f"PTT搜尋初始化失敗: {e}")
         return 0
 
     # 超時控制
@@ -459,7 +459,7 @@ def read_urls_from_json(json_filename):
                             print(f"🔄 已從舊檔案 {os.path.basename(old_file)} 讀取 {len(old_urls)} 個 URL")
                             urls.extend(old_urls)
                     except Exception as e:
-                        print(f"⚠️ 讀取舊檔案 {old_file} 時發生錯誤: {e}")
+                        print(f"讀取舊檔案 {old_file} 時發生錯誤: {e}")
     
     # 去重並返回
     unique_urls = list(set(urls))
@@ -934,12 +934,6 @@ def scrape_and_save_ptt_data(urls, search_term, output_dir=None, num_threads=4, 
         while not url_queue.empty():
             remaining = url_queue.qsize()
             processed = total_urls - remaining
-            progress = (processed / total_urls) * 100
-            elapsed = time.time() - start_time
-            speed = processed / elapsed if elapsed > 0 else 0
-            
-            print(f"進度: {processed}/{total_urls} ({progress:.1f}%), "
-                  f"速度: {speed:.2f} URLs/秒, 已用時間: {elapsed:.1f}秒")
             
             # 每隔10分鐘或處理足夠多的URL後保存一次中間結果
             current_time = time.time()
@@ -947,14 +941,12 @@ def scrape_and_save_ptt_data(urls, search_term, output_dir=None, num_threads=4, 
                 try:
                     # 使用執行緒安全的方式保存中間結果
                     if append_json_data(output_path, combined_data, unique_key='ptt_comment_id'):
-                        print(f"✅ 成功保存中間結果，目前處理了 {len(combined_data)} 條記錄")
+                        print(f"已保存中間結果，目前處理了 {len(combined_data)} 條記錄")
                     else:
-                        print(f"❌ 保存中間結果失敗")
+                        print(f"保存中間結果失敗")
 
                     # 清空combined_data，避免重複保存
                     combined_data.clear()
-                    
-                    print(f"已保存中間結果，目前處理了 {len(combined_data)} 條記錄")
                     last_save_time = current_time
                 except Exception as e:
                     print(f"保存中間結果時出錯: {e}")
@@ -974,11 +966,11 @@ def scrape_and_save_ptt_data(urls, search_term, output_dir=None, num_threads=4, 
             # 使用append模式保存新抓取的留言
             append_success = append_crawler_data("ptt", search_term, combined_data)
             if append_success:
-                print(f"✅ PTT爬蟲完成，新增 {len(combined_data)} 條記錄")
+                print(f"PTT爬蟲完成，新增 {len(combined_data)} 條記錄")
             else:
-                print(f"⚠️ 部分資料保存失敗")
+                print(f"部分資料保存失敗")
         else:
-            print(f"⚠️ 沒有新的留言資料")
+            print(f"沒有新的留言資料")
         
     return output_path
 
@@ -1020,10 +1012,10 @@ def crawl_ptt(name, num_threads=5, last_crawled_time=None, headless=True, keywor
                     if 'post_id' in item:
                         existing_post_ids.add(item['post_id'])
                         
-                print(f"🔍 已存在 URL: {len(existing_urls)} 個")
-                print(f"🔍 已存在 Post ID: {len(existing_post_ids)} 個")
+                print(f"已存在 URL: {len(existing_urls)} 個")
+                print(f"已存在 Post ID: {len(existing_post_ids)} 個")
         except Exception as e:
-            print(f"⚠️ 讀取現有資料失敗: {e}")
+            print(f"讀取現有資料失敗: {e}")
             existing_data = []
     processed_post_ids = set()
     
@@ -1079,7 +1071,7 @@ def crawl_ptt(name, num_threads=5, last_crawled_time=None, headless=True, keywor
     if keywords:
         search_keywords.extend(keywords)
     
-    print(f"🔍 將使用 {len(search_keywords)} 個關鍵字進行PTT搜尋: {search_keywords}")
+    print(f"將使用 {len(search_keywords)} 個關鍵字進行PTT搜尋")
     
     # 建立主瀏覽器實例
     print(f"為 '{name}' 爬蟲建立主瀏覽器 (headless={headless})")
@@ -1141,7 +1133,7 @@ def crawl_ptt(name, num_threads=5, last_crawled_time=None, headless=True, keywor
                     keyword_urls = read_urls_from_json(json_filename)
                     if keyword_urls:
                         all_urls.update(keyword_urls)  # 使用update避免重複
-                        print(f"✅ 關鍵字 '{current_keyword}' 收集到 {len(keyword_urls)} 個URL，累計: {len(all_urls)} 個")
+                        print(f"關鍵字 '{current_keyword}' 收集到 {len(keyword_urls)} 個URL，累計: {len(all_urls)} 個")
                     else:
                         print(f"⚠️ 關鍵字 '{current_keyword}' 沒有收集到URL")
                 else:
@@ -1475,7 +1467,7 @@ def crawl_ptt_with_pool(name, webdriver_pool, last_crawled_time=None, max_thread
     # 第一步：搜尋文章 URL
     try:
         with webdriver_pool.get_driver() as driver:
-            print(f"🔍 搜尋 {name} 的 PTT 文章...")
+            print(f"搜尋 {name} 的 PTT 文章...")
             
             # 搜尋文章
             if not search_article(driver, name):
@@ -1493,12 +1485,12 @@ def crawl_ptt_with_pool(name, webdriver_pool, last_crawled_time=None, max_thread
                 print("⚠️  沒有找到任何文章URL")
                 return url_json_file, None
             
-            print(f"✅ 找到 {len(all_urls)} 個文章URL")
+            print(f"找到 {len(all_urls)} 個文章URL")
             
             # 🆕 獲取待處理的URL（status為空字符串的URL）
             pending_urls = get_pending_urls(name)
             if not pending_urls:
-                print("✅ 所有URL都已處理完成，無需重新爬取")
+                print("所有URL都已處理完成，無需重新爬取")
                 return url_json_file, data_json_file
             
             print(f"📊 URL統計: 總計 {len(all_urls)} 個，待處理 {len(pending_urls)} 個")
@@ -1695,7 +1687,7 @@ def crawl_ptt_with_pool(name, webdriver_pool, last_crawled_time=None, max_thread
                 print(f"📰 爬取文章: {url}")
                 comments = scrape_ptt_comments_with_title(article_driver, url)
                 if comments:
-                    print(f"✅ 文章爬取完成，收集到 {len(comments)} 條留言")
+                    print(f"文章爬取完成，收集到 {len(comments)} 條留言")
                     # 🆕 更新URL狀態為completed
                     update_url_status(target_name, url, "completed")
                     return comments
@@ -1740,7 +1732,7 @@ def crawl_ptt_with_pool(name, webdriver_pool, last_crawled_time=None, max_thread
         try:
             with open(data_json_file, 'w', encoding='utf-8') as f:
                 json.dump(merged_data, f, ensure_ascii=False, indent=2)
-            print(f"✅ 成功保存 {len(merged_data)} 條留言到 {os.path.basename(data_json_file)}")
+            print(f"成功保存 {len(merged_data)} 條留言到 {os.path.basename(data_json_file)}")
         except Exception as e:
             print(f"❌ 保存資料失敗: {e}")
             return None, None
@@ -1756,7 +1748,7 @@ def crawl_ptt_with_pool(name, webdriver_pool, last_crawled_time=None, max_thread
         # 讀取最終的資料數量
         final_data = read_json_file(data_json_file, [])
 
-        print(f"✅ PTT 爬取完成")
+        print(f"PTT 爬取完成")
         print(f"   處理文章數: {successful_articles}/{len(urls_to_process)}")
         print(f"   新增留言數: {len(all_comments)}")
         print(f"   總記錄數: {len(final_data)}")
@@ -1878,7 +1870,7 @@ def update_url_status(legislator: str, url: str, status: str = "completed"):
             # 寫回文件
             with open(json_filename, 'w', encoding='utf-8') as f:
                 json.dump(data, f, ensure_ascii=False, indent=2)
-            print(f"✅ 已更新URL狀態: {url} -> {status}")
+            print(f"已更新URL狀態: {url} -> {status}")
             return True
         else:
             print(f"⚠️ 未找到URL: {url}")

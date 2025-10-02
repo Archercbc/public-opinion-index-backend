@@ -1089,6 +1089,208 @@ class LegislatorsUpdater:
             logger.error(f"❌ 載入立委列表失敗: {e}")
             return []
 
+    def update_targets_parallel(self, targets: List[str] = None, target_type: str = "legislator", max_workers: int = 12) -> bool:
+        """
+        多執行緒同步更新所有目標的統計集合（統一處理 legislators、politicians、events）
+        
+        Args:
+            targets: 要更新的目標列表
+            target_type: 目標類型 ("legislator", "politician", "event")
+            max_workers: 最大執行緒數
+            
+        Returns:
+            bool: 更新是否成功
+        """
+        if self.local_mongo_client is None:
+            logger.error("❌ 本地MongoDB未連接，無法更新統計集合")
+            return False
+        
+        if targets is None:
+            targets = []
+        
+        self.total_count = len(targets)
+        self.processed_count = 0
+        
+        # 根據 target_type 決定集合名稱和顯示名稱
+        collection_name = f"{target_type}s" if target_type != "legislator" else "legislators"
+        display_name = {
+            "legislator": "立委",
+            "politician": "政治人物", 
+            "event": "事件"
+        }.get(target_type, target_type)
+        
+        logger.info(f"🚀 開始多執行緒更新{display_name}統計集合...")
+        logger.info(f"  - {display_name}數量: {len(targets)}")
+        logger.info(f"  - 目標類型: {target_type}")
+        logger.info(f"  - 集合名稱: {collection_name}")
+        logger.info(f"  - 最大執行緒數: {max_workers}")
+        logger.info(f"  - 使用連接池避免連接洩漏")
+        
+        try:
+            success_count = 0
+            failed_targets = []
+            
+            with ThreadPoolExecutor(max_workers=max_workers) as executor:
+                # 提交所有任務
+                future_to_target = {
+                    executor.submit(self._update_single_target, target, target_type): target 
+                    for target in targets
+                }
+                
+                # 處理完成的任務
+                for future in as_completed(future_to_target):
+                    target = future_to_target[future]
+                    try:
+                        success = future.result()
+                        if success:
+                            success_count += 1
+                        else:
+                            failed_targets.append(target)
+                    except Exception as e:
+                        logger.error(f"❌ {target} 更新失敗: {e}")
+                        failed_targets.append(target)
+            
+            # 輸出結果
+            logger.info(f"🎉 {display_name}統計集合更新完成！")
+            logger.info(f"  - 成功: {success_count}/{len(targets)}")
+            if failed_targets:
+                logger.warning(f"  - 失敗: {failed_targets}")
+            
+            return success_count > 0
+            
+        except Exception as e:
+            logger.error(f"❌ {display_name}統計集合更新失敗: {e}")
+            return False
+
+    def _update_single_target(self, target_name: str, target_type: str) -> bool:
+        """
+        更新單個目標的數據（統一處理 legislators、politicians、events）
+        
+        Args:
+            target_name: 目標名稱
+            target_type: 目標類型 ("legislator", "politician", "event")
+            
+        Returns:
+            bool: 更新是否成功
+        """
+        try:
+            display_name = {
+                "legislator": "立委",
+                "politician": "政治人物", 
+                "event": "事件"
+            }.get(target_type, target_type)
+            
+            logger.info(f"🔄 更新{display_name}: {target_name}")
+            
+            # 從 crawler_data 集合獲取該目標的數據
+            crawler_data = self.local_mongo_client['legislator_recall']['crawler_data']
+            target_data = list(crawler_data.find({
+                'target': target_name,
+                'target_type': target_type
+            }))
+            
+            if not target_data:
+                logger.warning(f"⚠️ {target_name} 沒有找到{display_name}數據")
+                return False
+            
+            # 生成統計數據（使用統一的邏輯）
+            stats = self._generate_target_statistics(target_name, target_data, target_type)
+            
+            # 根據 target_type 決定集合名稱
+            collection_name = f"{target_type}s" if target_type != "legislator" else "legislators"
+            target_collection = self.local_mongo_client['legislator_recall'][collection_name]
+            
+            target_collection.update_one(
+                {'name': target_name},
+                {'$set': {
+                    **stats,
+                    'last_updated': datetime.utcnow()
+                }},
+                upsert=True
+            )
+            
+            logger.info(f"✅ {target_name} {display_name}數據更新完成")
+            return True
+            
+        except Exception as e:
+            logger.error(f"❌ {target_name} {display_name}數據更新失敗: {e}")
+            return False
+
+    def _generate_target_statistics(self, target_name: str, target_data: List[Dict], target_type: str) -> Dict:
+        """
+        生成目標統計數據（統一處理 legislators、politicians、events）
+        
+        Args:
+            target_name: 目標名稱
+            target_data: 目標數據
+            target_type: 目標類型 ("legislator", "politician", "event")
+            
+        Returns:
+            Dict: 統計數據
+        """
+        try:
+            # 基本統計
+            total_posts = len(target_data)
+            
+            # 平台分布
+            platform_stats = {}
+            for item in target_data:
+                platform = item.get('platform', 'unknown')
+                platform_stats[platform] = platform_stats.get(platform, 0) + 1
+            
+            # 情感分析統計
+            sentiment_stats = {
+                'positive': 0,
+                'negative': 0,
+                'neutral': 0
+            }
+            
+            for item in target_data:
+                sentiment = item.get('情感標籤', '')
+                if '支持' in sentiment or '正面' in sentiment:
+                    sentiment_stats['positive'] += 1
+                elif '反對' in sentiment or '負面' in sentiment:
+                    sentiment_stats['negative'] += 1
+                else:
+                    sentiment_stats['neutral'] += 1
+            
+            # 文字雲數據（簡化版）
+            all_text = []
+            for item in target_data:
+                content = item.get('留言內容', '')
+                if content:
+                    all_text.append(content)
+            
+            # 使用 jieba 進行分詞和關鍵詞提取
+            combined_text = ' '.join(all_text)
+            if combined_text:
+                keywords = jieba.analyse.extract_tags(combined_text, topK=50, withWeight=True)
+                wordcloud_data = [{'word': word, 'weight': weight} for word, weight in keywords]
+            else:
+                wordcloud_data = []
+            
+            return {
+                'name': target_name,
+                'target_type': target_type,
+                'total_posts': total_posts,
+                'platform_stats': platform_stats,
+                'sentiment_stats': sentiment_stats,
+                'wordcloud_data': wordcloud_data,
+                'last_updated': datetime.utcnow()
+            }
+            
+        except Exception as e:
+            logger.error(f"❌ 生成 {target_name} 統計數據失敗: {e}")
+            return {
+                'name': target_name,
+                'target_type': target_type,
+                'total_posts': 0,
+                'platform_stats': {},
+                'sentiment_stats': {'positive': 0, 'negative': 0, 'neutral': 0},
+                'wordcloud_data': [],
+                'last_updated': datetime.utcnow()
+            }
+
     # 時間序列統計相關方法已移除，由 TimeSeriesAnalyzer 負責生成
 
 # 導出函數
@@ -1096,14 +1298,30 @@ def update_legislators_collection(legislators: List[str] = None, base_dir: str =
     """更新legislators集合的統計數據"""
     updater = LegislatorsUpdater(base_dir)
     try:
-        return updater.update_legislators_parallel(legislators)
+        return updater.update_targets_parallel(legislators, "legislator")
     finally:
         updater.close()
 
-def update_legislators_collection_parallel(legislators: List[str] = None, base_dir: str = ".", max_workers: int = 12) -> bool:
-    """多執行緒更新legislators集合的統計數據"""
+def update_politicians_collection_parallel(politicians: List[str] = None, base_dir: str = ".", max_workers: int = 12) -> bool:
+    """多執行緒更新politicians集合的統計數據"""
     updater = LegislatorsUpdater(base_dir)
     try:
-        return updater.update_legislators_parallel(legislators, max_workers)
+        return updater.update_targets_parallel(politicians, "politician", max_workers)
+    finally:
+        updater.close()
+
+def update_events_collection_parallel(events: List[str] = None, base_dir: str = ".", max_workers: int = 12) -> bool:
+    """多執行緒更新events集合的統計數據"""
+    updater = LegislatorsUpdater(base_dir)
+    try:
+        return updater.update_targets_parallel(events, "event", max_workers)
+    finally:
+        updater.close()
+
+def update_targets_collection_parallel(targets: List[str] = None, target_type: str = "legislator", base_dir: str = ".", max_workers: int = 12) -> bool:
+    """多執行緒更新指定類型目標的統計數據（統一函數）"""
+    updater = LegislatorsUpdater(base_dir)
+    try:
+        return updater.update_targets_parallel(targets, target_type, max_workers)
     finally:
         updater.close()

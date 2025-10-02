@@ -104,19 +104,201 @@ def sync_legislators_to_atlas(legislators=None):
         traceback.print_exc()
         return False
 
+def sync_politicians_to_atlas(politicians=None):
+    """
+    同步politicians集合到Atlas MongoDB
+    
+    Args:
+        politicians: 要同步的政治人物列表，如果為None則同步所有政治人物
+        
+    Returns:
+        bool: 同步是否成功
+    """
+    logger.info("🔄 同步politicians集合到Atlas MongoDB...")
+    
+    try:
+        import config
+        from pymongo import MongoClient
+        
+        # 獲取配置
+        config_obj = config.CurrentConfig()
+        
+        # 連接本地MongoDB
+        local_client = MongoClient('mongodb://localhost:27017/')
+        local_db = local_client['legislator_recall']
+        
+        # 連接Atlas MongoDB
+        atlas_client = MongoClient(config_obj.MONGODB_URI)
+        atlas_db = atlas_client[config_obj.MONGODB_DBNAME]
+        
+        logger.info("✅ 數據庫連接成功")
+        
+        # 如果沒有指定政治人物，則同步所有政治人物
+        if politicians is None:
+            politicians = local_db.politicians.distinct('name')
+            logger.info(f"📊 將同步所有 {len(politicians)} 位政治人物")
+        
+        success_count = 0
+        total_count = len(politicians)
+        
+        for politician_name in politicians:
+            try:
+                # 從本地獲取政治人物數據
+                local_politician = local_db.politicians.find_one({'name': politician_name})
+                
+                if not local_politician:
+                    logger.warning(f"⚠️ 本地找不到政治人物: {politician_name}")
+                    continue
+                
+                # 移除_id字段避免衝突
+                local_politician.pop('_id', None)
+                
+                # 同步到Atlas
+                atlas_db.politicians.update_one(
+                    {'name': politician_name},
+                    {'$set': local_politician},
+                    upsert=True
+                )
+                
+                success_count += 1
+                logger.info(f"✅ 同步政治人物: {politician_name} ({success_count}/{total_count})")
+                
+            except Exception as e:
+                logger.error(f"❌ 同步政治人物 {politician_name} 失敗: {e}")
+                continue
+        
+        logger.info(f"🎉 politicians同步完成: {success_count}/{total_count} 成功")
+        return success_count > 0
+        
+    except Exception as e:
+        logger.error(f"❌ 同步politicians到Atlas失敗: {e}")
+        return False
+    finally:
+        if 'local_client' in locals():
+            local_client.close()
+        if 'atlas_client' in locals():
+            atlas_client.close()
+
+def sync_events_to_atlas(events=None):
+    """
+    同步events集合到Atlas MongoDB
+    
+    Args:
+        events: 要同步的事件列表，如果為None則同步所有事件
+        
+    Returns:
+        bool: 同步是否成功
+    """
+    logger.info("🔄 同步events集合到Atlas MongoDB...")
+    
+    try:
+        import config
+        from pymongo import MongoClient
+        
+        # 獲取配置
+        config_obj = config.CurrentConfig()
+        
+        # 連接本地MongoDB
+        local_client = MongoClient('mongodb://localhost:27017/')
+        local_db = local_client['legislator_recall']
+        
+        # 連接Atlas MongoDB
+        atlas_client = MongoClient(config_obj.MONGODB_URI)
+        atlas_db = atlas_client[config_obj.MONGODB_DBNAME]
+        
+        logger.info("✅ 數據庫連接成功")
+        
+        # 如果沒有指定事件，則同步所有事件
+        if events is None:
+            events = local_db.events.distinct('name')
+            logger.info(f"📊 將同步所有 {len(events)} 個事件")
+        
+        success_count = 0
+        total_count = len(events)
+        
+        for event_name in events:
+            try:
+                # 從本地獲取事件數據
+                local_event = local_db.events.find_one({'name': event_name})
+                
+                if not local_event:
+                    logger.warning(f"⚠️ 本地找不到事件: {event_name}")
+                    continue
+                
+                # 移除_id字段避免衝突
+                local_event.pop('_id', None)
+                
+                # 同步到Atlas
+                atlas_db.events.update_one(
+                    {'name': event_name},
+                    {'$set': local_event},
+                    upsert=True
+                )
+                
+                success_count += 1
+                logger.info(f"✅ 同步事件: {event_name} ({success_count}/{total_count})")
+                
+            except Exception as e:
+                logger.error(f"❌ 同步事件 {event_name} 失敗: {e}")
+                continue
+        
+        logger.info(f"🎉 events同步完成: {success_count}/{total_count} 成功")
+        return success_count > 0
+        
+    except Exception as e:
+        logger.error(f"❌ 同步events到Atlas失敗: {e}")
+        return False
+    finally:
+        if 'local_client' in locals():
+            local_client.close()
+        if 'atlas_client' in locals():
+            atlas_client.close()
+
+def sync_all_collections_to_atlas():
+    """
+    同步所有集合到Atlas MongoDB
+    
+    Returns:
+        bool: 同步是否成功
+    """
+    logger.info("🔄 開始同步所有集合到Atlas MongoDB...")
+    
+    try:
+        # 同步legislators
+        legislators_success = sync_legislators_to_atlas()
+        
+        # 同步politicians
+        politicians_success = sync_politicians_to_atlas()
+        
+        # 同步events
+        events_success = sync_events_to_atlas()
+        
+        all_success = legislators_success and politicians_success and events_success
+        
+        if all_success:
+            logger.info("🎉 所有集合同步完成！")
+        else:
+            logger.warning("⚠️ 部分集合同步失敗")
+        
+        return all_success
+        
+    except Exception as e:
+        logger.error(f"❌ 同步所有集合失敗: {e}")
+        return False
+
 def main():
     """主函數"""
     print("🚀 Atlas同步腳本")
     print(f"⏰ 開始時間: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
     
     try:
-        # 同步所有立委
-        success = sync_legislators_to_atlas()
+        # 同步所有集合
+        success = sync_all_collections_to_atlas()
         
         if success:
-            print("✅ 同步成功！")
+            print("✅ 所有集合同步成功！")
         else:
-            print("❌ 同步失敗")
+            print("❌ 部分集合同步失敗")
             
     except Exception as e:
         print(f"❌ 同步失敗: {e}")
