@@ -32,7 +32,7 @@ try:
     from smart_processor import update_mongodb_crawler_data_smart, update_sentiment_labels_from_gemini, generate_legislators_statistics
     from time_series_analyzer import TimeSeriesAnalyzer
 except ImportError as e:
-    pass
+    print(f"❌ 模組導入失敗: {e}")
     sys.exit(1)
 
 # 設置日誌
@@ -44,6 +44,12 @@ logging.basicConfig(
         logging.StreamHandler()
     ]
 )
+
+# 設置第三方套件為安靜模式
+logging.getLogger('WDM').setLevel(logging.WARNING)
+logging.getLogger('selenium').setLevel(logging.WARNING)
+logging.getLogger('selenium.webdriver.remote.remote_connection').setLevel(logging.WARNING)
+logging.getLogger('urllib3').setLevel(logging.WARNING)
 logger = logging.getLogger(__name__)
 
 class BatchStatus(Enum):
@@ -98,7 +104,7 @@ class IntelligentSocialMediaAnalyzer:
         self.status_file = os.path.join(base_dir, "batch_status.json")
 
     """      0   """
-    def load_legislators(self) -> List[str]:
+    def load_legislators(self, skip_legislators: List[str] = None) -> List[str]:
         """從 MongoDB legislators 集合動態載入立委名單"""
         try:
             from pymongo import MongoClient
@@ -110,6 +116,12 @@ class IntelligentSocialMediaAnalyzer:
             legislators = legislators_collection.distinct('name')
             client.close()
             
+            # 如果指定要跳過的立委
+            if skip_legislators:
+                original_count = len(legislators)
+                legislators = [leg for leg in legislators if leg not in skip_legislators]
+                logger.info(f"🚫 跳過指定立委: {skip_legislators}")
+            
             logger.info(f"📊 從 MongoDB 載入 {len(legislators)} 位立委")
             return legislators
             
@@ -117,13 +129,22 @@ class IntelligentSocialMediaAnalyzer:
             logger.error(f"❌ 從 MongoDB 載入立委名單失敗: {e}")
             logger.info("🔄 使用預設立委名單...")
             # 備用預設名單
-            return [
+            legislators = [
                 "丁學忠", "傅崐萁", "黃建賓", "洪孟楷", "葉元之", "張智倫", "林德福", "羅明才", 
                 "廖先翔", "王鴻薇", "李彥秀", "羅智強", "林沛祥", "牛煦庭", "涂權吉", "魯明哲", 
                 "萬美玲", "徐巧芯", "賴士葆", "呂玉玲", "邱若華", "鄭正鈐", "徐欣瑩", "林思銘", 
                 "陳超明", "邱鎮軍", "顏寬恒", "楊瓊瓔", "高虹安", "廖偉翔", "黃建豪", "羅廷瑋", 
                 "江啟臣", "馬文君", "游顥", "謝衣鳳"
             ]
+            
+            # 應用跳過邏輯
+            if skip_legislators:
+                original_count = len(legislators)
+                legislators = [leg for leg in legislators if leg not in skip_legislators]
+                logger.info(f"🚫 跳過指定立委: {skip_legislators}")
+                logger.info(f"📊 過濾前: {original_count} 位立委，過濾後: {len(legislators)} 位立委")
+            
+            return legislators
     
     def load_events(self) -> List[str]:
         """載入事件配置（預設為空，事件通過 --event 參數指定）"""
@@ -282,16 +303,25 @@ class IntelligentSocialMediaAnalyzer:
             logger.warning(f"⚠️ 數據目錄不存在: {data_dir}")
             return []
         
-        # 掃描各平台的數據文件
+        # 掃描各平台的數據文件（支援新的資料夾結構）
         platforms = ['youtube', 'ptt', 'threads', 'facebook']
         for platform in platforms:
             platform_dir = os.path.join(data_dir, platform)
             if os.path.exists(platform_dir):
-                for filename in os.listdir(platform_dir):
-                    if filename.endswith('.json'):
-                        # 移除 .json 後綴獲取目標名稱
-                        target_name = filename.replace('.json', '')
-                        available_targets.add(target_name)
+                # 檢查是否有新的子資料夾結構
+                target_type_dir = os.path.join(platform_dir, target_type)
+                if os.path.exists(target_type_dir):
+                    # 新結構：platform/target_type/*.json
+                    for filename in os.listdir(target_type_dir):
+                        if filename.endswith('.json'):
+                            target_name = filename.replace('.json', '')
+                            available_targets.add(target_name)
+                else:
+                    # 舊結構：platform/*.json（向後兼容）
+                    for filename in os.listdir(platform_dir):
+                        if filename.endswith('.json'):
+                            target_name = filename.replace('.json', '')
+                            available_targets.add(target_name)
         
         # 檢查MongoDB中現有記錄的target_type，過濾掉不匹配的目標
         try:
@@ -355,7 +385,7 @@ class IntelligentSocialMediaAnalyzer:
                 
                 if result:
                     success_count += 1
-                    logger.info(f"✅ {target} 數據整合完成")
+                    # logger.info(f"✅ {target} 數據整合完成")
                 else:
                     logger.warning(f"⚠️ {target} 數據整合失敗或無數據")
                 
@@ -1340,6 +1370,25 @@ class IntelligentSocialMediaAnalyzer:
         return [batch for batch in self.batches.values() 
                 if batch.status == BatchStatus.CRAWLED]
     
+    def get_all_batches(self) -> List[BatchItem]:
+        """獲取所有批次"""
+        return list(self.batches.values())
+    
+    def _print_batch_status(self):
+        """顯示當前批次狀態 - 簡化版"""
+        try:
+            active_batches = [batch for batch in self.batches.values() 
+                             if batch.status in [BatchStatus.CRAWLING, BatchStatus.INTEGRATING, 
+                                               BatchStatus.UPDATING, BatchStatus.ANALYZING]]
+            
+            if active_batches:
+                print(f"📊 處理中: {len(active_batches)} 個批次")
+                for batch in active_batches:
+                    print(f"  🔄 {batch.batch_id}: {batch.target_type} - {batch.targets}")
+        except (ValueError, OSError) as e:
+            # 忽略 I/O 錯誤，避免在線程中崩潰
+            logger.debug(f"批次狀態顯示跳過: {e}")
+    
     def _save_batch_status(self):
         """保存批次狀態"""
         try:
@@ -1396,7 +1445,7 @@ class IntelligentSocialMediaAnalyzer:
         self.crawling_thread = threading.Thread(target=self._crawling_worker, daemon=True)
         self.crawling_thread.start()
         
-        # 啟動處理線程
+        # 啟動處理線程（數據整合 + MongoDB更新 + Gemini分析）
         self.processing_thread = threading.Thread(target=self._processing_worker, daemon=True)
         self.processing_thread.start()
         
@@ -1405,106 +1454,159 @@ class IntelligentSocialMediaAnalyzer:
     def stop_async_processing(self):
         """停止異步處理"""
         self.running = False
+        
+        # 清理所有 WebDriver 實例
+        try:
+            if hasattr(self, 'crawler_manager') and self.crawler_manager:
+                if hasattr(self.crawler_manager, 'webdriver_pool'):
+                    self.crawler_manager.webdriver_pool.cleanup_all()
+        except Exception as e:
+            logger.warning(f"⚠️ 清理 WebDriver 時發生錯誤: {e}")
+        
         logger.info("⏹️ 異步處理器已停止")
     
     def _crawling_worker(self):
-        """爬蟲工作線程"""
+        """爬蟲工作線程 - 嚴格按順序執行爬蟲階段，一個批次完成後才開始下一個"""
         while self.running:
             try:
-                batch = self.get_next_batch()
-                if not batch:
+                # 獲取待爬蟲的批次（按創建時間排序）
+                pending_batches = [batch for batch in self.batches.values() 
+                                 if batch.status == BatchStatus.PENDING]
+                pending_batches.sort(key=lambda x: x.created_at)
+                
+                if not pending_batches:
+                    # 檢查是否所有批次都已完成
+                    all_batches = self.get_all_batches()
+                    if all_batches:
+                        completed_count = sum(1 for b in all_batches if b.status in [BatchStatus.COMPLETED, BatchStatus.FAILED])
+                        if completed_count == len(all_batches):
+                            logger.info("🎉 所有批次已完成，爬蟲工作線程退出")
+                            break
                     time.sleep(1)
                     continue
                 
-                logger.info(f"🕷️ 開始爬取批次 {batch.batch_id}: {batch.target_type} - {batch.targets}")
+                # 獲取第一個待處理的批次
+                batch = pending_batches[0]
+                
+                # 檢查是否有前一個批次正在爬蟲
+                # 如果有，則等待其完成
+                crawling_batches = [b for b in self.batches.values() 
+                                  if b.status == BatchStatus.CRAWLING]
+                
+                if crawling_batches:
+                    logger.info(f"⏳ 等待前一個批次爬蟲完成後再開始批次 {batch.batch_id}")
+                    time.sleep(2)
+                    continue
+                
+                # 顯示當前處理中的批次
+                self._print_batch_status()
+                
+                logger.info(f"🔄 開始批次 {batch.batch_id}: {batch.target_type} - {batch.targets}")
                 self.update_batch_status(batch.batch_id, BatchStatus.CRAWLING)
                 
-                # 執行爬蟲
+                # 只執行爬蟲階段
                 success = self._execute_batch_crawling(batch)
                 
                 if success:
-                    logger.info(f"✅ 批次 {batch.batch_id} 爬取完成")
+                    logger.info(f"⏳ 批次 {batch.batch_id} 爬蟲完成，等待數據處理...")
                     self.update_batch_status(batch.batch_id, BatchStatus.CRAWLED)
+                    logger.info(f"✅ 批次 {batch.batch_id} 狀態已更新為 CRAWLED")
                 else:
-                    logger.error(f"❌ 批次 {batch.batch_id} 爬取失敗")
-                    self.update_batch_status(batch.batch_id, BatchStatus.FAILED, "爬取失敗")
+                    logger.error(f"❌ 批次 {batch.batch_id} 爬蟲失敗")
+                    self.update_batch_status(batch.batch_id, BatchStatus.FAILED, "爬蟲失敗")
                 
             except Exception as e:
                 logger.error(f"❌ 爬蟲工作線程錯誤: {e}")
+                import traceback
+                logger.error(f"詳細錯誤: {traceback.format_exc()}")
                 time.sleep(5)
     
     def _processing_worker(self):
-        """處理工作線程（數據整合、MongoDB更新、Gemini分析）"""
+        """處理工作線程 - 數據整合 + MongoDB更新 + Gemini分析（按順序）"""
         while self.running:
             try:
                 # 獲取爬蟲完成待處理的批次
                 crawled_batches = self.get_crawled_batches()
                 if not crawled_batches:
+                    # 調試：顯示當前所有批次的狀態
+                    all_batches = self.get_all_batches()
+                    if all_batches:
+                        status_counts = {}
+                        for batch in all_batches:
+                            status = batch.status.value
+                            status_counts[status] = status_counts.get(status, 0) + 1
+                        logger.debug(f"🔍 當前批次狀態: {status_counts}")
                     time.sleep(1)
                     continue
                 
                 # 按創建時間排序，確保按順序處理
                 crawled_batches.sort(key=lambda x: x.created_at)
                 
-                for batch in crawled_batches:
-                    if batch.status != BatchStatus.CRAWLED:
-                        continue
-                    
-                    logger.info(f"🔄 開始處理批次 {batch.batch_id}: {batch.target_type} - {batch.targets}")
-                    
-                    # 數據整合
-                    self.update_batch_status(batch.batch_id, BatchStatus.INTEGRATING)
-                    success = self._execute_batch_integration(batch)
+                # 處理第一個批次（確保順序）
+                batch = crawled_batches[0]
+                if batch.status != BatchStatus.CRAWLED:
+                    logger.debug(f"⏭️ 跳過批次 {batch.batch_id}，狀態: {batch.status.value}")
+                    continue
+                
+                logger.info(f"🔄 開始處理批次 {batch.batch_id}: {batch.target_type} - {batch.targets}")
+                logger.info(f"📊 找到 {len(crawled_batches)} 個待處理的批次")
+                
+                # 數據整合
+                logger.info(f"  📊 數據整合...")
+                self.update_batch_status(batch.batch_id, BatchStatus.INTEGRATING)
+                success = self._execute_batch_integration(batch)
+                if not success:
+                    self.update_batch_status(batch.batch_id, BatchStatus.FAILED, "數據整合失敗")
+                    continue
+                
+                # MongoDB更新
+                logger.info(f"  🗄️ MongoDB更新...")
+                self.update_batch_status(batch.batch_id, BatchStatus.UPDATING)
+                success = self._execute_batch_mongodb_update(batch)
+                if not success:
+                    self.update_batch_status(batch.batch_id, BatchStatus.FAILED, "MongoDB更新失敗")
+                    continue
+                
+                # Gemini分析（需要按順序進行）
+                with self.gemini_lock:
+                    logger.info(f"  🧠 Gemini分析...")
+                    self.update_batch_status(batch.batch_id, BatchStatus.ANALYZING)
+                    success = self._execute_batch_gemini_analysis(batch)
                     if not success:
-                        self.update_batch_status(batch.batch_id, BatchStatus.FAILED, "數據整合失敗")
+                        self.update_batch_status(batch.batch_id, BatchStatus.FAILED, "Gemini分析失敗")
                         continue
-                    
-                    # MongoDB更新
-                    self.update_batch_status(batch.batch_id, BatchStatus.UPDATING)
-                    success = self._execute_batch_mongodb_update(batch)
-                    if not success:
-                        self.update_batch_status(batch.batch_id, BatchStatus.FAILED, "MongoDB更新失敗")
-                        continue
-                    
-                    # Gemini分析（需要按順序進行）
-                    with self.gemini_lock:
-                        self.update_batch_status(batch.batch_id, BatchStatus.ANALYZING)
-                        success = self._execute_batch_gemini_analysis(batch)
-                        if not success:
-                            self.update_batch_status(batch.batch_id, BatchStatus.FAILED, "Gemini分析失敗")
-                            continue
-                    
-                    # 完成
-                    self.update_batch_status(batch.batch_id, BatchStatus.COMPLETED)
-                    logger.info(f"✅ 批次 {batch.batch_id} 處理完成")
-                    break  # 處理完一個批次後，重新檢查狀態
+                
+                # 完成
+                logger.info(f"✅ 批次 {batch.batch_id} 完成")
+                self.update_batch_status(batch.batch_id, BatchStatus.COMPLETED)
                 
             except Exception as e:
                 logger.error(f"❌ 處理工作線程錯誤: {e}")
                 time.sleep(5)
     
     def _execute_batch_crawling(self, batch: BatchItem) -> bool:
-        """執行批次爬蟲"""
+        """執行批次爬蟲階段"""
         try:
             if not self.crawler_manager:
                 self.crawler_manager = SimpleCrawlerManager()
             
+            # 只執行爬蟲階段
             if batch.target_type == "legislator":
-                result = self.crawler_manager.crawl_all_legislators(
+                result = self.crawler_manager.crawl_only(
                     legislators=batch.targets,
                     days=batch.days,
                     platforms=batch.platforms,
                     target_type="legislator"
                 )
             elif batch.target_type == "politician":
-                result = self.crawler_manager.crawl_all_legislators(
+                result = self.crawler_manager.crawl_only(
                     legislators=batch.targets,
                     days=batch.days,
                     platforms=batch.platforms,
                     target_type="politician"
                 )
             elif batch.target_type == "event":
-                result = self.crawler_manager.crawl_all_legislators(
+                result = self.crawler_manager.crawl_only(
                     legislators=batch.targets,
                     days=batch.days,
                     platforms=batch.platforms,
@@ -1811,6 +1913,8 @@ GPU加速選項：
                        help='指定要爬取的事件名稱（已棄用，請使用 --event）')
     parser.add_argument('--event', type=str,
                        help='指定要爬取的事件，格式：事件名:關鍵詞1,關鍵詞2;事件名2:關鍵詞3,關鍵詞4')
+    parser.add_argument('--skip-legislators', nargs='+',
+                       help='指定要跳過的立委姓名列表')
     
     # 異步處理參數
     parser.add_argument('--async-mode', action='store_true',
@@ -1875,6 +1979,13 @@ def run_async_mode(args):
     # 創建分析器實例
     analyzer = IntelligentSocialMediaAnalyzer(args.base_dir)
     
+    if args.skip_legislators:
+        analyzer.legislators = analyzer.load_legislators(
+            skip_legislators=args.skip_legislators
+        )
+    else:
+        logger.info(f"🔍 調試: 沒有指定跳過立委，使用原始列表")
+    
     # 處理事件參數
     event_keywords = {}
     if args.event:
@@ -1891,10 +2002,8 @@ def run_async_mode(args):
         # 如果沒有指定具體立委，使用所有立委
         if len(args.legislators) == 0:
             legislators = analyzer.legislators
-            logger.info(f"📋 使用所有立委 ({len(legislators)} 位): {legislators[:5]}...")
         else:
             legislators = args.legislators
-            logger.info(f"📋 使用指定立委 ({len(legislators)} 位): {legislators}")
         
         # 按批次大小分組
         for i in range(0, len(legislators), args.batch_size):
@@ -1937,6 +2046,13 @@ def run_async_mode(args):
     if not batch_ids:
         logger.error("❌ 沒有添加任何批次")
         return 1
+    
+    # 0. 備份管理（異步模式前執行）
+    logger.info("💾 異步模式：開始備份管理...")
+    if not analyzer.run_backup_management(no_backup=args.no_backup, reset_youtube=args.reset_youtube_data):
+        logger.warning("⚠️ 備份管理失敗，但繼續執行異步處理")
+    else:
+        logger.info("✅ 備份管理完成")
     
     # 啟動異步處理
     analyzer.start_async_processing()
@@ -2014,6 +2130,7 @@ def main():
     try:
         # 初始化分析器
         analyzer = IntelligentSocialMediaAnalyzer(args.base_dir)
+        
         
         # 顯示狀態
         if args.status:

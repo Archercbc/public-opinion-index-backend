@@ -18,6 +18,7 @@ import google.generativeai as genai
 from typing import Dict, List, Any
 import pymongo
 from pymongo import MongoClient
+from json_utils import append_json_data, read_json_file
 from datetime import datetime
 from rate_limiter import GeminiRateLimiter
 
@@ -389,8 +390,8 @@ class GeminiAnalyzer:
                     data = []
                 
                 data.append(result)
-                with open(output_path, 'w', encoding='utf-8') as f:
-                    json.dump(data, f, ensure_ascii=False, indent=2)
+                # 使用安全的文件操作
+                append_json_data(output_path, [result], unique_key='user_name')
                 
                 # 保存詳細記錄到TXT檔案
                 with open(log_path, 'a', encoding='utf-8') as f:
@@ -420,8 +421,8 @@ class GeminiAnalyzer:
             data = []
         
         data.append(fail_result)
-        with open(output_path, 'w', encoding='utf-8') as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
+        # 使用安全的文件操作
+        append_json_data(output_path, [fail_result], unique_key='user_name')
         
         return fail_result
     
@@ -575,8 +576,8 @@ class GeminiAnalyzer:
 
             # 保存合併結果
             if all_results:
-                with open(output_file, 'w', encoding='utf-8') as f:
-                    json.dump(all_results, f, ensure_ascii=False, indent=2)
+                # 使用安全的文件操作
+                append_json_data(output_file, all_results, unique_key='user_name')
                 logger.info(f"✅ 合併完成：{output_file}（共 {len(all_results)} 位使用者）")
                 
                 # 统计平台分布
@@ -694,6 +695,111 @@ class GeminiAnalyzer:
             logger.error(f"❌ 獲取MongoDB記錄失敗: {e}")
             return []
     
+    def _get_and_lock_records_for_analysis(self, targets: List[str] = None, target_type: str = "legislator") -> List[Dict]:
+        """
+        🔒 原子操作：獲取並鎖定需要分析的記錄，避免多個批次重複分析
+        
+        Args:
+            targets: 要分析的目標列表
+            target_type: 目標類型
+            
+        Returns:
+            List[Dict]: 已鎖定的記錄列表
+        """
+        if not self.mongo_client:
+            logger.error("❌ MongoDB未連接")
+            return []
+        
+        try:
+            # 構建查詢條件：只獲取真正需要分析且未被鎖定的記錄
+            query = {
+                "$and": [
+                    {
+                        "$or": [
+                            {"need_reRun": True},
+                            {"need_reRun": {"$exists": False}},
+                            {"need_reRun": None},
+                            {"need_reRun": ""}
+                        ]
+                    },
+                    {
+                        "$or": [
+                            {"情感標籤": {"$exists": False}},
+                            {"情感標籤": None},
+                            {"情感標籤": "未分析"},
+                            {"情感標籤": "null"},
+                            {"情感標籤": ""},
+                            {"情緒": {"$exists": False}},
+                            {"情緒": None},
+                            {"情緒": ""},
+                            {"情緒": "null"}
+                        ]
+                    },
+                    # 🔒 關鍵：排除已被其他批次鎖定的記錄
+                    {
+                        "$or": [
+                            {"analyzing_by": {"$exists": False}},
+                            {"analyzing_by": None},
+                            {"analyzing_by": ""}
+                        ]
+                    }
+                ]
+            }
+            
+            if targets:
+                query["target"] = {"$in": targets}
+            
+            if target_type:
+                query["target_type"] = target_type
+            
+            # 🔒 原子操作：查詢並立即標記為分析中
+            import time
+            import os
+            batch_id = f"{int(time.time())}_{os.getpid()}_{target_type}"
+            
+            # 使用 findAndModify 原子操作
+            records = []
+            batch_size = 100  # 每次處理100條記錄
+            
+            while True:
+                # 原子操作：查詢並標記為分析中
+                result = self.crawler_data_collection.find_and_modify(
+                    query=query,
+                    update={
+                        "$set": {
+                            "analyzing_by": batch_id,
+                            "analyzing_started": datetime.utcnow()
+                        }
+                    },
+                    limit=batch_size,
+                    new=True,
+                    fields={
+                        "_id": 1,
+                        "target": 1,
+                        "user_name": 1,
+                        "留言內容": 1,
+                        "情感標籤": 1,
+                        "情緒": 1,
+                        "target_type": 1
+                    }
+                )
+                
+                if not result:
+                    break
+                
+                records.append(result)
+                
+                # 如果獲取的記錄少於批次大小，說明沒有更多記錄了
+                if len(records) % batch_size != 0:
+                    break
+            
+            logger.info(f"🔒 批次 {batch_id} 鎖定了 {len(records)} 條記錄進行分析")
+            return records
+            
+        except Exception as e:
+            logger.error(f"❌ 原子鎖定記錄失敗: {e}")
+            return []
+    
     def analyze_mongodb_records(self, targets: List[str] = None, target_type: str = "legislator", batch_size: int = 50) -> bool:
         """
         分析MongoDB中需要重新分析的記錄：
@@ -714,8 +820,8 @@ class GeminiAnalyzer:
             return False
         
         try:
-            # 獲取需要分析的記錄（根據 target_type 過濾）
-            records = self.get_need_rerun_records(targets, target_type)
+            # 🔒 使用原子操作獲取並鎖定需要分析的記錄
+            records = self._get_and_lock_records_for_analysis(targets, target_type)
             
             if not records:
                 logger.info("✅ 沒有需要重新分析的記錄")
@@ -950,13 +1056,8 @@ class GeminiAnalyzer:
                     safe_legislator_name = legislator.replace(" ", "_").replace("/", "_")
                     output_file = os.path.join(self.final_data_dir, f"{safe_legislator_name}_使用者分析.json")
                     
-                    # 臨時文件寫入，然後原子性重命名
-                    temp_output_file = output_file + ".tmp"
-                    with open(temp_output_file, 'w', encoding='utf-8') as f:
-                        json.dump(final_data, f, ensure_ascii=False, indent=2, default=str)
-                    
-                    # 原子性重命名，避免寫入衝突
-                    os.replace(temp_output_file, output_file)
+                    # 使用安全的文件操作
+                    append_json_data(output_file, [final_data], unique_key='legislator')
                     
                     logger.info(f"  💾 分析結果已安全保存: {output_file}")
                     return True
@@ -1209,13 +1310,8 @@ class GeminiAnalyzer:
             safe_event_name = event.replace(" ", "_").replace("/", "_")
             output_file = os.path.join(self.final_data_dir, f"{safe_event_name}_使用者分析.json")
             
-            # 臨時文件寫入，然後原子性重命名
-            temp_output_file = output_file + ".tmp"
-            with open(temp_output_file, 'w', encoding='utf-8') as f:
-                json.dump(final_data, f, ensure_ascii=False, indent=2, default=str)
-            
-            # 原子性重命名，避免寫入衝突
-            os.replace(temp_output_file, output_file)
+            # 使用安全的文件操作
+            append_json_data(output_file, [final_data], unique_key='event')
             
             logger.info(f"  💾 事件分析結果已安全保存: {output_file}")
             return True
@@ -1318,13 +1414,8 @@ class GeminiAnalyzer:
             safe_politician_name = politician.replace(" ", "_").replace("/", "_")
             output_file = os.path.join(self.final_data_dir, f"{safe_politician_name}_使用者分析.json")
             
-            # 臨時文件寫入，然後原子性重命名
-            temp_output_file = output_file + ".tmp"
-            with open(temp_output_file, 'w', encoding='utf-8') as f:
-                json.dump(final_data, f, ensure_ascii=False, indent=2, default=str)
-            
-            # 原子性重命名，避免寫入衝突
-            os.replace(temp_output_file, output_file)
+            # 使用安全的文件操作
+            append_json_data(output_file, [final_data], unique_key='politician')
             
             logger.info(f"  💾 政治人物分析結果已安全保存: {output_file}")
             return True
@@ -1392,8 +1483,8 @@ class GeminiAnalyzer:
                 
                 # 保存到文件
                 output_file = os.path.join(self.final_data_dir, f"{legislator}_使用者分析.json")
-                with open(output_file, 'w', encoding='utf-8') as f:
-                    json.dump(final_data, f, ensure_ascii=False, indent=2, default=str)
+                # 使用安全的文件操作
+                append_json_data(output_file, [final_data], unique_key='legislator')
                 
                 logger.info(f"  💾 分析結果已保存: {output_file}")
                 return True
@@ -1621,6 +1712,10 @@ class GeminiAnalyzer:
                     "情緒": analysis_result.get('Emotion') if analysis_result.get('Emotion') else None,
                     "need_reRun": False,  # 分析完成，不需要重新運行
                     "last_updated": datetime.utcnow()
+                },
+                "$unset": {
+                    "analyzing_by": "",  # 🔓 清除鎖定標記
+                    "analyzing_started": ""
                 }
             }
             
@@ -1669,6 +1764,10 @@ class GeminiAnalyzer:
                     "need_reRun": False,  # 分析完成，不需要重新運行
                     "last_updated": datetime.utcnow(),
                     "last_analyzer": "gemini_2.0_flash_parallel"  # 標記分析器版本
+                },
+                "$unset": {
+                    "analyzing_by": "",  # 🔓 清除鎖定標記
+                    "analyzing_started": ""
                 }
             }
             

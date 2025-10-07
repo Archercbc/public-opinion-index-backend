@@ -190,15 +190,6 @@ class FinalProcessor:
                 'generated_at': datetime.now().isoformat()
             }
             
-            # 保存統計報告
-            stats_file = os.path.join(self.final_data_dir, f"{legislator_name}_statistics.json")
-            with open(stats_file, 'w', encoding='utf-8') as f:
-                json.dump(statistics, f, ensure_ascii=False, indent=2)
-            
-            logger.info(f"📊 統計報告已生成: {stats_file}")
-            logger.info(f"  - 總用戶數: {total_users}")
-            logger.info(f"  - 成功率: {success_rate}%")
-            logger.info(f"  - 平台分布: {dict(platform_stats)}")
             
             return statistics
             

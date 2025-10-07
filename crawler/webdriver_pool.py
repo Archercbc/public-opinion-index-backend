@@ -21,6 +21,13 @@ from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.chrome.service import Service
 from selenium.common.exceptions import SessionNotCreatedException, WebDriverException
 from webdriver_manager.chrome import ChromeDriverManager
+import logging
+
+# 設置 webdriver-manager 為安靜模式
+logging.getLogger('WDM').setLevel(logging.WARNING)
+# 設置 Selenium 為安靜模式
+logging.getLogger('selenium').setLevel(logging.WARNING)
+logging.getLogger('selenium.webdriver.remote.remote_connection').setLevel(logging.WARNING)
 from contextlib import contextmanager
 
 class WebDriverPool:
@@ -58,14 +65,15 @@ class WebDriverPool:
                 
             if headless:
                 chrome_options.add_argument('--headless=new')  # 使用新版 headless
-                print(f"使用新版 headless 模式 (執行緒 {thread_id})")
+                # print(f"使用新版 headless 模式 (執行緒 {thread_id})")
             else:
-                print(f"使用非 headless 模式 (執行緒 {thread_id})")
+                # print(f"使用非 headless 模式 (執行緒 {thread_id})")
+                pass
             
             # 🚨 代理支持
             if proxy:
                 chrome_options.add_argument(f'--proxy-server={proxy}')
-                print(f"🌐 使用代理: {proxy}")
+                # print(f"🌐 使用代理: {proxy}")
             
             # 音頻靜音設定
             chrome_options.add_argument('--mute-audio')
@@ -81,6 +89,7 @@ class WebDriverPool:
             chrome_options.add_argument('--disable-extensions')
             chrome_options.add_argument('--disable-infobars')
             chrome_options.add_argument('--disable-notifications')
+            chrome_options.add_argument('--enable-unsafe-swiftshader')  # 關鍵：解決 WebGL 錯誤
             
             # 🔥 反爬蟲設定 - 關鍵反偵測選項
             chrome_options.add_experimental_option("excludeSwitches", ["enable-automation"])
@@ -110,14 +119,8 @@ class WebDriverPool:
                 chrome_options.add_argument(f'--remote-debugging-port={port}')
                 print(f"🔌 執行緒 {thread_id} 使用調試端口: {port}")
             
-            # 🚨 關鍵修復：設定臨時目錄
-            try:
-                temp_dir = tempfile.mkdtemp(prefix=f"chrome_pool_{thread_id or 'main'}_")
-                chrome_options.add_argument(f'--user-data-dir={temp_dir}')
-                chrome_options.add_argument(f'--disk-cache-dir={os.path.join(temp_dir, "cache")}')
-                pass
-            except Exception as e:
-                pass
+            # 關鍵：不設定 user-data-dir，讓 Chrome 使用系統預設
+            # 這樣可以避免每個 driver 創建獨立的用戶數據目錄
             
             # 🔥 基本功能設定 - 保持瀏覽器正常行為
             chrome_options.add_argument('--disable-default-apps')

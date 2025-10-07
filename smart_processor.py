@@ -97,8 +97,8 @@ class SmartDataProcessor:
             try:
                 logger.info(f"🔄 處理 {target} 的數據...")
                 
-                # 讀取gemini格式數據
-                gemini_file = os.path.join(self.base_dir, "crawler", "processed", "user_data", f"{target}_gemini_format.json")
+                # 讀取gemini格式數據（支援新的資料夾結構）
+                gemini_file = os.path.join(self.base_dir, "crawler", "processed", "user_data", target_type, f"{target}_gemini_format.json")
                 if not os.path.exists(gemini_file):
                     logger.warning(f"  ⚠️ {target}: 無gemini格式數據文件")
                     continue
@@ -350,10 +350,8 @@ class SmartDataProcessor:
             
             if result.upserted_id or result.modified_count > 0:
                 action = "插入" if result.upserted_id else "更新"
-                logger.info(f"  ✅ {action}用戶記錄: {user_record['target']} - {user_record['user_name']}")
                 return True
             else:
-                logger.warning(f"  ⚠️ 操作用戶記錄失敗: {user_record['target']} - {user_record['user_name']}")
                 return False
                     
         except Exception as e:

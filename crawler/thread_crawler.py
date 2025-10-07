@@ -28,7 +28,10 @@ from bs4 import BeautifulSoup
 import re
 
 try:
-    from .webdriver_pool import WebDriverPool
+    try:
+        from .webdriver_pool import WebDriverPool
+    except ImportError:
+        from webdriver_pool import WebDriverPool
 except ImportError:
     from webdriver_pool import WebDriverPool
 
@@ -59,7 +62,24 @@ def initialize_driver(headless=False, thread_id=None, retries=3):
             options.add_argument("--disable-blink-features=AutomationControlled")
             options.add_experimental_option("excludeSwitches", ["enable-automation"])
             options.add_experimental_option('useAutomationExtension', False)
+            chrome_options.add_experimental_option("excludeSwitches", ["enable-automation", "enable-logging"])
+            chrome_options.add_experimental_option('useAutomationExtension', False)
             
+            # 🔇 關閉所有日誌訊息
+            chrome_options.add_argument("--log-level=3")  # 只顯示致命錯誤
+            chrome_options.add_argument("--silent")
+            chrome_options.add_argument("--disable-logging")
+            chrome_options.add_experimental_option('excludeSwitches', ['enable-logging'])
+            
+            # 🔇 關閉 DevTools 訊息
+            chrome_options.add_argument("--disable-dev-tools")
+            chrome_options.add_argument("--disable-extensions")
+            
+            # 🔇 關閉 GPU 相關錯誤
+            chrome_options.add_argument("--disable-software-rasterizer")
+            chrome_options.add_argument("--disable-webgl")
+            chrome_options.add_argument("--disable-webgl2")
+            chrome_options.add_argument("--enable-unsafe-swiftshader")  # 關鍵：解決 WebGL 錯誤
             # 音頻靜音設定
             options.add_argument("--mute-audio")
             options.add_argument("--disable-audio")
@@ -112,11 +132,19 @@ def initialize_driver(headless=False, thread_id=None, retries=3):
             driver.set_page_load_timeout(30)
             driver.implicitly_wait(10)
             
-            print(f"✅ 成功建立Threads爬蟲Chrome瀏覽器驅動 (執行緒ID: {thread_id or 'main'})")
+            # 使用 try-except 包裝 print 語句，避免 I/O operation on closed file 錯誤
+            try:
+                print(f"✅ 成功建立Threads爬蟲Chrome瀏覽器驅動 (執行緒ID: {thread_id or 'main'})")
+            except (ValueError, OSError):
+                pass  # 忽略 I/O 錯誤
             return driver
             
         except Exception as e:
-            print(f"建立瀏覽器驅動失敗 (嘗試 {attempt + 1}/{retries}): {e}")
+            # 使用 try-except 包裝 print 語句，避免 I/O operation on closed file 錯誤
+            try:
+                print(f"建立瀏覽器驅動失敗 (嘗試 {attempt + 1}/{retries}): {e}")
+            except (ValueError, OSError):
+                pass  # 忽略 I/O 錯誤
             if temp_dir and os.path.exists(temp_dir):
                 try:
                     shutil.rmtree(temp_dir, ignore_errors=True)
@@ -1397,30 +1425,57 @@ def single_thread_crawl_posts(post_urls, cookies, output_path, driver, name=None
                                 with open(output_path, 'w', encoding='utf-8') as f:
                                     json.dump(current_results, f, ensure_ascii=False, indent=2)
                                 last_save_count = len(current_results)
-                                print(f"💾 批次儲存: 成功爬取並儲存第 {processed_count} 筆資料，當前共 {len(current_results)} 筆")
+                                # 使用 try-except 包裝 print 語句，避免 I/O operation on closed file 錯誤
+                                try:
+                                    print(f"💾 批次儲存: 成功爬取並儲存第 {processed_count} 筆資料，當前共 {len(current_results)} 筆")
+                                except (ValueError, OSError):
+                                    pass  # 忽略 I/O 錯誤
                                 
                                 # 記憶體使用監控
                                 import psutil
                                 process = psutil.Process()
                                 memory_mb = process.memory_info().rss / 1024 / 1024
-                                print(f"📊 記憶體使用: {memory_mb:.1f} MB")
+                                try:
+                                    print(f"📊 記憶體使用: {memory_mb:.1f} MB")
+                                except (ValueError, OSError):
+                                    pass  # 忽略 I/O 錯誤
                                 
                             except Exception as save_error:
-                                print(f"❌ 批次儲存失敗: {save_error}")
+                                # 使用 try-except 包裝 print 語句，避免 I/O operation on closed file 錯誤
+                                try:
+                                    print(f"❌ 批次儲存失敗: {save_error}")
+                                except (ValueError, OSError):
+                                    pass  # 忽略 I/O 錯誤
                         else:
-                            print(f"✅ 成功爬取第 {processed_count} 筆資料，當前共 {len(current_results)} 筆")
+                            # 使用 try-except 包裝 print 語句，避免 I/O operation on closed file 錯誤
+                            try:
+                                print(f"✅ 成功爬取第 {processed_count} 筆資料，當前共 {len(current_results)} 筆")
+                            except (ValueError, OSError):
+                                pass  # 忽略 I/O 錯誤
                     else:
-                        print(f"⏭️ 貼文被過濾，不添加到結果中")
+                        # 使用 try-except 包裝 print 語句，避免 I/O operation on closed file 錯誤
+                        try:
+                            print(f"⏭️ 貼文被過濾，不添加到結果中")
+                        except (ValueError, OSError):
+                            pass  # 忽略 I/O 錯誤
                 else:
                     failed_count += 1
-                    print(f"❌ 爬取失敗: {error}")
+                    # 使用 try-except 包裝 print 語句，避免 I/O operation on closed file 錯誤
+                    try:
+                        print(f"❌ 爬取失敗: {error}")
+                    except (ValueError, OSError):
+                        pass  # 忽略 I/O 錯誤
                 
                 # 簡單延遲，避免過於頻繁的請求
                 time.sleep(2)
                  
             except Exception as e:
                 failed_count += 1
-                print(f"❌ 處理 URL 時發生錯誤: {e}")
+                # 使用 try-except 包裝 print 語句，避免 I/O operation on closed file 錯誤
+                try:
+                    print(f"❌ 處理 URL 時發生錯誤: {e}")
+                except (ValueError, OSError):
+                    pass  # 忽略 I/O 錯誤
                 # 簡化：只記錄錯誤，不嘗試重新初始化driver
         
         # 最終儲存（確保所有資料都被儲存）
@@ -1428,33 +1483,61 @@ def single_thread_crawl_posts(post_urls, cookies, output_path, driver, name=None
             try:
                 with open(output_path, 'w', encoding='utf-8') as f:
                     json.dump(current_results, f, ensure_ascii=False, indent=2)
-                print(f"💾 最終儲存: 儲存剩餘 {len(current_results) - last_save_count} 筆資料")
+                # 使用 try-except 包裝 print 語句，避免 I/O operation on closed file 錯誤
+                try:
+                    print(f"💾 最終儲存: 儲存剩餘 {len(current_results) - last_save_count} 筆資料")
+                except (ValueError, OSError):
+                    pass  # 忽略 I/O 錯誤
             except Exception as save_error:
-                print(f"❌ 最終儲存失敗: {save_error}")
+                # 使用 try-except 包裝 print 語句，避免 I/O operation on closed file 錯誤
+                try:
+                    print(f"❌ 最終儲存失敗: {save_error}")
+                except (ValueError, OSError):
+                    pass  # 忽略 I/O 錯誤
         
-        print(f"🎉 所有URL處理完成！最終統計：成功 {processed_count} 個，失敗 {failed_count} 個")
+        # 使用 try-except 包裝 print 語句，避免 I/O operation on closed file 錯誤
+        try:
+            print(f"🎉 所有URL處理完成！最終統計：成功 {processed_count} 個，失敗 {failed_count} 個")
+        except (ValueError, OSError):
+            pass  # 忽略 I/O 錯誤
         
     except Exception as e:
-        print(f"❌ 單執行緒爬取過程中發生錯誤: {e}")
-        import traceback
-        traceback.print_exc()
+        # 使用 try-except 包裝 print 語句，避免 I/O operation on closed file 錯誤
+        try:
+            print(f"❌ 單執行緒爬取過程中發生錯誤: {e}")
+            import traceback
+            traceback.print_exc()
+        except (ValueError, OSError):
+            pass  # 忽略 I/O 錯誤
         
         # 發生錯誤時也要儲存已爬取的資料
         if len(current_results) > last_save_count:
             try:
                 with open(output_path, 'w', encoding='utf-8') as f:
                     json.dump(current_results, f, ensure_ascii=False, indent=2)
-                print(f"💾 錯誤恢復儲存: 儲存已爬取的 {len(current_results)} 筆資料")
+                # 使用 try-except 包裝 print 語句，避免 I/O operation on closed file 錯誤
+                try:
+                    print(f"💾 錯誤恢復儲存: 儲存已爬取的 {len(current_results)} 筆資料")
+                except (ValueError, OSError):
+                    pass  # 忽略 I/O 錯誤
             except Exception as save_error:
-                print(f"❌ 錯誤恢復儲存失敗: {save_error}")
+                # 使用 try-except 包裝 print 語句，避免 I/O operation on closed file 錯誤
+                try:
+                    print(f"❌ 錯誤恢復儲存失敗: {save_error}")
+                except (ValueError, OSError):
+                    pass  # 忽略 I/O 錯誤
     
     total_time = time.time() - start_time
-    print(f"🎉 簡化單執行緒爬取完成! 共處理 {len(post_urls)} 個URL，成功 {processed_count} 個，失敗 {failed_count} 個，耗時 {total_time:.1f} 秒")
-    print(f"💾 最終資料已儲存到: {output_path}")
+    # 使用 try-except 包裝 print 語句，避免 I/O operation on closed file 錯誤
+    try:
+        print(f"🎉 簡化單執行緒爬取完成! 共處理 {len(post_urls)} 個URL，成功 {processed_count} 個，失敗 {failed_count} 個，耗時 {total_time:.1f} 秒")
+        print(f"💾 最終資料已儲存到: {output_path}")
+    except (ValueError, OSError):
+        pass  # 忽略 I/O 錯誤
     
     return current_results
 
-def crawl_threads_all_in_one(name, output_dir=None, headless=True, num_threads=1, last_crawled_time=None, ext_driver=None, ext_cookies=None, skip_url_collection=False, keywords=None):
+def crawl_threads_all_in_one(name, output_dir=None, headless=True, num_threads=1, last_crawled_time=None, ext_driver=None, ext_cookies=None, skip_url_collection=False, keywords=None, target_type="legislator"):
     """
     Threads 爬蟲主函數 - 簡化單執行緒單瀏覽器版本，支援多關鍵字搜尋
     
@@ -1477,10 +1560,10 @@ def crawl_threads_all_in_one(name, output_dir=None, headless=True, num_threads=1
         current_dir = os.path.dirname(os.path.abspath(__file__))
         # 使用當前 crawler 目錄
         href_dir = os.path.join(current_dir, 'href', 'threads')
-        data_dir = os.path.join(current_dir, 'data', 'threads')
+        data_dir = os.path.join(current_dir, 'data', 'threads', target_type)
     else:
         href_dir = os.path.join(output_dir, 'href', 'threads')
-        data_dir = os.path.join(output_dir, 'data', 'threads')
+        data_dir = os.path.join(output_dir, 'data', 'threads', target_type)
     
     os.makedirs(href_dir, exist_ok=True)
     os.makedirs(data_dir, exist_ok=True)
@@ -1840,7 +1923,7 @@ def crawl_multiple_legislators_threads_single_login(legislator_names, output_dir
                 post_count = single_thread_crawl_posts(
                     post_urls, 
                     cookies, 
-                    os.path.join(current_dir, 'data', 'threads', f"{name}.json"),
+                    os.path.join(current_dir, 'data', 'threads', target_type, f"{name}.json"),
                     driver,
                     name=name,
                     last_crawled_time=last_crawled_time

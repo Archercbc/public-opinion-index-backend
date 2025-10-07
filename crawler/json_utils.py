@@ -8,12 +8,17 @@ import json
 import os
 import time
 import threading
+import logging
 from typing import List, Dict, Any, Optional
 from datetime import datetime
+from logging_config import get_logger
 
 # 檔案鎖定機制
 file_locks = {}
 file_locks_lock = threading.Lock()
+
+# 設置安全的日誌記錄器
+logger = get_logger(__name__)
 
 def get_file_lock(file_path: str) -> threading.Lock:
     """獲取檔案鎖定"""
@@ -44,11 +49,11 @@ def read_json_file(file_path: str, default: List = None) -> List[Dict]:
             data = json.load(f)
             # 確保返回列表格式
             if not isinstance(data, list):
-                print(f"⚠️ {file_path} 不是列表格式，轉換為列表")
+                logger.warning(f"⚠️ {file_path} 不是列表格式，轉換為列表")
                 return [data] if data else default.copy()
             return data
     except (json.JSONDecodeError, Exception) as e:
-        print(f"❌ 讀取 {file_path} 失敗: {e}")
+        logger.error(f"❌ 讀取 {file_path} 失敗: {e}")
         return default.copy()
 
 def write_json_file(file_path: str, data: List[Dict], backup: bool = False) -> bool:
@@ -76,20 +81,24 @@ def write_json_file(file_path: str, data: List[Dict], backup: bool = False) -> b
                 import shutil
                 shutil.copy2(file_path, backup_path)
             except Exception as e:
-                print(f"⚠️ 創建備份失敗: {e}")
+                logger.warning(f"⚠️ 創建備份失敗: {e}")
         
         # 寫入臨時檔案
         temp_path = f"{file_path}.tmp"
         with open(temp_path, 'w', encoding='utf-8') as f:
             json.dump(data, f, ensure_ascii=False, indent=2)
         
-        # 原子性移動
-        import shutil
-        shutil.move(temp_path, file_path)
+        # 原子性移動 - 使用 os.rename 更安全
+        if os.name == 'nt':  # Windows
+            if os.path.exists(file_path):
+                os.remove(file_path)
+            os.rename(temp_path, file_path)
+        else:  # Unix/Linux
+            os.rename(temp_path, file_path)
         
         return True
     except Exception as e:
-        print(f"❌ 寫入 {file_path} 失敗: {e}")
+        logger.error(f"❌ 寫入 {file_path} 失敗: {e}")
         return False
 
 def append_json_data(file_path: str, new_data: List[Dict], unique_key: str = None, 
@@ -135,9 +144,11 @@ def append_json_data(file_path: str, new_data: List[Dict], unique_key: str = Non
                             if item[unique_key] not in existing_keys:
                                 filtered_new_data.append(item)
                                 existing_keys.add(item[unique_key])
+                            # 如果key已存在，跳過這個項目（避免重複）
                         else:
-                            # 沒有unique_key的項目直接加入
-                            filtered_new_data.append(item)
+                            # 沒有unique_key的項目跳過（避免重複和數據不一致）
+                            logger.warning(f"⚠️ 項目缺少unique_key '{unique_key}'，已跳過: {item}")
+                            # 不加入 filtered_new_data，避免重複
                     
                     new_data = filtered_new_data
                 
@@ -147,13 +158,13 @@ def append_json_data(file_path: str, new_data: List[Dict], unique_key: str = Non
                 # 寫入檔案
                 if write_json_file(file_path, combined_data, backup=False):
                     if new_data:
-                        print(f"✅ 成功append {len(new_data)} 筆新資料到 {os.path.basename(file_path)}")
+                        logger.info(f"✅ 成功append {len(new_data)} 筆新資料到 {os.path.basename(file_path)}")
                     return True
                 else:
                     raise Exception("寫入檔案失敗")
                     
         except Exception as e:
-            print(f"❌ Append操作失敗 (嘗試 {attempt+1}/{max_retries}): {e}")
+            logger.error(f"❌ Append操作失敗 (嘗試 {attempt+1}/{max_retries}): {e}")
             if attempt < max_retries - 1:
                 time.sleep(1)  # 等待1秒後重試
             else:
@@ -219,16 +230,16 @@ def update_json_data(file_path: str, new_data: List[Dict], update_key: str,
             
             # 寫入檔案
             if write_json_file(file_path, existing_data, backup=False):
-                if updated_count > 0:
-                    print(f"✅ 更新 {updated_count} 筆資料")
-                if appended_count > 0:
-                    print(f"✅ 新增 {appended_count} 筆資料")
-                return True
+                    if updated_count > 0:
+                        logger.info(f"✅ 更新 {updated_count} 筆資料")
+                    if appended_count > 0:
+                        logger.info(f"✅ 新增 {appended_count} 筆資料")
+                    return True
             else:
                 return False
                 
     except Exception as e:
-        print(f"❌ 更新操作失敗: {e}")
+        logger.error(f"❌ 更新操作失敗: {e}")
         return False
 
 def cleanup_json_duplicates(file_path: str, unique_key: str) -> bool:
@@ -270,16 +281,16 @@ def cleanup_json_duplicates(file_path: str, unique_key: str) -> bool:
             if len(unique_data) < len(existing_data):
                 removed_count = len(existing_data) - len(unique_data)
                 if write_json_file(file_path, unique_data, backup=True):
-                    print(f"✅ 清理 {removed_count} 筆重複資料，保留 {len(unique_data)} 筆")
+                    logger.info(f"✅ 清理 {removed_count} 筆重複資料，保留 {len(unique_data)} 筆")
                     return True
                 else:
                     return False
             else:
-                print(f"✅ 檔案中無重複資料，共 {len(unique_data)} 筆")
+                logger.info(f"✅ 檔案中無重複資料，共 {len(unique_data)} 筆")
                 return True
                 
     except Exception as e:
-        print(f"❌ 清理重複資料失敗: {e}")
+        logger.error(f"❌ 清理重複資料失敗: {e}")
         return False
 
 def get_json_stats(file_path: str) -> Dict[str, Any]:
@@ -312,7 +323,7 @@ def get_json_stats(file_path: str) -> Dict[str, Any]:
         }
         
     except Exception as e:
-        print(f"❌ 獲取檔案統計失敗: {e}")
+        logger.error(f"❌ 獲取檔案統計失敗: {e}")
         return {
             "exists": False,
             "count": 0,
@@ -413,25 +424,25 @@ def append_href_data_with_metadata(platform: str, legislator: str, data_entries:
 
 if __name__ == "__main__":
     # 測試函數
-    print("🧪 測試JSON工具函數...")
+    logger.info("🧪 測試JSON工具函數...")
     
     test_file = "test_append.json"
     
     # 測試append
     test_data1 = [{"id": 1, "name": "test1"}, {"id": 2, "name": "test2"}]
-    print("測試append:", append_json_data(test_file, test_data1, unique_key="id"))
+    logger.info(f"測試append: {append_json_data(test_file, test_data1, unique_key='id')}")
     
     # 測試重複append
     test_data2 = [{"id": 2, "name": "test2_updated"}, {"id": 3, "name": "test3"}]
-    print("測試去重append:", append_json_data(test_file, test_data2, unique_key="id"))
+    logger.info(f"測試去重append: {append_json_data(test_file, test_data2, unique_key='id')}")
     
     # 檢查結果
     result = read_json_file(test_file)
-    print("最終結果:", result)
-    print("統計資訊:", get_json_stats(test_file))
+    logger.info(f"最終結果: {result}")
+    logger.info(f"統計資訊: {get_json_stats(test_file)}")
     
     # 清理測試檔案
     if os.path.exists(test_file):
         os.remove(test_file)
     
-    print("✅ 測試完成")
+    logger.info("✅ 測試完成")
