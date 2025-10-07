@@ -239,13 +239,23 @@ class BackupRestorer:
             return False
     
     def _integrate_legislator_backup(self, legislator_name: str, platforms: List[str]) -> List[Dict]:
-        """整合立委的backup資料"""
+        """整合立委的backup資料（支援新的資料夾結構）"""
         alldata = []
         
         for platform in platforms:
             try:
-                # 讀取backup資料
-                backup_file = os.path.join(self.backup_dir, "data", platform, f"{legislator_name}.json")
+                # 支援新的資料夾結構：platform/target_type/*.json
+                backup_file = None
+                for target_type in ['legislator', 'politician', 'event']:
+                    potential_file = os.path.join(self.backup_dir, "data", platform, target_type, f"{legislator_name}.json")
+                    if os.path.exists(potential_file):
+                        backup_file = potential_file
+                        break
+                
+                # 如果新結構沒找到，嘗試舊結構
+                if backup_file is None:
+                    backup_file = os.path.join(self.backup_dir, "data", platform, f"{legislator_name}.json")
+                
                 if not os.path.exists(backup_file):
                     logger.warning(f"⚠️ 備份檔案不存在: {backup_file}")
                     continue
@@ -318,7 +328,7 @@ class BackupRestorer:
                                         logger.info(f"轉換回覆相對日期: '{reply.get('回覆留言時間', '')}' -> '{reply_date}'")
                                     
                                     alldata_item = {
-                                        'user_name': reply.get('回覆留言者', ''),
+                                        'user_name': reply.get('回覆留言用戶', ''),
                                         'target': legislator_name,
                                         'platform': 'youtube',
                                         '日期': reply_date,
@@ -326,7 +336,7 @@ class BackupRestorer:
                                         'url': video_url,
                                         '標題': video_title,
                                         '觀看數': view_count,
-                                        '按讚數': reply.get('回覆按讚數', '0'),
+                                        '按讚數': reply.get('回覆留言按讚數', '0'),
                                         '留言數': str(len(comments_data)),
                                         '頻道名稱': channel_name,
                                         '發布時間': publish_time,

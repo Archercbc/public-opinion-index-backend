@@ -86,18 +86,30 @@ class BackupManager:
         
     
     def _get_all_legislators(self) -> List[str]:
-        """獲取所有立委列表"""
+        """獲取所有立委列表 - 支援新的資料夾結構"""
         legislators = set()
-        
-
         
         # 快速檢查是否有任何數據
         has_data = False
         
-        # 從data目錄獲取
+        # 從data目錄獲取（支援新的target_type子資料夾結構）
         if self.original_data_dir.exists():
             for platform_dir in self.original_data_dir.iterdir():
                 if platform_dir.is_dir():
+                    platform_name = platform_dir.name
+                    
+                    # 檢查新的資料夾結構：platform/target_type/*.json
+                    for target_type in ['legislator', 'politician', 'event']:
+                        target_type_dir = platform_dir / target_type
+                        if target_type_dir.exists():
+                            json_files = list(target_type_dir.glob("*.json"))
+                            if json_files:
+                                has_data = True
+                                for json_file in json_files:
+                                    legislator_name = json_file.stem
+                                    legislators.add(legislator_name)
+                    
+                    # 檢查舊的資料夾結構：platform/*.json
                     json_files = list(platform_dir.glob("*.json"))
                     if json_files:
                         has_data = True
@@ -105,10 +117,24 @@ class BackupManager:
                             legislator_name = json_file.stem
                             legislators.add(legislator_name)
         
-        # 從href目錄獲取
+        # 從href目錄獲取（支援新的target_type子資料夾結構）
         if self.original_href_dir.exists():
             for platform_dir in self.original_href_dir.iterdir():
                 if platform_dir.is_dir():
+                    platform_name = platform_dir.name
+                    
+                    # 檢查新的資料夾結構：platform/target_type/*.json
+                    for target_type in ['legislator', 'politician', 'event']:
+                        target_type_dir = platform_dir / target_type
+                        if target_type_dir.exists():
+                            json_files = list(target_type_dir.glob("*.json"))
+                            if json_files:
+                                has_data = True
+                                for json_file in json_files:
+                                    legislator_name = json_file.stem
+                                    legislators.add(legislator_name)
+                    
+                    # 檢查舊的資料夾結構：platform/*.json
                     json_files = list(platform_dir.glob("*.json"))
                     if json_files:
                         has_data = True
@@ -116,11 +142,23 @@ class BackupManager:
                             legislator_name = json_file.stem
                             legislators.add(legislator_name)
         
-        # 從processed目錄獲取
+        # 從processed目錄獲取（支援新的target_type子資料夾結構）
         if self.original_processed_dir.exists():
             for subdir in ["alldata", "user_data", "final_data"]:
                 subdir_path = self.original_processed_dir / subdir
                 if subdir_path.exists():
+                    # 檢查新的資料夾結構：subdir/target_type/*.json
+                    for target_type in ['legislator', 'politician', 'event']:
+                        target_type_dir = subdir_path / target_type
+                        if target_type_dir.exists():
+                            json_files = list(target_type_dir.glob("*.json"))
+                            if json_files:
+                                has_data = True
+                                for json_file in json_files:
+                                    legislator_name = json_file.stem
+                                    legislators.add(legislator_name)
+                    
+                    # 檢查舊的資料夾結構：subdir/*.json
                     json_files = list(subdir_path.glob("*.json"))
                     if json_files:
                         has_data = True
@@ -153,7 +191,7 @@ class BackupManager:
     
     def backup_data_and_final_data(self) -> Dict[str, str]:
         """
-        備份 data 和 final_data 目錄的資料（新邏輯）
+        備份 data 和 final_data 目錄的資料（支援新的資料夾結構）
         
         Returns:
             Dict: 備份的檔案路徑
@@ -162,25 +200,25 @@ class BackupManager:
         timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
         
 
-        # 備份 data 目錄
+        # 備份 data 目錄（支援新的target_type子資料夾結構）
         if self.original_data_dir.exists():
             data_backup_dir = self.data_history_dir / f"data_backup_{timestamp}"
             data_backup_dir.mkdir(parents=True, exist_ok=True)
             
-            # 複製整個 data 目錄
+            # 複製整個 data 目錄（包含新的target_type子資料夾）
             shutil.copytree(self.original_data_dir, data_backup_dir / "data")
             backup_paths['data'] = str(data_backup_dir)
+            print(f"  ✅ data 目錄已備份到: {data_backup_dir}")
 
-        # 備份 final_data 目錄
-        final_data_dir = self.original_processed_dir / "final_data"
-        if final_data_dir.exists():
-            final_data_backup_dir = self.processed_history_dir / f"final_data_backup_{timestamp}"
-            final_data_backup_dir.mkdir(parents=True, exist_ok=True)
+        # 備份 processed 目錄（包含alldata、final_data、user_data）
+        if self.original_processed_dir.exists():
+            processed_backup_dir = self.processed_history_dir / f"processed_backup_{timestamp}"
+            processed_backup_dir.mkdir(parents=True, exist_ok=True)
             
-            # 複製整個 final_data 目錄
-            shutil.copytree(final_data_dir, final_data_backup_dir / "final_data")
-            backup_paths['final_data'] = str(final_data_backup_dir)
-            print(f"  ✅ final_data 目錄已備份到: {final_data_backup_dir}")
+            # 複製整個 processed 目錄（包含新的target_type子資料夾）
+            shutil.copytree(self.original_processed_dir, processed_backup_dir / "processed")
+            backup_paths['processed'] = str(processed_backup_dir)
+            print(f"  ✅ processed 目錄已備份到: {processed_backup_dir}")
         
         return backup_paths
 
@@ -235,18 +273,36 @@ class BackupManager:
     
     def _backup_platform_data(self, source_dir: Path, target_dir: Path, 
                              target_name: str, timestamp_filename: str) -> str:
-        """備份平台資料（data 和 href）- 增量式備份"""
+        """備份平台資料（data 和 href）- 支援新的資料夾結構"""
         backup_files = []
         
         # 遍歷所有平台目錄
         for platform_dir in source_dir.iterdir():
             if platform_dir.is_dir():
                 platform_name = platform_dir.name
-                target_file = platform_dir / f"{target_name}.json"
+                
+                # 支援新的資料夾結構：platform/target_type/*.json
+                target_file = None
+                found_target_type = None
+                for target_type in ['legislator', 'politician', 'event']:
+                    target_type_dir = platform_dir / target_type
+                    if target_type_dir.exists():
+                        potential_file = target_type_dir / f"{target_name}.json"
+                        if potential_file.exists():
+                            target_file = potential_file
+                            found_target_type = target_type
+                            break
+                
+                # 如果新結構沒找到，嘗試舊結構
+                if target_file is None:
+                    target_file = platform_dir / f"{target_name}.json"
+                    found_target_type = "legislator"  # 預設為legislator
                 
                 if target_file.exists():
-                    # 創建備份檔案路徑（保持現有結構：platform/legislator.json）
+                    # 創建備份檔案路徑（保持target_type結構：platform/target_type/legislator.json）
                     backup_platform_dir = target_dir / platform_name
+                    if found_target_type:
+                        backup_platform_dir = backup_platform_dir / found_target_type
                     backup_platform_dir.mkdir(parents=True, exist_ok=True)
                     backup_file = backup_platform_dir / f"{target_name}.json"
                     
@@ -261,20 +317,39 @@ class BackupManager:
         return ", ".join(backup_files) if backup_files else "無資料"
     
     def _backup_processed_data(self, target_name: str, timestamp_filename: str) -> str:
-        """備份處理後的資料（processed）- 增量式備份"""
+        """備份處理後的資料（processed）- 支援新的資料夾結構"""
         backup_files = []
         
-        # 備份 final_data - 增量式備份
-        final_data_file = self.original_processed_dir / "final_data" / f"{target_name}.json"
-        if final_data_file.exists():
-            backup_file = self.processed_history_dir / f"{target_name}.json"
-            try:
-                # 增量式備份：合併現有備份和新資料
-                self._incremental_backup_json(final_data_file, backup_file)
-                backup_files.append(str(backup_file))
-
-            except Exception as e:
-                print(f"  ❌ 備份 final_data/{target_name}.json 失敗: {e}")
+        # 備份 processed 資料（支援新的target_type子資料夾結構）
+        processed_subdirs = ['alldata', 'final_data', 'user_data']
+        
+        for subdir in processed_subdirs:
+            subdir_path = self.original_processed_dir / subdir
+            if not subdir_path.exists():
+                continue
+                
+            # 支援新的資料夾結構：subdir/target_type/*.json
+            target_file = None
+            for target_type in ['legislator', 'politician', 'event']:
+                target_type_dir = subdir_path / target_type
+                if target_type_dir.exists():
+                    potential_file = target_type_dir / f"{target_name}.json"
+                    if potential_file.exists():
+                        target_file = potential_file
+                        break
+            
+            # 如果新結構沒找到，嘗試舊結構
+            if target_file is None:
+                target_file = subdir_path / f"{target_name}.json"
+            
+            if target_file.exists():
+                backup_file = self.processed_history_dir / f"{target_name}_{subdir}.json"
+                try:
+                    # 增量式備份：合併現有備份和新資料
+                    self._incremental_backup_json(target_file, backup_file)
+                    backup_files.append(str(backup_file))
+                except Exception as e:
+                    print(f"  ❌ 備份 {subdir}/{target_name}.json 失敗: {e}")
         
         return ", ".join(backup_files) if backup_files else "無資料"
     
@@ -419,14 +494,12 @@ class BackupManager:
 
         # 清理 data 目錄（爬取資料：增量備份後刪除所有平台）
         if clear_urls:
-            print(f"  🔍 開始清理爬取資料檔案（所有平台）...")
             self._clear_platform_data(self.original_data_dir, target_name)
         else:
             print(f"  📁 跳過爬取資料檔案清理（保持累積）")
         
         # 清理 href 目錄（URL資料：增量備份後刪除，但PTT除外）
         if clear_urls:
-            print(f"  🔍 開始清理URL檔案（PTT平台除外）...")
             self._clear_platform_data(self.original_href_dir, target_name)
         else:
             print(f"  📁 跳過URL檔案清理（保持累積）")
@@ -437,17 +510,28 @@ class BackupManager:
         # 清理 temp 目錄
         self._clear_temp_data(target_name)
         
-        # 清理 fb_data 目錄 (跳過，不清理)
-        print(f"  📁 跳過fb_data清理")
 
 
     
     def _clear_platform_data(self, source_dir: Path, target_name: str):
-        """清理平台資料"""
+        """清理平台資料 - 支援新的資料夾結構"""
         for platform_dir in source_dir.iterdir():
             if platform_dir.is_dir():
                 platform_name = platform_dir.name
-                target_file = platform_dir / f"{target_name}.json"
+                
+                # 支援新的資料夾結構：platform/target_type/*.json
+                target_file = None
+                for target_type in ['legislator', 'politician', 'event']:
+                    target_type_dir = platform_dir / target_type
+                    if target_type_dir.exists():
+                        potential_file = target_type_dir / f"{target_name}.json"
+                        if potential_file.exists():
+                            target_file = potential_file
+                            break
+                
+                # 如果新結構沒找到，嘗試舊結構
+                if target_file is None:
+                    target_file = platform_dir / f"{target_name}.json"
                 
                 if target_file.exists():
                     # 檢查是否為href目錄（URL資料）
@@ -468,7 +552,6 @@ class BackupManager:
         try:
             # 檢查是否為PTT平台，PTT不刪除
             if self._is_ptt_platform(platform_name):
-                print(f"  📁 跳過PTT URL檔案清理: {platform_name}/{target_name}.json")
                 return
             
             # 檢查檔案大小，避免刪除重要資料
@@ -506,16 +589,34 @@ class BackupManager:
         return platform_name.lower() in ptt_identifiers
     
     def _clear_processed_data(self, target_name: str):
-        """清理處理後的資料"""
+        """清理處理後的資料 - 支援新的資料夾結構"""
         processed_subdirs = ["alldata", "user_data", "final_data"]
         
         for subdir in processed_subdirs:
-            file_path = self.original_processed_dir / subdir / f"{target_name}.json"
-            if file_path.exists():
+            subdir_path = self.original_processed_dir / subdir
+            if not subdir_path.exists():
+                continue
+                
+            # 支援新的資料夾結構：subdir/target_type/*.json
+            target_file = None
+            for target_type in ['legislator', 'politician', 'event']:
+                target_type_dir = subdir_path / target_type
+                if target_type_dir.exists():
+                    potential_file = target_type_dir / f"{target_name}.json"
+                    if potential_file.exists():
+                        target_file = potential_file
+                        break
+            
+            # 如果新結構沒找到，嘗試舊結構
+            if target_file is None:
+                target_file = subdir_path / f"{target_name}.json"
+            
+            if target_file.exists():
                 try:
-                    file_path.unlink()
+                    target_file.unlink()
+                    print(f"  🗑️ 已刪除處理資料: {target_file}")
                 except Exception as e:
-                    pass
+                    print(f"  ❌ 刪除處理資料失敗: {target_file} - {e}")
     
     def _clear_temp_data(self, target_name: str):
         """清理temp目錄資料"""

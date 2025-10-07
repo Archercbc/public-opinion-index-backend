@@ -23,7 +23,7 @@ from thread_crawler import crawl_threads_all_in_one
 
 logger = logging.getLogger(__name__)
 
-def collect_urls_for_legislator(legislator: str, platform: str, days: int = None, keywords: List[str] = None) -> int:
+def collect_urls_for_legislator(legislator: str, platform: str, days: int = None, keywords: List[str] = None, target_type: str = "legislator") -> int:
     """
     为指定立委和平台收集URL，支持多关键字搜索
     
@@ -32,19 +32,18 @@ def collect_urls_for_legislator(legislator: str, platform: str, days: int = None
         platform: 平台名称 (youtube, ptt, threads)
         days: 收集天数（None 表示爬取所有天數）
         keywords: 额外的搜索关键字列表
+        target_type: 目标类型 (legislator, politician, event)
         
     Returns:
         收集到的URL数量
     """
     try:
-        logger.info(f"📡 开始收集 {legislator}-{platform} 的URL，天数: {days}")
-        
         if platform == 'youtube':
-            return collect_youtube_urls(legislator, days, keywords)
+            return collect_youtube_urls(legislator, days, keywords, target_type)
         elif platform == 'ptt':
-            return collect_ptt_urls(legislator, days, keywords)
+            return collect_ptt_urls(legislator, days, keywords, target_type)
         elif platform == 'threads':
-            return collect_threads_urls(legislator, days, keywords)
+            return collect_threads_urls(legislator, days, keywords, target_type)
         else:
             logger.warning(f"⚠️ 不支持的平台: {platform}")
             return 0
@@ -53,24 +52,26 @@ def collect_urls_for_legislator(legislator: str, platform: str, days: int = None
         logger.error(f"❌ 收集URL失败 {legislator}-{platform}: {e}")
         return 0
 
-def collect_youtube_urls(legislator: str, days: int = None, keywords: List[str] = None) -> int:
+def collect_youtube_urls(legislator: str, days: int = None, keywords: List[str] = None, target_type: str = "legislator") -> int:
     """收集YouTube URL，支持多关键字搜索"""
     try:
         # 计算截止日期
         cutoff_date = None
         if days is not None and days > 0:
             cutoff_date = (datetime.now() - timedelta(days=days)).strftime('%Y-%m-%d')
-            logger.info(f"📅 YouTube URL收集: {legislator}, 截止日期: {cutoff_date}")
         else:
             logger.info(f"📅 YouTube URL收集: {legislator}, 爬取所有天數")
         
+        # 设置输出目录
+        current_dir = os.path.dirname(os.path.abspath(__file__))
+        output_dir = os.path.join(current_dir, "href", "youtube", target_type)
+        
         # 调用YouTube搜索函数，支持多关键字
-        result = search_youtube_videos(legislator, headless=True, cutoff_date=cutoff_date, keywords=keywords)
+        result = search_youtube_videos(legislator, output_dir=output_dir, headless=True, cutoff_date=cutoff_date, keywords=keywords)
         
         if isinstance(result, tuple) and len(result) == 2:
             filename, video_data = result
             url_count = len(video_data) if video_data else 0
-            logger.info(f"✅ YouTube URL收集完成: {legislator}, 收集到 {url_count} 个URL")
             return url_count
         else:
             logger.warning(f"⚠️ YouTube URL收集异常: {legislator}")

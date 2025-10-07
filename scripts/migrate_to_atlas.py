@@ -152,7 +152,6 @@ class MongoAtlasMigrator:
                         if '_id' in atlas_record:
                             del atlas_record['_id']
                         atlas_legislators.insert_one(atlas_record)
-                        logger.info(f"✅ 插入: {atlas_record.get('name', 'Unknown')} ({i}/{len(local_data)})")
                     
                     successful_count += 1
                     

@@ -45,6 +45,34 @@ class CustomUpdateProcessor:
         
         self._connect_mongodb()
     
+    def _find_final_data_file(self, legislator: str) -> tuple[str, str]:
+        """
+        根據資料夾位置自動判斷target_type並找到對應的檔案
+        
+        Args:
+            legislator: 立委姓名
+            
+        Returns:
+            tuple: (target_type, file_path) 或 (None, None)
+        """
+        # 檢查各個target_type資料夾
+        target_types = ['politician', 'event', 'legislator']
+        
+        for target_type in target_types:
+            if target_type == 'legislator':
+                # 預設資料夾（根目錄）
+                final_file = f"{self.base_dir}/crawler/fb_data/{legislator}_使用者分析.json"
+            else:
+                # 特定target_type資料夾
+                final_file = f"{self.base_dir}/crawler/fb_data/{target_type}/{legislator}_使用者分析.json"
+            
+            if os.path.exists(final_file):
+                logger.debug(f"  📁 找到 {target_type} 資料: {final_file}")
+                return target_type, final_file
+        
+        # 如果都沒找到，返回None
+        return None, None
+    
     def _connect_mongodb(self):
         """連接MongoDB"""
         try:
@@ -65,7 +93,7 @@ class CustomUpdateProcessor:
     
     def process_legislator_final_data(self, legislator: str) -> bool:
         """
-        處理單個立委的最終資料
+        處理單個立委的最終資料（根據資料夾位置自動判斷target_type）
         
         Args:
             legislator: 立委姓名
@@ -74,19 +102,25 @@ class CustomUpdateProcessor:
             bool: 處理是否成功
         """
         try:
-            logger.info(f"🔄 開始處理 {legislator} 的最終資料...")
+            # 根據資料夾位置自動判斷target_type
+            target_type, final_file = self._find_final_data_file(legislator)
             
-            # 讀取final_data文件
-            final_file = f"{self.base_dir}/crawler/fb_data/{legislator}_使用者分析.json"
+            if not final_file:
+                logger.warning(f"  ⚠️ {legislator}: 找不到最終分析結果文件")
+                return False
+            
+            logger.info(f"🔄 開始處理 {legislator} 的最終資料 ({target_type})...")
+            logger.info(f"  📁 資料來源: {final_file}")
+            
             if not os.path.exists(final_file):
-                logger.warning(f"  ⚠️ {legislator}: 無最終分析結果文件")
+                logger.warning(f"  ⚠️ {legislator}: 無最終分析結果文件 ({final_file})")
                 return False
             
             with open(final_file, 'r', encoding='utf-8') as f:
                 final_data = json.load(f)
             
             # 處理資料
-            success_count = self._process_final_data(legislator, final_data)
+            success_count = self._process_final_data(legislator, final_data, target_type)
             
             logger.info(f"  ✅ {legislator}: 處理完成，成功處理 {success_count} 筆資料")
             return True
@@ -95,13 +129,14 @@ class CustomUpdateProcessor:
             logger.error(f"❌ {legislator} 處理失敗: {e}")
             return False
     
-    def _process_final_data(self, legislator: str, final_data: List[Dict]) -> int:
+    def _process_final_data(self, legislator: str, final_data: List[Dict], target_type: str = "legislator") -> int:
         """
         處理最終資料並更新MongoDB
         
         Args:
             legislator: 立委姓名
             final_data: 最終分析資料列表
+            target_type: 目標類型 (legislator/politician)
             
         Returns:
             int: 成功處理的資料數量
@@ -126,7 +161,7 @@ class CustomUpdateProcessor:
                     continue
                 
                 # 檢查是否已存在相同資料
-                existing_doc = self._find_existing_document(legislator, user_name, platform)
+                existing_doc = self._find_existing_document(legislator, user_name, platform, target_type)
                 
                 if existing_doc:
                     # 更新現有資料
@@ -134,7 +169,7 @@ class CustomUpdateProcessor:
                     logger.debug(f"  ✅ 更新現有資料: {user_name}")
                 else:
                     # 插入新資料（已分析完成，不需要重新判斷）
-                    self._insert_new_document(legislator, user_name, sentiment_label, emotion, content, platform, date)
+                    self._insert_new_document(legislator, user_name, sentiment_label, emotion, content, platform, date, target_type)
                     logger.debug(f"  ✅ 插入新資料: {user_name}")
                 
                 success_count += 1
@@ -145,7 +180,7 @@ class CustomUpdateProcessor:
         
         return success_count
     
-    def _find_existing_document(self, legislator: str, user_name: str, platform: str) -> Optional[Dict]:
+    def _find_existing_document(self, legislator: str, user_name: str, platform: str, target_type: str = "legislator") -> Optional[Dict]:
         """
         查找已存在的文檔
         
@@ -153,16 +188,18 @@ class CustomUpdateProcessor:
             legislator: 立委姓名
             user_name: 用戶名
             platform: 平台
+            target_type: 目標類型 (legislator/politician)
             
         Returns:
             Optional[Dict]: 找到的文檔或None
         """
         try:
-            # 構建查詢條件：立委名稱、用戶名、平台都相同
+            # 構建查詢條件：立委名稱、用戶名、平台、target_type都相同
             query = {
-                "name": legislator,
+                "target": legislator,
                 "user_name": user_name,
-                "platform": {"$regex": platform, "$options": "i"}  # 不區分大小寫
+                "platform": {"$regex": platform, "$options": "i"},  # 不區分大小寫
+                "target_type": target_type
             }
             
             existing_doc = self.crawler_data_collection.find_one(query)
@@ -205,7 +242,7 @@ class CustomUpdateProcessor:
             logger.error(f"  ❌ 更新文檔失敗: {e}")
     
     def _insert_new_document(self, legislator: str, user_name: str, sentiment_label: str, 
-                            emotion: str, content: str, platform: str, date: str):
+                            emotion: str, content: str, platform: str, date: str, target_type: str = "legislator"):
         """
         插入新文檔
         
@@ -217,16 +254,18 @@ class CustomUpdateProcessor:
             content: 留言內容
             platform: 平台
             date: 日期
+            target_type: 目標類型 (legislator/politician)
         """
         try:
             new_doc = {
-                "name": legislator,
+                "target": legislator,
                 "user_name": user_name,
                 "留言內容": content,
                 "情感標籤": sentiment_label,
                 "情緒": emotion,
                 "日期": date,
                 "platform": platform,
+                "target_type": target_type,
                 "last_updated": datetime.utcnow(),
                 "need_reRun": False
             }
@@ -302,8 +341,13 @@ class CustomUpdateProcessor:
         logger.info(f"  - 所有資料已分析完成，直接更新到MongoDB")
         
         try:
-            # 1. 處理final_data並更新MongoDB
+            # 1. 處理final_data並更新MongoDB（根據資料夾位置自動判斷target_type）
             logger.info("📝 開始處理final_data並更新MongoDB...")
+            logger.info("  🔍 將根據資料夾位置自動判斷target_type:")
+            logger.info("    - crawler/fb_data/politician/ → target_type: 'politician'")
+            logger.info("    - crawler/fb_data/event/ → target_type: 'event'")
+            logger.info("    - crawler/fb_data/ → target_type: 'legislator' (預設)")
+            
             for legislator in legislators:
                 self.process_legislator_final_data(legislator)
             

@@ -29,12 +29,7 @@ class DataIntegrator:
         
         # 確保目錄存在
         os.makedirs(self.user_data_dir, exist_ok=True)
-        
-        logger.info(f"🔧 數據整合器初始化完成")
-        logger.info(f"  - 基礎目錄: {self.base_dir}")
-        logger.info(f"  - 爬蟲目錄: {self.crawler_dir}")
-        logger.info(f"  - 數據目錄: {self.data_dir}")
-        logger.info(f"  - 處理目錄: {self.processed_dir}")
+
     
     def get_existing_mongodb_data(self, target_name: str, target_type: str) -> List[Dict]:
         """
@@ -315,30 +310,29 @@ class DataIntegrator:
             platform_data = self.load_platform_data(legislator_name, platform, target_type)
             if platform_data:
                 all_data.extend(platform_data)
-                logger.info(f"  ✅ {platform}: {len(platform_data)} 筆數據")
-            else:
-                logger.info(f"  ⚠️ {platform}: 無數據")
+                # logger.info(f"  ✅ {platform}: {len(platform_data)} 筆數據")
         
         # 生成整合報告
-        logger.info(f"📊 整合完成: {legislator_name} 共 {len(all_data)} 筆數據")
+        # logger.info(f"📊 整合完成: {legislator_name} 共 {len(all_data)} 筆數據")
         
         # 保存整合後的數據到 alldata 文件
         if all_data:
-            self.save_integrated_data(legislator_name, all_data)
+            self.save_integrated_data(legislator_name, all_data, target_type)
         
         return all_data
     
-    def save_integrated_data(self, legislator_name: str, integrated_data: List[Dict]) -> None:
+    def save_integrated_data(self, legislator_name: str, integrated_data: List[Dict], target_type: str = "legislator") -> None:
         """
         保存整合後的數據到 alldata 文件
         
         Args:
             legislator_name: 立委姓名
             integrated_data: 整合後的數據
+            target_type: 目標類型 (legislator/politician/event)
         """
         try:
-            # 創建 alldata 目錄
-            alldata_dir = os.path.join(self.processed_dir, 'alldata')
+            # 創建 alldata 目錄（支援新的資料夾結構）
+            alldata_dir = os.path.join(self.processed_dir, 'alldata', target_type)
             os.makedirs(alldata_dir, exist_ok=True)
             
             # 保存整合後的數據
@@ -346,7 +340,7 @@ class DataIntegrator:
             with open(alldata_file, 'w', encoding='utf-8') as f:
                 json.dump(integrated_data, f, ensure_ascii=False, indent=2)
             
-            logger.info(f"💾 整合數據已保存: {alldata_file}")
+            logger.info(f"💾 整合數據已保存: {alldata_file} (target_type: {target_type})")
             
         except Exception as e:
             logger.error(f"❌ 保存整合數據失敗: {e}")
@@ -357,7 +351,15 @@ class DataIntegrator:
         if not os.path.exists(platform_dir):
             return []
         
-        data_file = os.path.join(platform_dir, f"{legislator_name}.json")
+        # 支援新的資料夾結構
+        target_type_dir = os.path.join(platform_dir, target_type)
+        if os.path.exists(target_type_dir):
+            # 新結構：platform/target_type/*.json
+            data_file = os.path.join(target_type_dir, f"{legislator_name}.json")
+        else:
+            # 舊結構：platform/*.json（向後兼容）
+            data_file = os.path.join(platform_dir, f"{legislator_name}.json")
+        
         if not os.path.exists(data_file):
             return []
         
@@ -438,11 +440,11 @@ class DataIntegrator:
                                                 normalized.append({
                                                     'platform': 'youtube',
                                                     'title': video_title,
-                                                    'user': reply.get('回覆留言者', ''),
+                                                    'user': reply.get('回覆留言用戶', ''),
                                                     'content': reply.get('回覆留言內容', ''),
                                                     'time': reply_time,  # 保留原始時間
                                                     'normalized_time': normalized_reply_time,  # 添加標準化時間
-                                                    'likes': reply.get('回覆按讚數', '0'),
+                                                    'likes': reply.get('回覆留言按讚數', '0'),
                                                     'video_url': video_url,
                                                     'channel_name': channel_name,
                                                     'publish_time': publish_time,
@@ -609,13 +611,12 @@ class DataIntegrator:
                 user_data['platform'] = final_platform
                 logger.debug(f"🔍 用戶 {user_name} 的平台信息: platforms={platforms}, final_platform={final_platform}")
         
-        # 保存Gemini格式數據
-        gemini_file = os.path.join(self.user_data_dir, f"{legislator_name}_gemini_format.json")
+        # 保存Gemini格式數據（支援新的資料夾結構）
+        user_data_target_dir = os.path.join(self.user_data_dir, target_type)
+        os.makedirs(user_data_target_dir, exist_ok=True)
+        gemini_file = os.path.join(user_data_target_dir, f"{legislator_name}_gemini_format.json")
         with open(gemini_file, 'w', encoding='utf-8') as f:
             json.dump(gemini_data, f, ensure_ascii=False, indent=2)
-        
-        logger.info(f"✅ Gemini格式數據已保存: {gemini_file}")
-        
         # 計算總用戶數
         total_users = 0
         for platform_data in gemini_data.values():
@@ -629,7 +630,6 @@ class DataIntegrator:
     def process_normalized_data(self, data: List[Dict], platform: str, target_type: str = "legislator") -> Dict[str, Any]:
         """處理已標準化的數據為Gemini格式"""
         processed_users = {}
-        logger.info(f"  🔍 開始處理 {len(data)} 個{platform}項目...")
         
         for item in data:
             try:
@@ -673,15 +673,11 @@ class DataIntegrator:
             except Exception as e:
                 logger.warning(f"⚠️ 處理{platform}數據項目失敗: {e}")
                 continue
-        
-        logger.info(f"  ✅ {platform}數據處理完成，共處理 {len(processed_users)} 位用戶")
         return processed_users
     
     def process_youtube_data(self, data: List[Dict], platform: str) -> Dict[str, Any]:
         """處理YouTube數據為Gemini格式"""
         processed_users = {}
-        logger.info(f"  🔍 開始處理 {len(data)} 個YouTube項目...")
-        
         for item in data:
             try:
                 # 🔥 修復：使用實際的YouTube數據結構
@@ -977,12 +973,7 @@ class DataIntegrator:
             'generated_at': datetime.now().isoformat()
         }
         
-        # 保存統計報告
-        stats_file = os.path.join(self.user_data_dir, f"{legislator_name}_statistics.json")
-        with open(stats_file, 'w', encoding='utf-8') as f:
-            json.dump(statistics, f, ensure_ascii=False, indent=2)
-        
-        logger.info(f"📊 統計報告已生成: {stats_file}")
+
         return statistics
     
     def integrate_all_legislators(self, legislators: List[str], platforms: List[str] = None, target_type: str = "legislator") -> Dict[str, Any]:
@@ -1008,13 +999,12 @@ class DataIntegrator:
         
         for legislator_name in legislators:
             try:
-                logger.info(f"🔄 整合 {legislator_name} 的數據...")
+                # logger.info(f"🔄 整合 {legislator_name} 的數據...")
                 
                 # 整合所有平台數據
                 integrated_data = self.integrate_all_platform_data(legislator_name, target_type)
                 
                 if not integrated_data:
-                    logger.warning(f"⚠️ {legislator_name} 沒有找到任何平台數據")
                     failed_legislators.append(legislator_name)
                     continue
                 
@@ -1038,8 +1028,6 @@ class DataIntegrator:
             'failed_count': len(failed_legislators),
             'failed_legislators': failed_legislators
         }
-        
-        logger.info(f"🎉 數據整合完成: 成功 {success_count}/{len(legislators)} 位立委")
         return result
 
 def integrate_legislator_data(legislator_name: str, base_dir: str = ".", target_type: str = "legislator") -> Dict[str, Any]:
@@ -1054,12 +1042,10 @@ def integrate_legislator_data(legislator_name: str, base_dir: str = ".", target_
         if target_type == "politician":
             existing_legislator_data = integrator.get_existing_mongodb_data(legislator_name, "legislator")
             if existing_legislator_data:
-                logger.info(f"🔄 找到 {len(existing_legislator_data)} 條現有legislator資料，將複製到politicians collection")
                 # 複製legislator資料到politicians collection（不修改原始資料）
                 integrator.copy_to_politicians_collection(existing_legislator_data, legislator_name)
         
         if not integrated_data:
-            logger.warning(f"⚠️ {legislator_name} 沒有找到任何平台數據")
             return {}
         
         # 為每個數據項目添加 target_type 字段
@@ -1072,6 +1058,8 @@ def integrate_legislator_data(legislator_name: str, base_dir: str = ".", target_
         
         # 生成統計報告
         statistics = integrator.generate_statistics(gemini_data, legislator_name)
+        
+        # 注意：final_data 文件應該由 final_processor.py 生成，這裡只生成 gemini_format
         
         logger.info(f"✅ {legislator_name} 數據整合完成")
         return gemini_data
@@ -1102,6 +1090,8 @@ def integrate_event_data(event_name: str, base_dir: str = ".") -> Dict[str, Any]
         
         # 生成統計報告
         statistics = integrator.generate_statistics(gemini_data, event_name)
+        
+        # 注意：final_data 文件應該由 final_processor.py 生成，這裡只生成 gemini_format
         
         logger.info(f"✅ {event_name} 數據整合完成")
         return gemini_data
