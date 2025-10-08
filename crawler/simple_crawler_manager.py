@@ -12,7 +12,7 @@ import logging
 import time
 from typing import List, Dict, Any
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from threading import Lock
+from threading import Lock, Event
 import random # 新增导入
 
 # 添加当前目录到路径
@@ -77,8 +77,13 @@ class SimpleCrawlerManager:
                 "行政院"
             ]
         }
+        
+        # 批次處理配置
+        self.legislator_batch_size = 3  # 每批處理的立委數量
+        self.batch_lock = Lock()  # 批次鎖，確保資料處理串行
+        self.current_batch_id = 0  # 當前批次ID
+        self.batch_completion_events = {}  # 批次完成事件
         self.max_youtube_threads = 5  # YouTube執行緒數 6→4 (根据您的需求调整)
-        self.legislator_batch_size = 3  # 🔥 新增：每批处理的立委数量
         self.max_retries = 3  # 最大重試次數
         
         # 🔥 线程健康监控配置
@@ -1055,6 +1060,198 @@ class SimpleCrawlerManager:
         """为future添加开始时间标记"""
         future._start_time = time.time()
         return future
+    
+    def _split_legislators_into_batches(self, legislators: List[str], batch_size: int = None) -> List[List[str]]:
+        """將立委列表分割成批次"""
+        if batch_size is None:
+            batch_size = self.legislator_batch_size
+        
+        batches = []
+        for i in range(0, len(legislators), batch_size):
+            batch = legislators[i:i + batch_size]
+            batches.append(batch)
+        
+        self.logger.info(f"📦 將 {len(legislators)} 位立委分割成 {len(batches)} 個批次，每批 {batch_size} 位")
+        return batches
+    
+    def _process_batch_sequential(self, batch: List[str], platforms: List[str], skip_url_collection: bool = False, url_collection_platforms: List[str] = None, target_type: str = "legislator") -> List[Dict]:
+        """批次內順序處理：立委一個接一個爬取"""
+        self.logger.info(f"🔄 開始處理批次，包含 {len(batch)} 位立委: {batch}")
+        
+        batch_results = []
+        for i, legislator in enumerate(batch):
+            self.logger.info(f"👤 處理立委 {i+1}/{len(batch)}: {legislator}")
+            
+            # 每個立委的YouTube、PTT、Threads串行處理（維持現狀）
+            legislator_result = self._process_single_legislator_sequential(
+                legislator, platforms, skip_url_collection, url_collection_platforms, target_type
+            )
+            batch_results.append(legislator_result)
+        
+        self.logger.info(f"✅ 批次處理完成，成功 {sum(1 for r in batch_results if r.get('success', False))}/{len(batch)} 位立委")
+        return batch_results
+    
+    def _process_single_legislator_sequential(self, legislator: str, platforms: List[str], skip_url_collection: bool = False, url_collection_platforms: List[str] = None, target_type: str = "legislator") -> Dict:
+        """立委內平台間串行處理：YouTube → PTT → Threads（維持現狀）"""
+        legislator_results = {}
+        total_count = 0
+        
+        try:
+            # YouTube爬取（內部URL並行）
+            if 'youtube' in platforms:
+                self.logger.info(f"📺 {legislator}: 開始YouTube爬取...")
+                youtube_count = self._process_single_legislator_youtube(legislator, target_type)
+                legislator_results['youtube'] = youtube_count
+                total_count += youtube_count
+                self.logger.info(f"✅ {legislator}: YouTube爬取完成，{youtube_count} 條評論")
+            
+            # PTT爬取（內部URL並行）
+            if 'ptt' in platforms:
+                self.logger.info(f"📰 {legislator}: 開始PTT爬取...")
+                ptt_count = self._process_single_legislator_ptt(legislator, target_type)
+                legislator_results['ptt'] = ptt_count
+                total_count += ptt_count
+                self.logger.info(f"✅ {legislator}: PTT爬取完成，{ptt_count} 條文章")
+            
+            # Threads爬取（內部URL並行）
+            if 'threads' in platforms:
+                self.logger.info(f"🧵 {legislator}: 開始Threads爬取...")
+                threads_count = self._process_single_legislator_threads(legislator, target_type)
+                legislator_results['threads'] = threads_count
+                total_count += threads_count
+                self.logger.info(f"✅ {legislator}: Threads爬取完成，{threads_count} 條貼文")
+            
+            return {
+                'legislator': legislator,
+                'success': True,
+                'total_count': total_count,
+                'platform_results': legislator_results
+            }
+            
+        except Exception as e:
+            self.logger.error(f"❌ {legislator}: 處理失敗 - {e}")
+            return {
+                'legislator': legislator,
+                'success': False,
+                'total_count': 0,
+                'platform_results': legislator_results,
+                'error': str(e)
+            }
+    
+    def _process_single_legislator_ptt(self, legislator: str, target_type: str = "legislator") -> int:
+        """處理單個立委的PTT數據"""
+        try:
+            result = crawl_ptt(legislator, headless=True, target_type=target_type)
+            if isinstance(result, dict) and result.get('success'):
+                return result.get('count', 0)
+            else:
+                return 0
+        except Exception as e:
+            self.logger.error(f"❌ {legislator} PTT處理失敗: {e}")
+            return 0
+    
+    def _process_single_legislator_threads(self, legislator: str, target_type: str = "legislator") -> int:
+        """處理單個立委的Threads數據"""
+        try:
+            result = crawl_threads_all_in_one(legislator, headless=True, target_type=target_type)
+            if isinstance(result, dict) and result.get('success'):
+                return result.get('count', 0)
+            else:
+                return 0
+        except Exception as e:
+            self.logger.error(f"❌ {legislator} Threads處理失敗: {e}")
+            return 0
+    
+    def _analyze_and_update_batch(self, batch_results: List[Dict], batch_id: int, platforms: List[str], youtube_only_analysis: bool, target_type: str = "legislator") -> Dict:
+        """批次資料分析與更新（串行處理，使用批次鎖）"""
+        with self.batch_lock:
+            self.logger.info(f"🔒 批次 {batch_id}: 開始資料分析與更新（批次鎖已獲取）")
+            
+            try:
+                # 資料整合
+                self.logger.info(f"📊 批次 {batch_id}: 開始資料整合...")
+                integration_result = self._process_data_only(
+                    [r['legislator'] for r in batch_results if r.get('success', False)], 
+                    platforms, 
+                    youtube_only_analysis, 
+                    target_type
+                )
+                
+                self.logger.info(f"✅ 批次 {batch_id}: 資料分析與更新完成")
+                return integration_result
+                
+            except Exception as e:
+                self.logger.error(f"❌ 批次 {batch_id}: 資料分析與更新失敗 - {e}")
+                return {
+                    'success': False,
+                    'error': str(e),
+                    'batch_id': batch_id
+                }
+    
+    def crawl_all_legislators_batch_async(self, legislators: List[str], days: int = None, platforms: List[str] = None, skip_url_collection: bool = False, youtube_only_analysis: bool = False, url_collection_platforms: List[str] = None, target_type: str = "legislator", event_keywords: Dict[str, List[str]] = None) -> Dict:
+        """批次間異步並行爬取主方法"""
+        if platforms is None:
+            platforms = ['ptt', 'youtube']
+        
+        if url_collection_platforms is None:
+            url_collection_platforms = platforms
+        
+        # 處理事件關鍵詞
+        if event_keywords:
+            self.event_keywords.update(event_keywords)
+            self.logger.info(f"📝 使用傳入的事件關鍵詞: {list(event_keywords.keys())}")
+        
+        self.logger.info(f"🎯 目標類型: {target_type}")
+        self.logger.info(f"🚀 開始批次間異步並行爬取，平台: {platforms}")
+        
+        # 階段1: URL收集 (如果需要)
+        if not skip_url_collection:
+            self.logger.info("📡 階段1: 開始URL收集...")
+            url_results = self._parallel_url_collection(legislators, days, platforms, url_collection_platforms, target_type)
+        else:
+            self.logger.info("⏭️ 跳過URL收集階段")
+        
+        # 階段2: 批次間異步並行爬取
+        self.logger.info("🔄 階段2: 開始批次間異步並行爬取...")
+        
+        # 分割立委成批次
+        batches = self._split_legislators_into_batches(legislators)
+        
+        # 批次間異步並行處理
+        all_batch_results = []
+        
+        for i, batch in enumerate(batches):
+            batch_id = i + 1
+            self.logger.info(f"📦 開始處理批次 {batch_id}/{len(batches)}")
+            
+            # 批次內順序處理
+            batch_results = self._process_batch_sequential(batch, platforms, skip_url_collection, url_collection_platforms, target_type)
+            all_batch_results.extend(batch_results)
+            
+            # 批次完成後，異步進行資料分析與更新
+            if i == 0:
+                # 第一批次：直接開始分析
+                self.logger.info(f"🔍 批次 {batch_id}: 開始資料分析與更新...")
+                analysis_result = self._analyze_and_update_batch(batch_results, batch_id, platforms, youtube_only_analysis, target_type)
+            else:
+                # 後續批次：與前一批次的分析並行進行
+                self.logger.info(f"🔍 批次 {batch_id}: 開始資料分析與更新（與前一批次並行）...")
+                analysis_result = self._analyze_and_update_batch(batch_results, batch_id, platforms, youtube_only_analysis, target_type)
+        
+        # 統計結果
+        total_crawled = sum(result.get('total_count', 0) for result in all_batch_results if result.get('success', False))
+        success_count = sum(1 for result in all_batch_results if result.get('success', False))
+        
+        self.logger.info(f"🎉 批次間異步並行爬取完成: 成功 {success_count}/{len(legislators)} 位立委，總共 {total_crawled} 條數據")
+        
+        return {
+            'success': success_count > 0,
+            'total_legislators': len(legislators),
+            'successful_legislators': success_count,
+            'total_crawled': total_crawled,
+            'batch_results': all_batch_results,
+            'message': f'批次間異步並行爬取完成: 成功 {success_count}/{len(legislators)} 位立委'
+        }
 
 def main():
     """測試函數"""

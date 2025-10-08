@@ -384,21 +384,43 @@ class SmartDataProcessor:
             try:
                 logger.info(f"🔄 更新 {target} 的情感標籤...")
                 
-                # 讀取Gemini分析結果
+                # 檢查是否有 final_data 文件（用於完整流程）
                 final_file = f"{self.base_dir}/crawler/processed/final_data/{target}_使用者分析.json"
                 
-                # 檢查文件是否存在
-                if not os.path.exists(final_file):
-                    logger.warning(f"  ⚠️ {target}: 無最終分析結果文件: {final_file}")
-                    continue
+                if os.path.exists(final_file):
+                    # 完整流程：從 final_data 文件讀取
+                    with open(final_file, 'r', encoding='utf-8') as f:
+                        final_data = json.load(f)
+                    
+                    # 更新MongoDB中的情感標籤
+                    updated_count = self.update_sentiment_labels_for_legislator(target, final_data)
+                    logger.info(f"  ✅ {target}: 從文件更新完成，更新 {updated_count} 位用戶")
+                else:
+                    # gemini-only 模式：直接檢查 MongoDB 中已更新的記錄
+                    logger.info(f"  📊 {target}: 檢查 MongoDB 中已更新的情感標籤...")
+                    
+                    # 查詢該目標下已更新的記錄
+                    updated_count = self.crawler_data_collection.count_documents({
+                        "target": target,
+                        "情感標籤": {"$exists": True, "$ne": ""},
+                        "情緒": {"$exists": True, "$ne": ""},
+                        "need_reRun": False
+                    })
+                    
+                    # 查詢該目標下需要更新的記錄
+                    need_update_count = self.crawler_data_collection.count_documents({
+                        "target": target,
+                        "$or": [
+                            {"情感標籤": {"$exists": False}},
+                            {"情感標籤": ""},
+                            {"情緒": {"$exists": False}},
+                            {"情緒": ""},
+                            {"need_reRun": True}
+                        ]
+                    })
+                    
+                    logger.info(f"  ✅ {target}: MongoDB 中已有 {updated_count} 條記錄完成情感分析，{need_update_count} 條記錄需要更新")
                 
-                with open(final_file, 'r', encoding='utf-8') as f:
-                    final_data = json.load(f)
-                
-                # 更新MongoDB中的情感標籤
-                updated_count = self.update_sentiment_labels_for_legislator(target, final_data)
-                
-                logger.info(f"  ✅ {target}: 更新完成，更新 {updated_count} 位用戶")
                 success_count += 1
                 
             except Exception as e:
@@ -421,9 +443,17 @@ class SmartDataProcessor:
         updated_count = 0
         
         try:
-            users_data = final_data.get('users', {})
+            users_data = final_data.get('users', [])
             
-            for user_name, user_info in users_data.items():
+            # 確保 users_data 是列表
+            if not isinstance(users_data, list):
+                logger.warning(f"  ⚠️ {target}: users 數據格式不正確，跳過")
+                return 0
+            
+            for user_info in users_data:
+                user_name = user_info.get('user_name', '')
+                if not user_name:
+                    continue
                 emotion_analysis = user_info.get('emotion_analysis', {})
                 
                 if emotion_analysis:

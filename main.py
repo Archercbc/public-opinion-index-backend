@@ -332,12 +332,8 @@ class IntelligentSocialMediaAnalyzer:
             
             # 查詢該target_type的所有目標
             existing_targets = collection.distinct('target', {'target_type': target_type})
-            logger.info(f"🔍 MongoDB中找到 {len(existing_targets)} 個 {target_type} 目標")
-            
             # 只保留在MongoDB中確實是該類型的目標
             available_targets = available_targets.intersection(set(existing_targets))
-            logger.info(f"🔍 過濾後剩餘 {len(available_targets)} 個 {target_type} 目標")
-            
             client.close()
             
         except Exception as e:
@@ -1466,10 +1462,10 @@ class IntelligentSocialMediaAnalyzer:
         logger.info("⏹️ 異步處理器已停止")
     
     def _crawling_worker(self):
-        """爬蟲工作線程 - 嚴格按順序執行爬蟲階段，一個批次完成後才開始下一個"""
+        """爬蟲工作線程 - 嚴格按順序執行完整流程，一個批次完成後才開始下一個"""
         while self.running:
             try:
-                # 獲取待爬蟲的批次（按創建時間排序）
+                # 獲取待處理的批次（按創建時間排序）
                 pending_batches = [batch for batch in self.batches.values() 
                                  if batch.status == BatchStatus.PENDING]
                 pending_batches.sort(key=lambda x: x.created_at)
@@ -1488,13 +1484,14 @@ class IntelligentSocialMediaAnalyzer:
                 # 獲取第一個待處理的批次
                 batch = pending_batches[0]
                 
-                # 檢查是否有前一個批次正在爬蟲
+                # 檢查是否有前一個批次正在處理
                 # 如果有，則等待其完成
-                crawling_batches = [b for b in self.batches.values() 
-                                  if b.status == BatchStatus.CRAWLING]
+                processing_batches = [b for b in self.batches.values() 
+                                    if b.status in [BatchStatus.CRAWLING, BatchStatus.INTEGRATING, 
+                                                  BatchStatus.UPDATING, BatchStatus.ANALYZING]]
                 
-                if crawling_batches:
-                    logger.info(f"⏳ 等待前一個批次爬蟲完成後再開始批次 {batch.batch_id}")
+                if processing_batches:
+                    logger.info(f"⏳ 等待前一個批次處理完成後再開始批次 {batch.batch_id}")
                     time.sleep(2)
                     continue
                 
@@ -1504,16 +1501,15 @@ class IntelligentSocialMediaAnalyzer:
                 logger.info(f"🔄 開始批次 {batch.batch_id}: {batch.target_type} - {batch.targets}")
                 self.update_batch_status(batch.batch_id, BatchStatus.CRAWLING)
                 
-                # 只執行爬蟲階段
+                # 執行完整的批次處理（包含爬蟲、整合、MongoDB更新、Gemini分析）
                 success = self._execute_batch_crawling(batch)
                 
                 if success:
-                    logger.info(f"⏳ 批次 {batch.batch_id} 爬蟲完成，等待數據處理...")
-                    self.update_batch_status(batch.batch_id, BatchStatus.CRAWLED)
-                    logger.info(f"✅ 批次 {batch.batch_id} 狀態已更新為 CRAWLED")
+                    logger.info(f"✅ 批次 {batch.batch_id} 完整處理完成")
+                    self.update_batch_status(batch.batch_id, BatchStatus.COMPLETED)
                 else:
-                    logger.error(f"❌ 批次 {batch.batch_id} 爬蟲失敗")
-                    self.update_batch_status(batch.batch_id, BatchStatus.FAILED, "爬蟲失敗")
+                    logger.error(f"❌ 批次 {batch.batch_id} 處理失敗")
+                    self.update_batch_status(batch.batch_id, BatchStatus.FAILED, "處理失敗")
                 
             except Exception as e:
                 logger.error(f"❌ 爬蟲工作線程錯誤: {e}")
@@ -1522,63 +1518,20 @@ class IntelligentSocialMediaAnalyzer:
                 time.sleep(5)
     
     def _processing_worker(self):
-        """處理工作線程 - 數據整合 + MongoDB更新 + Gemini分析（按順序）"""
+        """處理工作線程 - 已簡化，因為爬蟲工作線程現在處理完整流程"""
+        # 由於爬蟲工作線程現在處理完整流程，這個線程主要用於監控和狀態報告
         while self.running:
             try:
-                # 獲取爬蟲完成待處理的批次
-                crawled_batches = self.get_crawled_batches()
-                if not crawled_batches:
-                    # 調試：顯示當前所有批次的狀態
-                    all_batches = self.get_all_batches()
-                    if all_batches:
-                        status_counts = {}
-                        for batch in all_batches:
-                            status = batch.status.value
-                            status_counts[status] = status_counts.get(status, 0) + 1
-                        logger.debug(f"🔍 當前批次狀態: {status_counts}")
-                    time.sleep(1)
-                    continue
+                # 顯示當前所有批次的狀態
+                all_batches = self.get_all_batches()
+                if all_batches:
+                    status_counts = {}
+                    for batch in all_batches:
+                        status = batch.status.value
+                        status_counts[status] = status_counts.get(status, 0) + 1
+                    logger.debug(f"🔍 當前批次狀態: {status_counts}")
                 
-                # 按創建時間排序，確保按順序處理
-                crawled_batches.sort(key=lambda x: x.created_at)
-                
-                # 處理第一個批次（確保順序）
-                batch = crawled_batches[0]
-                if batch.status != BatchStatus.CRAWLED:
-                    logger.debug(f"⏭️ 跳過批次 {batch.batch_id}，狀態: {batch.status.value}")
-                    continue
-                
-                logger.info(f"🔄 開始處理批次 {batch.batch_id}: {batch.target_type} - {batch.targets}")
-                logger.info(f"📊 找到 {len(crawled_batches)} 個待處理的批次")
-                
-                # 數據整合
-                logger.info(f"  📊 數據整合...")
-                self.update_batch_status(batch.batch_id, BatchStatus.INTEGRATING)
-                success = self._execute_batch_integration(batch)
-                if not success:
-                    self.update_batch_status(batch.batch_id, BatchStatus.FAILED, "數據整合失敗")
-                    continue
-                
-                # MongoDB更新
-                logger.info(f"  🗄️ MongoDB更新...")
-                self.update_batch_status(batch.batch_id, BatchStatus.UPDATING)
-                success = self._execute_batch_mongodb_update(batch)
-                if not success:
-                    self.update_batch_status(batch.batch_id, BatchStatus.FAILED, "MongoDB更新失敗")
-                    continue
-                
-                # Gemini分析（需要按順序進行）
-                with self.gemini_lock:
-                    logger.info(f"  🧠 Gemini分析...")
-                    self.update_batch_status(batch.batch_id, BatchStatus.ANALYZING)
-                    success = self._execute_batch_gemini_analysis(batch)
-                    if not success:
-                        self.update_batch_status(batch.batch_id, BatchStatus.FAILED, "Gemini分析失敗")
-                        continue
-                
-                # 完成
-                logger.info(f"✅ 批次 {batch.batch_id} 完成")
-                self.update_batch_status(batch.batch_id, BatchStatus.COMPLETED)
+                time.sleep(10)  # 每10秒檢查一次狀態
                 
             except Exception as e:
                 logger.error(f"❌ 處理工作線程錯誤: {e}")
@@ -1590,23 +1543,23 @@ class IntelligentSocialMediaAnalyzer:
             if not self.crawler_manager:
                 self.crawler_manager = SimpleCrawlerManager()
             
-            # 只執行爬蟲階段
+            # 使用批次間異步並行爬取方法，包含完整的爬蟲流程
             if batch.target_type == "legislator":
-                result = self.crawler_manager.crawl_only(
+                result = self.crawler_manager.crawl_all_legislators_batch_async(
                     legislators=batch.targets,
                     days=batch.days,
                     platforms=batch.platforms,
                     target_type="legislator"
                 )
             elif batch.target_type == "politician":
-                result = self.crawler_manager.crawl_only(
+                result = self.crawler_manager.crawl_all_legislators_batch_async(
                     legislators=batch.targets,
                     days=batch.days,
                     platforms=batch.platforms,
                     target_type="politician"
                 )
             elif batch.target_type == "event":
-                result = self.crawler_manager.crawl_only(
+                result = self.crawler_manager.crawl_all_legislators_batch_async(
                     legislators=batch.targets,
                     days=batch.days,
                     platforms=batch.platforms,
@@ -2123,9 +2076,66 @@ def main():
         target_type = "event"
         logger.warning("⚠️ --events 參數已棄用，請使用 --event 參數")
     else:
-        # 預設為立委模式
-        targets = None
-        target_type = "legislator"
+        # 檢查是否為特殊模式（gemini-only, process-only, update-only）
+        if args.gemini_only or args.process_only or args.update_only:
+            # 特殊模式：預設為立委模式，讓各自的處理邏輯決定
+            targets = None
+            target_type = "legislator"
+            logger.info("🎯 特殊模式，使用預設 legislator 模式")
+        else:
+            # 自動偵測模式：根據資料夾結構決定 target_type
+            logger.info("🔍 自動偵測資料夾結構...")
+            
+            # 偵測可用的 target_type
+            detected_types = []
+            data_dir = os.path.join(args.base_dir, "crawler", "data")
+            
+            if os.path.exists(data_dir):
+                for platform in ['youtube', 'ptt', 'threads', 'facebook']:
+                    platform_dir = os.path.join(data_dir, platform)
+                    if os.path.exists(platform_dir):
+                        # 檢查新的子資料夾結構
+                        for target_type in ['legislator', 'politician', 'event']:
+                            target_type_dir = os.path.join(platform_dir, target_type)
+                            if os.path.exists(target_type_dir):
+                                json_files = [f for f in os.listdir(target_type_dir) if f.endswith('.json')]
+                                if json_files:
+                                    detected_types.append(target_type)
+                                    logger.info(f"  📁 發現 {target_type} 資料: {len(json_files)} 個檔案")
+            
+            if detected_types:
+                # 同時處理所有偵測到的類型，不分優先順序
+                logger.info(f"🎯 自動偵測到多種類型資料: {detected_types}")
+                logger.info("🔄 將依序處理所有偵測到的資料類型")
+                
+                # 初始化分析器
+                analyzer = IntelligentSocialMediaAnalyzer(args.base_dir)
+                
+                # 依序處理所有類型
+                for target_type in detected_types:
+                    logger.info(f"📊 開始處理 {target_type} 類型資料...")
+                    
+                    # 掃描該類型的所有目標
+                    targets = analyzer.scan_available_data_files(target_type)
+                    if targets:
+                        logger.info(f"  📁 找到 {len(targets)} 個 {target_type} 目標: {targets}")
+                        
+                        # 執行資料處理
+                        success = analyzer.run_data_processing_only(targets=targets, target_type=target_type)
+                        if success:
+                            logger.info(f"✅ {target_type} 類型資料處理完成")
+                        else:
+                            logger.error(f"❌ {target_type} 類型資料處理失敗")
+                    else:
+                        logger.warning(f"⚠️ 沒有找到 {target_type} 類型的目標")
+                
+                logger.info("🎉 所有類型資料處理完成！")
+                return 0
+            else:
+                # 預設為立委模式
+                targets = None
+                target_type = "legislator"
+                logger.info("🎯 未偵測到資料，使用預設 legislator 模式")
     
     try:
         # 初始化分析器
@@ -2157,8 +2167,14 @@ def main():
         # 檢查是否只執行數據處理（跳過爬蟲）
         elif args.process_only:
             logger.info("🔄 只執行數據處理模式（跳過爬蟲）...")
-            logger.info("📋 用途：當你有新的crawler數據，但不想重新爬蟲時使用")
-            logger.info("🔄 流程：數據整合 → MongoDB智能更新 → Gemini分析 → 情感更新 → 最終處理")
+            
+            # 如果沒有指定目標，使用自動偵測
+            if targets is None:
+                targets = analyzer.scan_available_data_files(target_type)
+                if not targets:
+                    logger.warning(f"⚠️ 沒有找到任何可用的數據文件")
+                    return 1
+
             success = analyzer.run_data_processing_only(targets=targets, target_type=target_type)
             if success:
                 logger.info("✅ 數據處理完成！")
@@ -2170,7 +2186,8 @@ def main():
         elif args.update_only:
             logger.info("🔄 只執行更新階段（跳過爬蟲和Gemini分析）...")
             logger.info("📋 用途：當你只想更新MongoDB用戶欄位和重新統計，不重新分析時使用")
-            logger.info("🔄 流程：情感標籤更新 → 時間序列統計 → 立委數據更新")
+            logger.info("🔄 流程：時間序列統計 → 立委數據更新")
+            logger.info("❌ 不執行：數據整合、Gemini分析")
             success = analyzer.run_update_only(targets=targets, target_type=target_type)
             if success:
                 logger.info("✅ 更新階段完成！")
@@ -2181,133 +2198,131 @@ def main():
         # 檢查是否只執行Gemini分析
         elif args.gemini_only:
             logger.info("🧠 gemini-only 模式...")
-            success = analyzer.run_gemini_analysis_stage(targets=targets, target_type=target_type)
-            if success:
+            logger.info("📋 專注處理：Gemini分析 + 情感標籤更新")
+            logger.info("🔄 流程：Gemini分析 → 情感標籤更新")
+            logger.info("❌ 不執行：數據整合、最終統計更新")
+            
+            # 如果沒有指定目標，從 MongoDB 動態獲取所有可用的 target 和 target_type
+            if targets is None:
+                try:
+                    from pymongo import MongoClient
+                    client = MongoClient('mongodb://localhost:27017/')
+                    db = client['legislator_recall']
+                    collection = db['crawler_data']
+                    
+                    # 動態獲取所有可用的 target 和對應的 target_type
+                    pipeline = [
+                        {"$group": {
+                            "_id": {"target": "$target", "target_type": "$target_type"},
+                            "count": {"$sum": 1}
+                        }},
+                        {"$project": {
+                            "target": "$_id.target",
+                            "target_type": "$_id.target_type",
+                            "count": 1,
+                            "_id": 0
+                        }},
+                        {"$sort": {"target_type": 1, "target": 1}}
+                    ]
+                    
+                    target_info = list(collection.aggregate(pipeline))
+                    
+                    if not target_info:
+                        logger.warning(f"⚠️ MongoDB 中沒有找到任何數據")
+                        client.close()
+                        return 1
+                    
+                    # 按 target_type 分組顯示
+                    targets_by_type = {}
+                    all_targets = []
+                    
+                    for info in target_info:
+                        target = info['target']
+                        target_type = info['target_type']
+                        count = info['count']
+                        
+                        if target_type not in targets_by_type:
+                            targets_by_type[target_type] = []
+                        targets_by_type[target_type].append(target)
+                        all_targets.append(target)
+                    
+                    
+                    # 顯示統計
+                    for t_type, t_list in targets_by_type.items():
+                        logger.info(f"  📁 {t_type}: {len(t_list)} 個目標")
+                    
+                    targets = all_targets
+                    client.close()
+                    
+                    logger.info(f"🔍 從 MongoDB 獲取到 {len(targets)} 個目標，涵蓋 {len(targets_by_type)} 種類型")
+                    
+                except Exception as e:
+                    logger.error(f"❌ 從 MongoDB 獲取目標失敗: {e}")
+                    return 1
+            
+            # 1. Gemini 分析 - 直接分析 MongoDB 中的記錄
+            logger.info("🧠 開始 Gemini 分析...")
+            try:
+                from gemini_analyzer import GeminiAnalyzer
+                from pymongo import MongoClient
+                
+                gemini_analyzer = GeminiAnalyzer(analyzer.base_dir)
+                
+                # 由於 targets 現在包含混合的 target_type，我們需要分別處理
+                # 先按 target_type 分組
+                targets_by_type = {}
+                
+                # 重新連接 MongoDB 查詢 target_type
+                client = MongoClient('mongodb://localhost:27017/')
+                db = client['legislator_recall']
+                collection = db['crawler_data']
+                
+                for target in targets:
+                    # 查詢該 target 的 target_type
+                    sample = collection.find_one({"target": target}, {"target_type": 1})
+                    t_type = sample.get('target_type', 'legislator') if sample else 'legislator'
+                    
+                    if t_type not in targets_by_type:
+                        targets_by_type[t_type] = []
+                    targets_by_type[t_type].append(target)
+                
+                client.close()
+                
+                # 分別處理每種類型
+                overall_success = True
+                for t_type, t_list in targets_by_type.items():
+                    logger.info(f"🧠 分析 {t_type} 類型: {len(t_list)} 個目標")
+                    success = gemini_analyzer.analyze_mongodb_records(t_list, t_type, batch_size=1000)
+                    if not success:
+                        logger.warning(f"⚠️ {t_type} 類型分析部分失敗")
+                        overall_success = False
+                    else:
+                        logger.info(f"✅ {t_type} 類型分析完成")
+                
+                if not overall_success:
+                    logger.warning("⚠️ Gemini分析部分失敗！")
+                    return 1
+                    
                 logger.info("✅ Gemini分析完成！")
                 
-                # 生成時間序列統計數據
-                logger.info("📊 生成時間序列統計數據...")
-                try:
-                    analyzer.generate_time_series_statistics(targets, target_type)
-                    logger.info("✅ 時間序列統計生成完成！")
-                except Exception as e:
-                    logger.error(f"❌ 時間序列統計生成失敗: {e}")
-                
-                # 更新legislators集合
-                
-                # 更新legislators集合
-                logger.info("🔄 更新legislators集合...")
-                from legislators_updater import LegislatorsUpdater
-                
-                # 確定GPU使用選項
-                use_gpu = True  # 預設啟用GPU
-                if args.no_gpu:
-                    use_gpu = False
-                    logger.info("🖥️ 強制使用CPU模式")
-                elif args.use_gpu:
-                    use_gpu = True
-                    logger.info("🚀 強制啟用GPU加速")
-                else:
-                    logger.info("🔍 自動檢測GPU可用性")
-                
-                # 創建更新器
-                try:
-                    updater = LegislatorsUpdater(base_dir=args.base_dir, use_gpu=use_gpu)
-                    logger.info(f"✅ 立委更新器初始化成功 (GPU: {'啟用' if updater.use_gpu else '禁用'})")
-                    
-                    # 如果沒有指定立委，則更新所有立委
-                    # 根據 target_type 決定要更新的集合
-                    if target_type == "legislator":
-                        legislators_to_update = targets if targets else []
-                        if not legislators_to_update:
-                            logger.info("📋 未指定立委，將更新所有立委數據")
-                            # 從MongoDB獲取所有立委名稱
-                            try:
-                                from pymongo import MongoClient
-                                client = MongoClient('mongodb://localhost:27017/')
-                                db = client['legislator_recall']
-                                legislators_collection = db['legislators']
-                                all_legislators = legislators_collection.distinct('name')
-                                legislators_to_update = all_legislators
-                                logger.info(f"📊 從MongoDB獲取到 {len(legislators_to_update)} 位立委")
-                                client.close()
-                            except Exception as e:
-                                logger.error(f"❌ 獲取立委列表失敗: {e}")
-                                legislators_to_update = []
-                    elif target_type == "politician":
-                        politicians_to_update = targets if targets else []
-                        if not politicians_to_update:
-                            logger.info("📋 未指定政治人物，將更新所有政治人物數據")
-                            # 從MongoDB獲取所有政治人物名稱
-                            try:
-                                from pymongo import MongoClient
-                                client = MongoClient('mongodb://localhost:27017/')
-                                db = client['legislator_recall']
-                                politicians_collection = db['politicians']
-                                all_politicians = politicians_collection.distinct('name')
-                                politicians_to_update = all_politicians
-                                logger.info(f"📊 從MongoDB獲取到 {len(politicians_to_update)} 位政治人物")
-                                client.close()
-                            except Exception as e:
-                                logger.error(f"❌ 獲取政治人物列表失敗: {e}")
-                                politicians_to_update = []
-                    else:
-                        legislators_to_update = []
-                        politicians_to_update = []
-                    
-                    if legislators_to_update:
-                        logger.info(f"🔄 開始更新 {len(legislators_to_update)} 位立委數據...")
-                        success = updater.update_targets_parallel(legislators_to_update, "legislator", max_workers=12)
-                        if success:
-                            logger.info("✅ 立委數據更新完成")
-                        else:
-                            logger.warning("⚠️ 部分立委數據更新失敗")
-                    elif politicians_to_update:
-                        logger.info(f"🔄 開始更新 {len(politicians_to_update)} 位政治人物數據...")
-                        success = updater.update_targets_parallel(politicians_to_update, "politician", max_workers=12)
-                        if success:
-                            logger.info("✅ 政治人物數據更新完成")
-                        else:
-                            logger.warning("⚠️ 部分政治人物數據更新失敗")
-                    else:
-                        logger.warning("⚠️ 沒有立委或政治人物需要更新")
-                    
-                    # 同步到Atlas MongoDB
-                    logger.info("☁️ 同步到Atlas MongoDB...")
-                    if updater.atlas_mongo_client:
-                        if legislators_to_update:
-                            success = updater._sync_to_atlas(legislators_to_update)
-                        elif politicians_to_update:
-                            success = updater._sync_politicians_to_atlas(politicians_to_update)
-                        else:
-                            success = True
-                        
-                        if success:
-                            logger.info("✅ Atlas同步完成")
-                        else:
-                            logger.warning("⚠️ Atlas同步失敗")
-                    else:
-                        logger.info("ℹ️ Atlas未配置，跳過同步")
-                    
-                    # 清理資源
-                    updater.close()
-                    logger.info("✅ 立委更新器資源清理完成")
-                    
-                except Exception as e:
-                    logger.error(f"❌ 立委更新失敗: {e}")
-                    import traceback
-                    logger.error(f"詳細錯誤: {traceback.format_exc()}")
-                
-                # 移除重複的Atlas同步調用，已在上面處理
-                # logger.info("☁️ 同步到Atlas MongoDB...")
-                # from scripts.migrate_to_atlas import sync_legislators_to_atlas
-                # sync_legislators_to_atlas()
-                
-                logger.info("✅ 所有Gemini相關任務完成！")
-                return 0
-            else:
-                logger.error("❌ Gemini分析失敗！")
+            except Exception as e:
+                logger.error(f"❌ Gemini分析失敗: {e}")
                 return 1
+            
+            # 2. 情感標籤更新
+            logger.info("🏷️ 開始更新情感標籤...")
+            try:
+                sentiment_success = update_sentiment_labels_from_gemini(targets, analyzer.base_dir)
+                if sentiment_success:
+                    logger.info("✅ 情感標籤更新成功！")
+                else:
+                    logger.warning("⚠️ 情感標籤更新部分失敗")
+            except Exception as e:
+                logger.error(f"❌ 情感標籤更新失敗: {e}")
+                return 1
+            
+            logger.info("🎉 gemini-only 模式完成！")
+            return 0
         # 檢查是否使用Threads爬蟲優化模式
         elif args.threads_no_login:
             logger.info("🚀 Threads爬蟲優化模式啟動...")

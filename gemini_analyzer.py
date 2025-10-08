@@ -757,41 +757,32 @@ class GeminiAnalyzer:
             import os
             batch_id = f"{int(time.time())}_{os.getpid()}_{target_type}"
             
-            # 使用 findAndModify 原子操作
-            records = []
-            batch_size = 100  # 每次處理100條記錄
+            # 先查詢所有需要分析的記錄
+            records = list(self.crawler_data_collection.find(
+                query,
+                projection={
+                    "_id": 1,
+                    "target": 1,
+                    "user_name": 1,
+                    "留言內容": 1,
+                    "情感標籤": 1,
+                    "情緒": 1,
+                    "target_type": 1
+                }
+            ))
             
-            while True:
-                # 原子操作：查詢並標記為分析中
-                result = self.crawler_data_collection.find_and_modify(
-                    query=query,
-                    update={
+            if records:
+                # 批量標記為分析中
+                record_ids = [record["_id"] for record in records]
+                self.crawler_data_collection.update_many(
+                    {"_id": {"$in": record_ids}},
+                    {
                         "$set": {
                             "analyzing_by": batch_id,
                             "analyzing_started": datetime.utcnow()
                         }
-                    },
-                    limit=batch_size,
-                    new=True,
-                    fields={
-                        "_id": 1,
-                        "target": 1,
-                        "user_name": 1,
-                        "留言內容": 1,
-                        "情感標籤": 1,
-                        "情緒": 1,
-                        "target_type": 1
                     }
                 )
-                
-                if not result:
-                    break
-                
-                records.append(result)
-                
-                # 如果獲取的記錄少於批次大小，說明沒有更多記錄了
-                if len(records) % batch_size != 0:
-                    break
             
             logger.info(f"🔒 批次 {batch_id} 鎖定了 {len(records)} 條記錄進行分析")
             return records
@@ -894,7 +885,6 @@ class GeminiAnalyzer:
                     target_type = target_data['target_type']
                     target_records = target_data['records']
                     
-                    logger.info(f"🔄 分析{target_type} {target} 的 {len(target_records)} 條記錄...")
                     
                     # 根據 target_type 選擇分析模式
                     if target_type == 'event':
@@ -1052,9 +1042,11 @@ class GeminiAnalyzer:
                         }
                     }
                     
-                    # 保存到文件 - 使用立委專用路徑
+                    # 保存到文件 - 按 target_type 分類儲存
                     safe_legislator_name = legislator.replace(" ", "_").replace("/", "_")
-                    output_file = os.path.join(self.final_data_dir, f"{safe_legislator_name}_使用者分析.json")
+                    target_type_dir = os.path.join(self.final_data_dir, "legislator")
+                    os.makedirs(target_type_dir, exist_ok=True)
+                    output_file = os.path.join(target_type_dir, f"{safe_legislator_name}_使用者分析.json")
                     
                     # 使用安全的文件操作
                     append_json_data(output_file, [final_data], unique_key='legislator')
@@ -1306,9 +1298,11 @@ class GeminiAnalyzer:
                 }
             }
             
-            # 保存到文件
+            # 保存到文件 - 按 target_type 分類儲存
             safe_event_name = event.replace(" ", "_").replace("/", "_")
-            output_file = os.path.join(self.final_data_dir, f"{safe_event_name}_使用者分析.json")
+            target_type_dir = os.path.join(self.final_data_dir, "event")
+            os.makedirs(target_type_dir, exist_ok=True)
+            output_file = os.path.join(target_type_dir, f"{safe_event_name}_使用者分析.json")
             
             # 使用安全的文件操作
             append_json_data(output_file, [final_data], unique_key='event')
@@ -1410,9 +1404,11 @@ class GeminiAnalyzer:
                 }
             }
             
-            # 保存到文件
+            # 保存到文件 - 按 target_type 分類儲存
             safe_politician_name = politician.replace(" ", "_").replace("/", "_")
-            output_file = os.path.join(self.final_data_dir, f"{safe_politician_name}_使用者分析.json")
+            target_type_dir = os.path.join(self.final_data_dir, "politician")
+            os.makedirs(target_type_dir, exist_ok=True)
+            output_file = os.path.join(target_type_dir, f"{safe_politician_name}_使用者分析.json")
             
             # 使用安全的文件操作
             append_json_data(output_file, [final_data], unique_key='politician')
@@ -1462,7 +1458,7 @@ class GeminiAnalyzer:
                         user_analysis[user_name] = {
                             'emotion_analysis': analysis_result,
                             'record_id': str(record_id),  # 轉換為字符串以便JSON序列化
-                            'last_analyzed': datetime.utcnow()
+                            'last_analyzed': datetime.utcnow().isoformat()
                         }
                         
                         # 更新MongoDB中的情感標籤
@@ -1474,15 +1470,28 @@ class GeminiAnalyzer:
             
             # 保存分析結果
             if user_analysis:
+                # 確保所有 datetime 對象都被轉換為字符串
+                safe_user_analysis = []
+                for user in user_analysis:
+                    safe_user = {}
+                    for key, value in user.items():
+                        if isinstance(value, datetime):
+                            safe_user[key] = value.isoformat()
+                        else:
+                            safe_user[key] = value
+                    safe_user_analysis.append(safe_user)
+                
                 final_data = {
                     'legislator': legislator,
                     'analysis_date': datetime.utcnow().isoformat(),
-                    'total_users': len(user_analysis),
-                    'users': user_analysis
+                    'total_users': len(safe_user_analysis),
+                    'users': safe_user_analysis
                 }
                 
-                # 保存到文件
-                output_file = os.path.join(self.final_data_dir, f"{legislator}_使用者分析.json")
+                # 保存到文件 - 按 target_type 分類儲存
+                target_type_dir = os.path.join(self.final_data_dir, "legislator")
+                os.makedirs(target_type_dir, exist_ok=True)
+                output_file = os.path.join(target_type_dir, f"{legislator}_使用者分析.json")
                 # 使用安全的文件操作
                 append_json_data(output_file, [final_data], unique_key='legislator')
                 
@@ -1554,7 +1563,7 @@ class GeminiAnalyzer:
                         'record_id': str(record_id),
                         'legislator': legislator,  # 添加立委信息
                         'platform': record.get('platform', 'unknown'),  # 添加平台信息
-                        'last_analyzed': datetime.utcnow()
+                        'last_analyzed': datetime.utcnow().isoformat()
                     }
                     
                     # 更新MongoDB中的情感標籤
