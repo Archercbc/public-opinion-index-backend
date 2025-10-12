@@ -382,7 +382,9 @@ class SmartDataProcessor:
         
         for target in targets:
             try:
-                logger.info(f"🔄 更新 {target} 的情感標籤...")
+                # 只在處理少數目標時顯示詳細日誌
+                if len(targets) <= 5:
+                    logger.info(f"🔄 更新 {target} 的情感標籤...")
                 
                 # 檢查是否有 final_data 文件（用於完整流程）
                 final_file = f"{self.base_dir}/crawler/processed/final_data/{target}_使用者分析.json"
@@ -397,7 +399,9 @@ class SmartDataProcessor:
                     logger.info(f"  ✅ {target}: 從文件更新完成，更新 {updated_count} 位用戶")
                 else:
                     # gemini-only 模式：直接檢查 MongoDB 中已更新的記錄
-                    logger.info(f"  📊 {target}: 檢查 MongoDB 中已更新的情感標籤...")
+                    # 只在處理少數目標時顯示詳細日誌
+                    if len(targets) <= 5:
+                        logger.info(f"  📊 {target}: 檢查 MongoDB 中已更新的情感標籤...")
                     
                     # 查詢該目標下已更新的記錄
                     updated_count = self.crawler_data_collection.count_documents({
@@ -419,7 +423,9 @@ class SmartDataProcessor:
                         ]
                     })
                     
-                    logger.info(f"  ✅ {target}: MongoDB 中已有 {updated_count} 條記錄完成情感分析，{need_update_count} 條記錄需要更新")
+                    # 只在處理少數目標時顯示詳細日誌
+                    if len(targets) <= 5:
+                        logger.info(f"  ✅ {target}: MongoDB 中已有 {updated_count} 條記錄完成情感分析，{need_update_count} 條記錄需要更新")
                 
                 success_count += 1
                 

@@ -873,15 +873,17 @@ class IntelligentSocialMediaAnalyzer:
         if targets is None:
             targets = self.legislators  # 預設使用立委名單
         
-        # 只處理立委和政治人物模式，事件模式跳過時間序列統計
-        if target_type not in ["legislator", "politician"]:
-            logger.info(f"⏭️ 跳過時間序列統計（{target_type}模式）")
-            return True
+        # 所有類型都應該生成時間序列統計
+        display_name = {
+            "legislator": "立委",
+            "politician": "政治人物",
+            "event": "事件"
+        }.get(target_type, "目標")
         
-        legislators = targets
+        targets_list = targets
         
         logger.info(f"📊 開始生成時間序列統計報告...")
-        logger.info(f"  - 立委數量: {len(legislators)}")
+        logger.info(f"  - {display_name}數量: {len(targets_list)}")
         
         try:
             # 初始化時間序列分析器
@@ -897,11 +899,10 @@ class IntelligentSocialMediaAnalyzer:
             
             if success:
                 logger.info(f"🎉 時間序列統計報告生成完成！")
-                target_type = "立委" if target_type == "legislator" else "事件"
-                logger.info(f"  - 成功更新 {len(targets)} 個{target_type}的統計數據")
+                logger.info(f"  - 成功更新 {len(targets_list)} 個{display_name}的統計數據")
                 logger.info(f"  - 包含時間序列統計和總體統計")
             else:
-                logger.warning(f"⚠️ 部分立委統計更新失敗")
+                logger.warning(f"⚠️ 部分{display_name}統計更新失敗")
             
             # 關閉分析器
             time_series_analyzer.close()
@@ -997,7 +998,7 @@ class IntelligentSocialMediaAnalyzer:
             logger.error(f"❌ process-only 執行失敗: {e}")
             return False
 
-    def run_update_only(self, targets: List[str] = None, target_type: str = "legislator") -> bool:
+    def run_update_only(self, targets: List[str] = None, target_type: str = None) -> bool:
         """
         update-only: 重新統計MongoDB資料
         
@@ -1013,79 +1014,85 @@ class IntelligentSocialMediaAnalyzer:
         Returns:
             bool: 更新是否成功
         """
-        if targets is None:
-            # 直接從 MongoDB crawler_data 查詢所有可用的 target，並區分事件和立委
-            targets = self.get_all_targets_from_mongodb()
-            if not targets:
-                logger.warning(f"⚠️ 沒有找到任何可用的數據")
-                return False
-            
-            # 從 MongoDB 查詢每個目標的 target_type
+        if targets is None or target_type is None:
+            # 動態從 MongoDB crawler_data 獲取所有可用的目標和類型
             try:
                 from pymongo import MongoClient
                 client = MongoClient('mongodb://localhost:27017/')
                 db = client['legislator_recall']
                 collection = db['crawler_data']
                 
-                event_targets = []
-                legislator_targets = []
+                # 使用聚合查詢獲取所有不重複的 target 和 target_type 組合
+                pipeline = [
+                    {"$group": {
+                        "_id": {"target": "$target", "target_type": "$target_type"},
+                        "count": {"$sum": 1}
+                    }},
+                    {"$project": {
+                        "target": "$_id.target",
+                        "target_type": "$_id.target_type",
+                        "count": 1,
+                        "_id": 0
+                    }},
+                    {"$sort": {"target_type": 1, "target": 1}}
+                ]
                 
-                for target in targets:
-                    # 查詢該目標的 target_type
-                    sample = collection.find_one({"target": target}, {"target_type": 1})
-                    target_type = sample.get('target_type', 'legislator') if sample else 'legislator'
+                target_info = list(collection.aggregate(pipeline))
+                
+                if not target_info:
+                    logger.warning(f"⚠️ 沒有找到任何可用的數據")
+                    client.close()
+                    return False
+                
+                # 按 target_type 分組
+                targets_by_type = {}
+                for info in target_info:
+                    target = info['target']
+                    t_type = info['target_type']
+                    count = info['count']
                     
-                    if target_type == 'event':
-                        event_targets.append(target)
-                    else:
-                        legislator_targets.append(target)
+                    if t_type not in targets_by_type:
+                        targets_by_type[t_type] = []
+                    targets_by_type[t_type].append(target)
+                    
+                    # 只在調試模式下顯示詳細記錄
+                    if len(targets_by_type) <= 3:  # 只有少數類型時才顯示詳細信息
+                        logger.info(f"  📊 {target} ({t_type}): {count} 條記錄")
+                
+                # 顯示統計
+                for t_type, t_list in targets_by_type.items():
+                    logger.info(f"  📁 {t_type}: {len(t_list)} 個目標")
                 
                 client.close()
                 
-                # 分別處理事件和立委
-                if event_targets and legislator_targets:
-
-                    # 先處理立委
-                    legislator_success = True
-                    if legislator_targets:
-                        legislator_success = self._update_legislators_only(legislator_targets)
-                    # 再處理事件
-                    event_success = True
-                    if event_targets:
-                        event_success = self._update_events_only(event_targets)
-                    return legislator_success and event_success
-                elif event_targets:
-                    target_type = "event"
-                    targets = event_targets
+                # 如果指定了 target_type，只處理該類型
+                if target_type:
+                    if target_type in targets_by_type:
+                        targets = targets_by_type[target_type]
+                        logger.info(f"🎯 處理指定類型 {target_type}: {len(targets)} 個目標")
+                    else:
+                        logger.warning(f"⚠️ 指定的類型 {target_type} 沒有找到數據")
+                        return False
                 else:
-                    target_type = "legislator"
-                    targets = legislator_targets
+                    # 處理所有類型，按順序執行
+                    overall_success = True
+                    for t_type, t_list in targets_by_type.items():
+                        logger.info(f"🔄 開始處理 {t_type} 類型: {len(t_list)} 個目標")
+                        success = self.run_update_only(t_list, t_type)
+                        if not success:
+                            logger.warning(f"⚠️ {t_type} 類型處理失敗")
+                            overall_success = False
+                        else:
+                            logger.info(f"✅ {t_type} 類型處理完成")
+                    
+                    return overall_success
                     
             except Exception as e:
-                logger.error(f"❌ 查詢目標類型失敗: {e}")
-                # 如果查詢失敗，默認當作立委處理
-                target_type = "legislator"
-        else:
-            # 如果提供了目標，需要檢測模式
-            event_targets = [target for target in targets if target in self.events]
-            legislator_targets = [target for target in targets if target not in self.events]
-            
-            if event_targets and legislator_targets:
-                # 先處理立委
-                legislator_success = True
-                if legislator_targets:
-                    legislator_success = self._update_legislators_only(legislator_targets)
-                # 再處理事件
-                event_success = True
-                if event_targets:
-                    event_success = self._update_events_only(event_targets)
-                return legislator_success and event_success
-            elif event_targets:
-                target_type = "event"
-                targets = event_targets
-            else:
-                target_type = "legislator"
-                targets = legislator_targets
+                logger.error(f"❌ 動態獲取目標失敗: {e}")
+                return False
+        # 確保 target_type 有預設值
+        if target_type is None:
+            target_type = "legislator"
         
         
         try:
@@ -1104,11 +1111,24 @@ class IntelligentSocialMediaAnalyzer:
                 client = MongoClient('mongodb://localhost:27017/')
                 db = client['legislator_recall']
                 
-                # 清理所有立委的舊統計數據
-                for legislator_name in targets:
-                    logger.info(f"🧹 清理立委 {legislator_name} 的舊統計數據...")
-                    result = db.legislators.update_one(
-                        {'name': legislator_name},
+                # 根據 target_type 決定要清理的 collection
+                if target_type == "event":
+                    collection_name = "events"
+                    name_field = "name"
+                elif target_type == "politician":
+                    collection_name = "politicians"
+                    name_field = "name"
+                else:  # legislator
+                    collection_name = "legislators"
+                    name_field = "name"
+                
+                # 清理所有目標的舊統計數據
+                for target_name in targets:
+                    # 只在處理少數目標時顯示詳細日誌
+                    if len(targets) <= 5:
+                        logger.info(f"🧹 清理 {target_type} {target_name} 的舊統計數據...")
+                    result = db[collection_name].update_one(
+                        {name_field: target_name},
                         {'$unset': {
                             'time_series_stats': 1,
                             'negative': 1,
@@ -1117,10 +1137,12 @@ class IntelligentSocialMediaAnalyzer:
                             'recall_oppose': 1
                         }}
                     )
-                    if result.modified_count > 0:
-                        logger.info(f"✅ 立委 {legislator_name} 的舊統計數據已清理")
-                    else:
-                        logger.info(f"ℹ️ 立委 {legislator_name} 沒有舊統計數據需要清理")
+                    # 只在處理少數目標時顯示詳細日誌
+                    if len(targets) <= 5:
+                        if result.modified_count > 0:
+                            logger.info(f"✅ {target_type} {target_name} 的舊統計數據已清理")
+                        else:
+                            logger.info(f"ℹ️ {target_type} {target_name} 沒有舊統計數據需要清理")
                 
                 client.close()
                 logger.info("✅ 舊統計數據清理完成！")
@@ -1138,100 +1160,76 @@ class IntelligentSocialMediaAnalyzer:
                 logger.info("✅ 時間序列統計生成完成！")
                 
                 # 3.2 更新本地legislators集合（包含基本統計和文字雲，但不重複生成時間序列）
-                logger.info("🔄 更新本地legislators集合...")
-                from legislators_updater import LegislatorsUpdater
-                updater = LegislatorsUpdater(base_dir=self.base_dir, use_gpu=True)
-                logger.info(f"✅ 立委更新器初始化成功")
+                display_name = {
+                    "legislator": "立委",
+                    "politician": "政治人物",
+                    "event": "事件"
+                }.get(target_type, "目標")
                 
-                # 根據 target_type 決定要更新的集合
-                if target_type == "legislator":
-                    legislators_to_update = targets if targets else []
-                    if not legislators_to_update:
-                        logger.info("📋 未指定立委，將更新所有立委數據")
-                        # 從MongoDB獲取所有立委名稱
-                        try:
-                            from pymongo import MongoClient
-                            client = MongoClient('mongodb://localhost:27017/')
-                            db = client['legislator_recall']
-                            legislators_collection = db['legislators']
-                            all_legislators = legislators_collection.distinct('name')
-                            legislators_to_update = all_legislators
-                            logger.info(f"📊 從MongoDB獲取到 {len(legislators_to_update)} 位立委")
-                            client.close()
-                        except Exception as e:
-                            logger.error(f"❌ 獲取立委列表失敗: {e}")
-                            legislators_to_update = []
-                elif target_type == "politician":
-                    politicians_to_update = targets if targets else []
-                    if not politicians_to_update:
-                        logger.info("📋 未指定政治人物，將更新所有政治人物數據")
-                        # 從MongoDB獲取所有政治人物名稱
-                        try:
-                            from pymongo import MongoClient
-                            client = MongoClient('mongodb://localhost:27017/')
-                            db = client['legislator_recall']
-                            politicians_collection = db['politicians']
-                            all_politicians = politicians_collection.distinct('name')
-                            politicians_to_update = all_politicians
-                            logger.info(f"📊 從MongoDB獲取到 {len(politicians_to_update)} 位政治人物")
-                            client.close()
-                        except Exception as e:
-                            logger.error(f"❌ 獲取政治人物列表失敗: {e}")
-                            politicians_to_update = []
-                elif target_type == "event":
-                    events_to_update = targets if targets else []
-                    if not events_to_update:
-                        logger.info("📋 未指定事件，將更新所有事件數據")
-                        # 從MongoDB獲取所有事件名稱
-                        try:
-                            from pymongo import MongoClient
-                            client = MongoClient('mongodb://localhost:27017/')
-                            db = client['legislator_recall']
-                            events_collection = db['events']
-                            all_events = events_collection.distinct('name')
-                            events_to_update = all_events
-                            logger.info(f"📊 從MongoDB獲取到 {len(events_to_update)} 個事件")
-                            client.close()
-                        except Exception as e:
-                            logger.error(f"❌ 獲取事件列表失敗: {e}")
-                            events_to_update = []
-                else:
-                    legislators_to_update = []
-                    politicians_to_update = []
-                    events_to_update = []
+                logger.info(f"🔄 更新本地{display_name}集合...")
+                from target_updater import TargetsUpdater
+                updater = TargetsUpdater(base_dir=self.base_dir, use_gpu=True)
+                logger.info(f"✅ {display_name}更新器初始化成功")
                 
-                if legislators_to_update:
-                    logger.info(f"🔄 開始更新 {len(legislators_to_update)} 位立委數據...")
-                    success = updater.update_targets_parallel(legislators_to_update, "legislator", max_workers=12)
+                # 根據 target_type 決定要更新的目標列表
+                targets_to_update = targets if targets else []
+                
+                if not targets_to_update:
+                    logger.info(f"📋 未指定{target_type}，將更新所有{target_type}數據")
+                    # 從MongoDB獲取所有目標名稱
+                    try:
+                        from pymongo import MongoClient
+                        client = MongoClient('mongodb://localhost:27017/')
+                        db = client['legislator_recall']
+                        
+                        # 根據 target_type 決定 collection 名稱
+                        if target_type == "legislator":
+                            collection_name = "legislators"
+                            display_name = "立委"
+                        elif target_type == "politician":
+                            collection_name = "politicians"
+                            display_name = "政治人物"
+                        elif target_type == "event":
+                            collection_name = "events"
+                            display_name = "事件"
+                        else:
+                            collection_name = "legislators"
+                            display_name = "目標"
+                        
+                        target_collection = db[collection_name]
+                        all_targets = target_collection.distinct('name')
+                        targets_to_update = all_targets
+                        logger.info(f"📊 從MongoDB獲取到 {len(targets_to_update)} 個{display_name}")
+                        client.close()
+                    except Exception as e:
+                        logger.error(f"❌ 獲取{target_type}列表失敗: {e}")
+                        targets_to_update = []
+                
+                if targets_to_update:
+                    display_name = {
+                        "legislator": "立委",
+                        "politician": "政治人物",
+                        "event": "事件"
+                    }.get(target_type, "目標")
+                    
+                    logger.info(f"🔄 開始更新 {len(targets_to_update)} 個{display_name}數據...")
+                    success = updater.update_targets_parallel(targets_to_update, target_type, max_workers=12)
                     if success:
-                        logger.info("✅ 本地立委數據更新完成")
+                        logger.info(f"✅ 本地{display_name}數據更新完成")
                     else:
-                        logger.warning("⚠️ 部分立委數據更新失敗")
-                        return False
-                elif politicians_to_update:
-                    logger.info(f"🔄 開始更新 {len(politicians_to_update)} 位政治人物數據...")
-                    # 使用統一的更新器處理政治人物，但存儲到 politicians 集合
-                    success = updater.update_targets_parallel(politicians_to_update, "politician", max_workers=12)
-                    if success:
-                        logger.info("✅ 本地政治人物數據更新完成")
-                    else:
-                        logger.warning("⚠️ 部分政治人物數據更新失敗")
-                        return False
-                elif events_to_update:
-                    logger.info(f"🔄 開始更新 {len(events_to_update)} 個事件數據...")
-                    # 使用統一的更新器處理事件，但存儲到 events 集合
-                    success = updater.update_targets_parallel(events_to_update, "event", max_workers=12)
-                    if success:
-                        logger.info("✅ 本地事件數據更新完成")
-                    else:
-                        logger.warning("⚠️ 部分事件數據更新失敗")
+                        logger.warning(f"⚠️ 部分{display_name}數據更新失敗")
                         return False
                 else:
-                    logger.warning("⚠️ 沒有立委、政治人物或事件需要更新")
+                    display_name = {
+                        "legislator": "立委",
+                        "politician": "政治人物",
+                        "event": "事件"
+                    }.get(target_type, "目標")
+                    logger.warning(f"⚠️ 沒有{display_name}需要更新")
                 
                 # 清理資源
                 updater.close()
-                logger.info("✅ 立委更新器資源清理完成")
+                logger.info(f"✅ {display_name}更新器資源清理完成")
                 
                 # 5. 同步到 Atlas（用更新後的資料覆蓋Atlas）
                 logger.info("☁️ 同步更新後的數據到 Atlas...")
@@ -1240,12 +1238,12 @@ class IntelligentSocialMediaAnalyzer:
                     
                     # 根據目標類型同步相應的集合
                     sync_success = True
-                    if legislators_to_update:
-                        sync_success &= sync_legislators_to_atlas(legislators_to_update)
-                    if politicians_to_update:
-                        sync_success &= sync_politicians_to_atlas(politicians_to_update)
-                    if events_to_update:
-                        sync_success &= sync_events_to_atlas(events_to_update)
+                    if target_type == "legislator":
+                        sync_success &= sync_legislators_to_atlas(targets_to_update)
+                    elif target_type == "politician":
+                        sync_success &= sync_politicians_to_atlas(targets_to_update)
+                    elif target_type == "event":
+                        sync_success &= sync_events_to_atlas(targets_to_update)
                     
                     if sync_success:
                         logger.info("✅ Atlas 同步完成！")
@@ -2078,10 +2076,10 @@ def main():
     else:
         # 檢查是否為特殊模式（gemini-only, process-only, update-only）
         if args.gemini_only or args.process_only or args.update_only:
-            # 特殊模式：預設為立委模式，讓各自的處理邏輯決定
+            # 特殊模式：讓各自的處理邏輯動態決定目標和類型
             targets = None
-            target_type = "legislator"
-            logger.info("🎯 特殊模式，使用預設 legislator 模式")
+            target_type = None  # 讓各自的處理邏輯決定
+            logger.info("🎯 特殊模式，將動態獲取目標和類型")
         else:
             # 自動偵測模式：根據資料夾結構決定 target_type
             logger.info("🔍 自動偵測資料夾結構...")
