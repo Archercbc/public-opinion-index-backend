@@ -44,7 +44,7 @@ class GeminiAnalyzer:
         
         # 並行處理配置 - 多執行緒模式
         self.max_workers = 8  # 使用8個執行緒，大幅提高處理速度
-        self.batch_size = 50  # 增加批次大小，提高效率 
+        self.batch_size = 1000  # 增加批次大小，提高效率 
         
         # 進度統計 - 使用線程安全的計數器
         self.progress_lock = threading.Lock()
@@ -56,9 +56,9 @@ class GeminiAnalyzer:
         
         # 初始化限流器 - 針對付費用戶 v1 優化（大幅提升速度）
         self.rate_limiter = GeminiRateLimiter(
-            requests_per_minute=300,    # 每分鐘300個請求 (付費用戶 v1 等級)
-            requests_per_hour=10000,    # 每小時10000個請求
-            requests_per_day=100000     # 每天100000個請求
+            requests_per_minute=3000,    # 每分鐘300個請求 (付費用戶 v1 等級)
+            requests_per_hour=50000,    # 每小時10000個請求
+            requests_per_day=1000000     # 每天100000個請求
         )
         
         # 確保目錄存在
@@ -618,43 +618,33 @@ class GeminiAnalyzer:
             return []
         
         try:
-            # 構建查詢條件：只獲取真正需要分析的記錄
-            # 1. need_reRun=true 且 (情感標籤為空 或 情緒為空)
-            # 2. 或者 need_reRun 不存在/為空 且 (情感標籤為空 或 情緒為空)
+            # 構建查詢條件：獲取需要情感分析的記錄
+            # 優先處理情感標籤和情緒為空的記錄，不管 need_reRun 狀態
             query = {
-                "$and": [
-                    {
-                        "$or": [
-                            {"need_reRun": True},
-                            {"need_reRun": {"$exists": False}},
-                            {"need_reRun": None},
-                            {"need_reRun": ""}
-                        ]
-                    },
-                    {
-                        "$or": [
-                            {"情感標籤": {"$exists": False}},
-                            {"情感標籤": None},
-                            {"情感標籤": "未分析"},
-                            {"情感標籤": "null"},
-                            {"情緒": {"$exists": False}},
-                            {"情緒": None},
-                            {"情緒": ""},
-                            {"情緒": "null"}
-                        ]
-                    }
+                "$or": [
+                    {"情感標籤": {"$exists": False}},
+                    {"情感標籤": None},
+                    {"情感標籤": "未分析"},
+                    {"情感標籤": "null"},
+                    {"情感標籤": ""},
+                    {"情緒": {"$exists": False}},
+                    {"情緒": None},
+                    {"情緒": ""},
+                    {"情緒": "null"}
                 ]
             }
             
-            if targets:
-                query["target"] = {"$in": targets}
+            # 先獲取所有需要分析的記錄，不限制 target
+            all_records = list(self.crawler_data_collection.find(query))
             
-            # 添加 target_type 過濾
+            # 然後按 target_type 和 targets 過濾
             if target_type:
-                query["target_type"] = target_type
+                all_records = [r for r in all_records if r.get('target_type') == target_type]
             
-            # 獲取記錄
-            records = list(self.crawler_data_collection.find(query))
+            if targets:
+                all_records = [r for r in all_records if r.get('target') in targets]
+            
+            records = all_records
             
             # 統計各類需要分析的記錄數量
             need_rerun_count = len(list(self.crawler_data_collection.find({"need_reRun": True, "target": {"$in": targets} if targets else {}})))
@@ -711,68 +701,93 @@ class GeminiAnalyzer:
             return []
         
         try:
-            # 構建查詢條件：只獲取真正需要分析且未被鎖定的記錄
+            # 簡化查詢：只查詢情感標籤或情緒為空的記錄
             query = {
-                "$and": [
-                    {
-                        "$or": [
-                            {"need_reRun": True},
-                            {"need_reRun": {"$exists": False}},
-                            {"need_reRun": None},
-                            {"need_reRun": ""}
-                        ]
-                    },
-                    {
-                        "$or": [
-                            {"情感標籤": {"$exists": False}},
-                            {"情感標籤": None},
-                            {"情感標籤": "未分析"},
-                            {"情感標籤": "null"},
-                            {"情感標籤": ""},
-                            {"情緒": {"$exists": False}},
-                            {"情緒": None},
-                            {"情緒": ""},
-                            {"情緒": "null"}
-                        ]
-                    },
-                    # 🔒 關鍵：排除已被其他批次鎖定的記錄
-                    {
-                        "$or": [
-                            {"analyzing_by": {"$exists": False}},
-                            {"analyzing_by": None},
-                            {"analyzing_by": ""}
-                        ]
-                    }
+                "$or": [
+                    {"情感標籤": {"$exists": False}},
+                    {"情感標籤": None},
+                    {"情感標籤": "未分析"},
+                    {"情感標籤": "null"},
+                    {"情感標籤": ""},
+                    {"情緒": {"$exists": False}},
+                    {"情緒": None},
+                    {"情緒": ""},
+                    {"情緒": "null"}
                 ]
             }
             
-            if targets:
-                query["target"] = {"$in": targets}
+            # 先獲取所有需要分析的記錄，不限制 target
+            all_records = list(self.crawler_data_collection.find(query))
+            logger.info(f"🔍 查詢到 {len(all_records)} 條需要分析的記錄")
             
+            # 在 Python 中過濾掉已被鎖定的記錄（只保留沒有 analyzing_by 或 analyzing_by 為空的記錄）
+            # 同時檢查鎖定是否過期（超過1小時的鎖定視為過期）
+            before_lock_filter = len(all_records)
+            from datetime import datetime, timedelta
+            
+            valid_records = []
+            expired_locks = []
+            
+            for r in all_records:
+                analyzing_by = r.get('analyzing_by')
+                analyzing_started = r.get('analyzing_started')
+                
+                # 沒有鎖定標記，直接保留
+                if not analyzing_by:
+                    valid_records.append(r)
+                    continue
+                
+                # 有鎖定標記，檢查是否過期
+                if analyzing_started and isinstance(analyzing_started, datetime):
+                    lock_duration = datetime.utcnow() - analyzing_started
+                    if lock_duration > timedelta(hours=124):
+                        # 鎖定過期，清除鎖定狀態並保留記錄
+                        expired_locks.append(r['_id'])
+                        valid_records.append(r)
+                    # 鎖定未過期，跳過此記錄
+                else:
+                    # 沒有鎖定時間，視為過期鎖定
+                    expired_locks.append(r['_id'])
+                    valid_records.append(r)
+            
+            # 清除過期鎖定
+            if expired_locks:
+                self.crawler_data_collection.update_many(
+                    {"_id": {"$in": expired_locks}},
+                    {
+                        "$unset": {
+                            "analyzing_by": "",
+                            "analyzing_started": ""
+                        }
+                    }
+                )
+                logger.info(f"🔓 清除 {len(expired_locks)} 條過期鎖定記錄")
+            
+            all_records = valid_records
+            after_lock_filter = len(all_records)
+            logger.info(f"🔒 過濾被鎖定記錄: {before_lock_filter} -> {after_lock_filter}")
+            
+            # 然後按 target_type 和 targets 過濾
             if target_type:
-                query["target_type"] = target_type
+                before_type_filter = len(all_records)
+                all_records = [r for r in all_records if r.get('target_type') == target_type]
+                after_type_filter = len(all_records)
+                logger.info(f"📁 過濾 {target_type} 類型: {before_type_filter} -> {after_type_filter}")
             
-            # 🔒 原子操作：查詢並立即標記為分析中
-            import time
-            import os
-            batch_id = f"{int(time.time())}_{os.getpid()}_{target_type}"
+            if targets:
+                before_target_filter = len(all_records)
+                all_records = [r for r in all_records if r.get('target') in targets]
+                after_target_filter = len(all_records)
+                logger.info(f"🎯 過濾指定目標: {before_target_filter} -> {after_target_filter}")
             
-            # 先查詢所有需要分析的記錄
-            records = list(self.crawler_data_collection.find(
-                query,
-                projection={
-                    "_id": 1,
-                    "target": 1,
-                    "user_name": 1,
-                    "留言內容": 1,
-                    "情感標籤": 1,
-                    "情緒": 1,
-                    "target_type": 1
-                }
-            ))
+            records = all_records
             
+            # 🔒 原子操作：批量標記為分析中
             if records:
-                # 批量標記為分析中
+                import time
+                import os
+                batch_id = f"{int(time.time())}_{os.getpid()}_{target_type}"
+                
                 record_ids = [record["_id"] for record in records]
                 self.crawler_data_collection.update_many(
                     {"_id": {"$in": record_ids}},
@@ -783,12 +798,17 @@ class GeminiAnalyzer:
                         }
                     }
                 )
+                
+                logger.info(f"🔒 批次 {batch_id} 鎖定了 {len(records)} 條記錄進行分析")
+            else:
+                logger.info(f"🔒 沒有需要分析的記錄")
             
-            logger.info(f"🔒 批次 {batch_id} 鎖定了 {len(records)} 條記錄進行分析")
             return records
             
         except Exception as e:
             logger.error(f"❌ 原子鎖定記錄失敗: {e}")
+            import traceback
+            logger.error(traceback.format_exc())
             return []
     
     def analyze_mongodb_records(self, targets: List[str] = None, target_type: str = "legislator", batch_size: int = 50) -> bool:

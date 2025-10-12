@@ -152,44 +152,51 @@ class TimeSeriesAnalyzer:
             valid_data = []
             for item in data:
                 if item.get(date_field):
-                    # 處理不同的日期格式
                     date_value = item[date_field]
-                    if isinstance(date_value, str):
-                        # 如果是字符串，嘗試解析
-                        try:
-                            # 嘗試不同的日期格式
-                            if 'T' in date_value:  # ISO 格式
-                                parsed_date = datetime.fromisoformat(date_value.replace('Z', '+00:00'))
+                    try:
+                        if isinstance(date_value, str):
+                            # 處理不同的日期格式
+                            if 'T' in date_value:
+                                # ISO 格式: 2025-08-15T11:19:00 或 2025-09-09T06:25:20.000Z
+                                if date_value.endswith('Z'):
+                                    # 移除 Z 後綴
+                                    date_value = date_value[:-1]
+                                # 解析 ISO 格式
+                                parsed_date = datetime.fromisoformat(date_value)
+                                # 轉換為 naive datetime
+                                if parsed_date.tzinfo is not None:
+                                    parsed_date = parsed_date.replace(tzinfo=None)
                                 item['parsed_date'] = parsed_date
                                 valid_data.append(item)
-                            elif len(date_value) == 10:  # YYYY-MM-DD 格式
+                            elif ' ' in date_value and len(date_value.split(' ')) == 2:
+                                # 日期時間格式: 2024-09-29 21:30 或 2025-03-23 10:30
+                                try:
+                                    parsed_date = datetime.strptime(date_value, '%Y-%m-%d %H:%M')
+                                    item['parsed_date'] = parsed_date
+                                    valid_data.append(item)
+                                except ValueError:
+                                    # 嘗試其他可能的時間格式
+                                    try:
+                                        parsed_date = datetime.strptime(date_value, '%Y-%m-%d %H:%M:%S')
+                                        item['parsed_date'] = parsed_date
+                                        valid_data.append(item)
+                                    except ValueError:
+                                        logger.warning(f"⚠️ 日期時間格式解析失敗: {date_value}")
+                            else:
+                                # 標準 YYYY-MM-DD 格式
                                 parsed_date = datetime.strptime(date_value, '%Y-%m-%d')
                                 item['parsed_date'] = parsed_date
                                 valid_data.append(item)
-                            elif len(date_value) == 16 and ' ' in date_value:  # YYYY-MM-DD HH:MM 格式
-                                parsed_date = datetime.strptime(date_value, '%Y-%m-%d %H:%M')
-                                item['parsed_date'] = parsed_date
-                                valid_data.append(item)
-                            elif len(date_value) == 19 and ' ' in date_value:  # YYYY-MM-DD HH:MM:SS 格式
-                                parsed_date = datetime.strptime(date_value, '%Y-%m-%d %H:%M:%S')
-                                item['parsed_date'] = parsed_date
-                                valid_data.append(item)
-                            elif len(date_value) == 16 and '/' in date_value and ' ' in date_value:  # YYYY/MM/DD HH:MM 格式
-                                parsed_date = datetime.strptime(date_value, '%Y/%m/%d %H:%M')
-                                item['parsed_date'] = parsed_date
-                                valid_data.append(item)
-                            elif len(date_value) == 19 and '/' in date_value and ' ' in date_value:  # YYYY/MM/DD HH:MM:SS 格式
-                                parsed_date = datetime.strptime(date_value, '%Y/%m/%d %H:%M:%S')
-                                item['parsed_date'] = parsed_date
-                                valid_data.append(item)
+                        elif isinstance(date_value, datetime):
+                            # 如果已經是 datetime 對象，確保是 naive datetime
+                            if date_value.tzinfo is not None:
+                                parsed_date = date_value.replace(tzinfo=None)
                             else:
-                                logger.warning(f"⚠️ 無法解析日期格式: {date_value}")
-                        except Exception as e:
-                            logger.warning(f"⚠️ 日期解析失敗: {date_value}, 錯誤: {e}")
-                    elif isinstance(date_value, datetime):
-                        # 如果已經是 datetime 對象
-                        item['parsed_date'] = date_value
-                        valid_data.append(item)
+                                parsed_date = date_value
+                            item['parsed_date'] = parsed_date
+                            valid_data.append(item)
+                    except Exception as e:
+                        logger.warning(f"⚠️ 日期解析失敗: {date_value}, 錯誤: {e}")
             
             if not valid_data:
                 logger.warning("⚠️ 沒有有效的日期數據")
@@ -600,18 +607,26 @@ class TimeSeriesAnalyzer:
             if mode == "auto":
                 # 從 crawler_data 查詢 target_type
                 sample_data = self.db.crawler_data.find_one({"target": target_name}, {"target_type": 1})
-                if sample_data and sample_data.get('target_type') == 'event':
+                target_type = sample_data.get('target_type', 'legislator') if sample_data else 'legislator'
+                
+                if target_type == 'event':
                     mode = "events"
-                else:
+                elif target_type == 'politician':
+                    mode = "politicians"
+                else:  # legislator
                     mode = "legislators"
             
-            target_type = "立委" if mode == "legislators" else "事件"
-            logger.info(f"🔄 開始更新{target_type} {target_name} 的統計數據")
+            display_name = {
+                "legislators": "立委",
+                "politicians": "政治人物",
+                "events": "事件"
+            }.get(mode, "目標")
+            logger.info(f"🔄 開始更新{display_name} {target_name} 的統計數據")
             
             # 生成時間序列統計
             time_series_stats = self.analyze_legislator_time_series(target_name)
             if not time_series_stats:
-                logger.warning(f"⚠️ {target_type} {target_name} 沒有時間序列數據")
+                logger.warning(f"⚠️ {display_name} {target_name} 沒有時間序列數據")
                 return False
             
             # 計算總體統計
@@ -621,7 +636,7 @@ class TimeSeriesAnalyzer:
             recall_stats = self._calculate_recall_stats(target_name, time_series_stats)
             
             # 根據模式選擇集合
-            collection_name = "legislators" if mode == "legislators" else "events"
+            collection_name = mode  # legislators, politicians, events
             
             # 更新對應的集合
             update_data = {
