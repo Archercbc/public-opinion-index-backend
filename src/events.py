@@ -2,7 +2,7 @@ from flask import Blueprint, jsonify, request, abort
 import os
 from collections import Counter
 import jieba
-from .accessories import get_crawler_data, db
+from .accessories import  db
 from datetime import datetime
 from bson.objectid import ObjectId
 from urllib.parse import urlparse, parse_qs
