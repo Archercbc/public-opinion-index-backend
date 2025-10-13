@@ -5,9 +5,9 @@ import requests
 import threading
 import time
 from flask_cors import CORS
-from src.legislator import legislator_app, ensure_database_indexes
+from src.legislator import legislator_app
 from src.events import events_app  # 導入事件API藍圖
-from src.politicians import politicians_app, ensure_politicians_database_indexes  # 導入政治人物API藍圖
+from src.politicians import politicians_app
 from dotenv import load_dotenv
 from config import CurrentConfig
 #from cls_data_to_mongo import main as cls_data_to_mongo
@@ -53,13 +53,6 @@ CORS(app,
      allow_headers=['Content-Type', 'Authorization', 'Accept', 'Origin', 'X-Requested-With'],
      supports_credentials=False)  # 改為False避免credentials問題
 
-# 移除重複的CORS標頭設置，flask_cors已經處理了
-# @app.after_request
-# def after_request(response):
-#     response.headers.add('Access-Control-Allow-Origin', '*')
-#     response.headers.add('Access-Control-Allow-Headers', 'Content-Type,Authorization')
-#     response.headers.add('Access-Control-Allow-Methods', 'GET,PUT,POST,DELETE,OPTIONS')
-#     return response
 
 app.register_blueprint(legislator_app, url_prefix='/api/legislators')
 

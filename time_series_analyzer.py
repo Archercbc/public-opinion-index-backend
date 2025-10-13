@@ -276,14 +276,18 @@ class TimeSeriesAnalyzer:
             
             # 根據天數決定統計起點
             if days == 365:
-                # 365天：統計所有數據（從最早日期到最新日期）
-                start_date = earliest_date
-                print(f"📊 365天統計：將統計所有數據（{earliest_date.strftime('%Y-%m-%d')} 至 {latest_date.strftime('%Y-%m-%d')}）")
+                # 365天：從今天回推365天（固定範圍）
+                start_date = latest_date - timedelta(days=364)  # 包含今天，所以是364天前
+                end_date = latest_date
+                print(f"📊 365天統計：回推365天統計（{start_date.strftime('%Y-%m-%d')} 至 {end_date.strftime('%Y-%m-%d')}）")
+                if start_date < earliest_date:
+                    print(f"   注意：數據不足365天，{earliest_date.strftime('%Y-%m-%d')} 之前的日期將顯示為0")
             else:
                 # 其他天數：從今天回推指定天數
                 start_date = latest_date - timedelta(days=days-1)
+                end_date = latest_date
                 # 嚴格按照要求的天數統計，不擴展到所有可用數據
-                print(f"📊 {days}天統計：將統計 {start_date.strftime('%Y-%m-%d')} 至 {latest_date.strftime('%Y-%m-%d')} 的數據")
+                print(f"📊 {days}天統計：將統計 {start_date.strftime('%Y-%m-%d')} 至 {end_date.strftime('%Y-%m-%d')} 的數據")
             
             # 篩選指定日期範圍的數據
             daily_data = []
@@ -293,24 +297,49 @@ class TimeSeriesAnalyzer:
                 if start_date <= item_date <= latest_date:
                     daily_data.append(item)
             
-            # 直接統計整個時段的數據（不分日期）
-            total_positive = 0
-            total_negative = 0
-            total_neutral = 0
-            total_comments = 0
-            unique_users = set()
-            
-            for item in daily_data:
-                sentiment = item.get('情感標籤', '')
-                user_name = item.get('user_name', '')
+            # 365天daily統計：使用所有歷史資料，但只顯示365天日期範圍
+            if days == 365:
+                # 使用所有資料進行統計（不分日期範圍）
+                total_positive = 0
+                total_negative = 0
+                total_neutral = 0
+                total_comments = 0
+                unique_users = set()
                 
-                # 統計情感標籤
-                if sentiment == 'POSITIVE':
-                    total_positive += 1
-                elif sentiment == 'NEGATIVE':
-                    total_negative += 1
-                else:
-                    total_neutral += 1
+                for item in sorted_data:  # 使用所有資料，不只是365天內的
+                    sentiment = item.get('情感標籤', '')
+                    user_name = item.get('user_name', '')
+                    
+                    # 統計情感標籤
+                    if sentiment == 'POSITIVE':
+                        total_positive += 1
+                    elif sentiment == 'NEGATIVE':
+                        total_negative += 1
+                    else:
+                        total_neutral += 1
+                    
+                    total_comments += 1
+                    if user_name:
+                        unique_users.add(user_name)
+            else:
+                # 其他天數：只統計指定日期範圍內的數據
+                total_positive = 0
+                total_negative = 0
+                total_neutral = 0
+                total_comments = 0
+                unique_users = set()
+                
+                for item in daily_data:
+                    sentiment = item.get('情感標籤', '')
+                    user_name = item.get('user_name', '')
+                    
+                    # 統計情感標籤
+                    if sentiment == 'POSITIVE':
+                        total_positive += 1
+                    elif sentiment == 'NEGATIVE':
+                        total_negative += 1
+                    else:
+                        total_neutral += 1
                 
                 total_comments += 1
                 if user_name:
@@ -371,8 +400,8 @@ class TimeSeriesAnalyzer:
             
             # 設定統計範圍 - 與daily統計保持一致
             if days == 365:
-                # 365天：統計所有數據（從最早日期到最新日期）
-                start_date = earliest_date
+                # 365天：從今天回推365天（固定範圍）
+                start_date = latest_date - timedelta(days=364)  # 包含今天，所以是364天前
                 end_date = latest_date
             else:
                 # 其他天數：從最新日期回推指定天數
