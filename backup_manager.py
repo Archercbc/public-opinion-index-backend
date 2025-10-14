@@ -354,7 +354,7 @@ class BackupManager:
         return ", ".join(backup_files) if backup_files else "無資料"
     
     def _incremental_backup_json(self, source_file: Path, backup_file: Path):
-        """增量式備份JSON文件 - 合併現有備份和新資料"""
+        """增量式備份JSON文件 - 智能合併現有備份和新資料"""
         try:
             # 讀取新資料
             with open(source_file, 'r', encoding='utf-8') as f:
@@ -365,25 +365,8 @@ class BackupManager:
                 with open(backup_file, 'r', encoding='utf-8') as f:
                     existing_data = json.load(f)
                 
-                # 合併資料（根據資料結構決定合併策略）
-                if isinstance(new_data, dict) and isinstance(existing_data, dict):
-                    # 如果是字典，合併所有鍵值
-                    merged_data = {**existing_data, **new_data}
-                elif isinstance(new_data, list) and isinstance(existing_data, list):
-                    # 如果是列表，合併並去重
-                    merged_data = existing_data + new_data
-                    # 簡單去重（基於字符串表示）
-                    seen = set()
-                    unique_data = []
-                    for item in merged_data:
-                        item_str = json.dumps(item, sort_keys=True, ensure_ascii=False)
-                        if item_str not in seen:
-                            seen.add(item_str)
-                            unique_data.append(item)
-                    merged_data = unique_data
-                else:
-                    # 其他情況，使用新資料
-                    merged_data = new_data
+                # 智能合併資料
+                merged_data = self._smart_merge_data(existing_data, new_data)
             else:
                 # 備份文件不存在，直接使用新資料
                 merged_data = new_data
@@ -396,6 +379,186 @@ class BackupManager:
             print(f"  ❌ 增量式備份失敗: {e}")
             # 如果增量備份失敗，回退到簡單複製
             shutil.copy2(source_file, backup_file)
+    
+    def _smart_merge_data(self, existing_data, new_data):
+        """智能合併資料 - 支援複雜階層結構"""
+        if isinstance(new_data, dict) and isinstance(existing_data, dict):
+            return self._merge_dicts(existing_data, new_data)
+        elif isinstance(new_data, list) and isinstance(existing_data, list):
+            return self._merge_lists(existing_data, new_data)
+        else:
+            # 類型不匹配，使用新資料
+            return new_data
+    
+    def _merge_dicts(self, existing_dict, new_dict):
+        """合併字典 - 遞歸處理嵌套結構"""
+        merged = existing_dict.copy()
+        
+        for key, new_value in new_dict.items():
+            if key in merged:
+                existing_value = merged[key]
+                
+                if isinstance(new_value, dict) and isinstance(existing_value, dict):
+                    # 遞歸合併嵌套字典
+                    merged[key] = self._merge_dicts(existing_value, new_value)
+                elif isinstance(new_value, list) and isinstance(existing_value, list):
+                    # 特殊處理留言資料：直接合併並去重，不使用替換策略
+                    if key == "留言資料":
+                        # 對於留言資料，直接合併兩個列表並去重
+                        merged[key] = self._merge_comment_lists(existing_value, new_value)
+                    else:
+                        # 其他列表使用一般合併策略
+                        merged[key] = self._merge_lists(existing_value, new_value)
+                else:
+                    # 其他情況，使用新值
+                    merged[key] = new_value
+            else:
+                # 新鍵，直接添加
+                merged[key] = new_value
+        
+        return merged
+    
+    def _merge_lists(self, existing_list, new_list):
+        """合併列表 - 智能去重和合併"""
+        if not existing_list:
+            return new_list
+        if not new_list:
+            return existing_list
+        
+        # 檢查第一個元素的結構來決定合併策略
+        first_item = existing_list[0] if existing_list else new_list[0]
+        
+        if isinstance(first_item, dict):
+            # 如果是字典列表，需要特殊處理
+            return self._merge_dict_lists(existing_list, new_list)
+        else:
+            # 其他情況，簡單合併並去重
+            merged_list = existing_list + new_list
+            return self._deduplicate_simple_list(merged_list)
+    
+    def _merge_dict_lists(self, existing_list, new_list):
+        """合併字典列表 - 支援複雜資料結構的合併"""
+        # 創建一個字典來存儲合併後的結果，以唯一標識為鍵
+        merged_dict = {}
+        
+        # 處理現有資料
+        for item in existing_list:
+            item_id = self._generate_item_id(item)
+            merged_dict[item_id] = item
+        
+        # 處理新資料
+        for item in new_list:
+            item_id = self._generate_item_id(item)
+            
+            if item_id in merged_dict:
+                # 如果項目已存在，需要合併內容
+                existing_item = merged_dict[item_id]
+                merged_item = self._merge_dicts(existing_item, item)
+                merged_dict[item_id] = merged_item
+            else:
+                # 新項目，直接添加
+                merged_dict[item_id] = item
+        
+        # 返回合併後的列表
+        return list(merged_dict.values())
+    def _merge_comment_lists(self, existing_comments, new_comments):
+        """合併留言列表 - 專門處理留言資料的合併"""
+        # 直接合併兩個留言列表
+        all_comments = existing_comments + new_comments
+        
+        # 使用留言專用的去重策略
+        return self._deduplicate_comment_list(all_comments)
+    
+    def _deduplicate_comment_list(self, comment_list):
+        """留言列表去重 - 根據留言特徵去重"""
+        seen = set()
+        unique_comments = []
+        
+        for comment in comment_list:
+            # 為留言生成唯一標識
+            comment_id = self._generate_comment_id(comment)
+            
+            if comment_id not in seen:
+                seen.add(comment_id)
+                unique_comments.append(comment)
+        
+        return unique_comments
+    
+    def _generate_comment_id(self, comment):
+        """為留言生成唯一標識"""
+        if "主留言" in comment:
+            main_comment = comment["主留言"]
+            # 使用用戶名 + 留言內容 + 留言時間作為唯一標識
+            user_name = main_comment.get("用戶名", "")
+            content = main_comment.get("留言內容", "")
+            time = main_comment.get("留言時間", "")
+            
+            # 處理回覆留言
+            replies = comment.get("回覆", [])
+            reply_ids = []
+            for reply in replies:
+                if isinstance(reply, dict) and "用戶名" in reply:
+                    reply_id = f"{reply.get('用戶名', '')}:{reply.get('留言內容', '')}:{reply.get('留言時間', '')}"
+                    reply_ids.append(reply_id)
+            
+            # 組合主留言和回覆的唯一標識
+            reply_str = "|".join(sorted(reply_ids)) if reply_ids else ""
+            return f"main:{user_name}:{content}:{time}|replies:{reply_str}"
+        else:
+            # 如果沒有主留言結構，使用整個留言的字符串表示
+            return f"comment:{json.dumps(comment, sort_keys=True, ensure_ascii=False)}"
+    
+    def _deduplicate_dict_list(self, dict_list):
+        """字典列表去重 - 根據內容特徵去重"""
+        seen = set()
+        unique_list = []
+        
+        for item in dict_list:
+            # 為不同類型的資料生成唯一標識
+            item_id = self._generate_item_id(item)
+            
+            if item_id not in seen:
+                seen.add(item_id)
+                unique_list.append(item)
+        
+        return unique_list
+    
+    def _generate_item_id(self, item):
+        """為資料項目生成唯一標識"""
+        if isinstance(item, dict):
+            # 根據資料結構生成唯一ID
+            if "影片網址" in item:
+                # YouTube 影片資料：以影片網址為唯一標識
+                return f"video:{item.get('影片網址', '')}"
+            elif "主留言" in item:
+                # 留言資料：以用戶名+留言內容+時間為唯一標識
+                main_comment = item.get("主留言", {})
+                return f"comment:{main_comment.get('用戶名', '')}:{main_comment.get('留言內容', '')}:{main_comment.get('留言時間', '')}"
+            elif "貼文網址" in item:
+                # Threads/Facebook 貼文：以貼文網址為唯一標識
+                return f"post:{item.get('貼文網址', '')}"
+            elif "文章網址" in item:
+                # PTT 文章：以文章網址為唯一標識
+                return f"article:{item.get('文章網址', '')}"
+            else:
+                # 其他字典：使用所有鍵值對的組合
+                return f"dict:{json.dumps(item, sort_keys=True, ensure_ascii=False)}"
+        else:
+            # 非字典：使用字符串表示
+            return f"other:{json.dumps(item, sort_keys=True, ensure_ascii=False)}"
+    
+    def _deduplicate_simple_list(self, simple_list):
+        """簡單列表去重"""
+        seen = set()
+        unique_list = []
+        
+        for item in simple_list:
+            item_str = json.dumps(item, sort_keys=True, ensure_ascii=False)
+            if item_str not in seen:
+                seen.add(item_str)
+                unique_list.append(item)
+        
+        return unique_list
     
     def _incremental_backup_directory(self, source_dir: Path, backup_dir: Path):
         """增量式備份目錄 - 合併目錄內容"""
