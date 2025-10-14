@@ -49,8 +49,8 @@ def get_all_events():
             'total_stats': 1,
             'emotion_analysis': 1,
             'last_updated': 1,
-            'recall_support': 1,
-            'recall_oppose': 1
+            'positive': 1,  # 正面聲量 = 反對罷免
+            'negative': 1   # 負面聲量 = 支持罷免
         }).sort('last_updated', -1))
         
         # 轉換ObjectId為字符串

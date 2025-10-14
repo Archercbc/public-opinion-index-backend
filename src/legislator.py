@@ -141,15 +141,15 @@ def get_legislator_detail(identifier):
                 if 'total_stats' in legislator_data:
                     total_stats = legislator_data['total_stats']
                     # 使用 total_stats 中的數據
-                    legislator_data['recall_support'] = total_stats.get('negative', 0)  # 支持罷免
-                    legislator_data['recall_oppose'] = total_stats.get('positive', 0)   # 反對罷免
+                    legislator_data['positive'] = total_stats.get('positive', 0)  # 正面聲量 = 反對罷免
+                    legislator_data['negative'] = total_stats.get('negative', 0)  # 負面聲量 = 支持罷免
                 
                 # 轉換為前端需要的格式
                 if selected_stats and 'stats_points' in selected_stats:
                     stats_points = selected_stats['stats_points']
                     labels = []
-                    support_data = []
-                    oppose_data = []
+                    negative_data = []  # 負面聲量 = 支持罷免
+                    positive_data = []   # 正面聲量 = 反對罷免
                     
                     for point in stats_points:
                         if 'date' in point:
@@ -164,15 +164,15 @@ def get_legislator_detail(identifier):
                         # 從sentiment_counts中提取支持/反對數據
                         if 'sentiment_counts' in point:
                             sentiment_counts = point['sentiment_counts']
-                            # 使用情感標籤統計：negative = 支持罷免，positive = 反對罷免
-                            support_count = sentiment_counts.get('negative', 0)  # 支持罷免
-                            oppose_count = sentiment_counts.get('positive', 0)   # 反對罷免
+                            # 使用情感標籤統計：positive = 反對罷免，negative = 支持罷免
+                            positive_count = sentiment_counts.get('positive', 0)  # 正面聲量 = 反對罷免
+                            negative_count = sentiment_counts.get('negative', 0)  # 負面聲量 = 支持罷免
                         else:
-                            support_count = 0
-                            oppose_count = 0
+                            positive_count = 0
+                            negative_count = 0
                         
-                        support_data.append(support_count)
-                        oppose_data.append(oppose_count)
+                        positive_data.append(positive_count)  # 正面聲量 = 反對罷免
+                        negative_data.append(negative_count)  # 負面聲量 = 支持罷免
                     
                     # 創建Chart.js格式的時間序列數據
                     legislator_data['time_series_chart'] = {
@@ -180,7 +180,7 @@ def get_legislator_detail(identifier):
                         "datasets": [
                             {
                                 "label": "支持罷免",
-                                "data": support_data,
+                                "data": negative_data,  # 負面聲量 = 支持罷免
                                 "borderColor": "#f87171",
                                 "backgroundColor": "rgba(248, 113, 113, 0.1)",
                                 "tension": 0.3,
@@ -188,7 +188,7 @@ def get_legislator_detail(identifier):
                             },
                             {
                                 "label": "反對罷免",
-                                "data": oppose_data,
+                                "data": positive_data,  # 正面聲量 = 反對罷免
                                 "borderColor": "#4f8cff",
                                 "backgroundColor": "rgba(79, 140, 255, 0.1)",
                                 "tension": 0.3,
@@ -201,7 +201,7 @@ def get_legislator_detail(identifier):
             # 這些字段應該已經由模擬腳本添加
             expected_fields = [
                 'wordcloud_data', 'time_series_stats', 'emotion_analysis', 
-                'total_stats', 'recall_support', 'recall_oppose',
+                'total_stats', 'positive', 'negative',
                 'last_updated', 'analysis_date'
             ]
             

@@ -279,16 +279,14 @@ class TimeSeriesAnalyzer:
                 # 365天：從今天回推365天（固定範圍）
                 start_date = latest_date - timedelta(days=364)  # 包含今天，所以是364天前
                 end_date = latest_date
-                print(f"📊 365天統計：回推365天統計（{start_date.strftime('%Y-%m-%d')} 至 {end_date.strftime('%Y-%m-%d')}）")
+               
                 if start_date < earliest_date:
                     print(f"   注意：數據不足365天，{earliest_date.strftime('%Y-%m-%d')} 之前的日期將顯示為0")
             else:
                 # 其他天數：從今天回推指定天數
                 start_date = latest_date - timedelta(days=days-1)
                 end_date = latest_date
-                # 嚴格按照要求的天數統計，不擴展到所有可用數據
-                print(f"📊 {days}天統計：將統計 {start_date.strftime('%Y-%m-%d')} 至 {end_date.strftime('%Y-%m-%d')} 的數據")
-            
+
             # 篩選指定日期範圍的數據
             daily_data = []
             for item in sorted_data:
@@ -360,11 +358,12 @@ class TimeSeriesAnalyzer:
                 'description': f'最近{days}天數據加總',
                 'stats_points': stats_points,
                 'total_points': 1,
-                'totals': {
-                    'total_support': total_negative,      # 支持罷免總數
-                    'total_oppose': total_positive,        # 反對罷免總數
-                    'total_comments': total_comments,    # 總留言數
-                    'total_users': len(unique_users)           # 總用戶數
+                # 簡化：只保留一個統計物件，移除重複欄位
+                'stats': {
+                    'positive': total_positive,      # 正面聲量總數 = 反對罷免
+                    'negative': total_negative,      # 負面聲量總數 = 支持罷免
+                    'comments': total_comments,    # 總留言數
+                    'users': len(unique_users)       # 總用戶數
                 }
             }
             
@@ -522,6 +521,7 @@ class TimeSeriesAnalyzer:
             period_negative = 0
             period_neutral = 0
             period_total = 0
+            unique_users = set()  # 添加 unique_users 變數
             
             for date_str, counts in daily_totals.items():
                 date_obj = datetime.strptime(date_str, '%Y-%m-%d')
@@ -530,6 +530,14 @@ class TimeSeriesAnalyzer:
                     period_negative += counts['negative']
                     period_neutral += counts['neutral']
                     period_total += counts['total']
+            
+            # 計算期間內的唯一用戶數
+            for item in sorted_data:
+                date_obj = item['parsed_date']
+                if start_date <= date_obj <= end_date:
+                    user_name = item.get('user_name', '').strip()
+                    if user_name:
+                        unique_users.add(user_name)
             
             # 驗證最後統計點是否等於期間內數據總和
             if stats_points:
@@ -545,23 +553,18 @@ class TimeSeriesAnalyzer:
                     final_point['sentiment_counts']['positive'] != expected_cumulative_positive or
                     final_point['sentiment_counts']['negative'] != expected_cumulative_negative):
                     logger.warning(f"⚠️ {days}天累積統計數據不一致，但繼續處理")
-                    print(f"   {days}天數據不一致詳情:")
-                    print(f"   期望累積總數: {expected_cumulative_total}, 實際: {final_point['cumulative_count']}")
-                    print(f"   期望累積正面: {expected_cumulative_positive}, 實際: {final_point['sentiment_counts']['positive']}")
-                    print(f"   期望累積負面: {expected_cumulative_negative}, 實際: {final_point['sentiment_counts']['negative']}")
-                    print(f"   歷史數據: 總數={historical_total}, 正面={historical_positive}, 負面={historical_negative}")
-                    print(f"   期間數據: 總數={period_total}, 正面={period_positive}, 負面={period_negative}")
             
             return {
                 'description': f'最近{days}天累積統計（到昨天）',
                 'stats_points': stats_points,
                 'total_points': len(stats_points),
-                'total_comments': cumulative_total if stats_points else 0,
-                'totals': {
-                    'total_support': period_negative,      # 支持罷免總數（該時段內的實際資料總和）
-                    'total_oppose': period_positive,       # 反對罷免總數（該時段內的實際資料總和）
-                    'total_neutral': period_neutral,       # 中性總數（該時段內的實際資料總和）
-                    'total_comments': period_total         # 總留言數（該時段內的實際資料總和）
+                # 簡化：只保留一個統計物件，移除重複欄位
+                'stats': {
+                    'positive': period_positive,      # 正面聲量總數 = 反對罷免
+                    'negative': period_negative,      # 負面聲量總數 = 支持罷免
+                    'neutral': period_neutral,       # 中性總數
+                    'comments': period_total,        # 總留言數
+                    'users': len(unique_users)       # 總用戶數
                 }
             }
             
@@ -659,9 +662,9 @@ class TimeSeriesAnalyzer:
                 return False
             
             # 計算總體統計
-            total_stats = self._calculate_total_stats(target_name)
+            # recall_stats = self._calculate_recall_stats(target_name, time_series_stats)
             
-            # 計算recall_support和recall_oppose（與src/legislator.py的邏輯一致）
+            # 計算positive和negative（與src/legislator.py的邏輯一致）
             recall_stats = self._calculate_recall_stats(target_name, time_series_stats)
             
             # 根據模式選擇集合
@@ -670,7 +673,6 @@ class TimeSeriesAnalyzer:
             # 更新對應的集合
             update_data = {
                         "time_series_stats": time_series_stats,
-                        "total_stats": total_stats,
                         "negative": recall_stats["negative"],
                         "positive": recall_stats["positive"],
                         "last_updated": datetime.utcnow()
@@ -735,10 +737,6 @@ class TimeSeriesAnalyzer:
                 negative_count = sentiment_counts.get('negative', 0)
                 positive_count = sentiment_counts.get('positive', 0)
                 
-                logger.info(f"📊 {legislator_name}: 使用{period_desc}累積統計最後一點")
-                logger.info(f"  支持罷免(negative): {negative_count}")
-                logger.info(f"  反對罷免(positive): {positive_count}")
-                logger.info(f"  最後統計點總數: {last_point.get('cumulative_count', 0)}")
             else:
                 logger.warning(f"⚠️ {legislator_name}: 時間序列統計數據結構不完整")
                 negative_count = 0
@@ -753,7 +751,7 @@ class TimeSeriesAnalyzer:
             logger.error(f"❌ 計算立委 {legislator_name} 罷免統計失敗: {e}")
             return {"negative": 0, "positive": 0}
     
-    def _calculate_total_stats(self, legislator_name: str) -> Dict[str, Any]:
+    def _calculate_(self, legislator_name: str) -> Dict[str, Any]:
         """
         計算立委的總體統計數據
         
@@ -794,7 +792,6 @@ class TimeSeriesAnalyzer:
             result = list(self.db.crawler_data.aggregate(pipeline))
             if result:
                 stats = result[0]
-                logger.info(f"📊 立委 {legislator_name} 總體統計: {stats}")
                 return stats
             else:
                 logger.warning(f"⚠️ 立委 {legislator_name} 沒有總體統計數據")
@@ -820,7 +817,6 @@ class TimeSeriesAnalyzer:
                 legislators = self.db.legislators.find({}, {"name": 1})
                 legislator_names = [leg["name"] for leg in legislators]
             
-            logger.info(f"🔄 開始更新 {len(legislator_names)} 個立委的統計數據")
             
             success_count = 0
             for legislator_name in legislator_names:
@@ -828,8 +824,7 @@ class TimeSeriesAnalyzer:
                     success_count += 1
                 else:
                     logger.warning(f"⚠️ 立委 {legislator_name} 更新失敗")
-            
-            logger.info(f"✅ 統計數據更新完成: {success_count}/{len(legislator_names)} 成功")
+
             return success_count == len(legislator_names)
             
         except Exception as e:
@@ -991,11 +986,7 @@ class TimeSeriesAnalyzer:
                 
                 negative_count = sentiment_counts.get('negative', 0)
                 positive_count = sentiment_counts.get('positive', 0)
-                
-                logger.info(f"📊 {legislator_name}: 使用{period_desc}累積統計最後一點")
-                logger.info(f"   支持罷免(negative): {negative_count}")
-                logger.info(f"   反對罷免(positive): {positive_count}")
-                
+
                 return {
                     "negative": negative_count,
                     "positive": positive_count

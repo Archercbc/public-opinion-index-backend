@@ -998,7 +998,7 @@ class IntelligentSocialMediaAnalyzer:
             logger.error(f"❌ process-only 執行失敗: {e}")
             return False
 
-    def run_update_only(self, targets: List[str] = None, target_type: str = None) -> bool:
+    def run_update_only(self, targets: List[str] = None, target_type: str = None, skip_wordcloud: bool = False) -> bool:
         """
         update-only: 重新統計MongoDB資料
         
@@ -1010,6 +1010,7 @@ class IntelligentSocialMediaAnalyzer:
         Args:
             targets: 要更新的目標列表（立委或事件）
             target_type: 目標類型，"legislator"、"politician" 或 "event"
+            skip_wordcloud: 是否跳過文字雲統計生成
             
         Returns:
             bool: 更新是否成功
@@ -1078,7 +1079,7 @@ class IntelligentSocialMediaAnalyzer:
                     overall_success = True
                     for t_type, t_list in targets_by_type.items():
                         logger.info(f"🔄 開始處理 {t_type} 類型: {len(t_list)} 個目標")
-                        success = self.run_update_only(t_list, t_type)
+                        success = self.run_update_only(t_list, t_type, skip_wordcloud)
                         if not success:
                             logger.warning(f"⚠️ {t_type} 類型處理失敗")
                             overall_success = False
@@ -1133,8 +1134,8 @@ class IntelligentSocialMediaAnalyzer:
                             'time_series_stats': 1,
                             'negative': 1,
                             'positive': 1,
-                            'recall_support': 1,
-                            'recall_oppose': 1
+                            'positive': 1,  # 正面聲量 = 反對罷免
+                            'negative': 1   # 負面聲量 = 支持罷免
                         }}
                     )
                     # 只在處理少數目標時顯示詳細日誌
@@ -1168,7 +1169,7 @@ class IntelligentSocialMediaAnalyzer:
                 
                 logger.info(f"🔄 更新本地{display_name}集合...")
                 from target_updater import TargetsUpdater
-                updater = TargetsUpdater(base_dir=self.base_dir, use_gpu=True)
+                updater = TargetsUpdater(base_dir=self.base_dir, use_gpu=True, skip_wordcloud=skip_wordcloud)
                 logger.info(f"✅ {display_name}更新器初始化成功")
                 
                 # 根據 target_type 決定要更新的目標列表
@@ -1899,6 +1900,8 @@ GPU加速選項：
                        help='跳過爬蟲和Gemini分析，專注於資料統整和儲存到crawler_data，適用於有新crawler數據但不想重新爬蟲')
     parser.add_argument('--update-only', action='store_true',
                        help='跳過爬蟲和Gemini分析，只更新MongoDB用戶欄位和重新統計，適用於只想更新現有數據')
+    parser.add_argument('--skip-wordcloud', action='store_true',
+                       help='跳過文字雲統計生成，加快更新速度')
     parser.add_argument('--backup-only', action='store_true',
                        help='只執行備份，跳過其他所有步驟')
     
@@ -2186,7 +2189,7 @@ def main():
             logger.info("📋 用途：當你只想更新MongoDB用戶欄位和重新統計，不重新分析時使用")
             logger.info("🔄 流程：時間序列統計 → 立委數據更新")
             logger.info("❌ 不執行：數據整合、Gemini分析")
-            success = analyzer.run_update_only(targets=targets, target_type=target_type)
+            success = analyzer.run_update_only(targets=targets, target_type=target_type, skip_wordcloud=args.skip_wordcloud)
             if success:
                 logger.info("✅ 更新階段完成！")
                 return 0
