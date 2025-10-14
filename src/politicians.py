@@ -94,14 +94,14 @@ def get_politician_detail(identifier):
                 if 'total_stats' in politicians_data:
                     total_stats = politicians_data['total_stats']
                     # 使用 total_stats 中的數據
-                    politicians_data['recall_support'] = total_stats.get('negative', 0)  # 支持罷免
-                    politicians_data['recall_oppose'] = total_stats.get('positive', 0)   # 反對罷免
+                    politicians_data['positive'] = total_stats.get('positive', 0)  # 正面聲量 = 反對罷免
+                    politicians_data['negative'] = total_stats.get('negative', 0)  # 負面聲量 = 支持罷免
                 # 轉換為前端需要的格式
                 if selected_stats and 'stats_points' in selected_stats:
                     stats_points = selected_stats['stats_points']
                     labels = []
-                    support_data = []
-                    oppose_data = []
+                    negative_data = []  # 負面聲量 = 支持罷免
+                    positive_data = []   # 正面聲量 = 反對罷免
                     
                     for point in stats_points:
                         if 'date' in point:
@@ -117,14 +117,14 @@ def get_politician_detail(identifier):
                         if 'sentiment_counts' in point:
                             sentiment_counts = point['sentiment_counts']
                             # 使用情感標籤統計：negative = 支持罷免，positive = 反對罷免
-                            support_count = sentiment_counts.get('negative', 0)  # 支持罷免
-                            oppose_count = sentiment_counts.get('positive', 0)   # 反對罷免
+                            negative_count = sentiment_counts.get('negative', 0)  # 負面聲量 = 支持罷免
+                            positive_count = sentiment_counts.get('positive', 0)  # 正面聲量 = 反對罷免
                         else:
-                            support_count = 0
-                            oppose_count = 0
+                            negative_count = 0
+                            positive_count = 0
                         
-                        support_data.append(support_count)
-                        oppose_data.append(oppose_count)
+                        negative_data.append(negative_count)  # 負面聲量 = 支持罷免
+                        positive_data.append(positive_count)  # 正面聲量 = 反對罷免
                     
                     # 創建Chart.js格式的時間序列數據
                     politicians_data['time_series_chart'] = {
@@ -132,7 +132,7 @@ def get_politician_detail(identifier):
                         "datasets": [
                             {
                                 "label": "負面聲量",
-                                "data": support_data,
+                                "data": negative_data,  # 負面聲量 = 支持罷免
                                 "borderColor": "#f87171",
                                 "backgroundColor": "rgba(248, 113, 113, 0.1)",
                                 "tension": 0.3,
@@ -140,7 +140,7 @@ def get_politician_detail(identifier):
                             },
                             {
                                 "label": "正面聲量",
-                                "data": oppose_data,
+                                "data": positive_data,  # 正面聲量 = 反對罷免
                                 "borderColor": "#4f8cff",
                                 "backgroundColor": "rgba(79, 140, 255, 0.1)",
                                 "tension": 0.3,
@@ -151,7 +151,7 @@ def get_politician_detail(identifier):
             
             expected_fields = [
                 'wordcloud_data', 'time_series_stats', 'emotion_analysis', 
-                'total_stats', 'recall_support', 'recall_oppose',
+                'total_stats', 'positive', 'negative',
                 'last_updated', 'analysis_date'
             ]
             
@@ -225,6 +225,9 @@ def get_politician_unified_data(identifier):
             '365': 'recent_365_days_daily'
         }
         
+        # 初始化 time_series_key，確保在函數結尾可以使用
+        time_series_key = days_mapping.get(days, 'recent_365_days_daily')
+        
         # 處理時間序列數據 - 放在根級別
         if include_time_series and 'time_series_stats' in politicians_data:
             time_series_data = politicians_data['time_series_stats']
@@ -233,14 +236,13 @@ def get_politician_unified_data(identifier):
                 result["time_series_stats"] = time_series_data
                 
                 # 同時提供前端期望的 time_series 格式
-                time_series_key = days_mapping.get(days, 'recent_365_days_daily')
                 if time_series_key in time_series_data:
                     selected_stats = time_series_data[time_series_key]
                     if selected_stats and 'stats_points' in selected_stats:
                         # 轉換為前端期望的格式
                         labels = []
-                        support_data = []
-                        oppose_data = []
+                        negative_data = []  # 負面聲量 = 支持罷免
+                        positive_data = []   # 正面聲量 = 反對罷免
                         
                         for point in selected_stats['stats_points']:
                             if 'date' in point:
@@ -254,47 +256,47 @@ def get_politician_unified_data(identifier):
                             if 'sentiment_counts' in point:
                                 sentiment_counts = point['sentiment_counts']
                                 # 注意：negative = 支持罷免，positive = 反對罷免
-                                support_count = sentiment_counts.get('negative', 0)  # 支持罷免
-                                oppose_count = sentiment_counts.get('positive', 0)   # 反對罷免
+                                negative_count = sentiment_counts.get('negative', 0)  # 負面聲量 = 支持罷免
+                                positive_count = sentiment_counts.get('positive', 0)  # 正面聲量 = 反對罷免
                             else:
                                 # 如果沒有 sentiment_counts，使用根級別的數據作為累計值
-                                support_count = politicians_data.get('recall_support', 0)
-                                oppose_count = politicians_data.get('recall_oppose', 0)
+                                negative_count = politicians_data.get('negative', 0)  # 負面聲量 = 支持罷免
+                                positive_count = politicians_data.get('positive', 0)  # 正面聲量 = 反對罷免
                             
-                            support_data.append(support_count)
-                            oppose_data.append(oppose_count)
+                            negative_data.append(negative_count)   # 負面聲量 = 支持罷免
+                            positive_data.append(positive_count)   # 正面聲量 = 反對罷免
                         
                         # 如果沒有有效的數據，創建一個簡單的時間序列
-                        if not labels or (sum(support_data) == 0 and sum(oppose_data) == 0):
+                        if not labels or (sum(negative_data) == 0 and sum(positive_data) == 0):
                             # 創建最近7天的時間序列
                             today = datetime.now()
                             labels = []
-                            support_data = []
-                            oppose_data = []
+                            negative_data = []
+                            positive_data = []
                             
                             for i in range(7):
                                 date = today - timedelta(days=6-i)
                                 labels.append(date.strftime('%Y/%m/%d'))
                                 
                                 # 使用根級別數據的平均值
-                                avg_support = politicians_data.get('recall_support', 0) // 7
-                                avg_oppose = politicians_data.get('recall_oppose', 0) // 7
+                                avg_negative = politicians_data.get('negative', 0) // 7  # 負面聲量 = 支持罷免
+                                avg_positive = politicians_data.get('positive', 0) // 7  # 正面聲量 = 反對罷免
                                 
-                                support_data.append(avg_support)
-                                oppose_data.append(avg_oppose)
+                                negative_data.append(avg_negative)  # 負面聲量 = 支持罷免
+                                positive_data.append(avg_positive)   # 正面聲量 = 反對罷免
                         
                         result["time_series"] = {
                             "labels": labels,
                             "datasets": [
                                 {
                                     "label": "支持罷免",
-                                    "data": support_data,
+                                    "data": negative_data,  # 負面聲量 = 支持罷免
                                     "borderColor": "#f87171",
                                     "backgroundColor": "rgba(248, 113, 113, 0.1)"
                                 },
                                 {
                                     "label": "反對罷免", 
-                                    "data": oppose_data,
+                                    "data": positive_data,  # 正面聲量 = 反對罷免
                                     "borderColor": "#4f8cff",
                                     "backgroundColor": "rgba(79, 140, 255, 0.1)"
                                 }
@@ -334,27 +336,27 @@ def get_politician_unified_data(identifier):
                     # 優先使用 totals 字段（如果有的話）
                     if 'totals' in daily_stats:
                         totals = daily_stats['totals']
-                        total_support = totals.get('total_support', 0)  # 支持罷免總數
-                        total_oppose = totals.get('total_oppose', 0)   # 反對罷免總數
+                        total_negative = totals.get('total_negative', 0)  # 負面聲量總數 = 支持罷免
+                        total_positive = totals.get('total_positive', 0)  # 正面聲量總數 = 反對罷免
                     else:
                         # 如果沒有 totals 字段，手動計算該時段內的總和
-                        total_support = 0
-                        total_oppose = 0
+                        total_negative = 0  # 負面聲量 = 支持罷免
+                        total_positive = 0  # 正面聲量 = 反對罷免
                         
                         for point in daily_stats['stats_points']:
                             if 'sentiment_counts' in point:
                                 sentiment_counts = point['sentiment_counts']
                                 # 注意：negative = 支持罷免，positive = 反對罷免
-                                total_support += sentiment_counts.get('negative', 0)  # 支持罷免
-                                total_oppose += sentiment_counts.get('positive', 0)   # 反對罷免
+                                total_negative += sentiment_counts.get('negative', 0)  # 負面聲量 = 支持罷免
+                                total_positive += sentiment_counts.get('positive', 0)  # 正面聲量 = 反對罷免
                         
                     
                     # 計算該時段內的總人數
-                    total_people = total_support + total_oppose
+                    total_people = total_negative + total_positive
                     
                     result["sentiment_analysis"] = {
-                        "support_count": total_support,
-                        "oppose_count": total_oppose,
+                        "negative_count": total_negative,  # 負面聲量 = 支持罷免
+                        "positive_count": total_positive,  # 正面聲量 = 反對罷免
                         "total_people": total_people,  # 添加總人數，用於圓餅圖標題
                         "time_period": f"{days}天",    # 添加時間週期標識
                         "data_source": daily_key        # 標識數據來源
@@ -362,26 +364,26 @@ def get_politician_unified_data(identifier):
                     
                 else:
                     # 如果沒有統計點，使用根級別數據
-                    total_support = politicians_data.get('recall_support', 0)
-                    total_oppose = politicians_data.get('recall_oppose', 0)
-                    total_people = total_support + total_oppose
+                    total_negative = politicians_data.get('negative', 0)  # 負面聲量 = 支持罷免
+                    total_positive = politicians_data.get('positive', 0)  # 正面聲量 = 反對罷免
+                    total_people = total_negative + total_positive
                     
                     result["sentiment_analysis"] = {
-                        "support_count": total_support,
-                        "oppose_count": total_oppose,
+                        "negative_count": total_negative,  # 負面聲量 = 支持罷免
+                        "positive_count": total_positive,  # 正面聲量 = 反對罷免
                         "total_people": total_people,  # 添加總人數，用於圓餅圖標題
                         "time_period": "全部時間",      # 添加時間週期標識
                         "data_source": "root_level"    # 標識數據來源
                     }
             else:
                 # 如果沒有時間序列數據，使用根級別數據
-                total_support = politicians_data.get('recall_support', 0)
-                total_oppose = politicians_data.get('recall_oppose', 0)
-                total_people = total_support + total_oppose
+                total_negative = politicians_data.get('negative', 0)  # 負面聲量 = 支持罷免
+                total_positive = politicians_data.get('positive', 0)  # 正面聲量 = 反對罷免
+                total_people = total_negative + total_positive
                 
                 result["sentiment_analysis"] = {
-                    "support_count": total_support,
-                    "oppose_count": total_oppose,
+                    "negative_count": total_negative,  # 負面聲量 = 支持罷免
+                    "positive_count": total_positive,  # 正面聲量 = 反對罷免
                     "total_people": total_people,  # 添加總人數，用於圓餅圖標題
                     "time_period": "全部時間",      # 添加時間週期標識
                     "data_source": "root_level"    # 標識數據來源
