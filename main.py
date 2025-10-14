@@ -2104,7 +2104,8 @@ def main():
                                     detected_types.append(target_type)
                                     logger.info(f"  📁 發現 {target_type} 資料: {len(json_files)} 個檔案")
             
-            if detected_types:
+            # 如果不是特殊模式，才執行自動偵測的資料處理
+            if detected_types and not (args.backup_only or args.update_only or args.gemini_only):
                 # 同時處理所有偵測到的類型，不分優先順序
                 logger.info(f"🎯 自動偵測到多種類型資料: {detected_types}")
                 logger.info("🔄 將依序處理所有偵測到的資料類型")
