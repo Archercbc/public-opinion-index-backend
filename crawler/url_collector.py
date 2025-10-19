@@ -81,7 +81,7 @@ def collect_youtube_urls(legislator: str, days: int = None, keywords: List[str] 
         logger.error(f"❌ YouTube URL收集失败: {legislator} - {e}")
         return 0
 
-def collect_ptt_urls(legislator: str, days: int = None, keywords: List[str] = None) -> int:
+def collect_ptt_urls(legislator: str, days: int = None, keywords: List[str] = None, target_type: str = "legislator") -> int:
     """收集PTT URL，支持多关键字搜索"""
     try:
         logger.info(f"📰 PTT URL收集: {legislator}")
@@ -131,7 +131,7 @@ def collect_ptt_urls(legislator: str, days: int = None, keywords: List[str] = No
         logger.error(f"❌ PTT URL收集失败: {legislator} - {e}")
         return 0
 
-def collect_threads_urls(legislator: str, days: int = None, keywords: List[str] = None) -> int:
+def collect_threads_urls(legislator: str, days: int = None, keywords: List[str] = None, target_type: str = "legislator") -> int:
     """收集Threads URL - 只收集URL，不爬取內容，支持多关键字搜索"""
     try:
         logger.info(f"🧵 Threads URL收集: {legislator}")
