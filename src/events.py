@@ -5,7 +5,7 @@ import jieba
 from .accessories import  db
 from datetime import datetime
 from bson.objectid import ObjectId
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import urlparse, parse_qs, unquote
 import re
 from datetime import datetime, timedelta
 import time
@@ -27,30 +27,44 @@ events_app = Blueprint('events_app', __name__)
 def get_event_by_name(event_name: str):
     """根據事件名稱獲取事件資料"""
     try:
+        # Flask 已經自動解碼 URL，直接使用事件名稱
+        print(f"🔍 查詢事件: '{event_name}' (type: {type(event_name)})")
+        
         event = db.events.find_one({"name": event_name})
         if not event:
+            print(f"❌ 找不到事件: '{event_name}'")
+            # 列出所有事件名稱以供調試
+            all_events = list(db.events.find({}, {"name": 1, "_id": 0}).limit(10))
+            print(f"📋 資料庫中的事件列表 (前10個):")
+            for e in all_events:
+                name = e.get('name', '')
+                print(f"  - '{name}' (長度: {len(name)}, 類型: {type(name)})")
             return None
         
         # 轉換ObjectId為字符串
         if '_id' in event:
             event['_id'] = str(event['_id'])
         
+        print(f"✅ 成功找到事件: '{event_name}'")
         return event
     except Exception as e:
         print(f"❌ 獲取事件資料失敗: {e}")
+        import traceback
+        traceback.print_exc()
         return None
 
-@events_app.route('/events', methods=['GET'])
+@events_app.route('/', methods=['GET'])
 def get_all_events():
     """獲取所有事件列表"""
     try:
         events = list(db.events.find({}, {
             'name': 1,
+            'total_posts': 1,
             'total_stats': 1,
             'emotion_analysis': 1,
             'last_updated': 1,
-            'positive': 1,  # 正面聲量 = 反對罷免
-            'negative': 1   # 負面聲量 = 支持罷免
+            'positive': 1,  # 正面聲量
+            'negative': 1   # 負面聲量
         }).sort('last_updated', -1))
         
         # 轉換ObjectId為字符串
@@ -58,18 +72,23 @@ def get_all_events():
             if '_id' in event:
                 event['_id'] = str(event['_id'])
         
+        print(f"✅ 找到 {len(events)} 個事件")
+        for event in events:
+            print(f"  - {event.get('name')}: {event.get('total_posts', 0)} 則貼文")
+        
         return jsonify({
             'success': True,
             'data': events,
             'count': len(events)
         })
     except Exception as e:
+        print(f"❌ 獲取事件列表失敗: {e}")
         return jsonify({
             'success': False,
             'error': f'獲取事件列表失敗: {str(e)}'
         }), 500
 
-@events_app.route('/events/<event_name>', methods=['GET'])
+@events_app.route('/<event_name>', methods=['GET'])
 def get_event_details(event_name: str):
     """獲取特定事件的詳細資料"""
     try:
@@ -90,7 +109,7 @@ def get_event_details(event_name: str):
             'error': f'獲取事件詳情失敗: {str(e)}'
         }), 500
 
-@events_app.route('/events/<event_name>/comments', methods=['GET'])
+@events_app.route('/<event_name>/comments', methods=['GET'])
 def get_event_comments(event_name: str):
     """獲取特定事件的留言資料"""
     try:
@@ -153,7 +172,7 @@ def get_event_comments(event_name: str):
             'error': f'獲取事件留言失敗: {str(e)}'
         }), 500
 
-@events_app.route('/events/<event_name>/statistics', methods=['GET'])
+@events_app.route('/<event_name>/statistics', methods=['GET'])
 def get_event_statistics(event_name: str):
     """獲取特定事件的統計資料"""
     try:
@@ -213,7 +232,7 @@ def get_event_statistics(event_name: str):
             'error': f'獲取事件統計失敗: {str(e)}'
         }), 500
 
-@events_app.route('/events/<event_name>/wordcloud', methods=['GET'])
+@events_app.route('/<event_name>/wordcloud', methods=['GET'])
 def get_event_wordcloud(event_name: str):
     """獲取特定事件的文字雲資料"""
     try:
@@ -237,7 +256,7 @@ def get_event_wordcloud(event_name: str):
             'error': f'獲取事件文字雲失敗: {str(e)}'
         }), 500
 
-@events_app.route('/events/<event_name>/timeline', methods=['GET'])
+@events_app.route('/<event_name>/timeline', methods=['GET'])
 def get_event_timeline(event_name: str):
     """獲取特定事件的時間軸資料"""
     try:
@@ -293,7 +312,145 @@ def get_event_timeline(event_name: str):
             'error': f'獲取事件時間軸失敗: {str(e)}'
         }), 500
 
-@events_app.route('/events/search', methods=['GET'])
+@events_app.route('/<event_name>/data', methods=['GET'])
+def get_event_unified_data(event_name: str):
+    """統一的事件數據API - 支持時間篩選和數據類型選擇"""
+    try:
+        api_start_time = time.time()
+        
+        # 獲取查詢參數
+        days = int(request.args.get('days', '30'))
+        include_time_series = request.args.get('include_time_series', 'true').lower() == 'true'
+        include_word_cloud = request.args.get('include_word_cloud', 'true').lower() == 'true'
+        include_emotion = request.args.get('include_emotion', 'true').lower() == 'true'
+        include_platform = request.args.get('include_platform', 'true').lower() == 'true'
+        
+        # 獲取事件基本資料
+        event = get_event_by_name(event_name)
+        if not event:
+            return jsonify({
+                "error": "事件不存在",
+                "code": "EVENT_NOT_FOUND"
+            }), 404
+        
+        # 初始化結果
+        result = {
+            "event": {
+                "name": event.get("name", event_name),
+                "target_type": event.get("target_type", "event")
+            },
+            "total_posts": event.get("total_posts", 0),
+            "total_comments": event.get("total_comments", 0),
+            "api_response_time": ""
+        }
+        
+        # 處理情緒分析數據（只有正面和負面）
+        positive = event.get('positive', 0)
+        negative = event.get('negative', 0)
+        total_count = event.get('total_posts', 0)
+        
+        result["sentiment_analysis"] = {
+            "positive": positive,
+            "negative": negative,
+            "total": total_count,
+            "data": [positive, negative],
+            "labels": ["正面", "負面"]
+        }
+        
+        print(f"✓ 情緒分析: 正面={positive}, 負面={negative}, 總計={total_count}")
+        
+        # 處理平台統計
+        if include_platform:
+            platform_stats = event.get('platform_stats', {})
+            sorted_platforms = sorted(platform_stats.items(), key=lambda x: x[1], reverse=True)
+            result["platform_distribution"] = {
+                "data": [count for _, count in sorted_platforms],
+                "labels": [platform for platform, _ in sorted_platforms]
+            }
+        
+        # 處理文字雲數據
+        if include_word_cloud:
+            wordcloud_data = event.get('wordcloud_data', [])
+            result["word_cloud"] = [
+                {
+                    "text": item.get('word', ''),
+                    "weight": item.get('weight', 0)
+                }
+                for item in wordcloud_data[:50]
+            ]
+        
+        # 處理情緒分析（八種基本情緒）
+        if include_emotion:
+            emotion_analysis = event.get('emotion_analysis', {})
+            result["emotion_analysis"] = emotion_analysis
+        
+        # 處理時間序列數據（累積圖表）
+        if include_time_series:
+            time_series_stats = event.get('time_series_stats', {})
+            
+            # 根據天數選擇對應的資料（使用累積數據）
+            if days <= 7:
+                time_data = time_series_stats.get('recent_7_days_cumulative', {})
+            elif days <= 14:
+                time_data = time_series_stats.get('recent_14_days_cumulative', {})
+            elif days <= 30:
+                time_data = time_series_stats.get('recent_30_days_cumulative', {})
+            elif days <= 90:
+                time_data = time_series_stats.get('recent_90_days_cumulative', {})
+            elif days <= 180:
+                time_data = time_series_stats.get('recent_180_days_cumulative', {})
+            else:
+                time_data = time_series_stats.get('recent_365_days_cumulative', {})
+            
+            # 處理時間序列資料
+            if time_data and 'stats_points' in time_data:
+                stats_points = time_data.get('stats_points', [])
+                
+                # 提取日期和數據
+                labels = []
+                data = []
+                
+                for point in stats_points:
+                    date = point.get('date', '')
+                    if date:
+                        labels.append(date)
+                        # 獲取累積討論數
+                        totals = point.get('totals', {})
+                        total_comments = totals.get('total_comments', 0)
+                        data.append(total_comments)
+                
+                result["time_series"] = {
+                    "labels": labels,
+                    "datasets": [{
+                        "label": "累積討論數",
+                        "data": data
+                    }],
+                    "description": time_data.get('description', ''),
+                    "total_points": time_data.get('total_points', 0)
+                }
+                
+                print(f"✓ 時間序列: {len(labels)} 個數據點, 最大值: {max(data) if data else 0}")
+            else:
+                result["time_series"] = {
+                    "labels": [],
+                    "datasets": [{"label": "累積討論數", "data": []}],
+                    "description": "無時間序列資料",
+                    "total_points": 0
+                }
+                print(f"⚠ 沒有時間序列數據")
+        
+        # 計算API響應時間
+        result["api_response_time"] = f"{time.time() - api_start_time:.2f}秒"
+        
+        return jsonify(result)
+        
+    except Exception as e:
+        return jsonify({
+            "error": f"獲取事件數據失敗: {str(e)}",
+            "code": "INTERNAL_ERROR"
+        }), 500
+
+@events_app.route('/search', methods=['GET'])
 def search_events():
     """搜尋事件"""
     try:
