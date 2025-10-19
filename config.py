@@ -87,9 +87,9 @@ class DevelopmentConfig(Config):
     """本地開發環境配置"""
     DEBUG = True
     ENV = 'development'
-    # 開發環境使用本地 MongoDB
-    MONGODB_URI = "mongodb://localhost:27017"
-    MONGODB_DBNAME = "legislator_recall"
+    
+    MONGODB_URI = os.environ.get('MONGODB_ATLAS_URI', os.environ.get('MONGODB_URI', 'mongodb://localhost:27017'))
+    MONGODB_DBNAME = os.environ.get('MONGODB_ATLAS_DBNAME', 'legislator_recall')
 
 class AtlasConfig(Config):
     """MongoDB Atlas 雲端生產環境配置"""
