@@ -161,19 +161,15 @@ class SmartDataProcessor:
                 platforms.append(platform)
                 logger.debug(f"🔍 添加平台 {platform} 到用戶 {user_name} 的平台列表")
             
-            comment_text = f"平台：{platform}\n"
-            if comment.get('標題'):
-                comment_text += f"來源：{comment['標題']}\n"
-            if comment.get('留言內容'):
-                comment_text += f"留言內容：{comment['留言內容']}\n"
-            if comment.get('日期'):
-                comment_text += f"時間：{comment['日期']}\n"
-                # 記錄最新的日期
+            # 只保留留言內容，不包含平台和時間資訊
+            comment_text = comment.get('留言內容', '').strip()
+            if comment_text:
+                all_comments.append(comment_text)
+                
+                # 記錄最新的日期（用於記錄但不包含在留言內容中）
                 comment_date = comment.get('日期', '')
                 if comment_date and (not latest_date or comment_date > latest_date):
                     latest_date = comment_date
-            
-            all_comments.append(comment_text)
         
 
         # 從 user_data 頂層或留言中提取 target_type（如果有的話）

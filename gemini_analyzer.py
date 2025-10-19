@@ -740,7 +740,7 @@ class GeminiAnalyzer:
                 # 有鎖定標記，檢查是否過期
                 if analyzing_started and isinstance(analyzing_started, datetime):
                     lock_duration = datetime.utcnow() - analyzing_started
-                    if lock_duration > timedelta(hours=124):
+                    if lock_duration > timedelta(hours=96):
                         # 鎖定過期，清除鎖定狀態並保留記錄
                         expired_locks.append(r['_id'])
                         valid_records.append(r)

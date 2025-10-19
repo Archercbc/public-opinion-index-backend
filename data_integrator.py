@@ -65,7 +65,7 @@ class DataIntegrator:
     
     def copy_to_politicians_collection(self, legislator_data: List[Dict], target_name: str) -> bool:
         """
-        將legislator資料複製到politicians collection
+        將legislator資料複製到crawler_data collection（修正：統一儲存在crawler_data）
         
         Args:
             legislator_data: legislator資料列表
@@ -78,7 +78,7 @@ class DataIntegrator:
             from pymongo import MongoClient
             client = MongoClient('mongodb://localhost:27017/')
             db = client['legislator_recall']
-            politicians_collection = db['politicians']
+            crawler_data_collection = db['crawler_data']  # 修正：使用crawler_data collection
             
             # 準備複製的資料
             politician_data = []
@@ -90,17 +90,17 @@ class DataIntegrator:
                 politician_item['copied_at'] = datetime.now().isoformat()
                 politician_data.append(politician_item)
             
-            # 批量插入到politicians collection
+            # 批量插入到crawler_data collection（修正：統一儲存）
             if politician_data:
-                politicians_collection.insert_many(politician_data)
-                logger.info(f"✅ 成功複製 {len(politician_data)} 條資料到politicians collection")
+                crawler_data_collection.insert_many(politician_data)
+                logger.info(f"✅ 成功複製 {len(politician_data)} 條資料到crawler_data collection (target_type: politician)")
                 return True
             else:
                 logger.warning(f"⚠️ 沒有資料需要複製")
                 return False
                 
         except Exception as e:
-            logger.error(f"❌ 複製到politicians collection失敗: {e}")
+            logger.error(f"❌ 複製到crawler_data collection失敗: {e}")
             return False
     
     def normalize_date_properly(self, date_str: str, platform: str, filename: str = "", crawl_date: str = None) -> Optional[str]:
@@ -1042,7 +1042,7 @@ def integrate_legislator_data(legislator_name: str, base_dir: str = ".", target_
         if target_type == "politician":
             existing_legislator_data = integrator.get_existing_mongodb_data(legislator_name, "legislator")
             if existing_legislator_data:
-                # 複製legislator資料到politicians collection（不修改原始資料）
+                # 複製legislator資料到crawler_data collection（修正：統一儲存在crawler_data，不修改原始資料）
                 integrator.copy_to_politicians_collection(existing_legislator_data, legislator_name)
         
         if not integrated_data:

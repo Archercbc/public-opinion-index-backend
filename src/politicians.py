@@ -39,24 +39,45 @@ def serialize_politicians_data(politicians_data):
 
 @politicians_app.route('/', methods=['GET'])
 def get_politicians():
+    """獲取所有政治人物數據"""
     politicians_col = db['politicians']
-    projection = { 'name': 1 ,'_id': 0}
-    politicians = list(politicians_col.find({}, projection))
-    print(politicians)
+    
+    # 使用查詢條件只獲取有 name 字段且不為空的文檔
+    query = {
+        'name': {'$exists': True, '$ne': '', '$regex': '^.+$'}  # name 存在、不為空、至少一個字符
+    }
+    projection = {'name': 1, '_id': 0}
+    
+    politicians = list(politicians_col.find(query, projection))
+    
+    print(f"🔍 從數據庫獲取到 {len(politicians)} 條有效記錄")
+    
+    # 為每個政治人物添加 target_type
     for politician in politicians:
+        politician['target_type'] = 'politician'
         serialize_politicians_data(politician)
+    
     return jsonify(politicians)
 
 @politicians_app.route('/<identifier>', methods=['GET'])
 def get_politician_detail(identifier):
+    try:
+        # 檢查數據庫連接
+        if db is None:
+            return jsonify({"error": "數據庫連接不可用", "code": "DATABASE_UNAVAILABLE"}), 500
+        
         politicians_col = db['politicians']
         time_range = request.args.get('time_range', '7')  # 預設7天
         politicians_data = None
         # 首先嘗試以姓名查詢 (最常見的查詢方式)
         politicians_data = politicians_col.find_one({'name': identifier})
-        if politicians_data:
-            # 根據時間範圍選擇對應的time_series_stats
-            if 'time_series_stats' in politicians_data:
+        
+        if not politicians_data:
+            return jsonify({"error": "政治人物不存在", "code": "POLITICIAN_NOT_FOUND"}), 404
+        
+        # 處理政治人物數據
+        # 根據時間範圍選擇對應的time_series_stats
+        if 'time_series_stats' in politicians_data:
                 time_series_stats = politicians_data['time_series_stats']
                 
                 # 根據時間範圍選擇對應的數據
@@ -148,22 +169,21 @@ def get_politician_detail(identifier):
                             }
                         ]
                     }
-            
-            expected_fields = [
-                'wordcloud_data', 'time_series_stats', 'emotion_analysis', 
-                'total_stats', 'positive', 'negative',
-                'last_updated', 'analysis_date'
-            ]
-            
-            # 檢查哪些字段存在
-            existing_fields = [field for field in expected_fields if field in politicians_data]
-                
-            # 調用 serialize_legislator_data 進行序列化
-            serialized_data = serialize_politicians_data(politicians_data)
-            return jsonify(serialized_data)
-        else:
-            print(f"❌ 未找到政治人物: {identifier}")
-            return jsonify({"error": f"Legislator not found with identifier: {identifier}"}), 404
+        
+        expected_fields = [
+            'wordcloud_data', 'time_series_stats', 'emotion_analysis', 
+            'total_stats', 'positive', 'negative',
+            'last_updated', 'analysis_date'
+        ]
+        
+        # 檢查哪些字段存在
+        existing_fields = [field for field in expected_fields if field in politicians_data]
+        serialized_data = serialize_politicians_data(politicians_data)
+        return jsonify(serialized_data)
+        
+    except Exception as e:
+        print(f"❌ 獲取政治人物詳情失敗: {e}")
+        return jsonify({"error": "獲取政治人物詳情失敗", "code": "INTERNAL_ERROR"}), 500
 
 
 @politicians_app.route('/<identifier>/data', methods=['GET'])

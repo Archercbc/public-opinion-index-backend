@@ -106,7 +106,8 @@ def sync_legislators_to_atlas(legislators=None):
 
 def sync_politicians_to_atlas(politicians=None):
     """
-    同步politicians集合到Atlas MongoDB
+    同步politicians集合到Atlas MongoDB（修正版）
+    從crawler_data collection獲取politician類型的資料
     
     Args:
         politicians: 要同步的政治人物列表，如果為None則同步所有政治人物
@@ -133,9 +134,9 @@ def sync_politicians_to_atlas(politicians=None):
         
         logger.info("✅ 數據庫連接成功")
         
-        # 如果沒有指定政治人物，則同步所有政治人物
+        # 如果沒有指定政治人物，則從crawler_data collection獲取所有politician類型的資料
         if politicians is None:
-            politicians = local_db.politicians.distinct('name')
+            politicians = local_db.crawler_data.distinct('target', {'target_type': 'politician'})
             logger.info(f"📊 將同步所有 {len(politicians)} 位政治人物")
         
         success_count = 0

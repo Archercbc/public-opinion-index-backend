@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-同步政治人物數據腳本
-將立法委員的完整數據同步到政治人物集合
+同步政治人物數據腳本（修正版）
+從crawler_data collection中獲取politician類型的資料，同步到politicians集合
 """
 
 import logging
@@ -14,19 +14,18 @@ logging.basicConfig(level=logging.INFO, format='%(asctime)s [%(levelname)s] %(me
 logger = logging.getLogger(__name__)
 
 def sync_politician_data():
-    """同步政治人物數據"""
+    """同步政治人物數據（修正：從crawler_data collection獲取）"""
     
-    # 獲取所有政治人物
-    politicians = list(db.politicians.find({}, {"name": 1}))
-    logger.info(f"發現 {len(politicians)} 個政治人物")
+    # 從crawler_data collection獲取所有politician類型的資料
+    politician_targets = db.crawler_data.distinct('target', {'target_type': 'politician'})
+    logger.info(f"從crawler_data collection發現 {len(politician_targets)} 個政治人物")
     
     synced_count = 0
     
-    for politician in politicians:
-        politician_name = politician['name']
+    for politician_name in politician_targets:
         logger.info(f"處理政治人物: {politician_name}")
         
-        # 檢查是否在立法委員集合中存在
+        # 檢查是否在legislators集合中存在（用於獲取統計資料）
         legislator_data = db.legislators.find_one({"name": politician_name})
         
         if legislator_data:

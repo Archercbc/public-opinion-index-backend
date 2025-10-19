@@ -1270,19 +1270,12 @@ if __name__ == '__main__':
             "留言資料": all_comments,
         }
         
-        # 保存到檔案
-        output_file = "測試2.json"
-        print(f"💾 保存資料到 {output_file}...")
-        with open(output_file, 'w', encoding='utf-8') as f:
-            json.dump(final_data, f, ensure_ascii=False, indent=2)
-        
         print("🎉 測試完成！")
         print(f"📊 統計資料:")
         print(f"   - 影片標題: {final_data['影片標題']}")
         print(f"   - 頻道名稱: {final_data['頻道名稱']}")
         print(f"   - 觀看次數: {final_data['觀看次數']}")
         print(f"   - 發布時間: {final_data['發布時間']}")
-        print(f"   - 輸出檔案: {output_file}")
                 
     except Exception as e:
         print(f"❌ 測試過程中發生錯誤: {e}")

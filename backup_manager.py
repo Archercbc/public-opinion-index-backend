@@ -60,9 +60,8 @@ class BackupManager:
             directory.mkdir(parents=True, exist_ok=True)
 
     def _get_timestamp_filename(self, legislator_name: str) -> str:
-        """生成時間戳檔案名：執行年月日_{立委}.json（僅用於 final_data）"""
-        today = datetime.datetime.now().strftime("%Y%m%d")
-        return f"{today}_{legislator_name}.json"
+        """生成簡單檔案名：{立委}.json（不使用時間戳）"""
+        return f"{legislator_name}.json"
     
     def _get_simple_filename(self, legislator_name: str) -> str:
         """生成簡單檔案名：{立委}.json（用於 JSON 和 URL 檔案）"""
@@ -343,11 +342,13 @@ class BackupManager:
                 target_file = subdir_path / f"{target_name}.json"
             
             if target_file.exists():
+                # 使用簡單檔案名，不使用時間戳
                 backup_file = self.processed_history_dir / f"{target_name}_{subdir}.json"
                 try:
-                    # 增量式備份：合併現有備份和新資料
-                    self._incremental_backup_json(target_file, backup_file)
+                    # 直接複製，不使用增量式備份避免檔案名混亂
+                    shutil.copy2(target_file, backup_file)
                     backup_files.append(str(backup_file))
+                    print(f"  ✅ 備份 {subdir}/{target_name}.json 到 {backup_file.name}")
                 except Exception as e:
                     print(f"  ❌ 備份 {subdir}/{target_name}.json 失敗: {e}")
         
@@ -920,6 +921,64 @@ class BackupManager:
                             print(f"❌ 刪除舊備份失敗: {backup_file.name} - {e}")
         
         print(f"✅ 清理完成，刪除了 {deleted_count} 個舊備份檔案")
+    
+    def cleanup_messy_filenames(self):
+        """
+        清理混亂的檔案名稱，重新組織 final_data 目錄
+        """
+        print("🧹 開始清理混亂的檔案名稱...")
+        
+        # 收集所有需要重新命名的檔案
+        files_to_rename = []
+        
+        for backup_file in self.processed_history_dir.glob("*.json"):
+            filename = backup_file.name
+            
+            # 檢查是否有重複的後綴（如 _alldata_alldata.json）
+            if "_alldata_alldata" in filename or "_final_data_final_data" in filename or "_使用者分析_final_data" in filename:
+                files_to_rename.append(backup_file)
+        
+        if not files_to_rename:
+            print("✅ 沒有發現需要清理的混亂檔案名稱")
+            return
+        
+        print(f"📋 發現 {len(files_to_rename)} 個需要清理的檔案")
+        
+        # 重新命名檔案
+        renamed_count = 0
+        for old_file in files_to_rename:
+            try:
+                # 提取基本名稱（去掉重複的後綴）
+                filename = old_file.name
+                
+                # 處理各種重複後綴的情況
+                if "_alldata_alldata" in filename:
+                    new_filename = filename.replace("_alldata_alldata", "_alldata")
+                elif "_final_data_final_data" in filename:
+                    new_filename = filename.replace("_final_data_final_data", "_final_data")
+                elif "_使用者分析_final_data" in filename:
+                    new_filename = filename.replace("_使用者分析_final_data", "_使用者分析")
+                else:
+                    continue
+                
+                new_file = old_file.parent / new_filename
+                
+                # 如果新檔案名已存在，添加時間戳
+                if new_file.exists():
+                    timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+                    name_parts = new_filename.rsplit('.', 1)
+                    new_filename = f"{name_parts[0]}_{timestamp}.{name_parts[1]}"
+                    new_file = old_file.parent / new_filename
+                
+                # 重新命名
+                old_file.rename(new_file)
+                print(f"  ✅ {old_file.name} -> {new_file.name}")
+                renamed_count += 1
+                
+            except Exception as e:
+                print(f"  ❌ 重新命名失敗 {old_file.name}: {e}")
+        
+        print(f"✅ 清理完成，重新命名了 {renamed_count} 個檔案")
 
 # 使用範例
 if __name__ == "__main__":
