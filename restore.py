@@ -36,9 +36,9 @@ def get_mongo_connection_string(base_dir: str) -> str:
             config_module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(config_module)
             
-            # 使用 DevelopmentConfig
-            mongo_uri = getattr(config_module.Config, 'MONGODB_URI', 'mongodb://localhost:27017/')
-            db_name = getattr(config_module.Config, 'MONGODB_DBNAME', 'legislator_recall')
+            # 強制使用本地MongoDB
+            mongo_uri = 'mongodb://localhost:27017/'
+            db_name = 'legislator_recall'
             return f"{mongo_uri}/{db_name}"
         else:
             # 默認連接字符串

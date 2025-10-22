@@ -69,23 +69,23 @@ def setup_driver(headless=True, retries=3, thread_id=None):
     options.add_argument("--disable-features=VaapiVideoEncoder")
     options.add_argument("--disable-features=VaapiVideoDecode")
     options.add_argument("--disable-features=VaapiVideoEncode")
-    chrome_options.add_experimental_option("excludeSwitches", ["enable-automation", "enable-logging"])
-    chrome_options.add_experimental_option('useAutomationExtension', False)
+    options.add_experimental_option("excludeSwitches", ["enable-automation", "enable-logging"])
+    options.add_experimental_option('useAutomationExtension', False)
     
     # 🔇 關閉所有日誌訊息
-    chrome_options.add_argument("--log-level=3")  # 只顯示致命錯誤
-    chrome_options.add_argument("--silent")
-    chrome_options.add_argument("--disable-logging")
-    chrome_options.add_experimental_option('excludeSwitches', ['enable-logging'])
+    options.add_argument("--log-level=3")  # 只顯示致命錯誤
+    options.add_argument("--silent")
+    options.add_argument("--disable-logging")
+    options.add_experimental_option('excludeSwitches', ['enable-logging'])
     
     # 🔇 關閉 DevTools 訊息
-    chrome_options.add_argument("--disable-dev-tools")
-    chrome_options.add_argument("--disable-extensions")
+    options.add_argument("--disable-dev-tools")
+    options.add_argument("--disable-extensions")
     
     # 🔇 關閉 GPU 相關錯誤
-    chrome_options.add_argument("--disable-software-rasterizer")
-    chrome_options.add_argument("--disable-webgl")
-    chrome_options.add_argument("--disable-webgl2")
+    options.add_argument("--disable-software-rasterizer")
+    options.add_argument("--disable-webgl")
+    options.add_argument("--disable-webgl2")
     # 新增：解決渲染器問題
     options.add_argument("--disable-renderer-backgrounding")
     options.add_argument("--disable-background-timer-throttling")
@@ -536,18 +536,19 @@ def scrape_ptt_comments_with_title(driver, url):
                 # 找發文時間 (通常在第四個 meta-value)
                 if i == 3:  # 第四個元素通常是時間
                     # 嘗試從完整日期中提取年份和月份
-                    full_date_match = re.search(r'(\w{3})\s+(\d+)\s+(\d+):(\d+):(\d+)\s+(\d{4})', text)
+                    # PTT 日期格式通常是 "Wed Oct  1 18:17:16 2025" (注意月份名稱後可能有雙空格)
+                    full_date_match = re.search(r'(\w{3})\s+(\w{3})\s+(\d+)\s+(\d+):(\d+):(\d+)\s+(\d{4})', text)
                     if full_date_match:
-                        post_year = int(full_date_match.group(6))
-                        # 將月份名稱轉換為數字 (例如：Jun -> 6)
-                        month_name = full_date_match.group(1)
+                        post_year = int(full_date_match.group(7))  # 年份在第7個分組
+                        # 將月份名稱轉換為數字 (例如：Oct -> 10)
+                        month_name = full_date_match.group(2)  # 月份在第2個分組
                         month_map = {'Jan': 1, 'Feb': 2, 'Mar': 3, 'Apr': 4, 'May': 5, 'Jun': 6, 
                                     'Jul': 7, 'Aug': 8, 'Sep': 9, 'Oct': 10, 'Nov': 11, 'Dec': 12}
                         post_month = month_map.get(month_name, 0)
-                        post_day = int(full_date_match.group(2))
-                        post_hour = int(full_date_match.group(3))
-                        post_minute = int(full_date_match.group(4))
-                        post_second = int(full_date_match.group(5))
+                        post_day = int(full_date_match.group(3))  # 日期在第3個分組
+                        post_hour = int(full_date_match.group(4))  # 小時在第4個分組
+                        post_minute = int(full_date_match.group(5))  # 分鐘在第5個分組
+                        post_second = int(full_date_match.group(6))  # 秒數在第6個分組
                         
                         try:
                             post_date = datetime(post_year, post_month, post_day, post_hour, post_minute, post_second)
@@ -568,9 +569,9 @@ def scrape_ptt_comments_with_title(driver, url):
                 if not post_year:
                     post_year = current_year
                     
-                # 如果找不到貼文日期，設為當年1月1日
+                # 如果找不到貼文日期，設為當前日期
                 if not post_date:
-                    post_date = datetime(post_year, 1, 1)
+                    post_date = datetime.now()
                 
                 # 3. 處理推文 - 使用 WebDriverWait 等待推文元素
                 push_elements = wait.until(
@@ -601,10 +602,7 @@ def scrape_ptt_comments_with_title(driver, url):
                             if date_match:
                                 month, day = int(date_match.group(1)), int(date_match.group(2))
                                 
-                                # 直接過濾掉月份大於貼文時間的留言
-                                if post_date and month > post_date.month:
-                                    print(f"跳過月份大於貼文時間的留言: {month}/{day}, 用戶: {user_text}, 貼文月份: {post_date.month}")
-                                    continue
+                                # 移除錯誤的月份比較邏輯，讓後面的完整日期邏輯處理
                                 
                                 # 檢查日期是否合法
                                 try:
@@ -617,12 +615,12 @@ def scrape_ptt_comments_with_title(driver, url):
                                     proposed_date = datetime(post_year, month, day, hour, minute)
                                     
                                     # 處理年份邊界問題
-                                    # 如果月份是12月且當前月份是1月，可能是去年的推文
-                                    if month == 12 and current_date.month == 1:
+                                    # 如果留言月份大於貼文月份，可能是去年的推文
+                                    if post_date and month > post_date.month:
                                         proposed_date = datetime(post_year - 1, month, day, hour, minute)
                                     
-                                    # 如果月份是1月且當前月份是12月，可能是明年的推文
-                                    elif month == 1 and current_date.month == 12:
+                                    # 如果留言月份小於貼文月份，可能是明年的推文
+                                    elif post_date and month < post_date.month:
                                         proposed_date = datetime(post_year + 1, month, day, hour, minute)
                                     
                                     # 檢查日期是否合理
@@ -635,8 +633,12 @@ def scrape_ptt_comments_with_title(driver, url):
                                     continue
                             
                             # 建立資料結構
+                            # 生成唯一的留言ID：post_id + comment_author + comment_timestamp
+                            ptt_comment_id = f"{ptt_post_id}_{user_text}_{int(comment_timestamp) if comment_timestamp else 0}"
+                            
                             comment_data = {
                                 "platform": "PTT",
+                                "ptt_comment_id": ptt_comment_id,  # 添加唯一鍵
                                 "post_id": ptt_post_id,
                                 "post_title": title,
                                 "post_author": author,
@@ -951,6 +953,7 @@ def crawl_ptt(name, num_threads=5, last_crawled_time=None, headless=True, keywor
     """
     current_dir = os.path.dirname(os.path.abspath(__file__))
     href_dir = os.path.join(current_dir, "href", "ptt")
+    # 根據 target_type 區分儲存目錄，與 YouTube 爬蟲保持一致
     output_dir = os.path.join(current_dir, "data", "ptt", target_type)
     os.makedirs(output_dir, exist_ok=True)  # 確保目錄存在
     url_json_file = f"{href_dir}/{name}.json"  # 統一命名為立委.json
