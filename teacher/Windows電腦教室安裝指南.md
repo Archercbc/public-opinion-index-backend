@@ -20,17 +20,12 @@
 - **中文處理支援**: Windows 的中文字體與編碼環境較完整，jieba、pandas 在處理中文資料時不易出現亂碼或分詞誤差
   - **原因**: Windows 的中文編碼處理機制更標準，jieba 的詞典載入和分詞算法在 Windows 下執行更穩定
 
-### 4. 系統監控與開發工具
-- **psutil**: Windows 下直接安裝，Mac 需要額外編譯工具
-  - **原因**: psutil 需要編譯 C 擴展來存取系統 API，Windows 提供預編譯的 wheel 套件，Mac 需要安裝 Xcode 和編譯工具鏈
-- **Visual Studio Code**: Windows 版本功能最完整，擴展支援最好
-  - **原因**: VS Code 是微軟開發的，在 Windows 上整合度最高，擴展市場的套件主要針對 Windows 環境測試
 
 ## ⚠️ Mac vs Windows 套件實際差異比較
 
-| 套件類型                          | Windows                    | Mac 問題                       |
+| 套件類型                                | Windows                    | Mac 問題                 |
 |----------------------------------------|----------------------|--------------------------------|
-| **selenium / webdriver-manager**       | ✅ 自動安裝與運行穩定 | ❌ 需手動設定路徑與權限         |
+| **selenium / webdriver-manager**       | ✅ 自動安裝與運行穩定 | ❌ 需手動設定路徑與權限          |
 | **beautifulsoup4**                     | ✅ 正常解析 HTML     | ⚠️ 個別編碼情況下解析異常       |
 | **google-generativeai / transformers** | ✅ 模型執行穩定       | ⚠️ 無 GPU 加速、速度慢        |
 | **pandas / numpy**                     | ✅ 運算效率高、穩定   | ⚠️ 大型數據集處理較慢          |
