@@ -43,8 +43,8 @@ class GeminiAnalyzer:
         self.crawler_data_collection = None
         
         # 並行處理配置 - 多執行緒模式
-        self.max_workers = 8  # 使用8個執行緒，大幅提高處理速度
-        self.batch_size = 1000  # 增加批次大小，提高效率 
+        self.max_workers = 16  # 使用16個執行緒，大幅提高處理速度
+        self.batch_size = 2000  # 增加批次大小，提高效率 
         
         # 進度統計 - 使用線程安全的計數器
         self.progress_lock = threading.Lock()
@@ -56,9 +56,9 @@ class GeminiAnalyzer:
         
         # 初始化限流器 - 針對付費用戶 v1 優化（大幅提升速度）
         self.rate_limiter = GeminiRateLimiter(
-            requests_per_minute=3000,    # 每分鐘300個請求 (付費用戶 v1 等級)
-            requests_per_hour=50000,    # 每小時10000個請求
-            requests_per_day=1000000     # 每天100000個請求
+            requests_per_minute=5000,    # 每分鐘5000個請求 (付費用戶 v1 等級)
+            requests_per_hour=100000,   # 每小時100000個請求
+            requests_per_day=2000000    # 每天2000000個請求
         )
         
         # 確保目錄存在
@@ -86,22 +86,13 @@ class GeminiAnalyzer:
         return self.legislator_locks[legislator]
     
     def init_mongodb(self):
-        """初始化MongoDB連接"""
+        """初始化MongoDB連接 - 強制使用本地MongoDB"""
         try:
-            # 從配置文件讀取MongoDB連接信息
-            config_file = os.path.join(self.base_dir, "config.py")
-            if os.path.exists(config_file):
-                import importlib.util
-                spec = importlib.util.spec_from_file_location("config", config_file)
-                config = importlib.util.module_from_spec(spec)
-                spec.loader.exec_module(config)
-                
-                # 使用DevelopmentConfig
-                mongo_uri = getattr(config.DevelopmentConfig, 'MONGODB_URI', 'mongodb://localhost:27017/')
-                db_name = getattr(config.DevelopmentConfig, 'MONGODB_DBNAME', 'legislator_recall')
-            else:
-                mongo_uri = 'mongodb://localhost:27017/'
-                db_name = 'legislator_recall'
+            # 強制使用本地MongoDB，不使用Atlas
+            mongo_uri = 'mongodb://localhost:27017/'
+            db_name = 'legislator_recall'
+            
+            logger.info(f"🔗 Gemini分析器連接本地MongoDB: {mongo_uri}")
             
             self.mongo_client = MongoClient(mongo_uri)
             self.db = self.mongo_client[db_name]
@@ -403,7 +394,7 @@ class GeminiAnalyzer:
             except Exception as e:
                 logger.warning(f"Retry {attempt+1}: {e}")
                 if attempt < max_retries - 1:
-                    time.sleep(5)  # 增加延遲避免配額限制
+                    time.sleep(1)  # 減少延遲，提高處理速度
         
         # 標記失敗用戶
         fail_result = {
@@ -1128,9 +1119,9 @@ class GeminiAnalyzer:
                     else:
                         logger.warning(f"  ⚠️ 事件 {event} 第 {i+1} 批次處理失敗")
                     
-                    # 批次間延遲
+                    # 批次間延遲（減少延遲提高速度）
                     if i < total_batches - 1:
-                        time.sleep(2)
+                        time.sleep(0.5)
                         
                 except Exception as e:
                     logger.error(f"  ❌ 處理事件 {event} 第 {i+1} 批次失敗: {e}")
@@ -1178,41 +1169,56 @@ class GeminiAnalyzer:
             batches = []
             for i in range(0, len(records), self.batch_size):
                 batch = records[i:i + self.batch_size]
-                # 為每個批次添加政治人物信息
-                for record in batch:
-                    record['_politician'] = politician
-                batches.append(batch)
+                # 為每個批次添加政治人物信息，防止混淆
+                batch_with_politician = {
+                    'politician': politician,
+                    'batch_index': len(batches) + 1,
+                    'total_batches': total_batches,
+                    'records': batch
+                }
+                batches.append(batch_with_politician)
             
-            # 使用單一執行緒處理（避免API配額問題）
-            success_count = 0
-            for i, batch in enumerate(batches):
-                try:
-                    logger.info(f"  🔄 處理政治人物 {politician} 第 {i+1}/{total_batches} 批次...")
-                    
-                    # 處理批次
-                    batch_success = self._process_politician_batch_safe(batch, politician)
-                    if batch_success:
-                        success_count += len(batch)
-                        logger.info(f"  ✅ 政治人物 {politician} 第 {i+1} 批次處理成功")
-                    else:
-                        logger.warning(f"  ⚠️ 政治人物 {politician} 第 {i+1} 批次處理失敗")
-                    
-                    # 批次間延遲
-                    if i < total_batches - 1:
-                        time.sleep(2)  # 2秒延遲
-                        
-                except Exception as e:
-                    logger.error(f"  ❌ 政治人物 {politician} 第 {i+1} 批次處理異常: {e}")
-                    continue
+            # 使用線程池進行並行處理
+            user_analysis = {}
+            batch_processed = 0
+            batch_failed = 0
             
-            success_rate = (success_count / len(records)) * 100 if records else 0
-            logger.info(f"  🎉 政治人物 {politician} 安全並行分析完成: {success_count}/{len(records)} ({success_rate:.1f}%)")
+            with ThreadPoolExecutor(max_workers=self.max_workers) as executor:
+                # 提交所有批次任務
+                future_to_batch = {}
+                for batch_idx, batch_info in enumerate(batches):
+                    future = executor.submit(
+                        self._process_politician_batch_safe,
+                        batch_info['records'],
+                        batch_info['politician']
+                    )
+                    future_to_batch[future] = batch_info
+                
+                # 收集結果
+                for future in as_completed(future_to_batch):
+                    batch_info = future_to_batch[future]
+                    batch_idx = batch_info['batch_index']
+                    
+                    try:
+                        batch_result = future.result()
+                        if batch_result:
+                            batch_processed += 1
+                            logger.info(f"  ✅ 政治人物 {politician} 第 {batch_idx} 批次處理成功")
+                        else:
+                            batch_failed += 1
+                            logger.warning(f"  ⚠️ 政治人物 {politician} 第 {batch_idx} 批次處理失敗")
+                    except Exception as e:
+                        batch_failed += 1
+                        logger.error(f"  ❌ 政治人物 {politician} 第 {batch_idx} 批次處理異常: {e}")
+            
+            success_rate = (batch_processed / total_batches) * 100 if total_batches > 0 else 0
+            logger.info(f"  🎉 政治人物 {politician} 安全並行分析完成: {batch_processed}/{total_batches} ({success_rate:.1f}%)")
             
             # 生成政治人物分析結果文件
-            if success_count > 0:
-                self._save_politician_analysis_results(politician, records, success_count, total_batches)
+            if batch_processed > 0:
+                self._save_politician_analysis_results(politician, records, batch_processed, total_batches)
             
-            return success_count > 0
+            return batch_processed > 0
             
         except Exception as e:
             logger.error(f"  ❌ 安全並行分析政治人物 {politician} 失敗: {e}")
@@ -1598,10 +1604,10 @@ class GeminiAnalyzer:
                 else:
                     batch_result['failed'] += 1
                 
-                # 配額限制控制：每處理10條記錄後暫停2秒
-                if (record_idx + 1) % 20 == 0:
-                    logger.info(f"    ⏸️ 配額控制：暫停5秒...")
-                    time.sleep(5)  # 增加延遲避免配額限制
+                # 配額限制控制：每處理50條記錄後暫停1秒
+                if (record_idx + 1) % 50 == 0:
+                    logger.info(f"    ⏸️ 配額控制：暫停1秒...")
+                    time.sleep(1)  # 減少延遲提高處理速度
                         
             except Exception as e:
                 logger.error(f"    ❌ 分析用戶 {user_name} (立委: {legislator}) 失敗: {e}")
@@ -1735,6 +1741,12 @@ class GeminiAnalyzer:
             analysis_result: 分析結果
         """
         try:
+            # 先驗證記錄是否存在
+            existing_record = self.crawler_data_collection.find_one({"_id": record_id})
+            if not existing_record:
+                logger.error(f"  ❌ 記錄不存在，跳過更新: {record_id}")
+                return False
+            
             update_data = {
                 "$set": {
                     "情感標籤": analysis_result.get('Label') if analysis_result.get('Label') else None,
@@ -1754,12 +1766,15 @@ class GeminiAnalyzer:
             )
             
             if result.modified_count > 0:
-                logger.debug(f"  ✅ 更新MongoDB情感標籤成功: {record_id}")
+                logger.info(f"  ✅ 更新MongoDB情感標籤成功: {record_id}")
+                return True
             else:
                 logger.warning(f"  ⚠️ 更新MongoDB情感標籤失敗: {record_id}")
+                return False
                 
         except Exception as e:
             logger.error(f"  ❌ 更新MongoDB情感標籤失敗: {e}")
+            return False
     
     def update_mongodb_sentiment_safe(self, record_id, analysis_result: Dict, expected_legislator: str):
         """
@@ -1792,7 +1807,6 @@ class GeminiAnalyzer:
                     "情緒": analysis_result.get('Emotion') if analysis_result.get('Emotion') else None,
                     "need_reRun": False,  # 分析完成，不需要重新運行
                     "last_updated": datetime.utcnow(),
-                    "last_analyzer": "gemini_2.0_flash_parallel"  # 標記分析器版本
                 },
                 "$unset": {
                     "analyzing_by": "",  # 🔓 清除鎖定標記
@@ -1806,7 +1820,6 @@ class GeminiAnalyzer:
             )
             
             if result.modified_count > 0:
-                logger.debug(f"    ✅ 安全更新MongoDB成功: {record_id} (立委: {expected_legislator})")
                 return True
             else:
                 logger.warning(f"    ⚠️ MongoDB更新失敗: {record_id} (立委: {expected_legislator})")
@@ -1901,7 +1914,7 @@ class GeminiAnalyzer:
                 error_str = str(api_error)
                 if "429" in error_str or "quota" in error_str.lower():
                     logger.warning(f"  ⚠️ API配額限制: {user_name} - 等待重試...")
-                    time.sleep(30)  # 等待30秒後重試 (增加延遲)
+                    time.sleep(10)  # 等待10秒後重試 (減少延遲提高速度)
                     try:
                         response = self.rate_limiter.make_request(make_gemini_request)
                     except Exception as retry_error:

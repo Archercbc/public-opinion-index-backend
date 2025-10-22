@@ -14,16 +14,31 @@ from typing import List, Dict, Any, Optional
 from datetime import datetime, timedelta
 import pymongo
 from pymongo import MongoClient
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
+# 設置日誌（多執行緒安全）
+import threading
+
+# 創建執行緒安全的日誌格式
+class ThreadSafeFormatter(logging.Formatter):
+    def format(self, record):
+        record.thread_id = threading.get_ident()
+        return super().format(record)
 
 # 設置日誌
 logging.basicConfig(
     level=logging.INFO,
-    format='%(asctime)s [%(levelname)s] %(message)s',
+    format='%(asctime)s [%(levelname)s] [Thread-%(thread_id)d] %(message)s',
     handlers=[
         logging.FileHandler('smart_processor.log', encoding='utf-8'),
         logging.StreamHandler()
     ]
 )
+
+# 設置執行緒安全的格式化器
+for handler in logging.getLogger().handlers:
+    handler.setFormatter(ThreadSafeFormatter('%(asctime)s [%(levelname)s] [Thread-%(thread_id)d] %(message)s'))
+
 logger = logging.getLogger(__name__)
 
 class SmartDataProcessor:
@@ -39,22 +54,13 @@ class SmartDataProcessor:
         self.init_mongodb()
     
     def init_mongodb(self):
-        """初始化MongoDB連接"""
+        """初始化MongoDB連接 - 強制使用本地MongoDB"""
         try:
-            # 從配置文件讀取MongoDB連接信息
-            config_file = os.path.join(self.base_dir, "config.py")
-            if os.path.exists(config_file):
-                import importlib.util
-                spec = importlib.util.spec_from_file_location("config", config_file)
-                config = importlib.util.module_from_spec(spec)
-                spec.loader.exec_module(config)
-                
-                # 使用DevelopmentConfig
-                mongo_uri = getattr(config.DevelopmentConfig, 'MONGODB_URI', 'mongodb://localhost:27017/')
-                db_name = getattr(config.DevelopmentConfig, 'MONGODB_DBNAME', 'legislator_recall')
-            else:
-                mongo_uri = 'mongodb://localhost:27017/'
-                db_name = 'legislator_recall'
+            # 強制使用本地MongoDB，不使用Atlas
+            mongo_uri = 'mongodb://localhost:27017/'
+            db_name = 'legislator_recall'
+            
+            logger.info(f"🔗 SmartProcessor連接本地MongoDB: {mongo_uri}")
             
             self.mongo_client = MongoClient(mongo_uri)
             self.db = self.mongo_client[db_name]
@@ -68,11 +74,12 @@ class SmartDataProcessor:
     
     def update_mongodb_crawler_data_smart(self, targets: List[str] = None, base_dir: str = ".", target_type: str = "legislator") -> bool:
         """
-        智能更新MongoDB crawler_data（新邏輯：使用 upsert 避免重複）
+        智能更新MongoDB crawler_data（並行版本：多目標並行處理）
         
         Args:
             targets: 要更新的目標列表（立委或事件）
             base_dir: 基礎目錄
+            target_type: 目標類型
             
         Returns:
             bool: 更新是否成功
@@ -85,48 +92,218 @@ class SmartDataProcessor:
         self.base_dir = base_dir
         
         if targets is None:
-            targets = self.load_legislators()  # 修正：直接使用load_legislators()，它現在返回字符串列表
+            targets = self.load_legislators()
         
-        logger.info(f"🗄️ 開始智能更新MongoDB crawler_data...")
+        logger.info(f"🗄️ 開始智能更新MongoDB crawler_data（並行版本）...")
         logger.info(f"  - 目標數量: {len(targets)}")
+        logger.info(f"  - 目標類型: {target_type}")
         logger.info(f"  - 基礎目錄: {self.base_dir}")
         
+        # 使用並行處理多個目標（優化資源管理）
+        max_workers = min(len(targets), 4)  # 最多4個並行處理
         success_count = 0
+        total_users = 0
+        failed_targets = []
         
-        for target in targets:
-            try:
-                logger.info(f"🔄 處理 {target} 的數據...")
+        try:
+            with ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="MongoDBUpdate") as executor:
+                # 提交所有任務
+                future_to_target = {
+                    executor.submit(self._process_single_target, target, target_type): target 
+                    for target in targets
+                }
                 
-                # 讀取gemini格式數據（支援新的資料夾結構）
-                gemini_file = os.path.join(self.base_dir, "crawler", "processed", "user_data", target_type, f"{target}_gemini_format.json")
-                if not os.path.exists(gemini_file):
-                    logger.warning(f"  ⚠️ {target}: 無gemini格式數據文件")
-                    continue
-                
-                with open(gemini_file, 'r', encoding='utf-8') as f:
-                    gemini_data = json.load(f)
-                
-                # 處理每個用戶 - 修正：直接使用gemini_data，不需要.users包裝
-                user_count = 0
-                for user_name, user_data in gemini_data.items():
+                # 收集結果（添加超時處理）
+                for future in as_completed(future_to_target, timeout=300):  # 5分鐘超時
+                    target = future_to_target[future]
                     try:
-                        # 構建用戶數據
-                        user_record = self.build_user_record(target, user_name, user_data)
-                        # 智能更新MongoDB
-                        if self.smart_update_user_record(user_record):
-                            user_count += 1
-                        
+                        user_count = future.result()
+                        if user_count > 0:
+                            success_count += 1
+                            total_users += user_count
+                            logger.info(f"  ✅ {target}: 處理完成，更新 {user_count} 位用戶")
+                        else:
+                            logger.warning(f"  ⚠️ {target}: 無數據或處理失敗")
+                            failed_targets.append(target)
                     except Exception as e:
-                        logger.error(f"  ❌ 處理用戶 {user_name} 失敗: {e}")
-                
-                logger.info(f"  ✅ {target}: 處理完成，更新 {user_count} 位用戶")
-                success_count += 1
-                
-            except Exception as e:
-                logger.error(f"❌ {target} 處理失敗: {e}")
+                        logger.error(f"❌ {target} 處理失敗: {e}")
+                        failed_targets.append(target)
+                        
+        except Exception as e:
+            logger.error(f"❌ 執行緒池執行失敗: {e}")
+            # 如果執行緒池失敗，嘗試單執行緒處理剩餘目標
+            logger.info("🔄 嘗試單執行緒處理剩餘目標...")
+            for target in targets:
+                if target not in failed_targets:
+                    try:
+                        user_count = self._process_single_target(target, target_type)
+                        if user_count > 0:
+                            success_count += 1
+                            total_users += user_count
+                            logger.info(f"  ✅ {target}: 單執行緒處理完成，更新 {user_count} 位用戶")
+                    except Exception as e:
+                        logger.error(f"❌ {target} 單執行緒處理失敗: {e}")
+                        failed_targets.append(target)
         
-        logger.info(f"🎉 MongoDB crawler_data智能更新完成！成功處理 {success_count}/{len(targets)} 個目標")
+        # 輸出處理結果
+        logger.info(f"🎉 MongoDB crawler_data智能更新完成！")
+        logger.info(f"  ✅ 成功處理: {success_count}/{len(targets)} 個目標")
+        logger.info(f"  📊 總用戶數: {total_users} 位用戶")
+        if failed_targets:
+            logger.warning(f"  ❌ 失敗目標: {failed_targets}")
+        
         return success_count > 0
+    
+    def _process_single_target(self, target: str, target_type: str) -> int:
+        """
+        處理單一目標的數據更新（多執行緒安全版本）
+        
+        Args:
+            target: 目標名稱
+            target_type: 目標類型
+            
+        Returns:
+            int: 更新的用戶數量
+        """
+        # 為每個執行緒創建獨立的 MongoDB 連接
+        thread_mongo_client = None
+        thread_collection = None
+        
+        try:
+            # 創建執行緒專用的 MongoDB 連接
+            thread_mongo_client = MongoClient('mongodb://localhost:27017/')
+            thread_db = thread_mongo_client['legislator_recall']
+            thread_collection = thread_db['crawler_data']
+            
+            logger.info(f"🔄 處理 {target} 的數據...")
+            
+            # 讀取gemini格式數據（支援新的資料夾結構）
+            gemini_file = os.path.join(self.base_dir, "crawler", "processed", "user_data", target_type, f"{target}_gemini_format.json")
+            if not os.path.exists(gemini_file):
+                logger.warning(f"  ⚠️ {target}: 無gemini格式數據文件")
+                return 0
+            
+            with open(gemini_file, 'r', encoding='utf-8') as f:
+                gemini_data = json.load(f)
+            
+            # 優化：預先載入該目標的所有現有數據到記憶體
+            logger.info(f"  📊 預先載入 {target} 的現有數據...")
+            existing_data = self._load_existing_target_data_thread_safe(target, thread_collection)
+            logger.info(f"  📊 載入完成，共 {len(existing_data)} 條現有記錄")
+            
+            # 處理每個用戶
+            user_count = 0
+            for user_name, user_data in gemini_data.items():
+                try:
+                    # 構建用戶數據
+                    user_record = self.build_user_record(target, user_name, user_data)
+                    # 使用記憶體中的數據進行比對，避免重複查詢
+                    if self._smart_update_user_record_thread_safe(user_record, existing_data, thread_collection):
+                        user_count += 1
+                    
+                except Exception as e:
+                    logger.error(f"  ❌ 處理用戶 {user_name} 失敗: {e}")
+            
+            return user_count
+            
+        except Exception as e:
+            logger.error(f"❌ {target} 處理失敗: {e}")
+            return 0
+        finally:
+            # 確保關閉執行緒專用的 MongoDB 連接
+            if thread_mongo_client:
+                try:
+                    thread_mongo_client.close()
+                except Exception as e:
+                    logger.error(f"❌ 關閉 {target} 的 MongoDB 連接失敗: {e}")
+    
+    def _load_existing_target_data_thread_safe(self, target: str, collection) -> Dict[str, Dict]:
+        """
+        預先載入該目標的所有現有數據到記憶體（多執行緒安全版本）
+        
+        Args:
+            target: 目標名稱
+            collection: 執行緒專用的 MongoDB collection
+            
+        Returns:
+            Dict: 以 "user_name:platform" 為鍵的現有數據字典
+        """
+        try:
+            # 只查詢該目標的數據，大幅減少查詢範圍
+            cursor = collection.find(
+                {"target": target},
+                {
+                    "user_name": 1,
+                    "platform": 1,
+                    "情感標籤": 1,
+                    "情緒": 1,
+                    "_id": 0
+                }
+            )
+            
+            existing_data = {}
+            for record in cursor:
+                key = f"{record['user_name']}:{record['platform']}"
+                existing_data[key] = record
+            
+            return existing_data
+            
+        except Exception as e:
+            logger.error(f"❌ 載入 {target} 現有數據失敗: {e}")
+            return {}
+    
+    def _smart_update_user_record_thread_safe(self, user_record: Dict, existing_data: Dict[str, Dict], collection) -> bool:
+        """
+        多執行緒安全的智能更新用戶記錄（使用記憶體中的數據比對）
+        
+        Args:
+            user_record: 用戶記錄
+            existing_data: 現有數據字典
+            collection: 執行緒專用的 MongoDB collection
+            
+        Returns:
+            bool: 更新是否成功
+        """
+        try:
+            # 使用記憶體中的數據進行比對，避免重複查詢
+            key = f"{user_record['user_name']}:{user_record['platform']}"
+            existing_record = existing_data.get(key)
+            
+            # 檢查現有記錄的情感標籤和情緒狀態
+            existing_sentiment = existing_record.get("情感標籤", "") if existing_record else ""
+            existing_emotion = existing_record.get("情緒", "") if existing_record else ""
+            has_sentiment = existing_sentiment and existing_sentiment.strip() and existing_sentiment not in ["", "null", None]
+            has_emotion = existing_emotion and existing_emotion.strip() and existing_emotion not in ["", "null", None]
+            
+            # 使用 upsert 操作，避免重複資料
+            result = collection.update_one(
+                {
+                    "target": user_record["target"],
+                    "user_name": user_record["user_name"],
+                    "platform": user_record["platform"]
+                },
+                {
+                    "$set": {
+                        "留言內容": user_record["留言內容"],
+                        "日期": user_record.get("日期", ""),
+                        "情感標籤": user_record.get("情感標籤", ""),
+                        "情緒": user_record.get("情緒", ""),
+                        "target_type": user_record.get("target_type", "legislator"),
+                        "last_updated": datetime.now(),
+                        "need_reRun": not (has_sentiment and has_emotion)
+                    }
+                },
+                upsert=True
+            )
+            
+            if result.upserted_id or result.modified_count > 0:
+                return True
+            else:
+                return False
+                    
+        except Exception as e:
+            logger.error(f"  ❌ 智能更新用戶記錄失敗: {e}")
+            return False
     
     def build_user_record(self, target: str, user_name: str, user_data: Dict) -> Dict:
         """
@@ -142,31 +319,29 @@ class SmartDataProcessor:
         """
         # 合併所有平台的留言內容
         all_comments = []
-        platforms = []
+        platforms = set()  # 使用 set 避免重複
         latest_date = None
         
-        # 使用用戶層級的 platform 欄位
+        # 使用用戶層級的 platform 欄位作為主要平台
         user_platform = user_data.get('platform', 'unknown')
-        platforms = [user_platform] if user_platform and user_platform != 'unknown' else []
+        if user_platform and user_platform != 'unknown':
+            platforms.add(user_platform)
         
         # 調試日誌
-        logger.debug(f"🔍 用戶 {user_name} 的初始平台信息: user_platform={user_platform}, platforms={platforms}")
+        logger.debug(f"🔍 用戶 {user_name} 的初始平台信息: user_platform={user_platform}")
         
         for comment in user_data.get('comments', []):
-            # 優先使用 comment 中的 platform 欄位，如果沒有則使用用戶層級的 platform
-            platform = comment.get('platform', user_platform)
+            # 從 comment 中提取平台信息（用於多平台用戶）
+            comment_platform = comment.get('platform', '')
+            if comment_platform and comment_platform != 'unknown':
+                platforms.add(comment_platform)
             
-            # 將平台添加到 platforms 列表中
-            if platform and platform != 'unknown' and platform not in platforms:
-                platforms.append(platform)
-                logger.debug(f"🔍 添加平台 {platform} 到用戶 {user_name} 的平台列表")
-            
-            # 只保留留言內容，不包含平台和時間資訊
+            # 提取留言內容
             comment_text = comment.get('留言內容', '').strip()
             if comment_text:
                 all_comments.append(comment_text)
                 
-                # 記錄最新的日期（用於記錄但不包含在留言內容中）
+                # 記錄最新的日期
                 comment_date = comment.get('日期', '')
                 if comment_date and (not latest_date or comment_date > latest_date):
                     latest_date = comment_date
@@ -203,8 +378,8 @@ class SmartDataProcessor:
             processed_date = self._convert_relative_date_to_absolute(latest_date)
 
         # 構建記錄
-        final_platform = ",".join(list(set(platforms))) if platforms else 'unknown'
-        logger.debug(f"🔍 用戶 {user_name} 的最終平台信息: platforms={platforms}, final_platform={final_platform}")
+        final_platform = ",".join(sorted(platforms)) if platforms else 'unknown'
+        logger.debug(f"🔍 用戶 {user_name} 的最終平台信息: platforms={sorted(platforms)}, final_platform={final_platform}")
         
         record = {
             "target": target,  # 使用 target 欄位
@@ -609,46 +784,6 @@ class SmartDataProcessor:
             "徐巧芯", "賴士葆", "林沛祥", "牛煦庭", "涂權吉", "魯明哲", "萬美玲", "呂玉玲", "邱若華", "鄭正鈐", "徐欣瑩"
         ]
     
-    def load_legislators_with_party_info(self) -> List[Dict]:
-        """載入立委配置（包含政黨信息）"""
-        return [
-            {"name": "丁學忠", "positive_party": "國民黨", "negative_party": "民進黨"},
-            {"name": "傅崐萁", "positive_party": "國民黨", "negative_party": "民進黨"},
-            {"name": "廖偉翔", "positive_party": "國民黨", "negative_party": "民進黨"},
-            {"name": "楊瓊瓔", "positive_party": "國民黨", "negative_party": "民進黨"},
-            {"name": "江啟臣", "positive_party": "國民黨", "negative_party": "民進黨"},
-            {"name": "游顥", "positive_party": "國民黨", "negative_party": "民進黨"},
-            {"name": "呂玉玲", "positive_party": "國民黨", "negative_party": "民進黨"},
-            {"name": "廖先翔", "positive_party": "國民黨", "negative_party": "民進黨"},
-            {"name": "張智倫", "positive_party": "國民黨", "negative_party": "民進黨"},
-            {"name": "邱若華", "positive_party": "國民黨", "negative_party": "民進黨"},
-            {"name": "魯明哲", "positive_party": "國民黨", "negative_party": "民進黨"},
-            {"name": "萬美玲", "positive_party": "國民黨", "negative_party": "民進黨"},
-            {"name": "羅明才", "positive_party": "國民黨", "negative_party": "民進黨"},
-            {"name": "林思銘", "positive_party": "國民黨", "negative_party": "民進黨"},
-            {"name": "林德福", "positive_party": "國民黨", "negative_party": "民進黨"},
-            {"name": "鄭正鈐", "positive_party": "國民黨", "negative_party": "民進黨"},
-            {"name": "賴士葆", "positive_party": "國民黨", "negative_party": "民進黨"},
-            {"name": "涂權吉", "positive_party": "國民黨", "negative_party": "民進黨"},
-            {"name": "徐欣瑩", "positive_party": "國民黨", "negative_party": "民進黨"},
-            {"name": "李彥秀", "positive_party": "國民黨", "negative_party": "民進黨"},
-            {"name": "林沛祥", "positive_party": "國民黨", "negative_party": "民進黨"},
-            {"name": "洪孟楷", "positive_party": "國民黨", "negative_party": "民進黨"},
-            {"name": "牛煦庭", "positive_party": "國民黨", "negative_party": "民進黨"},
-            {"name": "王鴻薇", "positive_party": "國民黨", "negative_party": "民進黨"},
-            {"name": "高虹安", "positive_party": "民眾黨", "negative_party": "民進黨"},
-            {"name": "顏寬恒", "positive_party": "國民黨", "negative_party": "民進黨"},
-            {"name": "羅智強", "positive_party": "國民黨", "negative_party": "民進黨"},
-            {"name": "徐巧芯", "positive_party": "國民黨", "negative_party": "民進黨"},
-            {"name": "陳超明", "positive_party": "國民黨", "negative_party": "民進黨"},
-            {"name": "邱鎮軍", "positive_party": "國民黨", "negative_party": "民進黨"},
-            {"name": "黃健豪", "positive_party": "國民黨", "negative_party": "民進黨"},
-            {"name": "羅廷瑋", "positive_party": "國民黨", "negative_party": "民進黨"},
-            {"name": "馬文君", "positive_party": "國民黨", "negative_party": "民進黨"},
-            {"name": "謝衣鳳", "positive_party": "國民黨", "negative_party": "民進黨"},
-            {"name": "黃建賓", "positive_party": "國民黨", "negative_party": "民進黨"},
-            {"name": "葉元之", "positive_party": "國民黨", "negative_party": "民進黨"}
-        ]
     
     def close(self):
         """關閉MongoDB連接"""

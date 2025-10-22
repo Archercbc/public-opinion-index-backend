@@ -62,24 +62,24 @@ def initialize_driver(headless=False, thread_id=None, retries=3):
             options.add_argument("--disable-blink-features=AutomationControlled")
             options.add_experimental_option("excludeSwitches", ["enable-automation"])
             options.add_experimental_option('useAutomationExtension', False)
-            chrome_options.add_experimental_option("excludeSwitches", ["enable-automation", "enable-logging"])
-            chrome_options.add_experimental_option('useAutomationExtension', False)
+            options.add_experimental_option("excludeSwitches", ["enable-automation", "enable-logging"])
+            options.add_experimental_option('useAutomationExtension', False)
             
             # 🔇 關閉所有日誌訊息
-            chrome_options.add_argument("--log-level=3")  # 只顯示致命錯誤
-            chrome_options.add_argument("--silent")
-            chrome_options.add_argument("--disable-logging")
-            chrome_options.add_experimental_option('excludeSwitches', ['enable-logging'])
+            options.add_argument("--log-level=3")  # 只顯示致命錯誤
+            options.add_argument("--silent")
+            options.add_argument("--disable-logging")
+            options.add_experimental_option('excludeSwitches', ['enable-logging'])
             
             # 🔇 關閉 DevTools 訊息
-            chrome_options.add_argument("--disable-dev-tools")
-            chrome_options.add_argument("--disable-extensions")
+            options.add_argument("--disable-dev-tools")
+            options.add_argument("--disable-extensions")
             
             # 🔇 關閉 GPU 相關錯誤
-            chrome_options.add_argument("--disable-software-rasterizer")
-            chrome_options.add_argument("--disable-webgl")
-            chrome_options.add_argument("--disable-webgl2")
-            chrome_options.add_argument("--enable-unsafe-swiftshader")  # 關鍵：解決 WebGL 錯誤
+            options.add_argument("--disable-software-rasterizer")
+            options.add_argument("--disable-webgl")
+            options.add_argument("--disable-webgl2")
+            options.add_argument("--enable-unsafe-swiftshader")  # 關鍵：解決 WebGL 錯誤
             # 音頻靜音設定
             options.add_argument("--mute-audio")
             options.add_argument("--disable-audio")
