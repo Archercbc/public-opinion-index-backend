@@ -76,9 +76,9 @@ sortedcontainers==2.4.0
 soupsieve==2.7
 sympy==1.13.3
 threadpoolctl==3.6.0
-torch==2.7.1+cu118
-torchaudio==2.7.1+cu118
-torchvision==0.22.1+cu118
+torch==2.7.1
+torchaudio==2.7.1
+torchvision==0.22.1
 tqdm==4.67.1
 trio==0.30.0
 trio-websocket==0.12.2
