@@ -384,9 +384,13 @@ def get_event_unified_data(event_name: str):
             emotion_analysis = event.get('emotion_analysis', {})
             result["emotion_analysis"] = emotion_analysis
         
-        # 處理時間序列數據（累積圖表）
+        # 處理時間序列數據（與legislator/politician API一致，直接返回完整的time_series_stats）
+        # 同時也返回處理過的time_series以便兼容舊代碼
         if include_time_series:
             time_series_stats = event.get('time_series_stats', {})
+            
+            # 🔥 直接返回完整的 time_series_stats，與legislator/politician API一致
+            result["time_series_stats"] = time_series_stats
             
             # 根據天數選擇對應的資料（使用累積數據）
             if days <= 7:
@@ -402,7 +406,7 @@ def get_event_unified_data(event_name: str):
             else:
                 time_data = time_series_stats.get('recent_365_days_cumulative', {})
             
-            # 處理時間序列資料
+            # 處理時間序列資料（兼容舊代碼）
             if time_data and 'stats_points' in time_data:
                 stats_points = time_data.get('stats_points', [])
                 

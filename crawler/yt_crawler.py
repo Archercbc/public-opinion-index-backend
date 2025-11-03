@@ -438,8 +438,8 @@ def scroll_to_bottom_and_collect_buttons(driver):
             pass  # 忽略 I/O 錯誤
     
     scroll_start_time = time.time()
-    max_scroll_time = 120
-    max_scroll_attempts = 5000
+    max_scroll_time = 90  # 減少超時時間：120 -> 90
+    max_scroll_attempts = 3000  # 減少滾動次數：5000 -> 3000
     scroll_attempts = 0
     
     # print("📜 第一步：滾動到底部載入所有評論...")
@@ -453,9 +453,9 @@ def scroll_to_bottom_and_collect_buttons(driver):
             break
             
         try:
-            driver.execute_script("window.scrollBy(0, 1200);")
+            driver.execute_script("window.scrollBy(0, 1500);")  # 增加滾動距離：1200 -> 1500
             scroll_attempts += 1
-            time.sleep(0.2)
+            time.sleep(0.1)  # 減少等待時間：0.2 -> 0.1
             
             # 檢查評論數量
             comments = driver.find_elements(By.XPATH, '//*[@id="contents"]/ytd-comment-thread-renderer')
@@ -505,17 +505,17 @@ def collect_reply_buttons_only(driver):
     return reply_buttons, []  # 返回空的 button_info
 
 def click_reply_buttons(driver, all_buttons):
-    """🔥 第二步：點擊所有回覆按鈕"""
+    """🔥 第二步：點擊所有回覆按鈕（優化：減少等待時間）"""
     
     clicked_count = 0
     
     for i, button in enumerate(all_buttons):
         try:
             driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", button)
-            time.sleep(0.2)
+            time.sleep(0.1)  # 減少等待時間：0.2 -> 0.1
             driver.execute_script("arguments[0].click();", button)
             clicked_count += 1
-            time.sleep(0.5)
+            time.sleep(0.2)  # 減少等待時間：0.5 -> 0.2
         except:
             continue
     
@@ -931,7 +931,7 @@ def crawl_youtube_comments(name, headless=True, num_threads=5, last_crawled_time
         try:
             driver = initialize_driver(headless=headless)
             driver.get(url)
-            time.sleep(5)
+            time.sleep(3)  # 減少等待時間：5 -> 3
             
             # 暫停影片播放
             try:
@@ -943,16 +943,52 @@ def crawl_youtube_comments(name, headless=True, num_threads=5, last_crawled_time
             # 第一步：滾動到底部並蒐集按鈕
             all_buttons = scroll_to_bottom_and_collect_buttons(driver)
             
-            # 第二步：點擊所有按鈕
+            # 第二步：點擊所有按鈕（優化：減少等待時間）
             clicked_count = click_reply_buttons(driver, all_buttons)
             
             # 第三步：蒐集所有資料
             comments = collect_all_comments_data(driver)
             
-            # 獲取影片資訊
+            # 獲取影片資訊 - 使用多個備用選擇器
+            video_title = "未知標題"
             try:
-                video_title = driver.find_element(By.CSS_SELECTOR, 'h1.ytd-video-primary-info-renderer').text.strip()
-            except:
+                title_selectors = [
+                    'h1.ytd-video-primary-info-renderer',
+                    '#title.style-scope.ytd-watch-metadata',
+                    'h1.ytd-video-primary-info-renderer-title',
+                    'h1.ytd-video-primary-info-renderer h1',
+                    'h1[class*="title"]',
+                    'h1.ytd-video-primary-info-renderer yt-formatted-string',
+                    '#title yt-formatted-string',
+                    'h1.ytd-video-primary-info-renderer span'
+                ]
+                
+                for selector in title_selectors:
+                    try:
+                        title_element = driver.find_element(By.CSS_SELECTOR, selector)
+                        video_title = title_element.text.strip()
+                        if video_title and video_title != "":
+                            break
+                    except:
+                        continue
+                        
+                # 如果所有選擇器都失敗，嘗試使用JavaScript
+                if video_title == "未知標題" or video_title == "":
+                    try:
+                        video_title = driver.execute_script("""
+                            var titleElements = document.querySelectorAll('h1.ytd-video-primary-info-renderer, #title, h1[class*="title"]');
+                            for (var i = 0; i < titleElements.length; i++) {
+                                var text = titleElements[i].textContent || titleElements[i].innerText;
+                                if (text && text.trim() !== '') {
+                                    return text.trim();
+                                }
+                            }
+                            return '未知標題';
+                        """)
+                    except:
+                        video_title = "未知標題"
+                        
+            except Exception as e:
                 video_title = "未知標題"
             
             try:
@@ -1085,10 +1121,39 @@ def process_single_video(url, index, total, webdriver_pool=None, target_type="le
                 # 第三步：蒐集所有資料
                 comments = collect_all_comments_data(driver)
                 
-                # 獲取影片資訊
+                # 獲取影片資訊 - 使用多個備用選擇器
+                video_title = "未知標題"
                 try:
-                    video_title = driver.find_element(By.CSS_SELECTOR, 'h1.ytd-video-primary-info-renderer').text.strip()
-                except:
+                    title_selectors = [
+                        '#title.style-scope.ytd-watch-metadata'
+                    ]
+                    
+                    for selector in title_selectors:
+                        try:
+                            title_element = driver.find_element(By.CSS_SELECTOR, selector)
+                            video_title = title_element.text.strip()
+                            if video_title and video_title != "":
+                                break
+                        except:
+                            continue
+                            
+                    # 如果所有選擇器都失敗，嘗試使用JavaScript
+                    if video_title == "未知標題" or video_title == "":
+                        try:
+                            video_title = driver.execute_script("""
+                                var titleElements = document.querySelectorAll('h1.ytd-video-primary-info-renderer, #title, h1[class*="title"]');
+                                for (var i = 0; i < titleElements.length; i++) {
+                                    var text = titleElements[i].textContent || titleElements[i].innerText;
+                                    if (text && text.trim() !== '') {
+                                        return text.trim();
+                                    }
+                                }
+                                return '未知標題';
+                            """)
+                        except:
+                            video_title = "未知標題"
+                            
+                except Exception as e:
                     video_title = "未知標題"
                 
                 try:
@@ -1131,10 +1196,46 @@ def process_single_video(url, index, total, webdriver_pool=None, target_type="le
                 # 第三步：蒐集所有資料
                 comments = collect_all_comments_data(driver)
                 
-                # 獲取影片資訊
+                # 獲取影片資訊 - 使用多個備用選擇器
+                video_title = "未知標題"
                 try:
-                    video_title = driver.find_element(By.CSS_SELECTOR, 'h1.ytd-video-primary-info-renderer').text.strip()
-                except:
+                    title_selectors = [
+                        'h1.ytd-video-primary-info-renderer',
+                        '#title.style-scope.ytd-watch-metadata',
+                        'h1.ytd-video-primary-info-renderer-title',
+                        'h1.ytd-video-primary-info-renderer h1',
+                        'h1[class*="title"]',
+                        'h1.ytd-video-primary-info-renderer yt-formatted-string',
+                        '#title yt-formatted-string',
+                        'h1.ytd-video-primary-info-renderer span'
+                    ]
+                    
+                    for selector in title_selectors:
+                        try:
+                            title_element = driver.find_element(By.CSS_SELECTOR, selector)
+                            video_title = title_element.text.strip()
+                            if video_title and video_title != "":
+                                break
+                        except:
+                            continue
+                            
+                    # 如果所有選擇器都失敗，嘗試使用JavaScript
+                    if video_title == "未知標題" or video_title == "":
+                        try:
+                            video_title = driver.execute_script("""
+                                var titleElements = document.querySelectorAll('h1.ytd-video-primary-info-renderer, #title, h1[class*="title"]');
+                                for (var i = 0; i < titleElements.length; i++) {
+                                    var text = titleElements[i].textContent || titleElements[i].innerText;
+                                    if (text && text.trim() !== '') {
+                                        return text.trim();
+                                    }
+                                }
+                                return '未知標題';
+                            """)
+                        except:
+                            video_title = "未知標題"
+                            
+                except Exception as e:
                     video_title = "未知標題"
                 
                 try:

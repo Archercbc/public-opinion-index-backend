@@ -54,6 +54,14 @@ class GeminiAnalyzer:
         # 立委數據隔離鎖 - 防止數據混淆
         self.legislator_locks = {}
         
+        # 監視機制狀態
+        self.quota_exceeded = False
+        self.quota_exceeded_time = None
+        self.quota_check_interval = 60  # 1分鐘檢查一次配額狀態
+        self.consecutive_failures = 0  # 連續失敗次數
+        self.max_consecutive_failures = 3  # 最大連續失敗次數
+        self.monitoring_enabled = True  # 監視開關
+        
         # 初始化限流器 - 針對付費用戶 v1 優化（大幅提升速度）
         self.rate_limiter = GeminiRateLimiter(
             requests_per_minute=5000,    # 每分鐘5000個請求 (付費用戶 v1 等級)
@@ -74,6 +82,7 @@ class GeminiAnalyzer:
         logger.info(f"  - 批次大小: {self.batch_size}")
         logger.info(f"  - 數據隔離: 啟用")
         logger.info(f"  - 限流設置: {self.rate_limiter.requests_per_minute}/分鐘")
+        logger.info(f"  - 動態監視機制: 啟用 (連續失敗{self.max_consecutive_failures}次後自動跳過分析)")
         logger.info(f"  - 臨時目錄: {self.temp_dir}")
         logger.info(f"  - 最終數據目錄: {self.final_data_dir}")
     
@@ -1888,6 +1897,11 @@ class GeminiAnalyzer:
         Returns:
             Dict: 分析結果
         """
+        # 監視機制：檢查是否應該跳過分析
+        if self.should_skip_analysis():
+            logger.debug(f"  ⏭️ 跳過分析: {user_name} (配額超限)")
+            return None
+        
         try:
             # 構建提示詞
             prompt = self.build_prompt(content, user_name, target, positive_party, negative_party, mode)
@@ -1904,22 +1918,23 @@ class GeminiAnalyzer:
             genai.configure(api_key=api_key)
             model = genai.GenerativeModel('gemini-2.5-flash-lite')
             
-            # 發送請求（使用限流器）
+            # 發送請求（使用限流器 + 監視機制）
             try:
                 def make_gemini_request():
                     return model.generate_content(prompt)
                 
                 response = self.rate_limiter.make_request(make_gemini_request)
+                
+                # 記錄成功請求
+                self.record_successful_request()
+                
             except Exception as api_error:
                 error_str = str(api_error)
                 if "429" in error_str or "quota" in error_str.lower():
-                    logger.warning(f"  ⚠️ API配額限制: {user_name} - 等待重試...")
-                    time.sleep(10)  # 等待10秒後重試 (減少延遲提高速度)
-                    try:
-                        response = self.rate_limiter.make_request(make_gemini_request)
-                    except Exception as retry_error:
-                        logger.error(f"  ❌ 重試失敗: {user_name} - {retry_error}")
-                        return None
+                    logger.warning(f"  ⚠️ API配額限制: {user_name} - 啟用動態監視機制...")
+                    # 動態監視機制：配額超限時記錄失敗並決定是否跳過
+                    self._handle_quota_exceeded()
+                    return None
                 else:
                     logger.error(f"  ❌ API調用失敗: {user_name} - {api_error}")
                     return None
@@ -1979,6 +1994,82 @@ class GeminiAnalyzer:
             logger.error(f"  ❌ 分析用戶內容失敗: {user_name} - {e}")
             return None
     
+    def _handle_quota_exceeded(self):
+        """處理配額超限事件 - 動態監視機制"""
+        self.consecutive_failures += 1
+        self.quota_exceeded_time = datetime.now()
+        
+        logger.warning(f"🚫 Gemini API 配額超限 (連續失敗: {self.consecutive_failures}/{self.max_consecutive_failures})")
+        
+        # 達到連續失敗閾值時啟用監視機制
+        if self.consecutive_failures >= self.max_consecutive_failures:
+            self.quota_exceeded = True
+            logger.warning("🔴 啟用監視機制 - 將跳過後續的 Gemini 分析請求")
+            logger.warning("  - 繼續執行爬蟲和數據統整")
+            logger.warning("  - 1分鐘後會重新檢查配額狀態")
+        else:
+            logger.warning(f"⚠️ 配額超限但未達閾值，繼續嘗試 (失敗次數: {self.consecutive_failures})")
+    
+    def _check_quota_status(self):
+        """檢查配額狀態，決定是否恢復分析 - 動態監視機制"""
+        if not self.quota_exceeded:
+            return True
+        
+        if self.quota_exceeded_time:
+            time_since_exceeded = (datetime.now() - self.quota_exceeded_time).total_seconds()
+            if time_since_exceeded > self.quota_check_interval:
+                logger.info("🔄 檢查 Gemini API 配額狀態...")
+                # 嘗試一個簡單的測試請求
+                try:
+                    test_model = genai.GenerativeModel('gemini-2.5-flash-lite')
+                    test_response = test_model.generate_content("test")
+                    if test_response:
+                        # 配額恢復，重置狀態
+                        self.quota_exceeded = False
+                        self.quota_exceeded_time = None
+                        self.consecutive_failures = 0
+                        logger.info("✅ Gemini API 配額已恢復，重新啟用分析")
+                        return True
+                except Exception as e:
+                    error_str = str(e)
+                    if "429" in error_str or "quota" in error_str.lower():
+                        logger.warning(f"⚠️ Gemini API 配額仍未恢復: {e}")
+                        self.quota_exceeded_time = datetime.now()  # 重置檢查時間
+                        return False
+                    else:
+                        # 其他錯誤，可能是網路問題，不影響配額狀態
+                        logger.info("✅ Gemini API 配額已恢復（非配額錯誤），重新啟用分析")
+                        self.quota_exceeded = False
+                        self.quota_exceeded_time = None
+                        self.consecutive_failures = 0
+                        return True
+        
+        return False
+    
+    def should_skip_analysis(self):
+        """檢查是否應該跳過分析 - 動態監視機制"""
+        if not self.monitoring_enabled:
+            return False
+        
+        return self.quota_exceeded and not self._check_quota_status()
+    
+    def record_successful_request(self):
+        """記錄成功請求，重置連續失敗計數"""
+        if self.consecutive_failures > 0:
+            logger.info(f"✅ 請求成功，重置連續失敗計數 (之前: {self.consecutive_failures})")
+            self.consecutive_failures = 0
+    
+    def get_monitoring_status(self):
+        """獲取監視機制狀態"""
+        return {
+            'enabled': self.monitoring_enabled,
+            'quota_exceeded': self.quota_exceeded,
+            'consecutive_failures': self.consecutive_failures,
+            'max_consecutive_failures': self.max_consecutive_failures,
+            'quota_exceeded_time': self.quota_exceeded_time,
+            'check_interval': self.quota_check_interval
+        }
+
     def close(self):
         """關閉MongoDB連接和清理資源"""
         if self.mongo_client:

@@ -38,6 +38,68 @@ except ImportError:
 THREADS_EMAIL = os.environ.get('THREADS_EMAIL')
 THREADS_PASSWORD = os.environ.get('THREADS_PASSWORD')
 
+def parse_threads_time(time_str):
+    """解析 Threads 時間格式，支援兩種格式：
+    1. 相對時間：<span>2小時</span><span>1天</span>
+    2. 絕對時間：<time datetime="2025-10-17T02:45:01.000Z">
+    """
+    from datetime import datetime, timedelta, date
+    
+    if not time_str:
+        return None
+    
+    try:
+        # 格式1: 絕對時間 datetime="2025-10-17T02:45:01.000Z"
+        if 'T' in time_str and 'Z' in time_str:
+            post_time = datetime.fromisoformat(time_str.replace('Z', '+00:00'))
+            return post_time.date()
+        
+        # 格式2: 相對時間 <span>2小時</span><span>1天</span>
+        # 使用正則表達式提取數字和單位
+        import re
+        
+        # 匹配模式：數字+單位（小時、天、分鐘等）
+        patterns = [
+            (r'(\d+)\s*小時', 'hours'),
+            (r'(\d+)\s*天', 'days'), 
+            (r'(\d+)\s*分鐘', 'minutes'),
+            (r'(\d+)\s*秒', 'seconds'),
+            (r'(\d+)\s*小時前', 'hours'),
+            (r'(\d+)\s*天前', 'days'),
+            (r'(\d+)\s*分鐘前', 'minutes'),
+            (r'(\d+)\s*秒前', 'seconds')
+        ]
+        
+        # 計算總的時間差
+        total_hours = 0
+        total_days = 0
+        
+        for pattern, unit in patterns:
+            matches = re.findall(pattern, time_str)
+            for match in matches:
+                value = int(match)
+                if unit == 'hours':
+                    total_hours += value
+                elif unit == 'days':
+                    total_days += value
+                elif unit == 'minutes':
+                    total_hours += value / 60
+                elif unit == 'seconds':
+                    total_hours += value / 3600
+        
+        # 計算實際日期
+        if total_hours > 0 or total_days > 0:
+            now = datetime.now()
+            time_diff = timedelta(days=total_days, hours=total_hours)
+            post_time = now - time_diff
+            return post_time.date()
+        
+        return None
+        
+    except Exception as e:
+        print(f"⚠️ 時間解析失敗: {time_str}, 錯誤: {e}")
+        return None
+
 def initialize_driver(headless=False, thread_id=None, retries=3):
     """初始化 Chrome WebDriver - 優化反偵測設定"""
     for attempt in range(retries):
@@ -245,40 +307,52 @@ def search_in_threads(driver, input_name):
         try:
             print("🕒 點擊「最近」按鈕以獲取最新內容...")
             
-            # 嘗試多種選擇器
+            # 嘗試多種選擇器 - 優化版本
             selectors = [
-                '//*[@id="barcelona-page-layout"]/div/div/div[2]/div[1]/div[1]/div/div[1]/div[2]/a',  # 用戶提供的 XPath
-                'a[aria-label="最近"]',
-                'a[aria-current="page"][aria-label="最近"]',
+                # 最新的 Threads 界面選擇器
                 'a[href*="sort=recent"]',
+                'a[aria-label="最近"]',
                 'button[aria-label="最近"]',
+                'div[role="tab"] a[aria-label="最近"]',
+                'div[role="tablist"] a[aria-label="最近"]',
+                # 通用文字選擇器
+                '//a[contains(text(), "最近")]',
+                '//button[contains(text(), "最近")]',
+                '//div[contains(text(), "最近")]',
+                # 舊版選擇器
+                '//*[@id="barcelona-page-layout"]/div/div/div[2]/div[1]/div[1]/div/div[1]/div[2]/a',
+                'a[aria-current="page"][aria-label="最近"]',
                 'div[role="tab"]:contains("最近")',
                 'a:contains("最近")'
             ]
             
             recent_button = None
-            for selector in selectors:
+            for i, selector in enumerate(selectors):
                 try:
+                    print(f"   🔍 嘗試選擇器 {i+1}/{len(selectors)}: {selector}")
+                    
                     if selector.startswith('//'):
                         # XPath 選擇器
-                        recent_button = WebDriverWait(driver, 3).until(
+                        recent_button = WebDriverWait(driver, 5).until(
                             EC.element_to_be_clickable((By.XPATH, selector))
                         )
                     elif ':contains(' in selector:
                         # 使用 XPath 處理包含文字的選擇器
                         xpath = f"//a[contains(text(), '最近')]"
-                        recent_button = WebDriverWait(driver, 3).until(
+                        recent_button = WebDriverWait(driver, 5).until(
                             EC.element_to_be_clickable((By.XPATH, xpath))
                         )
                     else:
                         # CSS 選擇器
-                        recent_button = WebDriverWait(driver, 3).until(
+                        recent_button = WebDriverWait(driver, 5).until(
                             EC.element_to_be_clickable((By.CSS_SELECTOR, selector))
                         )
+                    
                     print(f"   ✅ 使用選擇器找到按鈕: {selector}")
                     break
+                    
                 except Exception as e:
-                    print(f"   ⚠️ 選擇器失敗: {selector} - {e}")
+                    print(f"   ⚠️ 選擇器失敗: {selector} - {str(e)[:50]}...")
                     continue
             
             if recent_button:
@@ -291,7 +365,6 @@ def search_in_threads(driver, input_name):
                 
         except Exception as e:
             print(f"   ⚠️ 無法點擊「最近」按鈕: {e}")
-            print("   ℹ️ 繼續使用預設排序")
             
     except Exception as e:
         print(f"   ❌ 搜尋過程發生錯誤: {e}")
@@ -299,7 +372,7 @@ def search_in_threads(driver, input_name):
         driver.get(search_url)
         time.sleep(3)
 
-def scrape_post_urls_with_time(driver, max_scroll_attempts=10000, cutoff_date=None):
+def scrape_post_urls_with_time(driver, max_scroll_attempts=30, cutoff_date=None):
     """收集 Threads 貼文URL並同時抓取發布時間 - 帶日期檢查的版本"""
     import time
     from datetime import datetime, timedelta, date
@@ -355,24 +428,24 @@ def scrape_post_urls_with_time(driver, max_scroll_attempts=10000, cutoff_date=No
         driver.execute_script(f"window.scrollBy(0, {scroll_distance});")
         
         # 優化等待時間，平衡速度和穩定性
-        time.sleep(4)  # 從8秒減少到4秒
+        time.sleep(2)  # 從4秒減少到2秒
         
-        # 每15次滾動後，執行激進滾動策略
-        if i > 0 and i % 15 == 0:
+        # 每10次滾動後，執行激進滾動策略
+        if i > 0 and i % 10 == 0:
             print(f"🚀 第 {i+1} 次滾動：執行激進滾動策略...")
             # 快速滾動多次，觸發更多內容載入
-            for _ in range(5):  # 從8次減少到5次
+            for _ in range(3):  # 從5次減少到3次
                 driver.execute_script("window.scrollBy(0, 6000);")
-                time.sleep(3)  # 從10秒減少到3秒
-            time.sleep(8)  # 從15秒減少到8秒
+                time.sleep(1)  # 從3秒減少到1秒
+            time.sleep(3)  # 從8秒減少到3秒
         
-        # 每25次滾動後，滾動到頁面底部再回來
-        if i > 0 and i % 25 == 0:
+        # 每15次滾動後，滾動到頁面底部再回來
+        if i > 0 and i % 15 == 0:
             print(f"🔄 第 {i+1} 次滾動：滾動到頁面底部觸發更多內容...")
             driver.execute_script("window.scrollTo(0, document.body.scrollHeight);")
-            time.sleep(3)  # 從5秒減少到3秒
+            time.sleep(2)  # 從3秒減少到2秒
             driver.execute_script("window.scrollTo(0, document.body.scrollHeight - 2000);")
-            time.sleep(3)  # 從5秒減少到3秒
+            time.sleep(2)  # 從3秒減少到2秒
         
         try:
             js_code = """
@@ -385,9 +458,23 @@ def scrape_post_urls_with_time(driver, max_scroll_attempts=10000, cutoff_date=No
                 const container = link.closest("article, div");
                 let timeInfo = null;
                 if (container) {
+                    // 優先查找 datetime 格式的時間
                     const timeElem = container.querySelector("time");
                     if (timeElem) {
                         timeInfo = timeElem.getAttribute("datetime");
+                    } else {
+                        // 如果沒有 datetime，查找相對時間格式
+                        const timeSpans = container.querySelectorAll("span");
+                        let relativeTime = "";
+                        timeSpans.forEach(span => {
+                            const text = span.textContent || span.innerText || "";
+                            if (text.match(/\\d+\\s*(小時|天|分鐘|秒)/)) {
+                                relativeTime += text + " ";
+                            }
+                        });
+                        if (relativeTime.trim()) {
+                            timeInfo = relativeTime.trim();
+                        }
                     }
                 }
                 posts.push({url: base + href, time: timeInfo});
@@ -419,12 +506,10 @@ def scrape_post_urls_with_time(driver, max_scroll_attempts=10000, cutoff_date=No
                 # 日期檢查
                 if cutoff_date and post['time']:
                     try:
-                        # 解析貼文時間
-                        post_time = datetime.fromisoformat(post['time'].replace('Z', '+00:00'))
-                        post_date = post_time.date()
+                        # 解析貼文時間 - 支援兩種格式
+                        post_date = parse_threads_time(post['time'])
                         
-                        # 檢查是否在截止日期之後
-                        if post_date < cutoff_date:
+                        if post_date and post_date < cutoff_date:
                             old_posts_in_this_round += 1
                             print(f"⏰ 貼文超出日期範圍: {url} ({post['time']}) - 跳過")
                             continue
@@ -495,18 +580,18 @@ def scrape_post_urls_with_time(driver, max_scroll_attempts=10000, cutoff_date=No
         print(f"➡️ 第 {i+1} 次滾動後，共收集 {len(post_data)} 貼文 (新內容: {new_urls_count})")
         
         # 如果已經收集到足夠的內容，也可以提前停止
-        if len(post_data) >= 3000:  # 從5000減少到3000，平衡數量和速度
+        if len(post_data) >= 1000:  # 從3000減少到1000，平衡數量和速度
             print(f"🛑 已收集到 {len(post_data)} 個貼文，達到上限，停止收集")
             break
         
-        # 每80次滾動後，強制刷新頁面
-        if i > 0 and i % 80 == 0:
+        # 每30次滾動後，強制刷新頁面
+        if i > 0 and i % 30 == 0:
             print(f"🔄 第 {i+1} 次滾動：強制刷新頁面...")
             driver.refresh()
-            time.sleep(8)  # 從10秒減少到8秒
+            time.sleep(5)  # 從8秒減少到5秒
             # 重新搜尋 - 需要從外部傳入搜尋關鍵字
             # search_in_threads(driver, search_keyword)  # 這裡需要傳入正確的搜尋關鍵字
-            time.sleep(4)  # 從5秒減少到4秒
+            time.sleep(3)  # 從4秒減少到3秒
 
     print(f"✅ 完成，共收集 {len(post_data)} 個貼文")
     print(f"📊 滾動次數: {i+1}, 智能停止: {'是' if no_new_content_count >= max_no_new_content else '否'}")
