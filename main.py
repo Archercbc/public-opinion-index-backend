@@ -486,12 +486,13 @@ class IntelligentSocialMediaAnalyzer:
         if targets is None:
             targets = self.legislators  # 預設使用立委名單
         
-        logger.info(f"🧠 第四階段：開始執行Gemini分析（智能限流模式）...")
+        logger.info(f"🧠 第四階段：開始執行Gemini分析（智能限流模式 + 監視機制）...")
         logger.info(f"  - 目標數量: {len(targets)}")
         logger.info(f"  - 目標類型: {target_type}")
         logger.info(f"  - 批次大小: {batch_size}")
         logger.info(f"  - 分析範圍：need_reRun=true 或 情感標籤為空 或 情緒為空的用戶")
-        logger.info(f"  - 限流設置：每分鐘300個請求，每小時10000個請求，每天100000個請求（付費用戶 v1 等級）")
+        logger.info(f"  - 限流設置：每分鐘5000個請求，每小時100000個請求，每天2000000個請求（付費用戶 v1 等級）")
+        logger.info(f"  - 動態監視機制：連續失敗3次後自動跳過分析，繼續執行爬蟲和數據統整")
         
         try:
             # 使用GeminiAnalyzer直接分析MongoDB中的need_reRun記錄
@@ -1664,11 +1665,11 @@ class IntelligentSocialMediaAnalyzer:
         self.crawling_thread = threading.Thread(target=self._crawling_worker, daemon=True)
         self.crawling_thread.start()
         
-        # 啟動處理線程（數據整合 + MongoDB更新 + Gemini分析）
-        self.processing_thread = threading.Thread(target=self._processing_worker, daemon=True)
+        # 啟動分析線程（數據整合 + MongoDB更新 + Gemini分析）
+        self.processing_thread = threading.Thread(target=self._analysis_worker, daemon=True)
         self.processing_thread.start()
         
-        logger.info("🚀 異步處理器已啟動")
+        logger.info("🚀 異步處理器已啟動（流水線式處理）")
     
     def stop_async_processing(self):
         """停止異步處理"""
@@ -1685,150 +1686,176 @@ class IntelligentSocialMediaAnalyzer:
         logger.info("⏹️ 異步處理器已停止")
     
     def _crawling_worker(self):
-        """爬蟲工作線程 - 嚴格按順序執行完整流程，一個批次完成後才開始下一個"""
+        """爬蟲工作線程 - 流水線式處理：批次間重疊執行，但保持順序"""
         while self.running:
             try:
-                # 獲取待處理的批次（按創建時間排序）
-                pending_batches = [batch for batch in self.batches.values() 
-                                 if batch.status == BatchStatus.PENDING]
-                pending_batches.sort(key=lambda x: x.created_at)
-                
-                if not pending_batches:
-                    # 檢查是否所有批次都已完成
-                    all_batches = self.get_all_batches()
-                    if all_batches:
-                        completed_count = sum(1 for b in all_batches if b.status in [BatchStatus.COMPLETED, BatchStatus.FAILED])
-                        if completed_count == len(all_batches):
-                            logger.info("🎉 所有批次已完成，爬蟲工作線程退出")
+                # 檢查是否有批次可以開始爬蟲
+                for batch_id, batch in self.batches.items():
+                    if batch.status == BatchStatus.PENDING:
+                        # 檢查前一個批次是否完成爬蟲
+                        if self._can_start_crawling(batch_id):
+                            logger.info(f"🕷️ 批次 {batch_id} 開始爬蟲...")
+                            self.update_batch_status(batch_id, BatchStatus.CRAWLING)
+                            # 在單獨線程中執行爬蟲
+                            threading.Thread(
+                                target=self._execute_batch_crawling_async,
+                                args=(batch,),
+                                daemon=True
+                            ).start()
                             break
-                    time.sleep(1)
-                    continue
                 
-                # 獲取第一個待處理的批次
-                batch = pending_batches[0]
+                # 檢查是否所有批次都已完成
+                all_batches = self.get_all_batches()
+                if all_batches:
+                    completed_count = sum(1 for b in all_batches if b.status in [BatchStatus.COMPLETED, BatchStatus.FAILED])
+                    if completed_count == len(all_batches):
+                        logger.info("🎉 所有批次已完成，爬蟲工作線程退出")
+                        break
                 
-                # 檢查各階段的並行限制
-                crawling_batches = [b for b in self.batches.values() if b.status == BatchStatus.CRAWLING]
-                integrating_batches = [b for b in self.batches.values() if b.status == BatchStatus.INTEGRATING]
-                updating_batches = [b for b in self.batches.values() if b.status == BatchStatus.UPDATING]
-                analyzing_batches = [b for b in self.batches.values() if b.status == BatchStatus.ANALYZING]
-                
-                # 階段限制：一次只能處理一個批次，但批次內可以並行
-                max_crawling_batches = 1  # 一次只能1個批次爬蟲
-                max_mongodb_operations = 1  # MongoDB操作只能1個批次
-                
-                # 檢查是否可以開始新批次
-                can_start_crawling = len(crawling_batches) == 0
-                can_start_mongodb = len(updating_batches) == 0 and len(analyzing_batches) == 0
-                
-                if not can_start_crawling:
-                    logger.info(f"⏳ 已有批次在爬蟲中，等待完成...")
-                    time.sleep(2)
-                    continue
-                
-                # 檢查MongoDB操作鎖定
-                if updating_batches or analyzing_batches:
-                    logger.info(f"⏳ MongoDB操作進行中，批次 {batch.batch_id} 等待中...")
-                    time.sleep(2)
-                    continue
-                
-                # 顯示當前處理中的批次
-                self._print_batch_status()
-                
-                logger.info(f"🔄 開始批次 {batch.batch_id}: {batch.target_type} - {batch.targets}")
-                self.update_batch_status(batch.batch_id, BatchStatus.CRAWLING)
-                
-                # 階段性異步處理：爬蟲階段可以並行，MongoDB階段必須排隊
-                def process_batch_stages(batch_item):
-                    try:
-                        # 階段1: 爬蟲
-                        logger.info(f"🕷️ 批次 {batch_item.batch_id} 開始爬蟲階段...")
-                        self.update_batch_status(batch_item.batch_id, BatchStatus.CRAWLING)
-                        crawling_success = self._execute_batch_crawling(batch_item)
-                        
-                        if not crawling_success:
-                            logger.error(f"❌ 批次 {batch_item.batch_id} 爬蟲失敗")
-                            self.update_batch_status(batch_item.batch_id, BatchStatus.FAILED, "爬蟲失敗")
-                            return
-                        
-                        logger.info(f"✅ 批次 {batch_item.batch_id} 爬蟲完成，等待MongoDB操作...")
-                        
-                        # 等待MongoDB操作鎖定
-                        while True:
-                            updating_batches = [b for b in self.batches.values() if b.status == BatchStatus.UPDATING]
-                            analyzing_batches = [b for b in self.batches.values() if b.status == BatchStatus.ANALYZING]
-                            
-                            if len(updating_batches) == 0 and len(analyzing_batches) == 0:
-                                break
-                            
-                            logger.info(f"⏳ 批次 {batch_item.batch_id} 等待MongoDB操作完成...")
-                            time.sleep(5)
-                        
-                        # 階段2: 整合
-                        logger.info(f"🔗 批次 {batch_item.batch_id} 開始整合階段...")
-                        self.update_batch_status(batch_item.batch_id, BatchStatus.INTEGRATING)
-                        integration_success = self._execute_batch_integration(batch_item)
-                        
-                        if not integration_success:
-                            logger.error(f"❌ 批次 {batch_item.batch_id} 整合失敗")
-                            self.update_batch_status(batch_item.batch_id, BatchStatus.FAILED, "整合失敗")
-                            return
-                        
-                        # 階段3: MongoDB更新
-                        logger.info(f"💾 批次 {batch_item.batch_id} 開始MongoDB更新...")
-                        self.update_batch_status(batch_item.batch_id, BatchStatus.UPDATING)
-                        mongodb_success = self._execute_batch_mongodb_update(batch_item)
-                        
-                        if not mongodb_success:
-                            logger.error(f"❌ 批次 {batch_item.batch_id} MongoDB更新失敗")
-                            self.update_batch_status(batch_item.batch_id, BatchStatus.FAILED, "MongoDB更新失敗")
-                            return
-                        
-                        # 階段4: Gemini分析
-                        logger.info(f"🤖 批次 {batch_item.batch_id} 開始Gemini分析...")
-                        self.update_batch_status(batch_item.batch_id, BatchStatus.ANALYZING)
-                        analysis_success = self._execute_batch_gemini_analysis(batch_item)
-                        
-                        if analysis_success:
-                            logger.info(f"✅ 批次 {batch_item.batch_id} 完整處理完成")
-                            self.update_batch_status(batch_item.batch_id, BatchStatus.COMPLETED)
-                        else:
-                            logger.error(f"❌ 批次 {batch_item.batch_id} Gemini分析失敗")
-                            self.update_batch_status(batch_item.batch_id, BatchStatus.FAILED, "Gemini分析失敗")
-                        
-                    except Exception as e:
-                        logger.error(f"❌ 批次 {batch_item.batch_id} 處理異常: {e}")
-                        self.update_batch_status(batch_item.batch_id, BatchStatus.FAILED, f"處理異常: {e}")
-                
-                # 啟動階段性異步處理線程
-                batch_thread = threading.Thread(target=process_batch_stages, args=(batch,), daemon=True)
-                batch_thread.start()
+                time.sleep(1)  # 避免過度檢查
                 
             except Exception as e:
                 logger.error(f"❌ 爬蟲工作線程錯誤: {e}")
-                import traceback
-                logger.error(f"詳細錯誤: {traceback.format_exc()}")
                 time.sleep(5)
     
-    def _processing_worker(self):
-        """處理工作線程 - 已簡化，因為爬蟲工作線程現在處理完整流程"""
-        # 由於爬蟲工作線程現在處理完整流程，這個線程主要用於監控和狀態報告
+    def _analysis_worker(self):
+        """分析工作線程 - 流水線式處理：批次間重疊執行，但保持順序"""
         while self.running:
             try:
-                # 顯示當前所有批次的狀態
+                # 檢查是否有批次可以開始分析
+                for batch_id, batch in self.batches.items():
+                    if batch.status == BatchStatus.CRAWLED:
+                        # 檢查前一個批次是否完成分析
+                        if self._can_start_analysis(batch_id):
+                            logger.info(f"🧠 批次 {batch_id} 開始分析...")
+                            self.update_batch_status(batch_id, BatchStatus.INTEGRATING)
+                            # 在單獨線程中執行分析
+                            threading.Thread(
+                                target=self._execute_batch_analysis_async,
+                                args=(batch,),
+                                daemon=True
+                            ).start()
+                            break
+                
+                # 檢查是否所有批次都已完成
                 all_batches = self.get_all_batches()
                 if all_batches:
-                    status_counts = {}
-                    for batch in all_batches:
-                        status = batch.status.value
-                        status_counts[status] = status_counts.get(status, 0) + 1
-                    logger.debug(f"🔍 當前批次狀態: {status_counts}")
+                    completed_count = sum(1 for b in all_batches if b.status in [BatchStatus.COMPLETED, BatchStatus.FAILED])
+                    if completed_count == len(all_batches):
+                        logger.info("🎉 所有批次已完成，分析工作線程退出")
+                        break
                 
-                time.sleep(10)  # 每10秒檢查一次狀態
+                time.sleep(1)  # 避免過度檢查
                 
             except Exception as e:
-                logger.error(f"❌ 處理工作線程錯誤: {e}")
+                logger.error(f"❌ 分析工作線程錯誤: {e}")
                 time.sleep(5)
+    
+    def _can_start_crawling(self, batch_id: str) -> bool:
+        """檢查批次是否可以開始爬蟲"""
+        # 獲取批次順序
+        batch_order = sorted(self.batches.keys())
+        current_index = batch_order.index(batch_id)
+        
+        # 如果是第一個批次，可以立即開始
+        if current_index == 0:
+            return True
+        
+        # 檢查前一個批次是否完成爬蟲
+        previous_batch_id = batch_order[current_index - 1]
+        previous_batch = self.batches[previous_batch_id]
+        
+        return previous_batch.status in [BatchStatus.CRAWLED, BatchStatus.INTEGRATING, 
+                                        BatchStatus.UPDATING, BatchStatus.ANALYZING, BatchStatus.COMPLETED]
+
+    def _can_start_analysis(self, batch_id: str) -> bool:
+        """檢查批次是否可以開始分析"""
+        # 獲取批次順序
+        batch_order = sorted(self.batches.keys())
+        current_index = batch_order.index(batch_id)
+        
+        # 如果是第一個批次，可以立即開始
+        if current_index == 0:
+            return True
+        
+        # 檢查前一個批次是否完成分析
+        previous_batch_id = batch_order[current_index - 1]
+        previous_batch = self.batches[previous_batch_id]
+        
+        return previous_batch.status in [BatchStatus.COMPLETED]
+
+    def _execute_batch_crawling_async(self, batch):
+        """異步執行批次爬蟲"""
+        try:
+            logger.info(f"🕷️ 批次 {batch.batch_id} 開始爬蟲...")
+            success = self._execute_batch_crawling(batch)
+            
+            if success:
+                self.update_batch_status(batch.batch_id, BatchStatus.CRAWLED)
+                logger.info(f"✅ 批次 {batch.batch_id} 爬蟲完成")
+            else:
+                self.update_batch_status(batch.batch_id, BatchStatus.FAILED, "爬蟲失敗")
+                logger.error(f"❌ 批次 {batch.batch_id} 爬蟲失敗")
+                
+        except Exception as e:
+            logger.error(f"❌ 批次 {batch.batch_id} 爬蟲異常: {e}")
+            self.update_batch_status(batch.batch_id, BatchStatus.FAILED, str(e))
+
+    def _execute_batch_analysis_async(self, batch):
+        """異步執行批次分析"""
+        try:
+            logger.info(f"🧠 批次 {batch.batch_id} 開始分析...")
+            
+            # 等待MongoDB操作
+            self._wait_for_mongodb_operations()
+            
+            # 執行整合
+            logger.info(f"🔗 批次 {batch.batch_id} 開始整合階段...")
+            self.update_batch_status(batch.batch_id, BatchStatus.INTEGRATING)
+            integration_success = self._execute_batch_integration(batch)
+            
+            if not integration_success:
+                logger.error(f"❌ 批次 {batch.batch_id} 整合失敗")
+                self.update_batch_status(batch.batch_id, BatchStatus.FAILED, "整合失敗")
+                return
+            
+            # 執行MongoDB更新
+            logger.info(f"💾 批次 {batch.batch_id} 開始MongoDB更新...")
+            self.update_batch_status(batch.batch_id, BatchStatus.UPDATING)
+            mongodb_success = self._execute_batch_mongodb_update(batch)
+            
+            if not mongodb_success:
+                logger.error(f"❌ 批次 {batch.batch_id} MongoDB更新失敗")
+                self.update_batch_status(batch.batch_id, BatchStatus.FAILED, "MongoDB更新失敗")
+                return
+            
+            # 執行Gemini分析
+            logger.info(f"🤖 批次 {batch.batch_id} 開始Gemini分析...")
+            self.update_batch_status(batch.batch_id, BatchStatus.ANALYZING)
+            analysis_success = self._execute_batch_gemini_analysis(batch)
+            
+            if analysis_success:
+                self.update_batch_status(batch.batch_id, BatchStatus.COMPLETED)
+                logger.info(f"✅ 批次 {batch.batch_id} 分析完成")
+            else:
+                logger.error(f"❌ 批次 {batch.batch_id} Gemini分析失敗")
+                self.update_batch_status(batch.batch_id, BatchStatus.FAILED, "Gemini分析失敗")
+                
+        except Exception as e:
+            logger.error(f"❌ 批次 {batch.batch_id} 分析異常: {e}")
+            self.update_batch_status(batch.batch_id, BatchStatus.FAILED, str(e))
+
+    def _wait_for_mongodb_operations(self):
+        """等待MongoDB操作完成"""
+        while True:
+            updating_batches = [b for b in self.batches.values() if b.status == BatchStatus.UPDATING]
+            analyzing_batches = [b for b in self.batches.values() if b.status == BatchStatus.ANALYZING]
+            
+            if len(updating_batches) == 0 and len(analyzing_batches) == 0:
+                break
+            
+            logger.info(f"⏳ 等待MongoDB操作完成...")
+            time.sleep(5)
     
     def _execute_batch_crawling(self, batch: BatchItem) -> bool:
         """執行批次爬蟲階段"""

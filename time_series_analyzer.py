@@ -338,10 +338,10 @@ class TimeSeriesAnalyzer:
                         total_negative += 1
                     else:
                         total_neutral += 1
-                
-                total_comments += 1
-                if user_name:
-                    unique_users.add(user_name)
+                    
+                    total_comments += 1
+                    if user_name:
+                        unique_users.add(user_name)
             
             # 生成單一統計點
             stats_points = [{

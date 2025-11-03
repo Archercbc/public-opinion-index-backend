@@ -20,7 +20,18 @@ from webdriver_manager.chrome import ChromeDriverManager
 try:
     from .json_utils import append_json_data, read_json_file, append_href_data, append_crawler_data
 except ImportError:
-    from json_utils import append_json_data, read_json_file, append_href_data, append_crawler_data
+    try:
+        from json_utils import append_json_data, read_json_file, append_href_data, append_crawler_data
+    except ImportError:
+        # 如果都失敗，創建空的函數
+        def append_json_data(*args, **kwargs):
+            pass
+        def read_json_file(*args, **kwargs):
+            return []
+        def append_href_data(*args, **kwargs):
+            pass
+        def append_crawler_data(*args, **kwargs):
+            pass
 
 def setup_driver(headless=True, retries=3, thread_id=None):
     """初始化PTT專用的Chrome瀏覽器驅動"""
@@ -141,7 +152,7 @@ def setup_driver(headless=True, retries=3, thread_id=None):
 
 def handle_age_verification(driver):
     try:
-        print("等待 10 秒後點選年齡確認按鈕...")
+        print("等待 5 秒後點選年齡確認按鈕...")
         time.sleep(5)  # 減少等待時間為 5 秒
         
         # 先嘗試檢查頁面是否有年齡確認按鈕
@@ -1869,5 +1880,33 @@ def get_url_stats(legislator: str) -> dict:
         return {'total': 0, 'completed': 0, 'pending': 0}
 
 if __name__ == "__main__":
-    # 使用headless模式執行爬蟲
-    crawl_ptt('葉元之', num_threads=5, headless=True, skip_url_collection=False)
+    # 測試 PTT 爬蟲功能
+    print("🚀 開始測試 PTT 爬蟲...")
+    
+    # 測試參數
+    test_name = "鄭麗文"
+    test_threads = 1
+    test_headless = True
+    
+    print(f"📊 測試參數:")
+    print(f"   目標: {test_name}")
+    print(f"   執行緒數: {test_threads}")
+    print(f"   無頭模式: {test_headless}")
+    
+    try:
+        # 執行爬蟲
+        result = crawl_ptt(
+            name=test_name,
+            num_threads=test_threads,
+            headless=test_headless,
+            skip_url_collection=False,
+            target_type="legislator"
+        )
+        
+        print(f"✅ PTT 爬蟲測試完成")
+        print(f"📄 結果: {result}")
+        
+    except Exception as e:
+        print(f"❌ PTT 爬蟲測試失敗: {e}")
+        import traceback
+        traceback.print_exc()

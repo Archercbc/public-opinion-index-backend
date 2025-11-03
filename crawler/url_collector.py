@@ -169,8 +169,8 @@ def collect_threads_urls(legislator: str, days: int = None, keywords: List[str] 
                 # 搜尋關鍵字
                 search_in_threads(driver, current_keyword)
                 
-                # 收集URL
-                keyword_urls = scrape_post_urls_with_time(driver, max_scroll_attempts=100, cutoff_date=cutoff_date)
+                # 收集URL - 優化滾動次數和時間
+                keyword_urls = scrape_post_urls_with_time(driver, max_scroll_attempts=50, cutoff_date=cutoff_date)
                 if keyword_urls:
                     all_post_urls.update(keyword_urls)  # 使用update避免重复
                     logger.info(f"✅ 关键字 '{current_keyword}' 收集到 {len(keyword_urls)} 个URL，累计: {len(all_post_urls)} 个")
