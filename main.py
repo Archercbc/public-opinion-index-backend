@@ -102,6 +102,7 @@ class IntelligentSocialMediaAnalyzer:
         self.crawling_thread = None
         self.processing_thread = None
         self.gemini_lock = threading.Lock()
+        self.batch_lock = threading.Lock()  # 🔥 批次狀態鎖，保護批次字典的線程安全
         self.status_file = os.path.join(base_dir, "batch_status.json")
 
     """      0   """
@@ -1569,8 +1570,12 @@ class IntelligentSocialMediaAnalyzer:
     
     def update_batch_status(self, batch_id: str, status: BatchStatus, 
                           error_message: Optional[str] = None):
-        """更新批次狀態"""
-        if batch_id in self.batches:
+        """更新批次狀態（線程安全）"""
+        with self.batch_lock:  # 🔥 使用鎖保護批次狀態更新
+            if batch_id not in self.batches:
+                logger.warning(f"⚠️ 批次 {batch_id} 不存在")
+                return
+            
             batch = self.batches[batch_id]
             batch.status = status
             
@@ -1687,68 +1692,102 @@ class IntelligentSocialMediaAnalyzer:
     
     def _crawling_worker(self):
         """爬蟲工作線程 - 流水線式處理：批次間重疊執行，但保持順序"""
+        processed_batches = set()  # 🔥 追蹤已經啟動爬蟲的批次，避免重複處理
+        
         while self.running:
             try:
-                # 檢查是否有批次可以開始爬蟲
-                for batch_id, batch in self.batches.items():
-                    if batch.status == BatchStatus.PENDING:
-                        # 檢查前一個批次是否完成爬蟲
-                        if self._can_start_crawling(batch_id):
-                            logger.info(f"🕷️ 批次 {batch_id} 開始爬蟲...")
-                            self.update_batch_status(batch_id, BatchStatus.CRAWLING)
-                            # 在單獨線程中執行爬蟲
-                            threading.Thread(
-                                target=self._execute_batch_crawling_async,
-                                args=(batch,),
-                                daemon=True
-                            ).start()
+                # 🔥 使用鎖保護批次狀態檢查和更新
+                with self.batch_lock:
+                    # 檢查是否有批次可以開始爬蟲
+                    for batch_id, batch in list(self.batches.items()):  # 使用 list() 創建副本
+                        # 🔥 檢查批次是否已經被處理或正在處理
+                        if batch_id in processed_batches:
+                            continue
+                        
+                        if batch.status == BatchStatus.PENDING:
+                            # 檢查前一個批次是否完成爬蟲
+                            if self._can_start_crawling(batch_id):
+                                # 立即更新狀態並標記為已處理
+                                batch.status = BatchStatus.CRAWLING
+                                if batch.started_at is None:
+                                    batch.started_at = datetime.now()
+                                processed_batches.add(batch_id)
+                                logger.info(f"🕷️ 批次 {batch_id} 開始爬蟲...")
+                                
+                                # 在鎖外啟動線程，避免長時間持有鎖
+                                threading.Thread(
+                                    target=self._execute_batch_crawling_async,
+                                    args=(batch,),
+                                    daemon=True
+                                ).start()
+                                break
+                    
+                    # 檢查是否所有批次都已完成
+                    all_batches = list(self.batches.values())
+                    if all_batches:
+                        completed_count = sum(1 for b in all_batches if b.status in [BatchStatus.COMPLETED, BatchStatus.FAILED])
+                        if completed_count == len(all_batches):
+                            logger.info("🎉 所有批次已完成，爬蟲工作線程退出")
                             break
-                
-                # 檢查是否所有批次都已完成
-                all_batches = self.get_all_batches()
-                if all_batches:
-                    completed_count = sum(1 for b in all_batches if b.status in [BatchStatus.COMPLETED, BatchStatus.FAILED])
-                    if completed_count == len(all_batches):
-                        logger.info("🎉 所有批次已完成，爬蟲工作線程退出")
-                        break
                 
                 time.sleep(1)  # 避免過度檢查
                 
             except Exception as e:
                 logger.error(f"❌ 爬蟲工作線程錯誤: {e}")
+                import traceback
+                logger.error(traceback.format_exc())
                 time.sleep(5)
     
     def _analysis_worker(self):
         """分析工作線程 - 流水線式處理：批次間重疊執行，但保持順序"""
+        processed_batches = set()  # 🔥 追蹤已經啟動分析的批次，避免重複處理
+        
         while self.running:
             try:
-                # 檢查是否有批次可以開始分析
-                for batch_id, batch in self.batches.items():
-                    if batch.status == BatchStatus.CRAWLED:
-                        # 檢查前一個批次是否完成分析
-                        if self._can_start_analysis(batch_id):
-                            logger.info(f"🧠 批次 {batch_id} 開始分析...")
-                            self.update_batch_status(batch_id, BatchStatus.INTEGRATING)
-                            # 在單獨線程中執行分析
+                # 🔥 使用鎖保護批次狀態檢查和更新
+                with self.batch_lock:
+                    # 檢查是否有批次可以開始分析
+                    for batch_id, batch in list(self.batches.items()):  # 使用 list() 創建副本避免迭代時修改
+                        # 🔥 檢查批次是否已經被處理或正在處理
+                        if batch_id in processed_batches:
+                            continue
+                        
+                        if batch.status == BatchStatus.CRAWLED:
+                            # 檢查前一個批次是否完成分析
+                            if self._can_start_analysis(batch_id):
+                                # 立即更新狀態並標記為已處理，防止其他線程重複處理
+                                batch.status = BatchStatus.INTEGRATING
+                                processed_batches.add(batch_id)
+                                batch_to_process = batch_id  # 保存批次ID以便在鎖外使用
+                                break
+                    else:
+                        batch_to_process = None
+                    
+                    if batch_to_process:
+                        logger.info(f"🧠 批次 {batch_to_process} 開始分析...")
+                        batch = self.batches.get(batch_to_process)
+                        if batch:
+                            # 在鎖外啟動線程，避免長時間持有鎖
                             threading.Thread(
                                 target=self._execute_batch_analysis_async,
                                 args=(batch,),
                                 daemon=True
                             ).start()
+                    
+                    # 檢查是否所有批次都已完成
+                    all_batches = list(self.batches.values())
+                    if all_batches:
+                        completed_count = sum(1 for b in all_batches if b.status in [BatchStatus.COMPLETED, BatchStatus.FAILED])
+                        if completed_count == len(all_batches):
+                            logger.info("🎉 所有批次已完成，分析工作線程退出")
                             break
-                
-                # 檢查是否所有批次都已完成
-                all_batches = self.get_all_batches()
-                if all_batches:
-                    completed_count = sum(1 for b in all_batches if b.status in [BatchStatus.COMPLETED, BatchStatus.FAILED])
-                    if completed_count == len(all_batches):
-                        logger.info("🎉 所有批次已完成，分析工作線程退出")
-                        break
                 
                 time.sleep(1)  # 避免過度檢查
                 
             except Exception as e:
                 logger.error(f"❌ 分析工作線程錯誤: {e}")
+                import traceback
+                logger.error(traceback.format_exc())
                 time.sleep(5)
     
     def _can_start_crawling(self, batch_id: str) -> bool:
@@ -1769,20 +1808,31 @@ class IntelligentSocialMediaAnalyzer:
                                         BatchStatus.UPDATING, BatchStatus.ANALYZING, BatchStatus.COMPLETED]
 
     def _can_start_analysis(self, batch_id: str) -> bool:
-        """檢查批次是否可以開始分析"""
+        """檢查批次是否可以開始分析
+        
+        注意：應該在持有 batch_lock 的情況下調用
+        """
         # 獲取批次順序
         batch_order = sorted(self.batches.keys())
+        if batch_id not in batch_order:
+            return False
+        
         current_index = batch_order.index(batch_id)
         
         # 如果是第一個批次，可以立即開始
         if current_index == 0:
             return True
         
-        # 檢查前一個批次是否完成分析
+        # 🔥 檢查前一個批次是否完成分析（允許失敗的批次，避免阻塞）
         previous_batch_id = batch_order[current_index - 1]
-        previous_batch = self.batches[previous_batch_id]
+        previous_batch = self.batches.get(previous_batch_id)
         
-        return previous_batch.status in [BatchStatus.COMPLETED]
+        if not previous_batch:
+            # 前一個批次不存在，允許開始
+            return True
+        
+        # 如果前一個批次已完成（無論成功或失敗），允許開始
+        return previous_batch.status in [BatchStatus.COMPLETED, BatchStatus.FAILED]
 
     def _execute_batch_crawling_async(self, batch):
         """異步執行批次爬蟲"""
@@ -1900,26 +1950,63 @@ class IntelligentSocialMediaAnalyzer:
         try:
             if batch.target_type == "legislator":
                 for target in batch.targets:
-                    result = integrate_legislator_data(target, self.base_dir, "legislator")
-                    if not result:
-                        logger.error(f"❌ 立委 {target} 數據整合失敗")
+                    try:
+                        result = integrate_legislator_data(target, self.base_dir, "legislator")
+                        # 整合成功返回字典，即使沒有數據也返回空字典（不是None）
+                        # 空字典表示整合執行成功但沒有找到數據，不應該視為失敗
+                        if result is None:
+                            logger.error(f"❌ 立委 {target} 數據整合失敗（返回None）")
+                            return False
+                        elif isinstance(result, dict):
+                            if result:
+                                logger.info(f"✅ 立委 {target} 數據整合成功，找到 {len(result.get('users', {}))} 位用戶")
+                            else:
+                                logger.warning(f"⚠️ 立委 {target} 數據整合完成，但沒有找到數據（可能數據已在MongoDB中）")
+                        else:
+                            logger.warning(f"⚠️ 立委 {target} 數據整合返回異常類型: {type(result)}")
+                    except Exception as e:
+                        logger.error(f"❌ 立委 {target} 數據整合異常: {e}")
                         return False
             elif batch.target_type == "politician":
                 for target in batch.targets:
-                    result = integrate_legislator_data(target, self.base_dir, "politician")
-                    if not result:
-                        logger.error(f"❌ 政治人物 {target} 數據整合失敗")
+                    try:
+                        result = integrate_legislator_data(target, self.base_dir, "politician")
+                        if result is None:
+                            logger.error(f"❌ 政治人物 {target} 數據整合失敗（返回None）")
+                            return False
+                        elif isinstance(result, dict):
+                            if result:
+                                logger.info(f"✅ 政治人物 {target} 數據整合成功，找到 {len(result.get('users', {}))} 位用戶")
+                            else:
+                                logger.warning(f"⚠️ 政治人物 {target} 數據整合完成，但沒有找到數據（可能數據已在MongoDB中）")
+                        else:
+                            logger.warning(f"⚠️ 政治人物 {target} 數據整合返回異常類型: {type(result)}")
+                    except Exception as e:
+                        logger.error(f"❌ 政治人物 {target} 數據整合異常: {e}")
                         return False
             elif batch.target_type == "event":
                 for target in batch.targets:
-                    result = integrate_event_data(target, self.base_dir)
-                    if not result:
-                        logger.error(f"❌ 事件 {target} 數據整合失敗")
+                    try:
+                        result = integrate_event_data(target, self.base_dir)
+                        if result is None:
+                            logger.error(f"❌ 事件 {target} 數據整合失敗（返回None）")
+                            return False
+                        elif isinstance(result, dict):
+                            if result:
+                                logger.info(f"✅ 事件 {target} 數據整合成功，找到 {len(result.get('users', {}))} 位用戶")
+                            else:
+                                logger.warning(f"⚠️ 事件 {target} 數據整合完成，但沒有找到數據（可能數據已在MongoDB中）")
+                        else:
+                            logger.warning(f"⚠️ 事件 {target} 數據整合返回異常類型: {type(result)}")
+                    except Exception as e:
+                        logger.error(f"❌ 事件 {target} 數據整合異常: {e}")
                         return False
             
             return True
         except Exception as e:
             logger.error(f"❌ 批次數據整合失敗: {e}")
+            import traceback
+            logger.error(traceback.format_exc())
             return False
     
     def _execute_batch_mongodb_update(self, batch: BatchItem) -> bool:

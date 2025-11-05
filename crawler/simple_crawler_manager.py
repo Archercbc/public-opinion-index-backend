@@ -559,25 +559,29 @@ class SimpleCrawlerManager:
             }
 
     def _complete_data_processing(self, targets: List[str], platforms: List[str], crawl_results: List[Dict], target_type: str = "legislator") -> Dict:
-        """完成數據處理流程"""
-        self.logger.info("COMPLETE: 開始完成數據處理流程...")
+        """完成數據處理流程
+        
+        注意：在異步模式下，這些步驟會由 main.py 的異步處理流程執行。
+        此處僅標記爬蟲階段完成，實際的數據整合、Gemini分析等步驟會由異步流程處理。
+        """
+        self.logger.info("COMPLETE: 爬蟲階段完成，等待異步處理流程執行數據整合和分析...")
         
         try:
-            # 數據整合 - 暫時跳過
-            self.logger.info("INTEGRATE: 數據整合暫時跳過...")
-            integration_result = {'success': True, 'message': '數據整合暫時跳過'}
+            # 數據整合 - 由異步處理流程執行
+            self.logger.info("INTEGRATE: 數據整合將由異步處理流程執行...")
+            integration_result = {'success': True, 'message': '數據整合將由異步處理流程執行'}
             
-            # Gemini 分析 - 暫時跳過
-            self.logger.info("ANALYZE: Gemini 分析暫時跳過...")
-            analysis_result = {'success': True, 'message': 'Gemini 分析暫時跳過'}
+            # Gemini 分析 - 由異步處理流程執行
+            self.logger.info("ANALYZE: Gemini 分析將由異步處理流程執行...")
+            analysis_result = {'success': True, 'message': 'Gemini 分析將由異步處理流程執行'}
             
-            # 最終數據處理 - 暫時跳過
-            self.logger.info("FINAL: 最終數據處理暫時跳過...")
-            final_result = {'success': True, 'message': '最終數據處理暫時跳過'}
+            # 最終數據處理 - 由異步處理流程執行
+            self.logger.info("FINAL: 最終數據處理將由異步處理流程執行...")
+            final_result = {'success': True, 'message': '最終數據處理將由異步處理流程執行'}
             
-            # 統計處理 - 暫時跳過
-            self.logger.info("STATS: 統計處理暫時跳過...")
-            stats_result = {'success': True, 'message': '統計處理暫時跳過'}
+            # 統計處理 - 由異步處理流程執行
+            self.logger.info("STATS: 統計處理將由異步處理流程執行...")
+            stats_result = {'success': True, 'message': '統計處理將由異步處理流程執行'}
             
             # 計算成功統計
             success_count = sum(1 for result in crawl_results if result.get('status') == 'success')
