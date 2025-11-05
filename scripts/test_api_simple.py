@@ -14,7 +14,7 @@ def test_api_keys():
     
     # 讀取 API keys
     try:
-        with open('api.json', 'r', encoding='utf-8') as f:
+        with open('../api.json', 'r', encoding='utf-8') as f:
             api_data = json.load(f)
         api_keys = api_data.get('api_keys', [])
         print(f"載入了 {len(api_keys)} 個 API keys")

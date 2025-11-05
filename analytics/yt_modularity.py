@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-YouTube Modularity 計算模組（基於留言回復關係與情感標籤）
+YouTube Modularity 計算模組（選項 A：只分析 POSITIVE 社群凝聚力）
 
 功能:
 - 從 backend/backups/data/youtube/legislator/*.json 讀取留言回復關係
 - 從 MongoDB crawler_data 查詢用戶的情感標籤（POSITIVE/NEGATIVE/NEUTRAL）
-- 只記錄 POSITIVE 用戶的互動（反對罷免，與立委同一立場）
+- 只處理 POSITIVE 用戶的互動（反對罷免，與立委同一立場）
+- 只將 POSITIVE 用戶加入圖中作為節點，不包含 NEGATIVE/NEUTRAL 用戶
 - 以「留言回復關係」建構使用者-使用者無向加權圖
-- 基於情感標籤進行社群劃分，計算 Modularity 值
+- 計算 POSITIVE 社群的凝聚力（單一社群相對於整個網路的 Modularity）
 
 使用方式（需於 venv 中執行）:
   python -m analytics.yt_modularity
@@ -17,9 +18,11 @@ YouTube Modularity 計算模組（基於留言回復關係與情感標籤）
   python -m analytics.yt_modularity --targets 羅智強 鄭麗文
 
 注意:
-- POSITIVE = 反對罷免 = 與立委同一立場（要記錄）
-- NEGATIVE = 支持罷免（也要記錄，但不只記錄 positive）
-- 社群劃分基於情感標籤（POSITIVE/NEGATIVE/NEUTRAL），不是演算法
+- POSITIVE = 反對罷免 = 與立委同一立場
+- 此版本只分析「反對罷免」群體的凝聚力，不計算「支持 vs 反對」的分離度
+- 不加入 NEGATIVE/NEUTRAL 用戶作為節點
+- Q 值反映「POSITIVE 社群凝聚力」，不是「雙社群分離度」
+- 若要計算真正的雙社群 Modularity，請使用 yt_modularity_full.py
 - 詳細公式說明請參考 modularity_formula_explanation.md
 """
 
@@ -50,7 +53,7 @@ logger = logging.getLogger(__name__)
 
 
 class YouTubeModularityAnalyzer:
-    """YouTube Modularity 計算器（基於留言回復關係與情感標籤）"""
+    """YouTube Modularity 計算器（選項 A：只分析 POSITIVE 社群凝聚力）"""
 
     def __init__(
         self,
@@ -110,19 +113,18 @@ class YouTubeModularityAnalyzer:
             sentiment = (doc.get("情感標籤") or "").strip().upper()
             
             if user_name and sentiment in ["POSITIVE", "NEGATIVE", "NEUTRAL"]:
-                # 移除 @ 符號
-                user_name_clean = user_name.replace("@", "")
-                self.user_sentiments[user_name_clean] = sentiment
+                # 不移除 @ 符號（MongoDB 直接存包含 @）
+                self.user_sentiments[user_name] = sentiment
                 count += 1
 
         logger.info(f"載入 {count} 個用戶的情感標籤")
 
     def _normalize_username(self, username: str) -> str:
-        """正規化用戶名（移除 @ 符號）"""
-        return username.replace("@", "").strip()
+        """正規化用戶名（不移除 @ 符號，MongoDB 直接存包含 @）"""
+        return username.strip()
 
     def _get_user_sentiment(self, username: str) -> Optional[str]:
-        """取得用戶的情感標籤"""
+        """取得用戶的情感標籤（找不到用戶不預設為 NEUTRAL）"""
         normalized = self._normalize_username(username)
         return self.user_sentiments.get(normalized)
 
@@ -187,16 +189,19 @@ class YouTubeModularityAnalyzer:
         video_to_legislator: Dict[str, str],
     ) -> Tuple[nx.Graph, Dict[str, str]]:
         """
-        建立留言回復關係圖（所有用戶都加入，但只記錄 POSITIVE 用戶的互動）
+        建立留言回復關係圖（只建立 POSITIVE 用戶的互動網路）
         
         邏輯：
-        1. 所有用戶（POSITIVE/NEGATIVE/NEUTRAL）都加入圖中作為節點
-        2. 只記錄 POSITIVE 用戶發起的互動作為邊：
+        1. 只處理 POSITIVE 用戶，不加入 NEGATIVE/NEUTRAL 用戶作為節點
+        2. 只記錄 POSITIVE 用戶的互動作為邊：
            - POSITIVE 用戶在立委貼文下留言 → 邊：user ←→ 立委
            - POSITIVE 用戶回覆其他 POSITIVE 用戶 → 邊：user_a ←→ user_b
-        3. 其他情況：用戶在圖中，但沒有邊
+        3. 這樣可以計算 POSITIVE 社群的凝聚力（單一社群相對於整個網路的 Modularity）
         
-        這樣可以正確計算雙社群 Modularity（POSITIVE vs NEGATIVE）
+        意義：
+        - 只分析「反對罷免」群體的互動模式
+        - Q 值反映 POSITIVE 用戶的內部凝聚力
+        - 不計算「支持 vs 反對」的分離度（若要計算，請使用 yt_modularity_full.py）
         """
         graph = nx.Graph()
         node_sentiments: Dict[str, str] = {}
@@ -226,22 +231,23 @@ class YouTubeModularityAnalyzer:
                 if not main_user:
                     continue
 
-                # 取得主留言者的情感標籤（無論是否 POSITIVE 都記錄）
-                main_sentiment = self._get_user_sentiment(main_user_raw) or "NEUTRAL"
-                node_sentiments[main_user] = main_sentiment
+                # 取得主留言者的情感標籤（找不到用戶不預設為 NEUTRAL）
+                main_sentiment = self._get_user_sentiment(main_user_raw)
                 
-                # 🔹 所有用戶都加入圖中作為節點（即使沒有邊）
-                if not graph.has_node(main_user):
-                    graph.add_node(main_user)
-
-                # 🔹 規則 1：若主留言者是 POSITIVE，建立邊：user ←→ 立委
+                # 🔹 只處理 POSITIVE 用戶（找不到情感標籤的用戶跳過）
                 if main_sentiment == "POSITIVE":
+                    # 加入節點
+                    if not graph.has_node(main_user):
+                        graph.add_node(main_user)
+                        node_sentiments[main_user] = "POSITIVE"
+                    
+                    # 建立與立委的邊
                     if graph.has_edge(main_user, legislator_name):
                         graph[main_user][legislator_name]["weight"] += 1
                     else:
                         graph.add_edge(main_user, legislator_name, weight=1)
 
-                # 處理回覆
+                # 處理回覆（只記錄 POSITIVE ←→ POSITIVE）
                 replies = comment_item.get("回覆", [])
                 for reply in replies:
                     reply_user_raw = reply.get("回覆留言用戶", "").strip()
@@ -250,16 +256,17 @@ class YouTubeModularityAnalyzer:
                     if not reply_user:
                         continue
 
-                    # 取得回覆者的情感標籤（無論是否 POSITIVE 都記錄）
-                    reply_sentiment = self._get_user_sentiment(reply_user_raw) or "NEUTRAL"
-                    node_sentiments[reply_user] = reply_sentiment
+                    # 取得回覆者的情感標籤（找不到用戶不預設為 NEUTRAL）
+                    reply_sentiment = self._get_user_sentiment(reply_user_raw)
                     
-                    # 🔹 所有回覆用戶都加入圖中作為節點（即使沒有邊）
-                    if not graph.has_node(reply_user):
-                        graph.add_node(reply_user)
-                    
-                    # 🔹 規則 2：若回覆者是 POSITIVE 且主留言者也是 POSITIVE，建立邊
+                    # 🔹 只處理 POSITIVE 用戶之間的回覆（找不到情感標籤的用戶跳過）
                     if reply_sentiment == "POSITIVE" and main_sentiment == "POSITIVE" and reply_user != main_user:
+                        # 加入節點
+                        if not graph.has_node(reply_user):
+                            graph.add_node(reply_user)
+                            node_sentiments[reply_user] = "POSITIVE"
+                        
+                        # 建立邊
                         if graph.has_edge(reply_user, main_user):
                             graph[reply_user][main_user]["weight"] += 1
                         else:
@@ -272,19 +279,25 @@ class YouTubeModularityAnalyzer:
         node_sentiments: Dict[str, str]
     ) -> Tuple[float, float, Dict[str, List[str]]]:
         """
-        計算雙社群 Modularity（POSITIVE vs NEGATIVE）
+        手動計算單一社群的凝聚力（POSITIVE 社群相對於整個網路）
         
-        公式：
+        公式（手動計算，不使用 NetworkX）：
         Q = (1/2m) × Σ [A_uv - (k_u × k_v)/(2m)] × δ(c_u, c_v)
         
         其中：
-        - δ(c_u, c_v) = 1 當 u 和 v 屬於同一社群（都是 POSITIVE 或都是 NEGATIVE）
-        - δ(c_u, c_v) = 0 當 u 和 v 屬於不同社群
+        - 只有一個社群：POSITIVE（圖中所有節點都是 POSITIVE）
+        - δ(c_u, c_v) = 1（因為所有節點都在同一社群）
         
         意義：
-        - Q > 0：同立場用戶傾向彼此互動（分群明顯）
-        - Q ≈ 0：互動是隨機的（沒有明顯分群）
-        - Q < 0：對立陣營互嗆（POSITIVE 常與 NEGATIVE 互動）
+        - Q > 0：POSITIVE 用戶的互動比隨機預期更密集（凝聚力高）
+        - Q ≈ 0：POSITIVE 用戶的互動接近隨機分布
+        - Q < 0：POSITIVE 用戶的互動比隨機預期更稀疏（凝聚力低）
+        
+        注意：
+        - 此值反映「POSITIVE 社群凝聚力」，不是「雙社群分離度」
+        - 不包含 NEGATIVE/NEUTRAL 用戶，因此無法反映「支持 vs 反對」的對立程度
+        - 若要計算真正的雙社群 Modularity，請使用 yt_modularity_full.py
+        - 完全手動計算，不使用 NetworkX 的 modularity 函數
         
         回傳：(modularity 值, 矩陣密度, 按社群分組的節點列表)
         """
@@ -295,101 +308,55 @@ class YouTubeModularityAnalyzer:
         total_weight = sum(data.get('weight', 1) for _, _, data in graph.edges(data=True))
         m = total_weight
 
-        # 🔹 雙社群劃分：POSITIVE 和 NEGATIVE
-        positive_community = {node for node in graph.nodes() if node_sentiments.get(node) == "POSITIVE"}
-        negative_community = {node for node in graph.nodes() if node_sentiments.get(node) == "NEGATIVE"}
-        neutral_community = {node for node in graph.nodes() if node_sentiments.get(node) == "NEUTRAL"}
+        # 🔹 只有一個社群：POSITIVE（圖中所有節點都是 POSITIVE）
+        positive_community = set(graph.nodes())
+        communities = [positive_community]
 
-        # 建立社群列表（只包含有節點的社群）
-        communities = []
-        if len(positive_community) > 0:
-            communities.append(positive_community)
-        if len(negative_community) > 0:
-            communities.append(negative_community)
-        if len(neutral_community) > 0:
-            communities.append(neutral_community)
-
-        if len(communities) == 0:
+        if len(communities) == 0 or len(positive_community) == 0:
             return 0.0, 0.0, {}
 
-        # 調試：檢查邊的分佈
-        positive_edges = 0
-        negative_edges = 0
-        cross_edges = 0
-        
-        for u, v, data in graph.edges(data=True):
-            u_sentiment = node_sentiments.get(u)
-            v_sentiment = node_sentiments.get(v)
-            weight = data.get('weight', 1)
-            
-            if u_sentiment == "POSITIVE" and v_sentiment == "POSITIVE":
-                positive_edges += weight
-            elif u_sentiment == "NEGATIVE" and v_sentiment == "NEGATIVE":
-                negative_edges += weight
-            else:
-                cross_edges += weight
-        
-        # 🔹 關鍵問題：如果所有邊都在 POSITIVE 內部，且 NEGATIVE 都是孤立節點
-        # NetworkX 的 modularity 會把孤立節點也算入，導致 Q 值被稀釋
-        # 解決方案：手動計算 Modularity，只考慮有邊的節點
-        
+        # 手動計算單一社群的凝聚力（NetworkX 在只有一個社群時會返回 0，但我們需要實際值）
+        # 當所有節點都在同一社群時，δ = 1，所以公式簡化為：
+        # Q = (1/2m) × Σ [A_uv - (k_u × k_v)/(2m)] × 1
         if m == 0:
             modularity_value = 0.0
-        elif len(communities) == 1:
-            # 只有一個社群，無法計算分離度
-            modularity_value = 0.0
         else:
-            # 手動計算 Modularity（根據實際公式）
-            # Q = (1/2m) × Σ [A_uv - (k_u × k_v)/(2m)] × δ(c_u, c_v)
-            
             # 計算所有節點的度數
             node_degrees = {}
             for node in graph.nodes():
                 degree = sum(data.get('weight', 1) for _, _, data in graph.edges(node, data=True))
                 node_degrees[node] = degree
             
-            # 手動計算 Q 值
+            # 手動計算 Q 值（所有邊都在同一社群，δ = 1）
             q_sum = 0.0
             for u, v, data in graph.edges(data=True):
                 weight = data.get('weight', 1)
-                u_sentiment = node_sentiments.get(u)
-                v_sentiment = node_sentiments.get(v)
                 
-                # δ(c_u, c_v) = 1 如果同社群
-                if u_sentiment == v_sentiment:
-                    delta = 1.0
-                else:
-                    delta = 0.0
+                # δ = 1（因為所有節點都在同一社群）
+                delta = 1.0
                 
                 # 計算期望值
                 k_u = node_degrees.get(u, 0)
                 k_v = node_degrees.get(v, 0)
                 expected = (k_u * k_v) / (2 * m) if m > 0 else 0.0
                 
-                # 累加貢獻
+                # 累加貢獻：(實際權重 - 預期權重) × δ
                 q_sum += (weight - expected) * delta
             
             modularity_value = q_sum / (2 * m) if m > 0 else 0.0
-            
-            # 驗證：如果 NetworkX 的結果差異很大，記錄警告
-            nx_value = nx.algorithms.community.modularity(graph, communities, weight="weight")
-            if abs(modularity_value - nx_value) > 1e-6:
-                logger.warning(f"手動計算 Q={modularity_value:.6f}, NetworkX Q={nx_value:.6f}, 差異={abs(modularity_value - nx_value):.6f}")
-                logger.warning(f"邊分佈：POSITIVE內部={positive_edges}, NEGATIVE內部={negative_edges}, 跨社群={cross_edges}, 總邊數={m}")
 
         # 計算矩陣密度
         n_nodes = graph.number_of_nodes()
         max_possible_edges = n_nodes * (n_nodes - 1) / 2
         matrix_density = graph.number_of_edges() / max_possible_edges if max_possible_edges > 0 else 0.0
 
-        # 輸出社群資訊
-        communities_output = {}
-        if len(positive_community) > 0:
-            communities_output["POSITIVE"] = sorted(list(positive_community))
-        if len(negative_community) > 0:
-            communities_output["NEGATIVE"] = sorted(list(negative_community))
-        if len(neutral_community) > 0:
-            communities_output["NEUTRAL"] = sorted(list(neutral_community))
+        # 輸出社群資訊（只有 POSITIVE）
+        communities_output = {
+            "POSITIVE": sorted(list(positive_community))
+        }
+
+        logger.info(f"POSITIVE 社群凝聚力計算：節點數={len(positive_community)}, 邊數={graph.number_of_edges()}, "
+                   f"總權重={m}, Q值={modularity_value:.6f}")
 
         return float(modularity_value), float(matrix_density), communities_output
 
@@ -415,22 +382,22 @@ class YouTubeModularityAnalyzer:
         # 計算 Modularity 及相關指標
         modularity_value, matrix_density, communities = self._compute_modularity_by_sentiment(graph, node_sentiments)
 
-        # 統計各社群的節點數
+        # 統計各社群的節點數（只有 POSITIVE）
         community_sizes = {sentiment: len(nodes) for sentiment, nodes in communities.items()}
         
         # 計算總邊數 m（權重總和）
         total_weight = sum(data.get('weight', 1) for _, _, data in graph.edges(data=True))
         
-        # 計算社群佔比
+        # 計算社群佔比（只有 POSITIVE，所以佔比為 100%）
         total_nodes = graph.number_of_nodes()
-        positive_ratio = (community_sizes.get("POSITIVE", 0) / total_nodes * 100) if total_nodes > 0 else 0.0
-        negative_ratio = (community_sizes.get("NEGATIVE", 0) / total_nodes * 100) if total_nodes > 0 else 0.0
+        positive_ratio = 100.0 if total_nodes > 0 else 0.0
+        negative_ratio = 0.0  # 不包含 NEGATIVE 用戶
         
-        # 建立情感分布字典（用於輸出）
+        # 建立情感分布字典（用於輸出，只有 POSITIVE）
         sentiment_distribution = {
             "POSITIVE": community_sizes.get("POSITIVE", 0),
-            "NEGATIVE": community_sizes.get("NEGATIVE", 0),
-            "NEUTRAL": community_sizes.get("NEUTRAL", 0),
+            "NEGATIVE": 0,  # 不包含 NEGATIVE
+            "NEUTRAL": 0,   # 不包含 NEUTRAL
         }
 
         result = {
@@ -533,7 +500,7 @@ class YouTubeModularityAnalyzer:
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Compute YouTube modularity from JSON files and MongoDB sentiment labels")
+    parser = argparse.ArgumentParser(description="Compute YouTube modularity (option A: POSITIVE community cohesion only)")
     parser.add_argument("--targets", nargs="+", default=None, help="目標名單（例如立委名），省略則處理所有資料")
     parser.add_argument("--target-type", default="legislator", choices=["legislator", "politician", "event"], help="目標類型")
     parser.add_argument("--backup-dir", default=None, help="YouTube JSON 資料目錄（預設：專案根目錄/backend/backups/data/youtube）")
@@ -544,12 +511,12 @@ def parse_args() -> argparse.Namespace:
 
 
 def save_results_to_csv(results: List[Dict[str, Any]], output_path: str) -> None:
-    """將結果儲存為 CSV 檔案"""
+    """將結果儲存為 CSV 檔案（包含完整結果和排序結果）"""
     if not results:
         logger.warning("沒有結果可儲存")
         return
     
-    # 定義 CSV 欄位順序（參考 Threads 格式）
+    # 定義 CSV 欄位順序
     fieldnames = [
         "立委",
         "Q值",
@@ -568,7 +535,7 @@ def save_results_to_csv(results: List[Dict[str, Any]], output_path: str) -> None
     rows = []
     for result in results:
         sentiment_dist_str = str(result["sentiment_distribution"]).replace("'", '"')
-        rows.append({
+        row = {
             "立委": result["legislator_name"],
             "Q值": f"{result['modularity']:.6f}",
             "總用戶數": result["num_nodes"],
@@ -580,7 +547,13 @@ def save_results_to_csv(results: List[Dict[str, Any]], output_path: str) -> None
             "矩陣密度": f"{result['matrix_density']:.10f}",
             "情感分布": sentiment_dist_str,
             "影片數量": result["num_videos"],
-        })
+        }
+        row['Q值_float'] = result['modularity']  # 用於排序
+        rows.append(row)
+    
+    # 按 Q 值排序
+    sorted_high_to_low = sorted(rows, key=lambda x: x['Q值_float'], reverse=True)
+    sorted_low_to_high = sorted(rows, key=lambda x: x['Q值_float'])
     
     # 寫入 CSV
     output_file = Path(output_path)
@@ -588,11 +561,40 @@ def save_results_to_csv(results: List[Dict[str, Any]], output_path: str) -> None
     
     with open(output_file, 'w', encoding='utf-8-sig', newline='') as f:
         writer = csv.DictWriter(f, fieldnames=fieldnames)
+        
+        # === 第一個區塊：完整結果 ===
         writer.writeheader()
-        writer.writerows(rows)
+        for row in rows:
+            row_dict = {k: row[k] for k in fieldnames}
+            writer.writerow(row_dict)
+        
+        # 寫入分隔
+        writer.writerow({})
+        writer.writerow({})
+        
+        # === 第二個區塊：Q 值較高者（前 20 名）===
+        writer.writerow({fieldnames[0]: "=== A版本（POSITIVE社群凝聚力） Q 值較高者（前 20 名）==="})
+        writer.writerow({})
+        writer.writeheader()
+        for row in sorted_high_to_low[:20]:
+            row_dict = {k: row[k] for k in fieldnames}
+            writer.writerow(row_dict)
+        
+        # 寫入分隔
+        writer.writerow({})
+        writer.writerow({})
+        
+        # === 第三個區塊：Q 值較低者（後 20 名）===
+        writer.writerow({fieldnames[0]: "=== A版本（POSITIVE社群凝聚力） Q 值較低者（後 20 名）==="})
+        writer.writerow({})
+        writer.writeheader()
+        for row in sorted_low_to_high[:20]:
+            row_dict = {k: row[k] for k in fieldnames}
+            writer.writerow(row_dict)
     
     logger.info(f"結果已儲存至: {output_file.resolve()}")
-    logger.info(f"共 {len(rows)} 筆資料")
+    logger.info(f"共 {len(rows)} 筆資料（包含完整結果和排序結果）")
+
 
 def main() -> None:
     logging.basicConfig(
@@ -603,28 +605,33 @@ def main() -> None:
     analyzer = YouTubeModularityAnalyzer(args.backup_dir, args.mongo_uri, args.db_name)
     try:
         results = analyzer.analyze(args.targets, args.target_type)
-        logger.info(f"YouTube modularity 計算完成，共分析 {len(results)} 位立委")
+        logger.info(f"YouTube modularity (POSITIVE 社群凝聚力) 計算完成，共分析 {len(results)} 位立委")
         
-        # 儲存為 CSV
+        # 儲存為 CSV（包含完整結果和排序結果）
         save_results_to_csv(results, args.output)
         
         # 顯示摘要
-        print("\n=== 分析摘要 ===")
+        print("\n=== POSITIVE 社群凝聚力分析摘要 ===")
         print(f"共分析 {len(results)} 位立委")
+        print("注意：此版本只分析 POSITIVE 用戶的凝聚力，不包含 NEGATIVE/NEUTRAL 用戶")
         if results:
             total_nodes = sum(r["num_nodes"] for r in results)
             total_edges = sum(r["num_edges"] for r in results)
             avg_modularity = sum(r["modularity"] for r in results) / len(results)
-            print(f"總節點數: {total_nodes}")
+            print(f"總節點數 (POSITIVE): {total_nodes}")
             print(f"總邊數: {total_edges}")
-            print(f"平均 Modularity: {avg_modularity:.6f}")
+            print(f"平均 Modularity (POSITIVE 凝聚力): {avg_modularity:.6f}")
+            print(f"\nQ 值意義：")
+            print(f"  Q > 0：POSITIVE 用戶的互動比隨機預期更密集（凝聚力高）")
+            print(f"  Q ≈ 0：POSITIVE 用戶的互動接近隨機分布")
+            print(f"  Q < 0：POSITIVE 用戶的互動比隨機預期更稀疏（凝聚力低）")
             
             # 顯示前5名（按 modularity 排序）
             sorted_results = sorted(results, key=lambda x: x["modularity"], reverse=True)
-            print("\n=== Modularity 前5名 ===")
+            print("\n=== POSITIVE 社群凝聚力前5名 ===")
             for i, result in enumerate(sorted_results[:5], 1):
                 print(f"{i}. {result['legislator_name']}: {result['modularity']:.6f} "
-                      f"(節點: {result['num_nodes']}, 邊: {result['num_edges']})")
+                      f"(POSITIVE節點: {result['num_nodes']}, 邊: {result['num_edges']})")
     finally:
         analyzer.close()
 
