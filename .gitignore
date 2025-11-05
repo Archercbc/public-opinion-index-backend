@@ -59,7 +59,7 @@ api.json
 # Data analysis files
 *.xlsx
 *.xls
-*.csv
+
 
 # JSON data files (but keep config files)
 *.json
