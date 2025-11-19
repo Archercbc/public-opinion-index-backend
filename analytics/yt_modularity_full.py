@@ -1165,7 +1165,20 @@ class YouTubeModularityAnalyzerFull:
         # 建立 影片網址 -> 立委名稱 的映射（用於建圖時識別影片屬於哪位立委）
         video_to_legislator = {video.get("影片網址", ""): legislator_name for video in legislator_videos}
         
-        # 🔹 步驟 1：檢測並過濾機器人或大量重複發言
+        # 🔹 步驟 1：計算「沒過濾」的 Q 值（使用原始資料）
+        logger.info(f"{legislator_name}: 開始計算沒過濾的 Q 值...")
+        graph_no_filter, node_sentiments_no_filter = self._build_reply_graph(legislator_videos, video_to_legislator)
+        
+        modularity_no_filter = 0.0
+        if graph_no_filter.number_of_nodes() > 0:
+            modularity_no_filter, _, _, _ = self._compute_modularity_by_sentiment(
+                graph_no_filter, node_sentiments_no_filter
+            )
+            logger.info(f"{legislator_name}: 沒過濾的 Q 值 = {modularity_no_filter:.6f}")
+        else:
+            logger.warning(f"{legislator_name}: 沒過濾的圖中沒有節點")
+        
+        # 🔹 步驟 2：檢測並過濾機器人或大量重複發言
         # 使用平均值 + 3標準差作為閾值，移除發言次數異常的用戶
         filtered_videos, spam_stats = self._detect_and_filter_spam(legislator_videos, video_to_legislator)
         
@@ -1174,20 +1187,21 @@ class YouTubeModularityAnalyzerFull:
                    f"過濾用戶數={spam_stats['filtered_users']}, "
                    f"過濾相似留言數={spam_stats.get('filtered_similar_comments', 0)}")
         
-        # 🔹 步驟 2：建圖：建立包含所有用戶互動的網路圖（使用過濾後的資料）
+        # 🔹 步驟 3：建圖：建立包含所有用戶互動的網路圖（使用過濾後的資料）
         graph, node_sentiments = self._build_reply_graph(filtered_videos, video_to_legislator)
         
         # 如果圖中沒有節點，跳過分析
         if graph.number_of_nodes() == 0:
-            logger.warning(f"{legislator_name}: 沒有節點，跳過")
+            logger.warning(f"{legislator_name}: 過濾後沒有節點，跳過")
             return None
         
         logger.info(f"{legislator_name}: 建圖完成 - {graph.number_of_nodes()} 個節點，{graph.number_of_edges()} 條邊")
         
-        # 計算 Modularity 及相關指標
+        # 計算「有過濾」的 Modularity 及相關指標
         modularity_value, matrix_density, communities, edge_distribution = self._compute_modularity_by_sentiment(
             graph, node_sentiments
         )
+        logger.info(f"{legislator_name}: 有過濾的 Q 值 = {modularity_value:.6f}")
 
         # 統計各社群的節點數
         community_sizes = {sentiment: len(nodes) for sentiment, nodes in communities.items()}
@@ -1217,13 +1231,29 @@ class YouTubeModularityAnalyzerFull:
             "NEUTRAL": community_sizes.get("NEUTRAL", 0),
         }
 
+        # 計算過濾統計比例
+        total_comments = spam_stats["total_comments"]
+        valid_comments = spam_stats["valid_comments"]
+        total_users = spam_stats["total_users"]
+        filtered_users = spam_stats["filtered_users"]
+        
+        # 留言過濾率 = (總留言數 - 有效留言數) / 總留言數 * 100%
+        comment_filter_rate = ((total_comments - valid_comments) / total_comments * 100) if total_comments > 0 else 0.0
+        
+        # 機器人數量百分比 = 過濾用戶數 / 總用戶數 * 100%
+        bot_percentage = (filtered_users / total_users * 100) if total_users > 0 else 0.0
+        
+        # 有過濾 vs 沒過濾的比例 = 有效留言數 / 總留言數 * 100%
+        filtered_vs_unfiltered_ratio = (valid_comments / total_comments * 100) if total_comments > 0 else 0.0
+        
         # 組裝分析結果字典（包含過濾統計資訊）
         result = {
             "legislator_name": legislator_name,
             "num_nodes": graph.number_of_nodes(),  # 總節點數
             "num_edges": graph.number_of_edges(),  # 總邊數（不考慮權重）
             "total_weight_m": total_weight,  # 總邊權重
-            "modularity": modularity_value,  # Modularity 值
+            "modularity": modularity_value,  # Modularity 值（有過濾）
+            "modularity_no_filter": modularity_no_filter,  # Modularity 值（沒過濾）
             "matrix_density": matrix_density,  # 矩陣密度
             "positive_nodes": community_sizes.get("POSITIVE", 0),  # POSITIVE 節點數
             "negative_nodes": community_sizes.get("NEGATIVE", 0),  # NEGATIVE 節點數
@@ -1248,6 +1278,10 @@ class YouTubeModularityAnalyzerFull:
             "mean_comments": spam_stats["mean_comments"],  # 平均發言數
             "std_comments": spam_stats["std_comments"],  # 標準差
             "threshold": spam_stats["threshold"],  # 過濾閾值（平均值+3標準差）
+            # 過濾統計比例
+            "comment_filter_rate": comment_filter_rate,  # 留言過濾率（%）
+            "bot_percentage": bot_percentage,  # 機器人數量百分比（%）
+            "filtered_vs_unfiltered_ratio": filtered_vs_unfiltered_ratio,  # 有過濾 vs 沒過濾的比例（%）
             # 完整的過濾統計資訊（用於 Excel 輸出）
             "spam_stats": spam_stats,  # 包含 filtered_users_details 和 filtered_comments_details
         }
@@ -1440,10 +1474,13 @@ def save_results_to_excel(results: List[Dict[str, Any]], output_path: str) -> No
                 spam_stats = result.get("spam_stats", {})
                 overview_data.append({
                     "立委": result["legislator_name"],
-                    "Q值": f"{result['modularity']:.6f}",
+                    "Q值（有過濾）": f"{result['modularity']:.6f}",
+                    "Q值（沒過濾）": f"{result.get('modularity_no_filter', 0):.6f}",
                     "總留言數": spam_stats.get("total_comments", 0),
                     "有效留言數": spam_stats.get("valid_comments", 0),
-                    "留言過濾率": f"{(1 - spam_stats.get('valid_comments', 0) / max(spam_stats.get('total_comments', 1), 1)) * 100:.1f}%",
+                    "留言過濾率": f"{result.get('comment_filter_rate', 0):.1f}%",
+                    "機器人數量百分比": f"{result.get('bot_percentage', 0):.1f}%",
+                    "有過濾vs沒過濾比例": f"{result.get('filtered_vs_unfiltered_ratio', 0):.1f}%",
                     "總回覆數": spam_stats.get("total_replies", 0),
                     "有效回覆數": spam_stats.get("valid_replies", 0),
                     "總用戶數": spam_stats.get("total_users", 0),
@@ -1581,9 +1618,13 @@ def save_results_to_csv(results: List[Dict[str, Any]], output_path: str) -> None
     # 定義 CSV 欄位順序（包含邊分佈資訊和過濾統計資訊）
     fieldnames = [
         "立委",
-        "Q值",
+        "Q值（有過濾）",
+        "Q值（沒過濾）",
         "總留言數",
         "有效留言數",
+        "留言過濾率",
+        "機器人數量百分比",
+        "有過濾vs沒過濾比例",
         "總回覆數",
         "有效回覆數",
         "總用戶數",
@@ -1619,9 +1660,13 @@ def save_results_to_csv(results: List[Dict[str, Any]], output_path: str) -> None
         # 建立一行資料（包含過濾統計資訊）
         row = {
             "立委": result["legislator_name"],
-            "Q值": f"{result['modularity']:.6f}",  # 格式化為 6 位小數
+            "Q值（有過濾）": f"{result['modularity']:.6f}",  # 格式化為 6 位小數
+            "Q值（沒過濾）": f"{result.get('modularity_no_filter', 0):.6f}",  # 沒過濾的 Q 值
             "總留言數": result.get("total_comments", 0),  # 過濾前的總留言數
             "有效留言數": result.get("valid_comments", 0),  # 過濾後的有效留言數
+            "留言過濾率": f"{result.get('comment_filter_rate', 0):.1f}%",  # 留言過濾率
+            "機器人數量百分比": f"{result.get('bot_percentage', 0):.1f}%",  # 機器人數量百分比
+            "有過濾vs沒過濾比例": f"{result.get('filtered_vs_unfiltered_ratio', 0):.1f}%",  # 有過濾 vs 沒過濾的比例
             "總回覆數": result.get("total_replies", 0),  # 過濾前的總回覆數
             "有效回覆數": result.get("valid_replies", 0),  # 過濾後的有效回覆數
             "總用戶數": result.get("total_users", 0),  # 過濾前的總用戶數
@@ -1647,6 +1692,7 @@ def save_results_to_csv(results: List[Dict[str, Any]], output_path: str) -> None
             "影片數量": result["num_videos"],
         }
         row['Q值_float'] = result['modularity']  # 用於排序的臨時欄位（不會寫入 CSV）
+        row['Q值_float_no_filter'] = result.get('modularity_no_filter', 0)  # 沒過濾的 Q 值（用於排序）
         rows.append(row)
     
     # 按 Q 值排序（用於後續的排序區塊）
