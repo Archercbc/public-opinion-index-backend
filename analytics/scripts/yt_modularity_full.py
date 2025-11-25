@@ -1415,7 +1415,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--targets", nargs="+", default=None, help="目標名單（例如立委名），省略則處理所有資料")
     parser.add_argument("--target-type", default="legislator", choices=["legislator", "politician", "event"], help="目標類型")
     parser.add_argument("--backup-dir", default=None, help="YouTube JSON 資料目錄（預設：專案根目錄/backend/backups/data/youtube）")
-    parser.add_argument("--output", default="youtube_modularity_full_results_new.xlsx", help="輸出 Excel 檔案路徑（NEW 邏輯版本，多分頁格式）")
+    parser.add_argument("--output", default="outputs/modularity/youtube_modularity_full_results_new.xlsx", help="輸出 Excel 檔案路徑（NEW 邏輯版本，多分頁格式）")
     parser.add_argument("--mongo-uri", default="mongodb://localhost:27017/", help="MongoDB 連線字串")
     parser.add_argument("--db-name", default="legislator_recall", help="MongoDB 資料庫名稱")
     return parser.parse_args()
@@ -1455,8 +1455,8 @@ def save_results_to_excel(results: List[Dict[str, Any]], output_path: str) -> No
     
     # 處理輸出路徑：如果是相對路徑，相對於 analytics 目錄
     if not Path(output_path).is_absolute():
-        # 取得 analytics 目錄（當前檔案所在目錄）
-        analytics_dir = Path(__file__).parent
+        # 取得 analytics 目錄（當前檔案在 scripts/ 子目錄，需要回到 analytics/）
+        analytics_dir = Path(__file__).parent.parent
         output_file = analytics_dir / output_path
     else:
         output_file = Path(output_path)
