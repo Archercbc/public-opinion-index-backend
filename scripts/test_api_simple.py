@@ -34,7 +34,7 @@ def test_api_keys():
             genai.configure(api_key=api_key)
             
             # 創建模型
-            model = genai.GenerativeModel('gemini-2.5-flash-lite')
+            model = genai.GenerativeModel('gemini-2.0-flash-lite')
             
             # 發送測試請求
             start_time = time.time()

@@ -341,7 +341,9 @@ class SimpleCrawlerManager:
     def _crawl_threads_single_legislator(self, target: str, target_type: str) -> int:
         """爬取單一目標的 Threads 資料"""
         try:
-            result = crawl_threads_all_in_one(name=target, target_type=target_type)
+            # 注意：URL 已經在 _collect_threads_urls_single_login 階段收集完成並保存到文件
+            # 因此這裡應該跳過 URL 收集，直接讀取現有文件並爬取資料
+            result = crawl_threads_all_in_one(name=target, target_type=target_type, skip_url_collection=True)
             if isinstance(result, dict) and result.get('success'):
                 return result.get('count', 0)
             return 0

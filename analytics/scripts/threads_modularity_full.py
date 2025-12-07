@@ -32,17 +32,22 @@ Threads Modularity 計算模組（選項 B：真正的雙社群 Modularity - NEW
     - 統計資訊：過濾的相似留言數
 
 【階段 3：建立互動網路圖】
-3.1 建圖規則：
-    - 所有用戶（POSITIVE/NEGATIVE/NEUTRAL）都加入圖中作為節點
-    - 記錄所有用戶的互動作為邊（不限情感標籤）：
-      * 規則 1：所有主貼文者都與立委建立邊：user ←→ 立委
-      * 規則 2：所有回覆都建立邊：回覆者 ←→ 主貼文者
+3.1 建圖規則（正確的 SNA 模型）：
+    - 節點類型：
+      * 用戶節點（user）：所有留言和回覆的用戶
+      * 貼文節點（post）：使用 post_url 作為節點ID
+      * ❌ 不包含立委節點（立委只是分類標籤）
+    - 邊的類型：
+      * (A) user → post：用戶在貼文下留言（權重 = 該用戶在該貼文的留言次數）
+      * (B) user → user：用戶之間的回覆行為（權重 = 回覆次數）
     - 邊的權重：如果兩個節點之間有多條邊，權重會累加
 
 3.2 圖的意義：
     - 可以看到 POSITIVE 內部的互動（同溫層）
     - 可以看到 NEGATIVE 內部的互動（同溫層）
     - 可以看到跨社群的互動（對立互動）
+    - 所有中心性指標（PageRank、Eigenvector、Betweenness）都在用戶節點上計算
+    - Q 值只分群用戶，不包含立委或貼文節點
 
 【階段 4：計算雙社群 Modularity（Q 值）】
 4.1 公式：Q = (1/2m) × Σ [A_uv - (k_u × k_v)/(2m)] × δ(c_u, c_v)
@@ -169,7 +174,8 @@ except ImportError:
 
 # 取得專案根目錄（backend 的上一層）
 _current_file = Path(__file__).resolve()
-_project_root = _current_file.parent.parent.parent  # backend/analytics -> backend -> project_root
+# 從 backend/analytics/scripts/threads_modularity_full.py 往上 4 層到專案根目錄
+_project_root = _current_file.parent.parent.parent.parent  # scripts -> analytics -> backend -> project_root
 
 try:
     import networkx as nx
@@ -927,22 +933,27 @@ class ThreadsModularityAnalyzerFull:
         post_to_legislator: Dict[str, str],
     ) -> Tuple[nx.Graph, Dict[str, str]]:
         """
-        建立貼文回覆關係圖（選項 B：記錄所有用戶的互動）
+        建立貼文回覆關係圖（正確的網絡模型：只有用戶和貼文節點）
         
         參數：
         - threads_data: Threads 貼文資料列表（包含主貼文和回覆）
-        - post_to_legislator: 貼文網址 -> 立委名稱 的映射
+        - post_to_legislator: 貼文網址 -> 立委名稱 的映射（僅用於分類，不作為節點）
         
         返回值：
         - (graph, node_sentiments)
-          - graph: NetworkX 無向圖，節點是用戶名和立委名，邊是互動關係（帶權重）
-          - node_sentiments: 節點 -> 情感標籤 的映射
+          - graph: NetworkX 無向圖，節點是用戶名和貼文ID，邊是互動關係（帶權重）
+          - node_sentiments: 用戶節點 -> 情感標籤 的映射（貼文節點沒有情感標籤）
         
-        建圖邏輯：
-        1. 所有用戶（POSITIVE/NEGATIVE/NEUTRAL）都加入圖中作為節點
-        2. 記錄所有用戶的互動作為邊（不限情感標籤）：
-           - 規則 1：所有主留言者都與立委建立邊：user ←→ 立委
-           - 規則 2：所有回覆都建立邊：回覆者 ←→ 主留言者
+        建圖邏輯（正確的 SNA 模型）：
+        1. 節點類型：
+           - 用戶節點（user）：所有留言和回覆的用戶
+           - 貼文節點（post）：使用 post_url 作為節點ID
+           - ❌ 不包含立委節點（立委只是分類標籤）
+        
+        2. 邊的類型：
+           - (A) user → post：用戶在貼文下留言（權重 = 該用戶在該貼文的留言次數）
+           - (B) user → user：用戶之間的回覆行為（權重 = 回覆次數）
+        
         3. 邊的權重：如果兩個節點之間有多條邊，權重會累加
         
         意義：
@@ -953,9 +964,10 @@ class ThreadsModularityAnalyzerFull:
         - Q ≈ 0：互動是隨機的（沒有明顯分群）
         - Q < 0：對立陣營反而常互嗆（POSITIVE 常與 NEGATIVE 互動）
         """
-        # 建立無向圖（Graph），用於表示用戶之間的互動關係
+        # 建立無向圖（Graph），用於表示用戶和貼文之間的互動關係
         graph = nx.Graph()
-        # 儲存每個節點的情感標籤：{節點名稱: 情感標籤}
+        # 儲存每個用戶節點的情感標籤：{用戶名稱: 情感標籤}
+        # 注意：貼文節點沒有情感標籤
         node_sentiments: Dict[str, str] = {}
 
         # 遍歷所有貼文
@@ -967,16 +979,15 @@ class ThreadsModularityAnalyzerFull:
             if has_main_post_format:
                 # 格式 1：新格式（主貼文 + 回覆）
                 post_url = post.get("threads_post_url", "")
-                legislator_name = post_to_legislator.get(post_url)
-                
-                # 如果找不到對應的立委，跳過這個貼文
-                if not legislator_name:
+                if not post_url:
                     continue
                 
-                # 立委節點設為 POSITIVE（假設立委反對罷免），並加入圖中
-                node_sentiments[legislator_name] = "POSITIVE"
-                if not graph.has_node(legislator_name):
-                    graph.add_node(legislator_name)
+                # 使用 post_url 作為貼文節點ID（例如：post:https://threads.net/...）
+                post_node_id = f"post:{post_url}"
+                
+                # 貼文節點加入圖中（貼文節點不需要情感標籤）
+                if not graph.has_node(post_node_id):
+                    graph.add_node(post_node_id)
                 
                 # 取得該貼文的主貼文資料
                 main_post = post.get("主貼文", {})
@@ -999,12 +1010,12 @@ class ThreadsModularityAnalyzerFull:
                 if not graph.has_node(main_user):
                     graph.add_node(main_user)
 
-                # 🔹 規則 1：所有主貼文者都與立委建立邊（不限情感標籤）
-                # 如果邊已存在，權重加 1；否則建立新邊，權重為 1
-                if graph.has_edge(main_user, legislator_name):
-                    graph[main_user][legislator_name]["weight"] += 1
+                # 🔹 規則 1：用戶 → 貼文（用戶在貼文下留言）
+                # 權重 = 該用戶在該貼文的留言次數（這裡每次留言權重+1）
+                if graph.has_edge(main_user, post_node_id):
+                    graph[main_user][post_node_id]["weight"] += 1
                 else:
-                    graph.add_edge(main_user, legislator_name, weight=1)
+                    graph.add_edge(main_user, post_node_id, weight=1)
 
                 # 處理該貼文的所有回覆
                 replies = post.get("回覆", [])
@@ -1039,12 +1050,12 @@ class ThreadsModularityAnalyzerFull:
                 if not post_url:
                     continue
                 
-                # 從 post_url 或 post_to_legislator 中找出立委名稱
-                # 如果 post_to_legislator 中沒有，嘗試從檔案名稱推斷
-                legislator_name = post_to_legislator.get(post_url)
-                if not legislator_name:
-                    # 嘗試從其他貼文中找到立委名稱
-                    continue
+                # 使用 post_url 作為貼文節點ID
+                post_node_id = f"post:{post_url}"
+                
+                # 貼文節點加入圖中（貼文節點不需要情感標籤）
+                if not graph.has_node(post_node_id):
+                    graph.add_node(post_node_id)
                 
                 is_reply = post.get("is_reply", False)
                 user_raw = post.get("user", "").strip()
@@ -1062,17 +1073,12 @@ class ThreadsModularityAnalyzerFull:
                 if not graph.has_node(user):
                     graph.add_node(user)
                 
-                # 立委節點設為 POSITIVE
-                node_sentiments[legislator_name] = "POSITIVE"
-                if not graph.has_node(legislator_name):
-                    graph.add_node(legislator_name)
-                
                 if not is_reply:
-                    # 主貼文：與立委建立邊
-                    if graph.has_edge(user, legislator_name):
-                        graph[user][legislator_name]["weight"] += 1
+                    # 主貼文：用戶 → 貼文
+                    if graph.has_edge(user, post_node_id):
+                        graph[user][post_node_id]["weight"] += 1
                     else:
-                        graph.add_edge(user, legislator_name, weight=1)
+                        graph.add_edge(user, post_node_id, weight=1)
                 else:
                     # 回覆：需要找到主貼文者
                     # 在扁平格式中，同一個 url 下的 is_reply=False 的項目是主貼文
@@ -1086,7 +1092,7 @@ class ThreadsModularityAnalyzerFull:
                             break
                     
                     if main_post_user and main_post_user != user:
-                        # 回覆者與主貼文者建立邊
+                        # 回覆者與主貼文者建立邊（用戶 → 用戶）
                         if graph.has_edge(user, main_post_user):
                             graph[user][main_post_user]["weight"] += 1
                         else:
@@ -1106,15 +1112,15 @@ class ThreadsModularityAnalyzerFull:
         手動計算真正的雙社群 Modularity（POSITIVE vs NEGATIVE）
         
         參數：
-        - graph: NetworkX 無向圖，包含所有用戶和立委的互動關係
-        - node_sentiments: 節點 -> 情感標籤 的映射
+        - graph: NetworkX 無向圖，包含用戶和貼文節點的互動關係
+        - node_sentiments: 用戶節點 -> 情感標籤 的映射（貼文節點沒有情感標籤）
         
         返回值：
         - (modularity 值, 矩陣密度, 按社群分組的節點列表, 邊分佈統計)
-          - modularity 值：Q 值，範圍通常在 -1 到 1 之間
-          - 矩陣密度：實際邊數 / 最大可能邊數
-          - 按社群分組的節點列表：{情感標籤: [節點列表]}
-          - 邊分佈統計：{邊類型: 數量}
+          - modularity 值：Q 值，範圍通常在 -1 到 1 之間（只分群用戶，不包含貼文節點）
+          - 矩陣密度：實際用戶-用戶邊數 / 最大可能用戶-用戶邊數
+          - 按社群分組的節點列表：{情感標籤: [用戶節點列表]}（不包含貼文節點）
+          - 邊分佈統計：{邊類型: 數量}（只統計用戶-用戶邊）
         
         公式（手動計算，不使用 NetworkX）：
         Q = (1/2m) × Σ [A_uv - (k_u × k_v)/(2m)] × δ(c_u, c_v)
@@ -1140,15 +1146,25 @@ class ThreadsModularityAnalyzerFull:
         if graph.number_of_nodes() == 0:
             return 0.0, 0.0, {}, {}
 
+        # 過濾出用戶節點（排除貼文節點）
+        # 貼文節點的ID格式為 "post:..." 或包含 "post" 關鍵字
+        user_nodes = {node for node in graph.nodes() if not str(node).startswith("post:")}
+        
         # 計算總邊數 m（權重總和）
-        # 遍歷所有邊，累加權重（預設權重為 1）
-        total_weight = sum(data.get('weight', 1) for _, _, data in graph.edges(data=True))
+        # 只考慮用戶-用戶邊的權重（排除用戶-貼文邊和貼文-貼文邊）
+        # 因為 modularity 只分群用戶，不考慮貼文節點
+        total_weight = 0
+        for u, v, data in graph.edges(data=True):
+            u_is_post = str(u).startswith("post:")
+            v_is_post = str(v).startswith("post:")
+            if not u_is_post and not v_is_post:  # 只計算用戶-用戶邊
+                total_weight += data.get('weight', 1)
         m = total_weight
 
-        # 根據情感標籤將節點劃分為不同社群
-        positive_community = {node for node in graph.nodes() if node_sentiments.get(node) == "POSITIVE"}
-        negative_community = {node for node in graph.nodes() if node_sentiments.get(node) == "NEGATIVE"}
-        neutral_community = {node for node in graph.nodes() if node_sentiments.get(node) == "NEUTRAL"}
+        # 根據情感標籤將用戶節點劃分為不同社群（只考慮用戶節點，不考慮貼文節點）
+        positive_community = {node for node in user_nodes if node_sentiments.get(node) == "POSITIVE"}
+        negative_community = {node for node in user_nodes if node_sentiments.get(node) == "NEGATIVE"}
+        neutral_community = {node for node in user_nodes if node_sentiments.get(node) == "NEUTRAL"}
 
         # 建立社群列表（只包含有節點的社群）
         communities = []
@@ -1170,12 +1186,27 @@ class ThreadsModularityAnalyzerFull:
         neutral_edges = 0   # 包含 NEUTRAL 或找不到標籤的邊
         
         # 遍歷所有邊，根據兩端節點的情感標籤分類
+        # 注意：只考慮用戶-用戶邊和用戶-貼文邊（但貼文節點不參與 modularity 計算）
         for u, v, data in graph.edges(data=True):
             weight = data.get('weight', 1)  # 邊的權重
+            
+            # 跳過貼文-貼文邊（不應該存在，但以防萬一）
+            u_is_post = str(u).startswith("post:")
+            v_is_post = str(v).startswith("post:")
+            if u_is_post and v_is_post:
+                continue  # 跳過貼文-貼文邊
+            
+            # 如果一邊是貼文節點，另一邊是用戶，則該邊不參與 modularity 計算
+            # 因為 modularity 只分群用戶，不考慮貼文
+            if u_is_post or v_is_post:
+                # 這是用戶-貼文邊，不參與 modularity 計算，但可以統計
+                continue
+            
+            # 兩個都是用戶節點，參與 modularity 計算
             u_sentiment = node_sentiments.get(u)  # 節點 u 的情感標籤
             v_sentiment = node_sentiments.get(v)  # 節點 v 的情感標籤
             
-            # 分類邊的類型
+            # 分類邊的類型（只考慮用戶-用戶邊）
             if u_sentiment == "POSITIVE" and v_sentiment == "POSITIVE":
                 positive_edges += weight  # POSITIVE 內部邊
             elif u_sentiment == "NEGATIVE" and v_sentiment == "NEGATIVE":
@@ -1232,12 +1263,19 @@ class ThreadsModularityAnalyzerFull:
             modularity_value = 0.0
             logger.info("Modularity 計算：只有一個社群，無法計算分離度，Q = 0")
         else:
-            # ========== 步驟 1：計算所有節點的度數 ==========
-            # 度數 k_i = 節點 i 連接的所有邊的權重總和
+            # ========== 步驟 1：計算所有用戶節點的度數 ==========
+            # 度數 k_i = 節點 i 連接的所有用戶-用戶邊的權重總和
+            # 注意：只計算用戶-用戶邊，不計算用戶-貼文邊（因為 modularity 只分群用戶）
             node_degrees = {}
-            for node in graph.nodes():
-                # 計算該節點連接的所有邊的權重總和
-                degree = sum(data.get('weight', 1) for _, _, data in graph.edges(node, data=True))
+            for node in user_nodes:  # 只計算用戶節點的度數
+                # 計算該節點連接的所有用戶-用戶邊的權重總和
+                degree = 0
+                for neighbor in graph.neighbors(node):
+                    # 只計算與其他用戶節點的邊（排除貼文節點）
+                    if not str(neighbor).startswith("post:"):
+                        edge_data = graph.get_edge_data(node, neighbor)
+                        if edge_data:
+                            degree += edge_data.get('weight', 1)
                 node_degrees[node] = degree
             
             logger.debug(f"Modularity 計算：已計算 {len(node_degrees)} 個節點的度數")
@@ -1283,11 +1321,15 @@ class ThreadsModularityAnalyzerFull:
             logger.info(f"Modularity 計算完成：總邊數={edge_count}, 同社群邊數={same_community_edges}, "
                        f"q_sum={q_sum:.6f}, m={m:.1f}, Q={modularity_value:.6f}")
 
-        # 計算矩陣密度（實際邊數 / 最大可能邊數）
-        # 用於評估圖的連通程度
-        n_nodes = graph.number_of_nodes()
-        max_possible_edges = n_nodes * (n_nodes - 1) / 2  # 完全圖的邊數
-        matrix_density = graph.number_of_edges() / max_possible_edges if max_possible_edges > 0 else 0.0
+        # 計算矩陣密度（實際用戶-用戶邊數 / 最大可能用戶-用戶邊數）
+        # 用於評估用戶網絡的連通程度
+        # 只考慮用戶節點，不考慮貼文節點
+        n_user_nodes = len(user_nodes)
+        # 計算實際的用戶-用戶邊數
+        user_user_edges = sum(1 for u, v in graph.edges() 
+                             if not str(u).startswith("post:") and not str(v).startswith("post:"))
+        max_possible_edges = n_user_nodes * (n_user_nodes - 1) / 2  # 完全圖的邊數（只考慮用戶）
+        matrix_density = user_user_edges / max_possible_edges if max_possible_edges > 0 else 0.0
 
         # 輸出社群資訊
         communities_output = {}

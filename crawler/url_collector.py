@@ -181,8 +181,9 @@ def collect_threads_urls(legislator: str, days: int = None, keywords: List[str] 
             post_urls = list(all_post_urls)
             
             # 保存URL到href目錄
+            # 注意：需要包含 target_type 子目錄，與 _save_threads_urls_to_files 的保存路徑一致
             current_dir = os.path.dirname(os.path.abspath(__file__))
-            href_dir = os.path.join(current_dir, "href", "threads")
+            href_dir = os.path.join(current_dir, "href", "threads", target_type)
             os.makedirs(href_dir, exist_ok=True)
             href_file_path = os.path.join(href_dir, f"{legislator}.json")
             
