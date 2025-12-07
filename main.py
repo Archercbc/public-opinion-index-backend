@@ -96,6 +96,7 @@ class IntelligentSocialMediaAnalyzer:
         self.backup_manager = None
         
         # 異步處理相關
+        self.skip_gemini = False  # 是否跳過Gemini分析
         self.batches = {}  # 批次管理
         self.batch_queue = queue.Queue()
         self.running = False
@@ -1124,9 +1125,12 @@ class IntelligentSocialMediaAnalyzer:
             logger.error(f"❌ 自動Gemini分析失敗: {e}")
             return False
 
-    def run_backup_management_auto(self) -> bool:
+    def run_backup_management_auto(self, force_clear_threads_urls: bool = False) -> bool:
         """
         自動掃描並備份所有類型的現有資料
+        
+        Args:
+            force_clear_threads_urls: 是否強制清空 Threads URL 文件（預設False）
         
         Returns:
             bool: 備份是否成功
@@ -1134,7 +1138,17 @@ class IntelligentSocialMediaAnalyzer:
         logger.info("🔍 自動掃描所有類型的現有資料進行備份...")
         
         try:
-            self.backup_manager = BackupManager()
+            # 🔥 修正：傳入正確的 base_dir 給 BackupManager
+            # BackupManager 需要 backend 目錄或專案根目錄
+            import os
+            from pathlib import Path
+            backup_base_dir = self.base_dir
+            if backup_base_dir and os.path.exists(os.path.join(backup_base_dir, "crawler")):
+                # base_dir 已經是 backend 目錄
+                self.backup_manager = BackupManager(str(backup_base_dir))
+            else:
+                # 嘗試從當前目錄推斷
+                self.backup_manager = BackupManager()
             
             # 掃描所有類型的資料
             target_types = ["legislator", "politician", "event"]
@@ -1151,7 +1165,7 @@ class IntelligentSocialMediaAnalyzer:
                     # 對每個目標執行備份
                     for target in targets:
                         try:
-                            backup_result = self.backup_manager.backup_existing_data(target)
+                            backup_result = self.backup_manager.backup_existing_data(target, force_clear_threads_urls=force_clear_threads_urls)
                             total_processed += 1
                             if backup_result:
                                 total_success += 1
@@ -1879,17 +1893,22 @@ class IntelligentSocialMediaAnalyzer:
                 self.update_batch_status(batch.batch_id, BatchStatus.FAILED, "MongoDB更新失敗")
                 return
             
-            # 執行Gemini分析
-            logger.info(f"🤖 批次 {batch.batch_id} 開始Gemini分析...")
-            self.update_batch_status(batch.batch_id, BatchStatus.ANALYZING)
-            analysis_success = self._execute_batch_gemini_analysis(batch)
+            # 執行Gemini分析（如果未跳過）
+            if not self.skip_gemini:
+                logger.info(f"🤖 批次 {batch.batch_id} 開始Gemini分析...")
+                self.update_batch_status(batch.batch_id, BatchStatus.ANALYZING)
+                analysis_success = self._execute_batch_gemini_analysis(batch)
             
-            if analysis_success:
-                self.update_batch_status(batch.batch_id, BatchStatus.COMPLETED)
-                logger.info(f"✅ 批次 {batch.batch_id} 分析完成")
+                if analysis_success:
+                    self.update_batch_status(batch.batch_id, BatchStatus.COMPLETED)
+                    logger.info(f"✅ 批次 {batch.batch_id} 分析完成")
+                else:
+                    logger.error(f"❌ 批次 {batch.batch_id} Gemini分析失敗")
+                    self.update_batch_status(batch.batch_id, BatchStatus.FAILED, "Gemini分析失敗")
             else:
-                logger.error(f"❌ 批次 {batch.batch_id} Gemini分析失敗")
-                self.update_batch_status(batch.batch_id, BatchStatus.FAILED, "Gemini分析失敗")
+                logger.info(f"⏭️ 批次 {batch.batch_id} 跳過Gemini分析（--skip-gemini）")
+                self.update_batch_status(batch.batch_id, BatchStatus.COMPLETED)
+                logger.info(f"✅ 批次 {batch.batch_id} 完成（已跳過Gemini分析）")
                 
         except Exception as e:
             logger.error(f"❌ 批次 {batch.batch_id} 分析異常: {e}")
@@ -2310,6 +2329,8 @@ GPU加速選項：
                        help='跳過爬蟲和Gemini分析，只更新MongoDB用戶欄位和重新統計，適用於只想更新現有數據')
     parser.add_argument('--skip-wordcloud', action='store_true',
                        help='跳過文字雲統計生成，加快更新速度')
+    parser.add_argument('--skip-gemini', action='store_true',
+                       help='跳過Gemini分析階段，只執行爬蟲和數據整合')
     parser.add_argument('--backup-only', action='store_true',
                        help='只執行備份，跳過其他所有步驟')
     
@@ -2439,6 +2460,11 @@ def run_async_mode(args):
     if not batch_ids:
         logger.error("❌ 沒有添加任何批次")
         return 1
+    
+    # 設置跳過Gemini分析選項
+    analyzer.skip_gemini = args.skip_gemini if hasattr(args, 'skip_gemini') else False
+    if analyzer.skip_gemini:
+        logger.info("⏭️ 已啟用跳過Gemini分析模式")
     
     # 0. 備份管理（異步模式前執行）
     logger.info("💾 異步模式：開始備份管理...")

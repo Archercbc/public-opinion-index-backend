@@ -221,13 +221,14 @@ class BackupManager:
         
         return backup_paths
 
-    def backup_existing_data(self, target_name: str, clear_urls: bool = True) -> Dict[str, str]:
+    def backup_existing_data(self, target_name: str, clear_urls: bool = True, force_clear_threads_urls: bool = False) -> Dict[str, str]:
         """
         備份現有資料到歷史記錄，並刪除原檔案（舊邏輯，保留向後兼容）
         
         Args:
             target_name: 目標名稱（立委或事件）
             clear_urls: 是否清理檔案（預設True，data目錄清理所有平台，href目錄排除PTT）
+            force_clear_threads_urls: 是否強制清空 Threads URL 文件（預設False）
             
         Returns:
             Dict: 備份的檔案路徑
@@ -265,7 +266,7 @@ class BackupManager:
         )
         
         # 6. 備份完成後，刪除原檔案
-        self.clear_existing_data(target_name, clear_urls)
+        self.clear_existing_data(target_name, clear_urls, force_clear_threads_urls)
         
 
         return backup_paths
@@ -274,6 +275,11 @@ class BackupManager:
                              target_name: str, timestamp_filename: str) -> str:
         """備份平台資料（data 和 href）- 支援新的資料夾結構"""
         backup_files = []
+        
+        # 🔥 修正：檢查 source_dir 是否存在
+        if not source_dir.exists():
+            print(f"  ⚠️ 源目錄不存在: {source_dir}，跳過備份")
+            return "無資料"
         
         # 遍歷所有平台目錄
         for platform_dir in source_dir.iterdir():
@@ -647,15 +653,19 @@ class BackupManager:
         return ", ".join(backup_files_found) if backup_files_found else "無fb_data資料"
         
     
-    def clear_existing_data(self, target_name: str, clear_urls: bool = True):
+    def clear_existing_data(self, target_name: str, clear_urls: bool = True, force_clear_threads_urls: bool = False):
         """
         清理現有資料（備份後執行）
         
         Args:
             target_name: 目標名稱（立委或事件）
             clear_urls: 是否清理檔案（預設True，data目錄清理所有平台，href目錄排除PTT）
+            force_clear_threads_urls: 是否強制清空 Threads URL 文件（預設False，保留用於兩階段流程）
         """
 
+        # 保存參數供內部方法使用
+        self._force_clear_threads_urls = force_clear_threads_urls
+        
         # 清理 data 目錄（爬取資料：增量備份後刪除所有平台）
         if clear_urls:
             self._clear_platform_data(self.original_data_dir, target_name)
@@ -667,6 +677,10 @@ class BackupManager:
             self._clear_platform_data(self.original_href_dir, target_name)
         else:
             print(f"  📁 跳過URL檔案清理（保持累積）")
+        
+        # 清除臨時參數
+        if hasattr(self, '_force_clear_threads_urls'):
+            delattr(self, '_force_clear_threads_urls')
         
         # 清理 processed 目錄
         self._clear_processed_data(target_name)
@@ -701,7 +715,9 @@ class BackupManager:
                     # 檢查是否為href目錄（URL資料）
                     if source_dir.name == "href":
                         # URL資料：增量備份後刪除原始檔案
-                        self._clear_url_file(target_file, platform_name, target_name)
+                        # 從外層調用獲取 force_clear_threads_urls 參數
+                        force_clear = getattr(self, '_force_clear_threads_urls', False)
+                        self._clear_url_file(target_file, platform_name, target_name, force_clear)
                     # 檢查是否為data目錄（爬取資料）
                     elif source_dir.name == "data":
                         # 爬取資料：增量備份後刪除原始檔案
@@ -711,12 +727,23 @@ class BackupManager:
                         print(f"  📁 保持累積: {platform_name}/{target_name}.json")
                         continue
     
-    def _clear_url_file(self, target_file: Path, platform_name: str, target_name: str):
+    def _clear_url_file(self, target_file: Path, platform_name: str, target_name: str, force_clear_threads: bool = False):
         """清理URL檔案"""
         try:
             # 檢查是否為PTT平台，PTT不刪除
             if self._is_ptt_platform(platform_name):
                 return
+            
+            # 🔥 Threads 平台：根據參數決定是否保留 URL 文件
+            # 階段 1A 收集 URL，階段 1B 需要讀取 URL 文件
+            # 但如果 force_clear_threads=True，則清空 URL（用於重新抓取不同資料）
+            if platform_name.lower() == "threads":
+                if force_clear_threads:
+                    print(f"  🗑️ 強制清空 Threads URL 檔案: {platform_name}/{target_name}.json（重新抓取）")
+                    # 繼續執行刪除
+                else:
+                    print(f"  📋 保留 Threads URL 檔案: {platform_name}/{target_name}.json（兩階段流程需要）")
+                    return
             
             # 檢查檔案大小，避免刪除重要資料
             file_size = target_file.stat().st_size
@@ -724,7 +751,7 @@ class BackupManager:
                 print(f"  ⚠️ 跳過空檔案: {platform_name}/{target_name}.json")
                 return
             
-            # 刪除URL檔案
+            # 刪除URL檔案（其他平台）
             target_file.unlink()
             print(f"  🗑️ 已刪除URL檔案: {platform_name}/{target_name}.json (大小: {file_size} bytes)")
             
