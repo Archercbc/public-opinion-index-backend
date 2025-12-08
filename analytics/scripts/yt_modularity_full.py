@@ -2779,6 +2779,8 @@ def save_results_to_excel(
     try:
         with pd.ExcelWriter(output_file, engine='openpyxl') as writer:
             # ========== 分頁 0：名詞解釋 ==========
+            logger.info("正在生成 Sheet 0: 說明...")
+            print("📄 正在生成 Sheet 0: 說明...")
             glossary_data = [
                 {
                     "名詞": "立委",
@@ -2873,8 +2875,11 @@ def save_results_to_excel(
             ]
             df_glossary = pd.DataFrame(glossary_data)
             df_glossary.to_excel(writer, sheet_name='0_說明', index=False)
+            logger.info("✅ Sheet 0 完成")
             
             # ========== Sheet 1: 用戶總表（User Overview）- 所有指標合併表 ==========
+            logger.info("正在生成 Sheet 1: 用戶總表...")
+            print("📄 正在生成 Sheet 1: 用戶總表...")
             user_overview_data = []
             for result in results:
                 legislator_name = result["legislator_name"]
@@ -2889,7 +2894,13 @@ def save_results_to_excel(
                 # 取得所有用戶
                 all_users = set(user_centrality_values.keys()) | set(user_video_affinity.keys()) | set(user_comment_stats.keys())
                 
-                for user in all_users:
+                # 顯示進度
+                if len(all_users) > 1000:
+                    logger.info(f"  處理 {legislator_name} 的 {len(all_users)} 個用戶...")
+                
+                for idx, user in enumerate(all_users):
+                    if len(all_users) > 1000 and idx % 1000 == 0:
+                        logger.info(f"    進度: {idx}/{len(all_users)} ({idx/len(all_users)*100:.1f}%)")
                     centrality = user_centrality_values.get(user, {
                         "pagerank_cocomment": 0.0,
                         "pagerank_reply": 0.0,
@@ -2972,15 +2983,25 @@ def save_results_to_excel(
                 }])
                 df_user_overview = pd.concat([description_row, df_user_overview], ignore_index=True)
                 df_user_overview.to_excel(writer, sheet_name='1_用戶總表', index=False)
+                logger.info(f"✅ Sheet 1 完成（{len(user_overview_data)} 筆資料）")
             
             # ========== Sheet 2: 共現網路 Co-Comment Network ==========
+            logger.info("正在生成 Sheet 2: 共現網路...")
+            print("📄 正在生成 Sheet 2: 共現網路...")
             # 2.1 邊資料
             cocomment_edges_data = []
             for result in results:
                 legislator_name = result["legislator_name"]
                 graph = result.get("cocomment_graph")
                 if graph:
+                    edge_count = graph.number_of_edges()
+                    if edge_count > 10000:
+                        logger.info(f"  處理 {legislator_name} 的 {edge_count} 條邊...")
+                    edge_idx = 0
                     for u, v, data in graph.edges(data=True):
+                        edge_idx += 1
+                        if edge_count > 10000 and edge_idx % 10000 == 0:
+                            logger.info(f"    進度: {edge_idx}/{edge_count} ({edge_idx/edge_count*100:.1f}%)")
                         weight = data.get('weight', 1)
                         # 找出共同出現的影片（從二分圖）
                         bipartite_graph = result.get("bipartite_graph")
@@ -3010,8 +3031,10 @@ def save_results_to_excel(
                 }])
                 df_co_edges = pd.concat([description_row, df_co_edges], ignore_index=True)
                 df_co_edges.to_excel(writer, sheet_name='2_共現_edges', index=False)
+                logger.info(f"✅ Sheet 2.1 (邊資料) 完成（{len(cocomment_edges_data)} 筆資料）")
             
             # 2.2 節點資料（中心性）
+            logger.info("正在生成 Sheet 2.2: 共現網路節點...")
             cocomment_nodes_data = []
             for result in results:
                 legislator_name = result["legislator_name"]
@@ -3046,8 +3069,11 @@ def save_results_to_excel(
                 }])
                 df_co_nodes = pd.concat([description_row, df_co_nodes], ignore_index=True)
                 df_co_nodes.to_excel(writer, sheet_name='2_共現_nodes', index=False)
+                logger.info(f"✅ Sheet 2.2 (節點資料) 完成（{len(cocomment_nodes_data)} 筆資料）")
             
             # ========== Sheet 3: 回覆網路 Reply Network ==========
+            logger.info("正在生成 Sheet 3: 回覆網路...")
+            print("📄 正在生成 Sheet 3: 回覆網路...")
             # 3.1 邊資料
             reply_edges_data = []
             for result in results:
@@ -3090,8 +3116,10 @@ def save_results_to_excel(
                 }])
                 df_reply_edges = pd.concat([description_row, df_reply_edges], ignore_index=True)
                 df_reply_edges.to_excel(writer, sheet_name='3_回覆_edges', index=False)
+                logger.info(f"✅ Sheet 3.1 (邊資料) 完成（{len(reply_edges_data)} 筆資料）")
             
             # 3.2 節點資料（中心性）
+            logger.info("正在生成 Sheet 3.2: 回覆網路節點...")
             reply_nodes_data = []
             for result in results:
                 legislator_name = result["legislator_name"]
@@ -3134,8 +3162,11 @@ def save_results_to_excel(
                 }])
                 df_reply_nodes = pd.concat([description_row, df_reply_nodes], ignore_index=True)
                 df_reply_nodes.to_excel(writer, sheet_name='3_回覆_nodes', index=False)
+                logger.info(f"✅ Sheet 3.2 (節點資料) 完成（{len(reply_nodes_data)} 筆資料）")
             
             # ========== Sheet 4: 用戶-影片 User-Video Network（二分圖）==========
+            logger.info("正在生成 Sheet 4: 用戶-影片網路...")
+            print("📄 正在生成 Sheet 4: 用戶-影片網路...")
             bipartite_data = []
             for result in results:
                 legislator_name = result["legislator_name"]
@@ -3164,8 +3195,10 @@ def save_results_to_excel(
                 }])
                 df_bipartite = pd.concat([description_row, df_bipartite], ignore_index=True)
                 df_bipartite.to_excel(writer, sheet_name='4_user_video', index=False)
+                logger.info(f"✅ Sheet 4.1 完成（{len(bipartite_data)} 筆資料）")
             
             # 4.1 用戶節點指標
+            logger.info("正在生成 Sheet 4.2: 用戶節點指標...")
             user_video_stats_data = []
             for result in results:
                 legislator_name = result["legislator_name"]
@@ -3194,8 +3227,11 @@ def save_results_to_excel(
                 }])
                 df_user_video_stats = pd.concat([description_row, df_user_video_stats], ignore_index=True)
                 df_user_video_stats.to_excel(writer, sheet_name='4_user_video_stats', index=False)
+                logger.info(f"✅ Sheet 4.2 完成（{len(user_video_stats_data)} 筆資料）")
             
             # ========== Sheet 5: Modularity & Communities ==========
+            logger.info("正在生成 Sheet 5: Modularity & Communities...")
+            print("📄 正在生成 Sheet 5: Modularity & Communities...")
             modularity_data = []
             for result in results:
                 legislator_name = result["legislator_name"]
@@ -3244,8 +3280,11 @@ def save_results_to_excel(
                 }])
                 df_modularity = pd.concat([description_row, df_modularity], ignore_index=True)
                 df_modularity.to_excel(writer, sheet_name='5_modularity', index=False)
+                logger.info(f"✅ Sheet 5 完成（{len(modularity_data)} 筆資料）")
             
             # ========== Sheet 6: 事件支持度分析（Sentiment by Legislator）==========
+            logger.info("正在生成 Sheet 6: 事件支持度分析...")
+            print("📄 正在生成 Sheet 6: 事件支持度分析...")
             event_sentiment_data = []
             for result in results:
                 legislator_name = result["legislator_name"]
@@ -3294,8 +3333,12 @@ def save_results_to_excel(
                 }])
                 df_event_sentiment = pd.concat([description_row, df_event_sentiment], ignore_index=True)
                 df_event_sentiment.to_excel(writer, sheet_name='6_event_sentiment', index=False)
+                logger.info(f"✅ Sheet 6 完成（{len(event_sentiment_data)} 筆資料）")
             
             # ========== Sheet 7: 影片級統計 ==========
+            if video_results:
+                logger.info("正在生成 Sheet 7: 影片級統計...")
+                print("📄 正在生成 Sheet 7: 影片級統計...")
             if video_results:
                 video_data = []
                 for video in video_results:
@@ -3348,8 +3391,11 @@ def save_results_to_excel(
                     }])
                     df_video = pd.concat([description_row, df_video], ignore_index=True)
                     df_video.to_excel(writer, sheet_name='7_影片級統計', index=False)
+                    logger.info(f"✅ Sheet 7 完成（{len(video_data)} 筆資料）")
             
             # ========== 保留舊的總覽分頁（向後兼容）==========
+            logger.info("正在生成總覽分頁...")
+            print("📄 正在生成總覽分頁...")
             overview_data = []
             for result in results:
                 spam_stats = result.get("spam_stats", {})
@@ -3428,8 +3474,10 @@ def save_results_to_excel(
                 }])
                 df_overview = pd.concat([description_row, df_overview], ignore_index=True)
                 df_overview.to_excel(writer, sheet_name='總覽', index=False)
+                logger.info(f"✅ 總覽分頁完成（{len(overview_data)} 筆資料）")
             
             # ========== 分頁 2：用戶詳細統計 ==========
+            logger.info("正在生成用戶詳細統計分頁...")
             user_details_data = []
             for result in results:
                 legislator_name = result["legislator_name"]
