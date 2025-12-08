@@ -2382,7 +2382,192 @@ class YouTubeModularityAnalyzerFull:
         
         logger.info(f"影片級分析完成，共 {len(video_results)} 支影片")
         
+        # 只返回高留言數的影片（按留言數排序，取前 20 名）
+        if video_results:
+            video_results_sorted = sorted(
+                video_results, 
+                key=lambda x: x.get("total_comments", 0), 
+                reverse=True
+            )
+            top_n = min(20, len(video_results_sorted))
+            top_videos = video_results_sorted[:top_n]
+            logger.info(f"選取前 {top_n} 支高留言數影片（留言數範圍：{top_videos[-1].get('total_comments', 0)} - {top_videos[0].get('total_comments', 0)}）")
+            return top_videos
+        
         return video_results
+
+    def analyze_all_legislators_combined(
+        self,
+        targets: Optional[List[str]] = None,
+        target_type: str = "legislator",
+    ) -> Dict[str, Any]:
+        """
+        全立委總網路分析：整合所有立委的資料，建立一張大網路
+        
+        參數：
+        - targets: 目標立委名稱列表
+        - target_type: 目標類型
+        
+        返回：
+        - 包含全網路分析結果的字典：
+          - modularity: 總 Q 值（1 個）
+          - user_pagerank: 所有用戶的 PageRank 值
+          - user_eigenvector: 所有用戶的 Eigenvector 值
+          - num_nodes: 總節點數
+          - num_edges: 總邊數
+          - communities: 社群分佈
+          - edge_distribution: 邊分佈統計
+        """
+        logger.info("="*60)
+        logger.info("開始全立委總網路分析...")
+        logger.info("="*60)
+        
+        # 1. 載入用戶情感標籤
+        self._load_user_sentiments(targets)
+        
+        # 2. 讀取所有影片資料
+        all_data, file_to_legislator = self._load_youtube_json_files(targets, target_type)
+        
+        if not all_data:
+            logger.warning("沒有資料可分析")
+            return None
+        
+        logger.info(f"總共讀取 {len(all_data)} 支影片的資料")
+        
+        # 3. 建立影片網址到立委的映射（整合所有立委）
+        # 重新讀取檔案以建立正確的映射（因為 all_data 中沒有保留檔案資訊）
+        video_to_legislator = {}
+        data_dir = self.backup_dir / target_type
+        
+        # 如果指定目標，只讀取指定檔案的資料
+        if targets:
+            for target in targets:
+                json_file = data_dir / f"{target}.json"
+                if json_file.exists():
+                    try:
+                        with open(json_file, 'r', encoding='utf-8') as f:
+                            data = json.load(f)
+                            video_list = data if isinstance(data, list) else [data]
+                            for video_data in video_list:
+                                video_url = video_data.get("影片網址", "")
+                                if video_url:
+                                    video_to_legislator[video_url] = target
+                    except Exception as e:
+                        logger.error(f"讀取 {json_file} 失敗: {e}")
+        else:
+            # 讀取目錄下所有 JSON 檔案
+            for json_file in data_dir.glob("*.json"):
+                try:
+                    legislator_name = json_file.stem
+                    with open(json_file, 'r', encoding='utf-8') as f:
+                        data = json.load(f)
+                        video_list = data if isinstance(data, list) else [data]
+                        for video_data in video_list:
+                            video_url = video_data.get("影片網址", "")
+                            if video_url:
+                                video_to_legislator[video_url] = legislator_name
+                except Exception as e:
+                    logger.error(f"讀取 {json_file} 失敗: {e}")
+        
+        # 4. 過濾資料（使用與單立委分析相同的過濾邏輯）
+        logger.info("開始過濾機器人和相似留言...")
+        filtered_videos, spam_stats = self._detect_and_filter_spam(all_data, video_to_legislator)
+        
+        logger.info(f"過濾前總留言數={spam_stats['total_comments']}, "
+                   f"過濾後有效留言數={spam_stats['valid_comments']}, "
+                   f"過濾用戶數={spam_stats['filtered_users']}, "
+                   f"過濾相似留言數={spam_stats.get('filtered_similar_comments', 0)}")
+        
+        if not filtered_videos:
+            logger.warning("過濾後沒有資料")
+            return None
+        
+        # 5. 建立 User-Video 二分圖（整合所有立委）
+        logger.info("建立整合所有立委的 User-Video 二分圖...")
+        bipartite_graph, node_sentiments, user_nodes, video_nodes = self._build_bipartite_graph(
+            filtered_videos, video_to_legislator
+        )
+        
+        if len(user_nodes) == 0:
+            logger.warning("整合網路中沒有用戶節點")
+            return None
+        
+        logger.info(f"整合二分圖建圖完成 - {len(user_nodes)} 個用戶節點，{len(video_nodes)} 個影片節點，{bipartite_graph.number_of_edges()} 條邊")
+        
+        # 6. 從二分圖投影生成共現圖（整合所有立委）
+        logger.info("從二分圖投影生成整合共現圖...")
+        cocomment_graph = self._build_cocomment_graph_from_bipartite(bipartite_graph, user_nodes, node_sentiments)
+        logger.info(f"整合共現圖建圖完成 - {cocomment_graph.number_of_nodes()} 個用戶節點，{cocomment_graph.number_of_edges()} 條共現邊")
+        
+        # 7. 建立回覆網路（整合所有立委）
+        logger.info("建立整合回覆網路...")
+        reply_graph, node_sentiments_reply, user_comment_stats = self._build_reply_graph(filtered_videos, video_to_legislator)
+        logger.info(f"整合回覆圖建圖完成 - {reply_graph.number_of_nodes()} 個用戶節點，{reply_graph.number_of_edges()} 條回覆邊")
+        
+        # 8. 計算總 Q 值（基於共現圖）
+        logger.info("計算整合網路的總 Q 值...")
+        modularity_value, matrix_density, communities, edge_distribution = self._compute_modularity_by_sentiment(
+            cocomment_graph, node_sentiments
+        )
+        logger.info(f"整合網路總 Q 值 = {modularity_value:.6f}")
+        
+        # 9. 計算所有用戶的中心性指標
+        logger.info("計算所有用戶的中心性指標（PageRank 和 Eigenvector）...")
+        user_centrality_values = self._calculate_user_centrality(cocomment_graph, reply_graph, node_sentiments)
+        logger.info(f"中心性指標計算完成，共 {len(user_centrality_values)} 個用戶有值")
+        
+        # 10. 建立用戶屬性映射（每個用戶參與哪些立委、立場 pos/neg）
+        logger.info("建立用戶屬性映射...")
+        user_attributes = {}
+        for video_data in filtered_videos:
+            video_url = video_data.get("影片網址", "")
+            legislator_name = video_to_legislator.get(video_url, "未知")
+            
+            # 處理主留言
+            for comment in video_data.get("留言", []):
+                user_id = comment.get("用戶ID", "")
+                if user_id and user_id in node_sentiments:
+                    if user_id not in user_attributes:
+                        user_attributes[user_id] = {
+                            "legislators": set(),
+                            "sentiment": node_sentiments[user_id]
+                        }
+                    user_attributes[user_id]["legislators"].add(legislator_name)
+            
+            # 處理回覆
+            for reply in video_data.get("回覆", []):
+                user_id = reply.get("用戶ID", "")
+                if user_id and user_id in node_sentiments:
+                    if user_id not in user_attributes:
+                        user_attributes[user_id] = {
+                            "legislators": set(),
+                            "sentiment": node_sentiments[user_id]
+                        }
+                    user_attributes[user_id]["legislators"].add(legislator_name)
+        
+        # 轉換集合為列表以便序列化
+        for user_id, attrs in user_attributes.items():
+            attrs["legislators"] = list(attrs["legislators"])
+        
+        # 11. 組裝結果
+        result = {
+            "modularity": modularity_value,
+            "num_nodes": cocomment_graph.number_of_nodes(),
+            "num_edges": cocomment_graph.number_of_edges(),
+            "total_weight_m": sum(data.get('weight', 1) for _, _, data in cocomment_graph.edges(data=True)),
+            "matrix_density": matrix_density,
+            "communities": communities,
+            "edge_distribution": edge_distribution,
+            "user_centrality_values": user_centrality_values,  # {用戶名: {"pagerank_cocomment": float, "pagerank_reply": float, "eigenvector_cocomment": float, ...}}
+            "user_attributes": user_attributes,  # {用戶名: {"legislators": List[str], "sentiment": str}}
+            "node_sentiments": node_sentiments,  # {用戶名: 情感標籤}
+            "cocomment_graph": cocomment_graph,
+            "reply_graph": reply_graph,
+            "spam_stats": spam_stats,
+        }
+        
+        logger.info("✅ 全立委總網路分析完成")
+        return result
 
     def analyze(
         self,
@@ -2731,25 +2916,26 @@ def _get_top_centrality_user(user_centrality_values: Dict[str, Dict[str, float]]
 def save_results_to_excel(
     results: List[Dict[str, Any]], 
     output_path: str,
-    video_results: Optional[List[Dict[str, Any]]] = None
+    video_results: Optional[List[Dict[str, Any]]] = None,
+    all_network_result: Optional[Dict[str, Any]] = None
 ) -> None:
     """
-    將結果儲存為多分頁 Excel 檔案（完整版：三種網路 + 立委資訊 + 影片級統計）
+    將結果儲存為多分頁 Excel 檔案（完整版：全網路 + 單立委 + 高流量影片）
     
     參數：
     - results: 分析結果列表，每個結果包含立委的 Modularity 分析數據
     - output_path: 輸出 Excel 檔案路徑
-    - video_results: 影片級分析結果（新增，可選）
+    - video_results: 高流量影片級分析結果（可選）
+    - all_network_result: 全立委總網路分析結果（可選）
     
-    分頁結構：
-    - Sheet 0: 說明（Definitions）
-    - Sheet 1: 用戶總表（User Overview）- 所有指標合併表
-    - Sheet 2: 共現網路 Co-Comment Network（邊 + 節點）
-    - Sheet 3: 回覆網路 Reply Network（邊 + 節點）
-    - Sheet 4: 用戶-影片 User-Video Network（二分圖）
-    - Sheet 5: Modularity & Communities（共現和回覆兩種 Q 值）
-    - Sheet 6: 事件支持度分析（Sentiment by Legislator）
-    - Sheet 7: 影片級統計（新增）
+    分頁結構（符合研究需求）：
+    - 0_summary: 總覽（全部立委、全部影片、總 Q 值）
+    - 1_all_network_Q: 全網路 Q 值（1 個）
+    - 2_all_network_centrality: 所有用戶的 PageRank/Eigenvector
+    - 3_each_legislator_Q: 35 位立委各自的 Q 值 + 排名
+    - 4_each_legislator_centrality: 每位立委底下用戶的 PageRank/Eigenvector
+    - 5_top_videos_Q: 高流量影片資訊 + 影片 Q 值
+    - 6_user_attributes: 每個用戶參與哪些立委、立場 pos/neg
     """
     if not results:
         logger.warning("沒有結果可儲存")
@@ -2876,6 +3062,305 @@ def save_results_to_excel(
             df_glossary = pd.DataFrame(glossary_data)
             df_glossary.to_excel(writer, sheet_name='0_說明', index=False)
             logger.info("✅ Sheet 0 完成")
+            
+            # ========== Sheet 0_summary: 總覽 ==========
+            logger.info("正在生成 Sheet 0_summary: 總覽...")
+            print("📄 正在生成 Sheet 0_summary: 總覽...")
+            summary_data = []
+            
+            # 總體統計
+            total_legislators = len(results)
+            total_videos = sum(r.get("num_videos", 0) for r in results)
+            total_users = sum(r.get("num_nodes", 0) for r in results)
+            total_edges = sum(r.get("num_edges", 0) for r in results)
+            
+            # 全網路 Q 值
+            all_network_q = all_network_result.get("modularity", 0.0) if all_network_result else 0.0
+            
+            summary_data.append({
+                "項目": "總立委數",
+                "數值": total_legislators,
+                "說明": "分析的立委總數"
+            })
+            summary_data.append({
+                "項目": "總影片數",
+                "數值": total_videos,
+                "說明": "所有立委的影片總數"
+            })
+            summary_data.append({
+                "項目": "總用戶數",
+                "數值": total_users,
+                "說明": "所有立委的用戶總數（可能有重複）"
+            })
+            summary_data.append({
+                "項目": "總邊數",
+                "數值": total_edges,
+                "說明": "所有立委的邊總數"
+            })
+            summary_data.append({
+                "項目": "全網路 Q 值",
+                "數值": f"{all_network_q:.6f}",
+                "說明": "整合所有立委的總網路 Q 值（衡量整體輿情是否兩極化）"
+            })
+            
+            if summary_data:
+                df_summary = pd.DataFrame(summary_data)
+                df_summary.to_excel(writer, sheet_name='0_summary', index=False)
+                logger.info(f"✅ Sheet 0_summary 完成（{len(summary_data)} 筆資料）")
+            
+            # ========== Sheet 1_all_network_Q: 全網路 Q 值 ==========
+            if all_network_result:
+                logger.info("正在生成 Sheet 1_all_network_Q: 全網路 Q 值...")
+                print("📄 正在生成 Sheet 1_all_network_Q: 全網路 Q 值...")
+                all_q_data = [{
+                    "全網路 Q 值": f"{all_network_result.get('modularity', 0.0):.6f}",
+                    "節點數": all_network_result.get('num_nodes', 0),
+                    "邊數": all_network_result.get('num_edges', 0),
+                    "總邊權重": all_network_result.get('total_weight_m', 0),
+                    "矩陣密度": f"{all_network_result.get('matrix_density', 0.0):.6f}",
+                    "說明": "整合所有立委的總網路 Q 值。Q > 0 表示整體輿情明顯分成支持/反對兩大社群。"
+                }]
+                df_all_q = pd.DataFrame(all_q_data)
+                df_all_q.to_excel(writer, sheet_name='1_all_network_Q', index=False)
+                logger.info("✅ Sheet 1_all_network_Q 完成")
+            
+            # ========== Sheet 2_all_network_centrality: 所有用戶的 PageRank/Eigenvector ==========
+            if all_network_result:
+                logger.info("正在生成 Sheet 2_all_network_centrality: 所有用戶的中心性指標...")
+                print("📄 正在生成 Sheet 2_all_network_centrality: 所有用戶的中心性指標...")
+                all_centrality_data = []
+                user_centrality_values = all_network_result.get("user_centrality_values", {})
+                node_sentiments = all_network_result.get("node_sentiments", {})
+                
+                for user, centrality in user_centrality_values.items():
+                    all_centrality_data.append({
+                        "user_id": user,
+                        "sentiment": node_sentiments.get(user, "未知"),
+                        "pagerank_cocomment": f"{centrality.get('pagerank_cocomment', 0.0):.6f}",
+                        "pagerank_reply": f"{centrality.get('pagerank_reply', 0.0):.6f}",
+                        "eigenvector_cocomment": f"{centrality.get('eigenvector_cocomment', 0.0):.6f}",
+                        "eigenvector_reply_in": f"{centrality.get('eigenvector_reply_in', 0.0):.6f}",
+                        "eigenvector_reply_out": f"{centrality.get('eigenvector_reply_out', 0.0):.6f}",
+                    })
+                
+                # 按 PageRank 排序
+                all_centrality_data_sorted = sorted(
+                    all_centrality_data,
+                    key=lambda x: float(x["pagerank_cocomment"]),
+                    reverse=True
+                )
+                
+                if all_centrality_data_sorted:
+                    df_all_centrality = pd.DataFrame(all_centrality_data_sorted)
+                    description_row = pd.DataFrame([{
+                        "user_id": "【說明】此分頁包含所有用戶在全網路中的中心性指標，按 PageRank (Co-comment) 排序",
+                        "sentiment": "",
+                        "pagerank_cocomment": "",
+                        "pagerank_reply": "",
+                        "eigenvector_cocomment": "",
+                        "eigenvector_reply_in": "",
+                        "eigenvector_reply_out": "",
+                    }])
+                    df_all_centrality = pd.concat([description_row, df_all_centrality], ignore_index=True)
+                    df_all_centrality.to_excel(writer, sheet_name='2_all_network_centrality', index=False)
+                    logger.info(f"✅ Sheet 2_all_network_centrality 完成（{len(all_centrality_data_sorted)} 筆資料）")
+            
+            # ========== Sheet 3_each_legislator_Q: 35 位立委各自的 Q 值 + 排名 ==========
+            logger.info("正在生成 Sheet 3_each_legislator_Q: 各立委 Q 值...")
+            print("📄 正在生成 Sheet 3_each_legislator_Q: 各立委 Q 值...")
+            legislator_q_data = []
+            for result in results:
+                legislator_q_data.append({
+                    "legislator": result["legislator_name"],
+                    "Q值": f"{result.get('modularity', 0.0):.6f}",
+                    "節點數": result.get("num_nodes", 0),
+                    "邊數": result.get("num_edges", 0),
+                    "總邊權重": result.get("total_weight_m", 0),
+                    "POSITIVE用戶數": result.get("positive_nodes", 0),
+                    "NEGATIVE用戶數": result.get("negative_nodes", 0),
+                    "POSITIVE佔比": f"{result.get('positive_ratio', 0.0):.2f}%",
+                    "NEGATIVE佔比": f"{result.get('negative_ratio', 0.0):.2f}%",
+                    "影片數": result.get("num_videos", 0),
+                })
+            
+            # 按 Q 值排序並加入排名
+            legislator_q_data_sorted = sorted(
+                legislator_q_data,
+                key=lambda x: float(x["Q值"]),
+                reverse=True
+            )
+            for idx, row in enumerate(legislator_q_data_sorted, 1):
+                row["排名"] = idx
+            
+            if legislator_q_data_sorted:
+                df_legislator_q = pd.DataFrame(legislator_q_data_sorted)
+                # 調整欄位順序，排名放在最前面
+                columns = ["排名", "legislator", "Q值", "節點數", "邊數", "總邊權重", "POSITIVE用戶數", "NEGATIVE用戶數", "POSITIVE佔比", "NEGATIVE佔比", "影片數"]
+                df_legislator_q = df_legislator_q[columns]
+                description_row = pd.DataFrame([{
+                    "排名": "【說明】此分頁包含每位立委的 Q 值，按 Q 值從高到低排序。Q 值越高，表示該立委的護衛隊或反對社群越明顯。",
+                    "legislator": "",
+                    "Q值": "",
+                    "節點數": "",
+                    "邊數": "",
+                    "總邊權重": "",
+                    "POSITIVE用戶數": "",
+                    "NEGATIVE用戶數": "",
+                    "POSITIVE佔比": "",
+                    "NEGATIVE佔比": "",
+                    "影片數": "",
+                }])
+                df_legislator_q = pd.concat([description_row, df_legislator_q], ignore_index=True)
+                df_legislator_q.to_excel(writer, sheet_name='3_each_legislator_Q', index=False)
+                logger.info(f"✅ Sheet 3_each_legislator_Q 完成（{len(legislator_q_data_sorted)} 筆資料）")
+            
+            # ========== Sheet 4_each_legislator_centrality: 每位立委底下用戶的 PageRank/Eigenvector ==========
+            logger.info("正在生成 Sheet 4_each_legislator_centrality: 各立委用戶中心性指標...")
+            print("📄 正在生成 Sheet 4_each_legislator_centrality: 各立委用戶中心性指標...")
+            legislator_centrality_data = []
+            for result in results:
+                legislator_name = result["legislator_name"]
+                user_centrality_values = result.get("user_centrality_values", {})
+                node_sentiments = result.get("node_sentiments", {})
+                
+                for user, centrality in user_centrality_values.items():
+                    legislator_centrality_data.append({
+                        "legislator": legislator_name,
+                        "user_id": user,
+                        "sentiment": node_sentiments.get(user, "未知"),
+                        "pagerank_cocomment": f"{centrality.get('pagerank_cocomment', 0.0):.6f}",
+                        "pagerank_reply": f"{centrality.get('pagerank_reply', 0.0):.6f}",
+                        "eigenvector_cocomment": f"{centrality.get('eigenvector_cocomment', 0.0):.6f}",
+                        "eigenvector_reply_in": f"{centrality.get('eigenvector_reply_in', 0.0):.6f}",
+                        "eigenvector_reply_out": f"{centrality.get('eigenvector_reply_out', 0.0):.6f}",
+                    })
+            
+            # 按立委和 PageRank 排序
+            legislator_centrality_data_sorted = sorted(
+                legislator_centrality_data,
+                key=lambda x: (x["legislator"], float(x["pagerank_cocomment"])),
+                reverse=True
+            )
+            
+            if legislator_centrality_data_sorted:
+                df_legislator_centrality = pd.DataFrame(legislator_centrality_data_sorted)
+                description_row = pd.DataFrame([{
+                    "legislator": "【說明】此分頁包含每位立委底下所有用戶的中心性指標，按立委和 PageRank 排序",
+                    "user_id": "",
+                    "sentiment": "",
+                    "pagerank_cocomment": "",
+                    "pagerank_reply": "",
+                    "eigenvector_cocomment": "",
+                    "eigenvector_reply_in": "",
+                    "eigenvector_reply_out": "",
+                }])
+                df_legislator_centrality = pd.concat([description_row, df_legislator_centrality], ignore_index=True)
+                df_legislator_centrality.to_excel(writer, sheet_name='4_each_legislator_centrality', index=False)
+                logger.info(f"✅ Sheet 4_each_legislator_centrality 完成（{len(legislator_centrality_data_sorted)} 筆資料）")
+            
+            # ========== Sheet 5_top_videos_Q: 高流量影片資訊 + 影片 Q 值 ==========
+            if video_results:
+                logger.info("正在生成 Sheet 5_top_videos_Q: 高流量影片 Q 值...")
+                print("📄 正在生成 Sheet 5_top_videos_Q: 高流量影片 Q 值...")
+                video_q_data = []
+                for video in video_results:
+                    video_q_data.append({
+                        "影片網址": video.get("video_url", ""),
+                        "影片標題": video.get("video_title", "未知"),
+                        "所屬立委": video.get("legislator", "未知"),
+                        "Q值": f"{video.get('modularity', 0.0):.6f}",
+                        "討論用戶數": video.get("num_users", 0),
+                        "邊數": video.get("num_edges", 0),
+                        "POSITIVE用戶數": video.get("num_positive", 0),
+                        "NEGATIVE用戶數": video.get("num_negative", 0),
+                        "POSITIVE佔比": f"{video.get('positive_ratio', 0.0):.2f}%",
+                        "NEGATIVE佔比": f"{video.get('negative_ratio', 0.0):.2f}%",
+                        "總留言數": video.get("total_comments", 0),
+                        "有效留言數": video.get("valid_comments", 0),
+                    })
+                
+                # 按 Q 值排序
+                video_q_data_sorted = sorted(
+                    video_q_data,
+                    key=lambda x: float(x["Q值"]),
+                    reverse=True
+                )
+                
+                if video_q_data_sorted:
+                    df_video_q = pd.DataFrame(video_q_data_sorted)
+                    description_row = pd.DataFrame([{
+                        "影片網址": "【說明】此分頁包含高流量影片（前 20 名）的 Q 值，按 Q 值從高到低排序。Q 值越高，表示該影片底下的立場社群非常明確。",
+                        "影片標題": "",
+                        "所屬立委": "",
+                        "Q值": "",
+                        "討論用戶數": "",
+                        "邊數": "",
+                        "POSITIVE用戶數": "",
+                        "NEGATIVE用戶數": "",
+                        "POSITIVE佔比": "",
+                        "NEGATIVE佔比": "",
+                        "總留言數": "",
+                        "有效留言數": "",
+                    }])
+                    df_video_q = pd.concat([description_row, df_video_q], ignore_index=True)
+                    df_video_q.to_excel(writer, sheet_name='5_top_videos_Q', index=False)
+                    logger.info(f"✅ Sheet 5_top_videos_Q 完成（{len(video_q_data_sorted)} 筆資料）")
+            
+            # ========== Sheet 6_user_attributes: 每個用戶參與哪些立委、立場 pos/neg ==========
+            logger.info("正在生成 Sheet 6_user_attributes: 用戶屬性...")
+            print("📄 正在生成 Sheet 6_user_attributes: 用戶屬性...")
+            user_attributes_data = []
+            
+            # 從全網路結果取得用戶屬性
+            if all_network_result:
+                user_attributes_dict = all_network_result.get("user_attributes", {})
+                for user, attrs in user_attributes_dict.items():
+                    user_attributes_data.append({
+                        "user_id": user,
+                        "sentiment": attrs.get("sentiment", "未知"),
+                        "參與立委": ", ".join(attrs.get("legislators", [])),
+                        "參與立委數": len(attrs.get("legislators", [])),
+                    })
+            else:
+                # 如果沒有全網路結果，從單立委結果彙總
+                user_legislator_map = {}
+                user_sentiment_map = {}
+                for result in results:
+                    legislator_name = result["legislator_name"]
+                    node_sentiments = result.get("node_sentiments", {})
+                    for user, sentiment in node_sentiments.items():
+                        if user not in user_legislator_map:
+                            user_legislator_map[user] = set()
+                        user_legislator_map[user].add(legislator_name)
+                        if user not in user_sentiment_map:
+                            user_sentiment_map[user] = sentiment
+                
+                for user, legislators in user_legislator_map.items():
+                    user_attributes_data.append({
+                        "user_id": user,
+                        "sentiment": user_sentiment_map.get(user, "未知"),
+                        "參與立委": ", ".join(sorted(legislators)),
+                        "參與立委數": len(legislators),
+                    })
+            
+            # 按參與立委數排序
+            user_attributes_data_sorted = sorted(
+                user_attributes_data,
+                key=lambda x: x["參與立委數"],
+                reverse=True
+            )
+            
+            if user_attributes_data_sorted:
+                df_user_attributes = pd.DataFrame(user_attributes_data_sorted)
+                description_row = pd.DataFrame([{
+                    "user_id": "【說明】此分頁包含每個用戶參與哪些立委的討論，以及用戶的立場（pos/neg/neutral）",
+                    "sentiment": "",
+                    "參與立委": "",
+                    "參與立委數": "",
+                }])
+                df_user_attributes = pd.concat([description_row, df_user_attributes], ignore_index=True)
+                df_user_attributes.to_excel(writer, sheet_name='6_user_attributes', index=False)
+                logger.info(f"✅ Sheet 6_user_attributes 完成（{len(user_attributes_data_sorted)} 筆資料）")
             
             # ========== Sheet 1: 用戶總表（User Overview）- 所有指標合併表 ==========
             logger.info("正在生成 Sheet 1: 用戶總表...")
@@ -4106,18 +4591,23 @@ def main() -> None:
     try:
         # 執行分析：讀取資料、建圖、計算 Modularity
         print("\n" + "="*60)
+        print("開始分析全立委總網路...")
+        print("="*60)
+        all_network_result = analyzer.analyze_all_legislators_combined(args.targets, args.target_type)
+        
+        print("\n" + "="*60)
         print("開始分析立委級統計...")
         print("="*60)
         results = analyzer.analyze(args.targets, args.target_type)
         
-        # 新增：影片級分析
+        # 新增：影片級分析（只分析高留言數的影片）
         print("\n" + "="*60)
-        print("開始分析影片級統計...")
+        print("開始分析高流量影片級統計...")
         print("="*60)
         video_results = analyzer.analyze_videos(args.targets, args.target_type)
         
-        logger.info(f"YouTube modularity (full) 計算完成，共分析 {len(results)} 位立委，{len(video_results)} 支影片")
-        print(f"\n✅ 分析完成，共分析 {len(results)} 位立委，{len(video_results)} 支影片")
+        logger.info(f"YouTube modularity (full) 計算完成，共分析 {len(results)} 位立委，{len(video_results)} 支高流量影片")
+        print(f"\n✅ 分析完成，共分析 {len(results)} 位立委，{len(video_results)} 支高流量影片")
         
         # 儲存為 CSV（包含完整結果和排序結果）
         # 根據檔案副檔名決定輸出格式
@@ -4126,7 +4616,7 @@ def main() -> None:
         print("="*60)
         if args.output.endswith('.xlsx') or args.output.endswith('.xls'):
             # 所有資料都輸出到同一個 Excel 檔案的不同分頁
-            save_results_to_excel(results, args.output, video_results)  # 傳入 video_results
+            save_results_to_excel(results, args.output, video_results, all_network_result)  # 傳入 video_results 和 all_network_result
         else:
             save_results_to_csv(results, args.output)
             # CSV 無法多分頁，可選擇另存影片結果
