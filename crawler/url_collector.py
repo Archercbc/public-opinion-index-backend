@@ -66,8 +66,8 @@ def collect_youtube_urls(legislator: str, days: int = None, keywords: List[str] 
         current_dir = os.path.dirname(os.path.abspath(__file__))
         output_dir = os.path.join(current_dir, "href", "youtube", target_type)
         
-        # 调用YouTube搜索函数，支持多关键字
-        result = search_youtube_videos(legislator, output_dir=output_dir, headless=True, cutoff_date=cutoff_date, keywords=keywords)
+        # 调用YouTube搜索函数，支持多关键字（headless=False 以便看到畫面）
+        result = search_youtube_videos(legislator, output_dir=output_dir, headless=False, cutoff_date=cutoff_date, keywords=keywords)
         
         if isinstance(result, tuple) and len(result) == 2:
             filename, video_data = result

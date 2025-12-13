@@ -1256,12 +1256,43 @@ class TargetsUpdater:
             negative_count = 0  # 負面聲量 = 支持罷免
             neutral_count = 0
             
+            # 平台統計資料 - 統計每個平台的 positive/negative
+            platform_detail = {}
+            
+            def normalize_platform_name(platform: str) -> str:
+                """標準化平台名稱"""
+                if not platform:
+                    return 'unknown'
+                platform_lower = platform.lower()
+                if platform_lower in ['youtube', 'yt']:
+                    return 'youtube'
+                elif platform_lower in ['ptt']:
+                    return 'ptt'
+                elif platform_lower in ['threads', 'thread']:
+                    return 'threads'
+                elif platform_lower in ['facebook', 'fb']:
+                    return 'facebook'
+                else:
+                    return platform_lower
+            
             for item in target_data:
                 sentiment = item.get('情感標籤', '')
+                platform = normalize_platform_name(item.get('platform', 'unknown'))
+                
+                # 初始化平台統計
+                if platform not in platform_detail:
+                    platform_detail[platform] = {
+                        'positive': 0,  # 反對罷免
+                        'negative': 0   # 支持罷免
+                    }
+                
+                # 統計整體情感
                 if sentiment == 'POSITIVE':
                     positive_count += 1  # 反對罷免 = 正面聲量
+                    platform_detail[platform]['positive'] += 1
                 elif sentiment == 'NEGATIVE':
                     negative_count += 1  # 支持罷免 = 負面聲量
+                    platform_detail[platform]['negative'] += 1
                 elif sentiment == 'NEUTRAL':
                     neutral_count += 1
                 else:
@@ -1564,6 +1595,7 @@ class TargetsUpdater:
                     'comments': total_posts,     # 總留言數
                     'platforms': platform_stats  # 平台分布
                 },
+                'platform_detail': platform_detail,  # 平台詳細統計：每個平台的 pos/neg
                 'last_updated': datetime.utcnow()
             }
             
@@ -1585,6 +1617,7 @@ class TargetsUpdater:
                     'comments': 0,  # 總留言數
                     'platforms': {} # 平台分布
                 },
+                'platform_detail': {},  # 平台詳細統計
                 'wordcloud_data': [],
                 'last_updated': datetime.utcnow()
             }

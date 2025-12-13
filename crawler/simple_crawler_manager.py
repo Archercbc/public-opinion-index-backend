@@ -116,11 +116,11 @@ class SimpleCrawlerManager:
                 self.logger.info(f"📝 提交 {platform} 平台任務...")
                 
                 if platform == 'ptt':
-                    future = executor.submit(self._crawl_ptt_platform, targets, days, target_type, skip_url_collection)
+                    future = executor.submit(self._crawl_ptt_platform, targets, days, target_type, skip_url_collection, event_keywords)
                 elif platform == 'youtube':
-                    future = executor.submit(self._crawl_youtube_platform, targets, days, target_type, skip_url_collection)
+                    future = executor.submit(self._crawl_youtube_platform, targets, days, target_type, skip_url_collection, event_keywords)
                 elif platform == 'threads':
-                    future = executor.submit(self._crawl_threads_platform, targets, days, target_type, skip_url_collection)
+                    future = executor.submit(self._crawl_threads_platform, targets, days, target_type, skip_url_collection, event_keywords)
                 else:
                     self.logger.warning(f"不支援的平台: {platform}")
                     continue
@@ -200,7 +200,7 @@ class SimpleCrawlerManager:
         self.logger.info(f"PTT: 完成處理 {len(targets)} 個目標")
         return results
 
-    def _crawl_youtube_platform(self, targets: List[str], days: int, target_type: str, skip_url_collection: bool = False) -> List[Dict]:
+    def _crawl_youtube_platform(self, targets: List[str], days: int, target_type: str, skip_url_collection: bool = False, event_keywords: Dict[str, List[str]] = None) -> List[Dict]:
         """YouTube 平台處理：批次並行收集URL + 順序處理每個政治人物爬取資料"""
         results = []
         
@@ -209,7 +209,7 @@ class SimpleCrawlerManager:
         # 1. 批次並行收集所有目標的 YouTube URL
         if not skip_url_collection:
             self.logger.info("YouTube: 批次並行收集所有目標的 URL...")
-            self._collect_youtube_urls_batch_parallel(targets, days, target_type)
+            self._collect_youtube_urls_batch_parallel(targets, days, target_type, event_keywords)
         
         # 2. 順序處理每個目標的資料爬取（保持原有邏輯）
         for i, target in enumerate(targets, 1):
@@ -249,7 +249,7 @@ class SimpleCrawlerManager:
         self.logger.info(f"YouTube: 完成處理 {len(targets)} 個目標")
         return results
     
-    def _crawl_threads_platform(self, targets: List[str], days: int, target_type: str, skip_url_collection: bool = False) -> List[Dict]:
+    def _crawl_threads_platform(self, targets: List[str], days: int, target_type: str, skip_url_collection: bool = False, event_keywords: Dict[str, List[str]] = None) -> List[Dict]:
         """Threads 平台處理：單一登入收集所有URL + 分批次並行爬取資料"""
         results = []
         driver = None
@@ -475,8 +475,8 @@ class SimpleCrawlerManager:
         except Exception as e:
             self.logger.error(f"PTT: 批次並行 URL 收集失敗: {e}")
 
-    def _collect_youtube_urls_batch_parallel(self, targets: List[str], days: int, target_type: str = "legislator") -> None:
-        """批次並行收集所有目標的 YouTube URL"""
+    def _collect_youtube_urls_batch_parallel(self, targets: List[str], days: int, target_type: str = "legislator", event_keywords: Dict[str, List[str]] = None) -> None:
+        """批次並行收集所有目標的 YouTube URL（支援事件關鍵字）"""
         try:
             self.logger.info(f"YouTube: 開始批次並行收集 {len(targets)} 個目標的 URL...")
             
@@ -486,12 +486,18 @@ class SimpleCrawlerManager:
                 
                 # 提交所有 URL 收集任務
                 for target in targets:
+                    # 獲取該目標的關鍵字列表
+                    keywords = None
+                    if event_keywords and target in event_keywords:
+                        keywords = event_keywords[target]
+                        self.logger.info(f"🔍 YouTube: {target} 將使用關鍵字: {keywords}")
+                    
                     future = executor.submit(
                         collect_urls_for_legislator,
                         legislator=target,
                         platform='youtube',
                         days=days,
-                        keywords=None,
+                        keywords=keywords,  # 傳遞事件關鍵字
                         target_type=target_type
                     )
                     future_to_target[future] = target
@@ -510,11 +516,23 @@ class SimpleCrawlerManager:
         except Exception as e:
             self.logger.error(f"YouTube: 批次並行 URL 收集失敗: {e}")
 
-    def _process_single_legislator_youtube(self, target: str, target_type: str = "legislator") -> int:
-        """處理單一目標的 YouTube 資料 - 使用並行處理加速"""
+    def _process_single_legislator_youtube(self, target: str, target_type: str = "legislator", use_pool: bool = True) -> int:
+        """處理單一目標的 YouTube 資料 - 使用多執行緒 pool（預設啟用）
+        
+        Args:
+            target: 目標名稱
+            target_type: 目標類型
+            use_pool: 是否使用多執行緒 pool（預設 True，使用瀏覽器池重用瀏覽器實例）
+        """
         try:
-            # 改用並行版本的爬蟲函數
-            result = crawl_youtube_comments_with_pool(name=target, target_type=target_type, max_threads=5)
+            if use_pool:
+                # 使用多執行緒 pool 版本（預設）- 使用瀏覽器池重用瀏覽器實例
+                # 重點：瀏覽器池會重用瀏覽器，不會每個執行緒都建立新瀏覽器
+                result = crawl_youtube_comments_with_pool(name=target, target_type=target_type, max_threads=3)
+            else:
+                # 使用單執行緒重用瀏覽器版本（備用選項）
+                result = crawl_youtube_comments(name=target, headless=True, target_type=target_type)
+            
             if isinstance(result, list):
                 return len(result)
             return 0

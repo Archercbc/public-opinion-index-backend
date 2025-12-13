@@ -167,7 +167,21 @@ class DataIntegrator:
             
             # YouTube日期格式處理
             elif platform == 'youtube':
-                # 首先嘗試從文件名提取實際日期
+                # 首先處理 ISO 8601 格式: "2025-08-24T04:01:16Z" 或 "2025-08-24T04:01:16"
+                if 'T' in date_str and (':' in date_str or 'Z' in date_str):
+                    try:
+                        # 處理帶 Z 的格式: "2025-08-24T04:01:16Z"
+                        if date_str.endswith('Z'):
+                            dt = datetime.fromisoformat(date_str.replace('Z', '+00:00'))
+                        # 處理不帶時區的格式: "2025-08-24T04:01:16"
+                        else:
+                            dt = datetime.fromisoformat(date_str)
+                        return dt.strftime('%Y-%m-%d')
+                    except Exception as e:
+                        logger.debug(f"ISO 格式解析失敗: {date_str} - {e}")
+                        pass
+                
+                # 其次嘗試從文件名提取實際日期
                 if filename:
                     parts = filename.replace('.json', '').split('_')
                     if len(parts) >= 2:
@@ -591,11 +605,18 @@ class DataIntegrator:
             platform_data[platform].append(item)
         
         for platform, data in platform_data.items():
-            logger.info(f"  🔄 處理 {platform} 平台數據...")
+            logger.info(f"  🔄 處理 {platform} 平台數據... (共 {len(data)} 筆)")
             
             # 直接處理已標準化的數據
-            processed_users = self.process_normalized_data(data, platform, target_type)
-            gemini_data.update(processed_users)
+            try:
+                processed_users = self.process_normalized_data(data, platform, target_type)
+                gemini_data.update(processed_users)
+                logger.info(f"  ✅ {platform} 平台處理完成，處理了 {len(processed_users)} 位用戶")
+            except Exception as e:
+                logger.error(f"  ❌ {platform} 平台處理失敗: {e}")
+                import traceback
+                logger.error(traceback.format_exc())
+                continue
         
         # 為每個用戶添加平台信息（統一使用 platform 欄位）
         for user_name, user_data in gemini_data.items():
@@ -615,8 +636,10 @@ class DataIntegrator:
         user_data_target_dir = os.path.join(self.user_data_dir, target_type)
         os.makedirs(user_data_target_dir, exist_ok=True)
         gemini_file = os.path.join(user_data_target_dir, f"{legislator_name}_gemini_format.json")
+        logger.info(f"💾 保存Gemini格式數據到: {gemini_file} (共 {len(gemini_data)} 位用戶)")
         with open(gemini_file, 'w', encoding='utf-8') as f:
             json.dump(gemini_data, f, ensure_ascii=False, indent=2)
+        logger.info(f"✅ Gemini格式數據保存完成")
         # 計算總用戶數
         total_users = 0
         for platform_data in gemini_data.values():
@@ -1086,10 +1109,14 @@ def integrate_event_data(event_name: str, base_dir: str = ".") -> Dict[str, Any]
                 item['target_type'] = 'event'
         
         # 處理為Gemini格式
+        logger.info(f"🔄 {event_name} 開始處理為Gemini格式...")
         gemini_data = integrator.process_to_gemini_format(integrated_data, event_name, "event")
+        logger.info(f"✅ {event_name} Gemini格式處理完成，共 {len(gemini_data)} 位用戶")
         
         # 生成統計報告
+        logger.info(f"📊 {event_name} 開始生成統計報告...")
         statistics = integrator.generate_statistics(gemini_data, event_name)
+        logger.info(f"✅ {event_name} 統計報告生成完成")
         
         # 注意：final_data 文件應該由 final_processor.py 生成，這裡只生成 gemini_format
         

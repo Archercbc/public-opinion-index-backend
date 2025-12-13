@@ -92,6 +92,11 @@ class IntelligentSocialMediaAnalyzer:
         self.legislators = self.load_legislators()
         self.politicians = self.load_politicians()
         self.events = self.load_events()
+        
+        # Ollama 設定（預設使用 Gemini）
+        self.use_ollama = False
+        self.ollama_model = "qwen2:7b-instruct-q4_K_M"
+        self.ollama_workers = None  # 預設自動調整
         self.crawler_manager = None
         self.backup_manager = None
         
@@ -413,8 +418,11 @@ class IntelligentSocialMediaAnalyzer:
             try:
                 logger.info(f"🔄 整合 {target} 的數據...")
                 
-                # 統一使用 integrate_legislator_data，傳入 target_type
-                result = integrate_legislator_data(target, self.base_dir, target_type=target_type)
+                # 根據 target_type 選擇正確的整合函數
+                if target_type == "event":
+                    result = integrate_event_data(target, self.base_dir)
+                else:
+                    result = integrate_legislator_data(target, self.base_dir, target_type=target_type)
                 
                 if result:
                     success_count += 1
@@ -424,6 +432,8 @@ class IntelligentSocialMediaAnalyzer:
                 
             except Exception as e:
                 logger.error(f"❌ {target} 數據整合失敗: {e}")
+                import traceback
+                logger.error(traceback.format_exc())
         
         logger.info(f"🎉 第二階段完成：數據整合成功！成功處理 {success_count}/{len(targets)} 個目標")
         return success_count > 0
@@ -466,13 +476,13 @@ class IntelligentSocialMediaAnalyzer:
             logger.error(f"❌ 第三階段執行失敗: {e}")
             return False
 
-    def run_gemini_analysis_stage(self, targets: List[str] = None, target_type: str = "legislator", batch_size: int = 1000, update_sentiment: bool = True) -> bool:
+    def run_gemini_analysis_stage(self, targets: List[str] = None, target_type: str = "legislator", batch_size: int = 1000, update_sentiment: bool = True, use_ollama: bool = False, ollama_model: str = "qwen2:7b-instruct-q4_K_M") -> bool:
         """
-        gemini-only: 只給Gemini判斷並更新數據統計
+        情感分析階段：使用 Gemini 或 Ollama 判斷並更新數據統計
         
         流程：
         1. 從MongoDB crawler_data collection讀取需要分析的資料
-        2. 使用Gemini分析情感標籤和情緒
+        2. 使用 Gemini 或 Ollama 分析情感標籤和情緒
         3. 更新MongoDB中的分析結果
         4. 重新計算統計資料
         
@@ -481,6 +491,8 @@ class IntelligentSocialMediaAnalyzer:
             target_type: 目標類型，"legislator"、"politician" 或 "event"
             batch_size: 批次大小
             update_sentiment: 是否在分析後更新情感標籤
+            use_ollama: 是否使用 Ollama 本地模型（True）或 Gemini（False）
+            ollama_model: Ollama 模型名稱（僅在 use_ollama=True 時使用）
             
         Returns:
             bool: 分析是否成功
@@ -488,23 +500,46 @@ class IntelligentSocialMediaAnalyzer:
         if targets is None:
             targets = self.legislators  # 預設使用立委名單
         
-        logger.info(f"🧠 第四階段：開始執行Gemini分析（智能限流模式 + 監視機制）...")
+        analyzer_type = "Ollama 本地模型" if use_ollama else "Gemini"
+        logger.info(f"🧠 第四階段：開始執行{analyzer_type}分析...")
         logger.info(f"  - 目標數量: {len(targets)}")
         logger.info(f"  - 目標類型: {target_type}")
         logger.info(f"  - 批次大小: {batch_size}")
         logger.info(f"  - 分析範圍：need_reRun=true 或 情感標籤為空 或 情緒為空的用戶")
-        logger.info(f"  - 限流設置：每分鐘5000個請求，每小時100000個請求，每天2000000個請求（付費用戶 v1 等級）")
-        logger.info(f"  - 動態監視機制：連續失敗3次後自動跳過分析，繼續執行爬蟲和數據統整")
+        
+        if use_ollama:
+            logger.info(f"  - 使用模型: {ollama_model}")
+            logger.info(f"  - 多執行緒: 16 個執行緒")
+        else:
+            logger.info(f"  - 限流設置：每分鐘5000個請求，每小時100000個請求，每天2000000個請求（付費用戶 v1 等級）")
+            logger.info(f"  - 動態監視機制：連續失敗3次後自動跳過分析，繼續執行爬蟲和數據統整")
         
         try:
-            # 使用GeminiAnalyzer直接分析MongoDB中的need_reRun記錄
-            from gemini_analyzer import GeminiAnalyzer
+            if use_ollama:
+                # 使用 OllamaAnalyzer 本地模型分析
+                from ollama_analyzer import OllamaAnalyzer
+                analyzer = OllamaAnalyzer(self.base_dir, model_name=ollama_model)
+            else:
+                # 使用 GeminiAnalyzer 雲端 API 分析
+                from gemini_analyzer import GeminiAnalyzer
+                analyzer = GeminiAnalyzer(self.base_dir)
             
-            analyzer = GeminiAnalyzer(self.base_dir)
-            success = analyzer.analyze_mongodb_records(targets, target_type, batch_size)
+            # 注意：OllamaAnalyzer 和 GeminiAnalyzer 的 analyze_mongodb_records 參數不同
+            if use_ollama:
+                # OllamaAnalyzer 需要 positive_party 和 negative_party 參數
+                success = analyzer.analyze_mongodb_records(
+                    targets=targets,
+                    target_type=target_type,
+                    positive_party="國民黨",
+                    negative_party="民進黨",
+                    batch_size=batch_size
+                )
+            else:
+                # GeminiAnalyzer 只需要三個參數
+                success = analyzer.analyze_mongodb_records(targets, target_type, batch_size)
             
             if success:
-                logger.info(f"✅ 第四階段完成：Gemini分析成功！")
+                logger.info(f"✅ 第四階段完成：{analyzer_type}分析成功！")
                 
                 # 如果需要更新情感標籤
                 if update_sentiment:
@@ -1071,34 +1106,67 @@ class IntelligentSocialMediaAnalyzer:
         logger.info(f"📊 總計更新了 {total_success}/{total_processed} 個目標")
         return total_success > 0
 
-    def run_gemini_only_auto(self, use_gpu: bool = None, no_gpu: bool = False) -> bool:
+    def run_gemini_only_auto(self, use_gpu: bool = None, no_gpu: bool = False, 
+                            use_ollama: bool = False, ollama_model: str = "qwen2:7b-instruct-q4_K_M",
+                            ollama_workers: int = None) -> bool:
         """
         自動分析MongoDB中需要重新分析的記錄
         
         Args:
             use_gpu: 是否使用GPU
             no_gpu: 是否強制不使用GPU
+            use_ollama: 是否使用 Ollama 本地模型（True）或 Gemini（False）
+            ollama_model: Ollama 模型名稱（僅在 use_ollama=True 時使用）
+            ollama_workers: Ollama 並行執行緒數（僅在 use_ollama=True 時使用）
             
         Returns:
             bool: 處理是否成功
         """
-        logger.info("🔍 自動分析MongoDB中需要重新分析的記錄...")
+        analyzer_name = "Ollama" if use_ollama else "Gemini"
+        logger.info(f"🔍 自動分析MongoDB中需要重新分析的記錄（使用 {analyzer_name}）...")
         
         try:
-            # 直接使用GeminiAnalyzer分析MongoDB中的記錄
-            from gemini_analyzer import GeminiAnalyzer
+            if use_ollama:
+                # 使用 OllamaAnalyzer 本地模型分析
+                from ollama_analyzer import OllamaAnalyzer
+                analyzer = OllamaAnalyzer(
+                    self.base_dir, 
+                    model_name=ollama_model,
+                    max_workers=ollama_workers
+                )
+            else:
+                # 使用 GeminiAnalyzer 雲端 API 分析
+                from gemini_analyzer import GeminiAnalyzer
+                analyzer = GeminiAnalyzer(self.base_dir)
             
-            analyzer = GeminiAnalyzer(self.base_dir)
-            
-            # 分析所有類型的記錄（不指定特定目標，讓GeminiAnalyzer自動查找）
+            # 分析所有類型的記錄（不指定特定目標，讓分析器自動查找）
             # 先分析 legislator 類型
-            success_legislator = analyzer.analyze_mongodb_records(targets=None, target_type="legislator", batch_size=1000)
-            
-            # 再分析 politician 類型
-            success_politician = analyzer.analyze_mongodb_records(targets=None, target_type="politician", batch_size=1000)
-            
-            # 最後分析 event 類型
-            success_event = analyzer.analyze_mongodb_records(targets=None, target_type="event", batch_size=1000)
+            if use_ollama:
+                success_legislator = analyzer.analyze_mongodb_records(
+                    targets=None, 
+                    target_type="legislator", 
+                    positive_party="國民黨",
+                    negative_party="民進黨",
+                    batch_size=1000
+                )
+                success_politician = analyzer.analyze_mongodb_records(
+                    targets=None, 
+                    target_type="politician", 
+                    positive_party="國民黨",
+                    negative_party="民進黨",
+                    batch_size=1000
+                )
+                success_event = analyzer.analyze_mongodb_records(
+                    targets=None, 
+                    target_type="event", 
+                    positive_party="國民黨",
+                    negative_party="民進黨",
+                    batch_size=1000
+                )
+            else:
+                success_legislator = analyzer.analyze_mongodb_records(targets=None, target_type="legislator", batch_size=1000)
+                success_politician = analyzer.analyze_mongodb_records(targets=None, target_type="politician", batch_size=1000)
+                success_event = analyzer.analyze_mongodb_records(targets=None, target_type="event", batch_size=1000)
             
             success = success_legislator or success_politician or success_event
             
@@ -1876,7 +1944,15 @@ class IntelligentSocialMediaAnalyzer:
             # 執行整合
             logger.info(f"🔗 批次 {batch.batch_id} 開始整合階段...")
             self.update_batch_status(batch.batch_id, BatchStatus.INTEGRATING)
-            integration_success = self._execute_batch_integration(batch)
+            try:
+                integration_success = self._execute_batch_integration(batch)
+                logger.info(f"🔗 批次 {batch.batch_id} 整合階段完成，結果: {integration_success}")
+            except Exception as e:
+                logger.error(f"❌ 批次 {batch.batch_id} 整合階段異常: {e}")
+                import traceback
+                logger.error(traceback.format_exc())
+                self.update_batch_status(batch.batch_id, BatchStatus.FAILED, f"整合異常: {str(e)}")
+                return
             
             if not integration_success:
                 logger.error(f"❌ 批次 {batch.batch_id} 整合失敗")
@@ -1886,7 +1962,15 @@ class IntelligentSocialMediaAnalyzer:
             # 執行MongoDB更新
             logger.info(f"💾 批次 {batch.batch_id} 開始MongoDB更新...")
             self.update_batch_status(batch.batch_id, BatchStatus.UPDATING)
-            mongodb_success = self._execute_batch_mongodb_update(batch)
+            try:
+                mongodb_success = self._execute_batch_mongodb_update(batch)
+                logger.info(f"💾 批次 {batch.batch_id} MongoDB更新完成，結果: {mongodb_success}")
+            except Exception as e:
+                logger.error(f"❌ 批次 {batch.batch_id} MongoDB更新異常: {e}")
+                import traceback
+                logger.error(traceback.format_exc())
+                self.update_batch_status(batch.batch_id, BatchStatus.FAILED, f"MongoDB更新異常: {str(e)}")
+                return
             
             if not mongodb_success:
                 logger.error(f"❌ 批次 {batch.batch_id} MongoDB更新失敗")
@@ -1895,16 +1979,25 @@ class IntelligentSocialMediaAnalyzer:
             
             # 執行Gemini分析（如果未跳過）
             if not self.skip_gemini:
-                logger.info(f"🤖 批次 {batch.batch_id} 開始Gemini分析...")
+                analyzer_name = "Ollama" if self.use_ollama else "Gemini"
+                logger.info(f"🤖 批次 {batch.batch_id} 開始{analyzer_name}分析...")
                 self.update_batch_status(batch.batch_id, BatchStatus.ANALYZING)
-                analysis_success = self._execute_batch_gemini_analysis(batch)
+                try:
+                    analysis_success = self._execute_batch_gemini_analysis(batch)
+                    logger.info(f"🤖 批次 {batch.batch_id} {analyzer_name}分析完成，結果: {analysis_success}")
+                except Exception as e:
+                    logger.error(f"❌ 批次 {batch.batch_id} {analyzer_name}分析異常: {e}")
+                    import traceback
+                    logger.error(traceback.format_exc())
+                    self.update_batch_status(batch.batch_id, BatchStatus.FAILED, f"{analyzer_name}分析異常: {str(e)}")
+                    return
             
                 if analysis_success:
                     self.update_batch_status(batch.batch_id, BatchStatus.COMPLETED)
                     logger.info(f"✅ 批次 {batch.batch_id} 分析完成")
                 else:
-                    logger.error(f"❌ 批次 {batch.batch_id} Gemini分析失敗")
-                    self.update_batch_status(batch.batch_id, BatchStatus.FAILED, "Gemini分析失敗")
+                    logger.error(f"❌ 批次 {batch.batch_id} {analyzer_name}分析失敗")
+                    self.update_batch_status(batch.batch_id, BatchStatus.FAILED, f"{analyzer_name}分析失敗")
             else:
                 logger.info(f"⏭️ 批次 {batch.batch_id} 跳過Gemini分析（--skip-gemini）")
                 self.update_batch_status(batch.batch_id, BatchStatus.COMPLETED)
@@ -2059,29 +2152,67 @@ class IntelligentSocialMediaAnalyzer:
             return False
     
     def _execute_batch_gemini_analysis(self, batch: BatchItem) -> bool:
-        """執行批次Gemini分析"""
+        """執行批次情感分析（支援 Gemini 或 Ollama）"""
         try:
-            from gemini_analyzer import GeminiAnalyzer
-            gemini_analyzer = GeminiAnalyzer(self.base_dir)
-            
-            if batch.target_type == "legislator":
-                result = gemini_analyzer.analyze_mongodb_records(
-                    targets=batch.targets,
-                    target_type="legislator"
+            if self.use_ollama:
+                # 使用 Ollama 本地模型
+                from ollama_analyzer import OllamaAnalyzer
+                analyzer = OllamaAnalyzer(
+                    self.base_dir, 
+                    model_name=self.ollama_model,
+                    max_workers=self.ollama_workers
                 )
-            elif batch.target_type == "politician":
-                result = gemini_analyzer.analyze_mongodb_records(
-                    targets=batch.targets,
-                    target_type="politician"
-                )
-            elif batch.target_type == "event":
-                result = gemini_analyzer.analyze_mongodb_records(
-                    targets=batch.targets,
-                    target_type="event"
-                )
+                
+                if batch.target_type == "legislator":
+                    result = analyzer.analyze_mongodb_records(
+                        targets=batch.targets,
+                        target_type="legislator",
+                        positive_party="國民黨",
+                        negative_party="民進黨",
+                        batch_size=1000
+                    )
+                elif batch.target_type == "politician":
+                    result = analyzer.analyze_mongodb_records(
+                        targets=batch.targets,
+                        target_type="politician",
+                        positive_party="國民黨",
+                        negative_party="民進黨",
+                        batch_size=1000
+                    )
+                elif batch.target_type == "event":
+                    result = analyzer.analyze_mongodb_records(
+                        targets=batch.targets,
+                        target_type="event",
+                        positive_party="國民黨",
+                        negative_party="民進黨",
+                        batch_size=1000
+                    )
+                else:
+                    logger.error(f"❌ 未知的目標類型: {batch.target_type}")
+                    return False
             else:
-                logger.error(f"❌ 未知的目標類型: {batch.target_type}")
-                return False
+                # 使用 Gemini 雲端 API
+                from gemini_analyzer import GeminiAnalyzer
+                analyzer = GeminiAnalyzer(self.base_dir)
+                
+                if batch.target_type == "legislator":
+                    result = analyzer.analyze_mongodb_records(
+                        targets=batch.targets,
+                        target_type="legislator"
+                    )
+                elif batch.target_type == "politician":
+                    result = analyzer.analyze_mongodb_records(
+                        targets=batch.targets,
+                        target_type="politician"
+                    )
+                elif batch.target_type == "event":
+                    result = analyzer.analyze_mongodb_records(
+                        targets=batch.targets,
+                        target_type="event"
+                    )
+                else:
+                    logger.error(f"❌ 未知的目標類型: {batch.target_type}")
+                    return False
             
             return result
         except Exception as e:
@@ -2284,6 +2415,9 @@ GPU加速選項：
     parser.add_argument('--platforms', nargs='+', 
                        choices=['ptt', 'youtube', 'threads'],
                        help='指定要爬取的平台順序')
+    parser.add_argument('--platform', type=str,
+                       choices=['ptt', 'youtube', 'threads'],
+                       help='指定要爬取的單一平台（與 --platforms 互斥）')
     parser.add_argument('--legislators', nargs='*',
                        help='指定要處理的立委姓名，不指定則處理所有立委')
     parser.add_argument('--politicians', nargs='*',
@@ -2334,6 +2468,15 @@ GPU加速選項：
     parser.add_argument('--backup-only', action='store_true',
                        help='只執行備份，跳過其他所有步驟')
     
+    # 直接爬取指定 URL
+    parser.add_argument('--crawl-urls', nargs='+',
+                       help='直接爬取指定的 YouTube URL 列表（用於補抓漏掉的影片）')
+    parser.add_argument('--crawl-urls-target', type=str, default="補抓影片",
+                       help='爬取 URL 時的目標名稱（用於檔案命名，預設：補抓影片）')
+    parser.add_argument('--crawl-urls-type', type=str, default="event",
+                       choices=["legislator", "politician", "event"],
+                       help='爬取 URL 時的目標類型（預設：event）')
+    
     # Threads爬蟲優化選項
     parser.add_argument('--threads-no-login', action='store_true',
                        help='使用Threads不登入多執行緒爬取（避免409錯誤）')
@@ -2353,6 +2496,14 @@ GPU加速選項：
     parser.add_argument('--no-gpu', action='store_true',
                        help='強制使用CPU模式，禁用GPU加速')
     
+    # Ollama 本地模型選項
+    parser.add_argument('--modal', type=str, choices=['ollama', 'gemini'],
+                       help='選擇分析模型：ollama（本地模型）或 gemini（雲端API，預設）')
+    parser.add_argument('--ollama-model', type=str, default='qwen2:7b-instruct-q4_K_M',
+                       help='Ollama 模型名稱（預設：qwen2:7b-instruct-q4_K_M）')
+    parser.add_argument('--ollama-workers', type=int, default=None,
+                       help='Ollama 並行執行緒數（預設：自動根據 CPU 核心數調整，最多 8 個）')
+    
     return parser.parse_args()
 
 def run_async_mode(args):
@@ -2368,6 +2519,17 @@ def run_async_mode(args):
         )
     else:
         logger.info(f"🔍 調試: 沒有指定跳過立委，使用原始列表")
+    
+    # 處理平台參數（支援 --platform 和 --platforms）
+    if args.platform:
+        platforms = [args.platform]
+        logger.info(f"📺 使用單一平台: {platforms}")
+    elif args.platforms:
+        platforms = args.platforms
+        logger.info(f"📺 使用多平台: {platforms}")
+    else:
+        platforms = ['ptt', 'youtube', 'threads']  # 預設
+        logger.info(f"📺 使用預設平台: {platforms}")
     
     # 處理事件參數
     event_keywords = {}
@@ -2399,7 +2561,7 @@ def run_async_mode(args):
                 target_type="legislator",
                 targets=batch_targets,
                 days=args.days,
-                platforms=args.platforms
+                platforms=platforms
             )
             batch_ids.append(batch_id)
             logger.info(f"✅ 添加立委批次 {batch_id}: {batch_targets}")
@@ -2419,7 +2581,7 @@ def run_async_mode(args):
                 target_type="politician",
                 targets=batch_targets,
                 days=args.days,
-                platforms=args.platforms
+                platforms=platforms
             )
             batch_ids.append(batch_id)
             logger.info(f"✅ 添加政治人物批次 {batch_id}: {batch_targets}")
@@ -2432,7 +2594,7 @@ def run_async_mode(args):
                 targets=[event_name],
                 event_keywords={event_name: event_keywords[event_name]},
                 days=args.days,
-                platforms=args.platforms
+                platforms=platforms
             )
             batch_ids.append(batch_id)
             logger.info(f"✅ 添加事件批次 {batch_id}: {event_name}")
@@ -2452,7 +2614,7 @@ def run_async_mode(args):
                 targets=[event_name],
                 event_keywords={event_name: [event_name]},  # 使用事件名稱作為關鍵詞
                 days=args.days,
-                platforms=args.platforms
+                platforms=platforms
             )
             batch_ids.append(batch_id)
             logger.info(f"✅ 添加事件批次 {batch_id}: {event_name}")
@@ -2465,6 +2627,25 @@ def run_async_mode(args):
     analyzer.skip_gemini = args.skip_gemini if hasattr(args, 'skip_gemini') else False
     if analyzer.skip_gemini:
         logger.info("⏭️ 已啟用跳過Gemini分析模式")
+    
+    # 設置 Ollama 選項
+    if args.modal == "ollama":
+        analyzer.use_ollama = True
+        analyzer.ollama_model = args.ollama_model
+        analyzer.ollama_workers = args.ollama_workers
+        logger.info(f"🤖 使用 Ollama 本地模型: {args.ollama_model}")
+        if args.ollama_workers:
+            logger.info(f"   - 執行緒數: {args.ollama_workers}（手動指定）")
+        else:
+            import multiprocessing
+            cpu_count = multiprocessing.cpu_count()
+            # 對於 Ollama，建議使用更多執行緒（因為是 I/O 密集型，等待模型回應）
+            # 預設使用 16 個執行緒（Ollama 預設值），但可以根據 CPU 核心數調整
+            recommended = min(cpu_count * 2, 16)  # 最多 16 個執行緒
+            logger.info(f"   - 執行緒數: {recommended}（自動調整，CPU 核心數: {cpu_count}，建議: 16）")
+    else:
+        analyzer.use_ollama = False
+        logger.info("☁️ 使用 Gemini 雲端 API")
     
     # 0. 備份管理（異步模式前執行）
     logger.info("💾 異步模式：開始備份管理...")
@@ -2509,8 +2690,8 @@ def main():
     
     # 如果沒有指定任何模式，檢查是否為特殊模式
     if mode_count == 0:
-        # 檢查是否為特殊模式（gemini-only, process-only, update-only, backup-only）
-        if args.gemini_only or args.process_only or args.update_only or args.backup_only:
+        # 檢查是否為特殊模式（gemini-only, process-only, update-only, backup-only, crawl-urls）
+        if args.gemini_only or args.process_only or args.update_only or args.backup_only or args.crawl_urls:
             # 特殊模式：讓各自的處理邏輯動態決定目標和類型
             targets = None
             target_type = None  # 讓各自的處理邏輯決定
@@ -2524,6 +2705,7 @@ def main():
             logger.info("  - 混合模式: python main.py --legislators 高虹安 --politicians 牛煦庭 --event 普發10000:普發一萬")
             logger.info("  - 處理現有資料: python main.py --process-only")
             logger.info("  - 備份現有資料: python main.py --backup-only")
+            logger.info("  - 直接爬取 URL: python main.py --crawl-urls <URL1> <URL2> ... --crawl-urls-target <目標名>")
             return 1
     
     # 確定目標和目標類型
@@ -2541,8 +2723,8 @@ def main():
         target_type = "event"
         logger.warning("⚠️ --events 參數已棄用，請使用 --event 參數")
     else:
-        # 檢查是否為特殊模式（gemini-only, process-only, update-only）
-        if args.gemini_only or args.process_only or args.update_only:
+        # 檢查是否為特殊模式（gemini-only, process-only, update-only, crawl-urls）
+        if args.gemini_only or args.process_only or args.update_only or args.crawl_urls:
             # 特殊模式：讓各自的處理邏輯動態決定目標和類型
             targets = None
             target_type = None  # 讓各自的處理邏輯決定
@@ -2613,6 +2795,38 @@ def main():
             analyzer.show_status()
             return 0
         
+        # 檢查是否直接爬取指定的 URL
+        if args.crawl_urls:
+            logger.info("📺 直接爬取指定的 YouTube URL 模式...")
+            logger.info(f"   目標名稱: {args.crawl_urls_target}")
+            logger.info(f"   目標類型: {args.crawl_urls_type}")
+            logger.info(f"   URL 數量: {len(args.crawl_urls)}")
+            
+            try:
+                from crawler.yt_crawler_incremental import crawl_multiple_videos_incremental
+                
+                # 使用增量式爬蟲（邊滾動邊抓取，多執行緒同時處理）
+                result = crawl_multiple_videos_incremental(
+                    urls=args.crawl_urls,
+                    target_name=args.crawl_urls_target,
+                    target_type=args.crawl_urls_type,
+                    headless=False,  # 預設顯示瀏覽器，方便觀察
+                    max_threads=min(len(args.crawl_urls), 3)  # 最多 3 個執行緒同時處理
+                )
+                
+                if result and len(result) > 0:
+                    logger.info(f"✅ URL 爬取完成！成功爬取 {len(result)} 個影片")
+                    logger.info(f"📁 資料已儲存至: crawler/data/youtube/{args.crawl_urls_type}/{args.crawl_urls_target}.json")
+                    return 0
+                else:
+                    logger.warning("⚠️ 沒有爬取到資料")
+                    return 1
+            except Exception as e:
+                logger.error(f"❌ 爬取 URL 時發生錯誤: {e}")
+                import traceback
+                logger.error(traceback.format_exc())
+                return 1
+        
         # 驗證設定
         logger.info("驗證系統設定...")
         if not analyzer.validate_setup():
@@ -2673,17 +2887,45 @@ def main():
                 return 1
         # 檢查是否只執行Gemini分析
         elif args.gemini_only:
-            logger.info("🧠 gemini-only 模式...")
-            logger.info("📋 專注處理：Gemini分析 + 情感標籤更新")
-            logger.info("🔄 流程：Gemini分析 → 情感標籤更新")
+            # 檢查是否使用 Ollama
+            use_ollama = (args.modal == "ollama")
+            analyzer_name = "Ollama" if use_ollama else "Gemini"
+            
+            logger.info(f"🧠 gemini-only 模式（使用 {analyzer_name}）...")
+            logger.info("📋 專注處理：情感分析 + 情感標籤更新")
+            logger.info("🔄 流程：情感分析 → 情感標籤更新")
             logger.info("❌ 不執行：數據整合、最終統計更新")
+            
+            if use_ollama:
+                logger.info(f"🤖 使用 Ollama 本地模型: {args.ollama_model}")
+                if args.ollama_workers:
+                    logger.info(f"   - 執行緒數: {args.ollama_workers}（手動指定）")
+                else:
+                    import multiprocessing
+                    cpu_count = multiprocessing.cpu_count()
+                    # 對於 Ollama，建議使用更多執行緒（因為是 I/O 密集型，等待模型回應）
+                    recommended = min(cpu_count * 2, 16)  # 最多 16 個執行緒
+                    logger.info(f"   - 執行緒數: {recommended}（自動調整，CPU 核心數: {cpu_count}，建議: 16）")
             
             # 如果沒有指定目標，自動掃描所有類型的資料
             if targets is None:
-                success = analyzer.run_gemini_only_auto(use_gpu=args.use_gpu, no_gpu=args.no_gpu)
+                success = analyzer.run_gemini_only_auto(
+                    use_gpu=args.use_gpu, 
+                    no_gpu=args.no_gpu,
+                    use_ollama=use_ollama,
+                    ollama_model=args.ollama_model,
+                    ollama_workers=args.ollama_workers
+                )
             else:
                 # 使用指定的目標進行處理
-                success = analyzer.run_gemini_analysis_stage(targets=targets, target_type=target_type, use_gpu=args.use_gpu, no_gpu=args.no_gpu)
+                success = analyzer.run_gemini_analysis_stage(
+                    targets=targets, 
+                    target_type=target_type, 
+                    use_gpu=args.use_gpu, 
+                    no_gpu=args.no_gpu,
+                    use_ollama=use_ollama,
+                    ollama_model=args.ollama_model
+                )
                 if not success:
                     logger.error("❌ Gemini分析失敗！")
                     return 1
