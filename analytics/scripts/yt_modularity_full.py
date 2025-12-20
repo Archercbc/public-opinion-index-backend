@@ -610,7 +610,7 @@ class YouTubeModularityAnalyzerFull:
         elif len(comments_with_info) > 10000:
             BATCH_SIZE = 2000  # 中量留言時使用較大批次
         elif len(comments_with_info) > 5000:
-            BATCH_SIZE = 1000
+            BATCH_SIZE = 1000  # 中少量留言時使用標準批次
         else:
             BATCH_SIZE = 500  # 少量留言時使用較小批次
         logger.info(f"使用批次計算相似度（批次大小: {BATCH_SIZE}），加速計算...")
@@ -1124,7 +1124,11 @@ class YouTubeModularityAnalyzerFull:
             "valid_comment_count": 0
         })
         
-        # 步驟 1：收集每個影片的用戶列表
+        # 🔥 優先從 MongoDB 讀取 comments_history
+        if self.db:
+            self._build_cocomment_graph_from_mongodb(graph, node_sentiments, user_comment_stats, video_to_legislator)
+        
+        # 步驟 1：收集每個影片的用戶列表（從 JSON 檔案，向後兼容）
         video_users: Dict[str, Set[str]] = defaultdict(set)
         
         for video in youtube_data:
@@ -1137,7 +1141,7 @@ class YouTubeModularityAnalyzerFull:
             for comment_item in comments_data:
                 main_comment = comment_item.get("主留言", {})
                 if not main_comment:
-                    continue
+                continue
             
                 main_user_raw = main_comment.get("用戶名", "").strip()
                 main_user = self._normalize_username(main_user_raw)
@@ -1204,6 +1208,112 @@ class YouTubeModularityAnalyzerFull:
                     f"{graph.number_of_edges()} 條共現邊")
         
         return graph, node_sentiments, dict(user_comment_stats)
+    
+    def _build_cocomment_graph_from_mongodb(
+        self,
+        graph: nx.Graph,
+        node_sentiments: Dict[str, str],
+        user_comment_stats: Dict[str, Dict[str, Any]],
+        video_to_legislator: Dict[str, str]
+    ) -> None:
+        """
+        從 MongoDB comments_history 建立共現圖
+        
+        Args:
+            graph: 圖對象（會修改）
+            node_sentiments: 情感標籤字典（會修改）
+            user_comment_stats: 用戶統計字典（會修改）
+            video_to_legislator: 影片到立委的映射（用於過濾）
+        """
+        if not self.db:
+            return
+        
+        from collections import defaultdict
+        coll = self.db["crawler_data"]
+        
+        # 🔥 按立委分組處理
+        legislators = set(video_to_legislator.values()) if video_to_legislator else set()
+        video_users: Dict[str, Set[str]] = defaultdict(set)
+        
+        for legislator_name in legislators:
+            query = {
+                "target": legislator_name,
+                "target_type": "legislator",
+                "platform": "youtube",
+                "comments_history": {"$exists": True, "$ne": []}
+            }
+            
+            for doc in coll.find(query, {"user_name": 1, "comments_history": 1, "情感標籤": 1}):
+                user_name = doc.get("user_name", "").strip()
+                if not user_name:
+                    continue
+                
+                comments_history = doc.get("comments_history", [])
+                if not comments_history:
+                    continue
+                
+                current_user = self._normalize_username(user_name)
+                if not current_user:
+                    continue
+                
+                # 載入情感標籤
+                sentiment = doc.get("情感標籤", "").strip().upper()
+                if sentiment in ["POSITIVE", "NEGATIVE", "NEUTRAL"]:
+                    node_sentiments[current_user] = sentiment
+                else:
+                    node_sentiments[current_user] = self._get_user_sentiment(user_name) or "未知"
+                
+                # 處理每個留言
+                for comment in comments_history:
+                    content = comment.get("content", "").strip()
+                    if not content:
+                        continue
+                    
+                    reply_path = comment.get("reply_path", [])
+                    
+                    # 使用虛擬影片 URL（因為 comments_history 中沒有影片資訊）
+                    virtual_video_url = f"mongodb://{legislator_name}/{current_user}"
+                    video_users[virtual_video_url].add(current_user)
+                    
+                    # 統計留言
+                    user_comment_stats[current_user]["comment_targets"].add(virtual_video_url)
+                    user_comment_stats[current_user]["comment_count"] += 1
+                    user_comment_stats[current_user]["valid_comment_count"] += 1
+                    
+                    # 處理回覆關係
+                    if reply_path:
+                        parent_info = reply_path[0]
+                        parent_user_name = parent_info.get("user_name", "").strip()
+                        if parent_user_name:
+                            parent_user = self._normalize_username(parent_user_name)
+                            if parent_user:
+                                video_users[virtual_video_url].add(parent_user)
+                                user_comment_stats[parent_user]["comment_targets"].add(current_user)
+                                user_comment_stats[parent_user]["comment_count"] += 1
+                                user_comment_stats[parent_user]["valid_comment_count"] += 1
+                                
+                                if parent_user not in node_sentiments:
+                                    node_sentiments[parent_user] = self._get_user_sentiment(parent_user_name) or "未知"
+        
+        # 建立共現邊
+        user_coappearance: Dict[Tuple[str, str], int] = defaultdict(int)
+        
+        for video_url, users in video_users.items():
+            users_list = list(users)
+            for i in range(len(users_list)):
+                for j in range(i + 1, len(users_list)):
+                    user1, user2 = users_list[i], users_list[j]
+                    if user1 > user2:
+                        user1, user2 = user2, user1
+                    user_coappearance[(user1, user2)] += 1
+        
+        # 將共現邊加入圖中
+        for (user1, user2), weight in user_coappearance.items():
+            if not graph.has_node(user1):
+                graph.add_node(user1)
+            if not graph.has_node(user2):
+                graph.add_node(user2)
+            graph.add_edge(user1, user2, weight=weight)
 
     def _build_bipartite_graph(
         self,
@@ -1402,7 +1512,11 @@ class YouTubeModularityAnalyzerFull:
             "valid_comment_count": 0
         })
 
-        # 遍歷所有影片
+        # 🔥 優先從 MongoDB 讀取 comments_history
+        if self.db:
+            self._build_reply_graph_from_mongodb(graph, node_sentiments, user_comment_stats, video_to_legislator)
+        
+        # 遍歷所有影片（從 JSON 檔案，向後兼容）
         for video in youtube_data:
             video_url = video.get("影片網址", "")
             if not video_url:
@@ -1830,7 +1944,8 @@ class YouTubeModularityAnalyzerFull:
     @staticmethod
     def _compute_modularity_by_sentiment(
         graph: nx.Graph,
-        node_sentiments: Dict[str, str]
+        node_sentiments: Dict[str, str],
+        sentiment_filter: Optional[str] = None
     ) -> Tuple[float, float, Dict[str, List[str]], Dict[str, int]]:
         """
         手動計算真正的雙社群 Modularity（POSITIVE vs NEGATIVE）
@@ -1838,6 +1953,7 @@ class YouTubeModularityAnalyzerFull:
         參數：
         - graph: NetworkX 無向圖（共現圖，只有用戶節點，邊是共現關係）
         - node_sentiments: 用戶節點 -> 情感標籤 的映射
+        - sentiment_filter: 情感過濾（"POSITIVE" 只計算正面，"NEGATIVE" 只計算負面，None 計算總體）
         
         返回值：
         - (modularity 值, 矩陣密度, 按社群分組的節點列表, 邊分佈統計)
@@ -1871,6 +1987,18 @@ class YouTubeModularityAnalyzerFull:
         if graph.number_of_nodes() == 0:
             return 0.0, 0.0, {}, {}
 
+        # 取得所有節點（共現圖中只有用戶節點）
+        user_nodes = set(graph.nodes())
+        
+        # 如果指定了情感過濾，只保留該情感的節點和相關邊
+        if sentiment_filter:
+            filtered_nodes = {node for node in user_nodes if node_sentiments.get(node) == sentiment_filter}
+            if not filtered_nodes:
+                return 0.0, 0.0, {}, {}
+            # 建立子圖（只包含該情感的節點）
+            graph = graph.subgraph(filtered_nodes).copy()
+            user_nodes = filtered_nodes
+
         # 計算總邊數 m（權重總和）
         # 共現圖中只有用戶-用戶邊，沒有影片節點
         total_weight = 0
@@ -1878,9 +2006,6 @@ class YouTubeModularityAnalyzerFull:
             total_weight += data.get('weight', 1)
         m = total_weight
 
-        # 取得所有節點（共現圖中只有用戶節點）
-        user_nodes = set(graph.nodes())
-        
         # 根據情感標籤將用戶節點劃分為不同社群
         positive_community = {node for node in user_nodes if node_sentiments.get(node) == "POSITIVE"}
         negative_community = {node for node in user_nodes if node_sentiments.get(node) == "NEGATIVE"}
@@ -2120,10 +2245,23 @@ class YouTubeModularityAnalyzerFull:
         logger.info(f"{legislator_name}: 回覆圖建圖完成 - {graph_reply.number_of_nodes()} 個用戶節點，{graph_reply.number_of_edges()} 條回覆邊（對照用）")
         
         # 計算「有過濾」的 Modularity 及相關指標（共現圖）
+        # 1. 總體 Q 值（不分支持、反對）
         modularity_value, matrix_density, communities, edge_distribution = self._compute_modularity_by_sentiment(
-            graph, node_sentiments
+            graph, node_sentiments, sentiment_filter=None
         )
-        logger.info(f"{legislator_name}: 共現圖 Q 值 = {modularity_value:.6f}")
+        logger.info(f"{legislator_name}: 共現圖 Q 值（總體） = {modularity_value:.6f}")
+        
+        # 2. 正面（反對罷免）Q 值
+        modularity_positive, _, communities_positive, edge_distribution_positive = self._compute_modularity_by_sentiment(
+            graph, node_sentiments, sentiment_filter="POSITIVE"
+        )
+        logger.info(f"{legislator_name}: 共現圖 Q 值（正面/反對罷免） = {modularity_positive:.6f}")
+        
+        # 3. 負面（支持罷免）Q 值
+        modularity_negative, _, communities_negative, edge_distribution_negative = self._compute_modularity_by_sentiment(
+            graph, node_sentiments, sentiment_filter="NEGATIVE"
+        )
+        logger.info(f"{legislator_name}: 共現圖 Q 值（負面/支持罷免） = {modularity_negative:.6f}")
         
         # 計算回覆圖的 Modularity（如果回覆圖有邊）
         modularity_reply = 0.0
@@ -2201,7 +2339,9 @@ class YouTubeModularityAnalyzerFull:
             "num_nodes": graph.number_of_nodes(),  # 總節點數
             "num_edges": graph.number_of_edges(),  # 總邊數（不考慮權重）
             "total_weight_m": total_weight,  # 總邊權重
-            "modularity": modularity_value,  # Modularity 值（共現圖，有過濾）
+            "modularity": modularity_value,  # Modularity 值（共現圖，總體）
+            "modularity_positive": modularity_positive,  # Modularity 值（正面/反對罷免）
+            "modularity_negative": modularity_negative,  # Modularity 值（負面/支持罷免）
             "modularity_no_filter": modularity_no_filter,  # Modularity 值（共現圖，沒過濾）
             "modularity_reply": modularity_reply,  # Modularity 值（回覆圖）
             "communities": communities,  # 共現圖的社群分佈
@@ -2683,7 +2823,7 @@ class YouTubeModularityAnalyzerFull:
             results = self._analyze_parallel(legislator_to_videos, max_workers)
         else:
             # 順序處理（單進程）
-            results: List[Dict[str, Any]] = []
+        results: List[Dict[str, Any]] = []
         for legislator_name, videos in legislator_to_videos.items():
             logger.info(f"開始分析 {legislator_name} ({len(videos)} 個影片)...")
             result = self._analyze_single_legislator(legislator_name, videos)
@@ -3038,9 +3178,25 @@ def extract_legislator_stats_from_all_network(
                 logger.warning(f"⚠️  {legislator} 沒有有效的情感標籤，跳過")
                 continue
             
+            # 計算總體 Q 值
             modularity, _, communities, edge_distribution = YouTubeModularityAnalyzerFull._compute_modularity_by_sentiment(
                 subgraph, 
-                subgraph_sentiments
+                subgraph_sentiments,
+                sentiment_filter=None
+            )
+            
+            # 計算正面（反對罷免）Q 值
+            modularity_positive, _, _, _ = YouTubeModularityAnalyzerFull._compute_modularity_by_sentiment(
+                subgraph, 
+                subgraph_sentiments,
+                sentiment_filter="POSITIVE"
+            )
+            
+            # 計算負面（支持罷免）Q 值
+            modularity_negative, _, _, _ = YouTubeModularityAnalyzerFull._compute_modularity_by_sentiment(
+                subgraph, 
+                subgraph_sentiments,
+                sentiment_filter="NEGATIVE"
             )
             
             # 統計
@@ -3052,6 +3208,8 @@ def extract_legislator_stats_from_all_network(
             legislator_stats.append({
                 "legislator": legislator,
                 "modularity": modularity,
+                "modularity_positive": modularity_positive,
+                "modularity_negative": modularity_negative,
                 "num_users": total_users,
                 "num_edges": subgraph.number_of_edges(),
                 "num_positive": num_positive,
@@ -4263,7 +4421,7 @@ def save_results_to_excel(
                         # 計算前一個月的開始和結束日期
                         if event_date.month == 1:
                             before_start = event_date.replace(year=event_date.year - 1, month=12)
-                        else:
+                else:
                             before_start = event_date.replace(month=event_date.month - 1)
                         before_end = event_date
                         
@@ -4271,7 +4429,7 @@ def save_results_to_excel(
                         after_start = event_date
                         if event_date.month == 12:
                             after_end = event_date.replace(year=event_date.year + 1, month=1)
-                        else:
+                else:
                             after_end = event_date.replace(month=event_date.month + 1)
                         
                         before_support = event_stats.get("before_support", 0.0)
@@ -4730,7 +4888,9 @@ def save_results_to_excel_v2(
                 edge_dist = stat.get("edge_distribution", {})
                 legislator_data.append({
                     "立委": stat["legislator"],
-                    "Q值": stat['modularity'],  # 保留浮點數用於排序
+                    "Q值_總體": stat.get('modularity', 0),  # 總體 Q 值
+                    "Q值_正面": stat.get('modularity_positive', 0),  # 正面（反對罷免）Q 值
+                    "Q值_負面": stat.get('modularity_negative', 0),  # 負面（支持罷免）Q 值
                     "用戶數": stat["num_users"],
                     "邊數": stat["num_edges"],
                     "POSITIVE用戶": stat["num_positive"],
@@ -4741,27 +4901,31 @@ def save_results_to_excel_v2(
                     "跨社群邊": edge_dist.get("cross_community", 0),
                 })
             
-            # 按 Q 值排序並加入排名
+            # 按總體 Q 值排序並加入排名
             legislator_data_sorted = sorted(
                 legislator_data,
-                key=lambda x: x["Q值"],
+                key=lambda x: x["Q值_總體"],
                 reverse=True
             )
             
             # 加入排名
             for idx, row in enumerate(legislator_data_sorted, 1):
                 row["排名"] = idx
-                row["Q值"] = f"{row['Q值']:.6f}"  # 格式化為字串
+                row["Q值_總體"] = f"{row['Q值_總體']:.6f}"  # 格式化為字串
+                row["Q值_正面"] = f"{row['Q值_正面']:.6f}"  # 格式化為字串
+                row["Q值_負面"] = f"{row['Q值_負面']:.6f}"  # 格式化為字串
             
             if legislator_data_sorted:
                 df_legislator = pd.DataFrame(legislator_data_sorted)
                 # 調整欄位順序，排名放在最前面
-                columns = ["排名", "立委", "Q值", "用戶數", "邊數", "POSITIVE用戶", "NEGATIVE用戶", "NEUTRAL用戶", "POSITIVE內部邊", "NEGATIVE內部邊", "跨社群邊"]
+                columns = ["排名", "立委", "Q值_總體", "Q值_正面", "Q值_負面", "用戶數", "邊數", "POSITIVE用戶", "NEGATIVE用戶", "NEUTRAL用戶", "POSITIVE內部邊", "NEGATIVE內部邊", "跨社群邊"]
                 df_legislator = df_legislator[columns]
                 description_row = pd.DataFrame([{
-                    "排名": "【說明】此分頁包含各立委的 Q 值表，按 Q 值從高到低排序。Q 值越高，表示該立委的護衛隊或反對社群越明顯。",
+                    "排名": "【說明】此分頁包含各立委的 Q 值表，按總體 Q 值從高到低排序。Q 值越高，表示該立委的護衛隊或反對社群越明顯。",
                     "立委": "",
-                    "Q值": "",
+                    "Q值_總體": "總體（不分支持、反對）的 Q 值",
+                    "Q值_正面": "正面（反對罷免）的 Q 值",
+                    "Q值_負面": "負面（支持罷免）的 Q 值",
                     "用戶數": "",
                     "邊數": "",
                     "POSITIVE用戶": "",
@@ -4807,37 +4971,7 @@ def save_results_to_excel_v2(
                     df_video.to_excel(writer, sheet_name='4_高流量影片', index=False)
                     logger.info(f"✅ Sheet 4 完成（{len(video_data)} 支影片）")
             
-            # ========== Sheet 5：用戶參與度分析 ==========
-            logger.info("正在生成 Sheet 5: 用戶參與度分析...")
-            user_attributes = all_network_result.get("user_attributes", {})
-            user_participation_data = []
-            for user, attrs in user_attributes.items():
-                legislators = attrs.get("legislators", [])
-                user_participation_data.append({
-                    "user_id": user,
-                    "sentiment": attrs.get("sentiment", "未知"),
-                    "參與立委數": len(legislators),
-                    "參與立委列表": ", ".join(sorted(legislators)) if legislators else "",
-                })
-            
-            # 按參與立委數排序
-            user_participation_data_sorted = sorted(
-                user_participation_data,
-                key=lambda x: x["參與立委數"],
-                reverse=True
-            )[:10000]  # 只保留前 10,000 名
-            
-            if user_participation_data_sorted:
-                df_participation = pd.DataFrame(user_participation_data_sorted)
-                description_row = pd.DataFrame([{
-                    "user_id": f"【說明】此分頁包含用戶參與度分析（前 10,000 名，共 {len(user_attributes):,} 名用戶）",
-                    "sentiment": "",
-                    "參與立委數": "",
-                    "參與立委列表": "",
-                }])
-                df_participation = pd.concat([description_row, df_participation], ignore_index=True)
-                df_participation.to_excel(writer, sheet_name='5_用戶參與度', index=False)
-                logger.info(f"✅ Sheet 5 完成（前 10,000 名，共 {len(user_attributes):,} 名用戶）")
+            # 注意：已移除 Sheet 5（用戶參與度分析），根據用戶需求
             
             # 注意：Eigenvector 相關輸出已移至 yt_eigenvector.py
             # 此模組只輸出 Modularity（Q 值）相關結果
@@ -4968,7 +5102,7 @@ def save_results_to_csv(results: List[Dict[str, Any]], output_path: str) -> None
         analytics_dir = Path(__file__).parent.parent
         output_file = analytics_dir / output_path
     else:
-        output_file = Path(output_path)
+    output_file = Path(output_path)
     output_file.parent.mkdir(parents=True, exist_ok=True)  # 確保目錄存在
     
     with open(output_file, 'w', encoding='utf-8-sig', newline='') as f:

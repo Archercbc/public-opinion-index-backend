@@ -242,10 +242,9 @@ def initialize_driver(headless=True, retries=3):
             driver.execute_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined})")
             
             # 設定頁面載入超時（增加 timeout 以處理大量評論）
-            driver.set_page_load_timeout(4800)  # 增加到 4800 秒（80 分鐘
+            driver.set_page_load_timeout(30)  # 增加到 4800 秒（80 分鐘
             driver.implicitly_wait(10)
-            driver.set_script_timeout(4800)  # JavaScript 執行超時：4800 秒
-            
+
             logger.info(f"✅ 瀏覽器驅動建立成功 (嘗試 {attempt + 1}/{retries})")
             return driver
             
@@ -271,9 +270,13 @@ def search_youtube_videos(name, output_dir=None, headless=True, cutoff_date=None
         driver = initialize_driver(headless=headless)
         
         # 搜尋關鍵字
-        search_terms = [name]
-        if keywords:
-            search_terms.extend(keywords)
+        # 如果有提供關鍵字（例如罷團名稱），優先使用關鍵字，否則使用立委名稱
+        if keywords and len(keywords) > 0:
+            search_terms = keywords  # 只使用關鍵字（罷團名稱）
+            logger.info(f"🔍 YouTube: 使用關鍵字搜尋（不使用立委名稱）: {search_terms}")
+        else:
+            search_terms = [name]  # 沒有關鍵字時才使用立委名稱
+            logger.info(f"🔍 YouTube: 使用立委名稱搜尋: {search_terms}")
         
         all_urls = []
         
@@ -283,12 +286,12 @@ def search_youtube_videos(name, output_dir=None, headless=True, cutoff_date=None
             # 搜尋影片
             search_url = f"https://www.youtube.com/results?search_query={search_term}"
             driver.get(search_url)
-            time.sleep(3)
+            time.sleep(15)
             
             # 滾動載入更多影片 - 無限制滾動直到載入完所有影片
             last_height = driver.execute_script("return document.documentElement.scrollHeight")
             no_new_content_count = 0
-            max_no_new_content = 15  # 連續5次沒有新內容才停止
+            max_no_new_content = 5  # 連續5次沒有新內容才停止
             total_scrolls = 0
             
             while no_new_content_count < max_no_new_content:
@@ -452,12 +455,99 @@ def search_youtube_videos(name, output_dir=None, headless=True, cutoff_date=None
         if driver:
             driver.quit()
 
-def scroll_to_bottom_and_collect_buttons(driver):
-    """🔥 第一步：滾動到底部，設置評論排序，展開評論，並收集回覆按鈕"""
+def get_total_comment_count(driver):
+    """
+    獲取影片的總留言數
+    
+    Returns:
+        int: 總留言數，如果無法獲取則返回 None
+    """
+    try:
+        # 🔥 優先使用準確的選擇器：span[dir="auto"].style-scope.yt-formatted-string
+        # 這個元素在評論區域的標題中，包含留言數
+        selectors = [
+            # 最準確的選擇器（用戶提供）
+            'h2#count span.style-scope.yt-formatted-string[dir="auto"]',
+            'h2#count span[dir="auto"].style-scope.yt-formatted-string',
+            'h2#count span.style-scope.yt-formatted-string',
+            # 備用選擇器
+            'h2#count yt-formatted-string span[dir="auto"]',
+            'h2#count yt-formatted-string span.style-scope',
+            'h2#count span',
+            'yt-formatted-string.count-text span[dir="auto"]',
+            'span.count-text[dir="auto"]',
+        ]
+        
+        for selector in selectors:
+            try:
+                element = driver.find_element(By.CSS_SELECTOR, selector)
+                text = element.text.strip()
+                
+                # 提取數字（移除千分位逗號）
+                # 匹配純數字（可能包含千分位逗號）
+                count_str = text.replace(',', '').replace('，', '').strip()
+                
+                if count_str.isdigit():
+                    total_count = int(count_str)
+                    logger.info(f"📊 獲取到總留言數: {total_count}（使用選擇器: {selector}）")
+                    return total_count
+            except:
+                continue
+        
+        # 如果上述方法都失敗，嘗試從評論區域標題獲取（使用 XPath）
+        try:
+            # 查找 h2#count 下的 span 元素
+            comment_count_elements = driver.find_elements(By.XPATH, '//h2[@id="count"]//span[@dir="auto" and contains(@class, "style-scope") and contains(@class, "yt-formatted-string")]')
+            if comment_count_elements:
+                for element in comment_count_elements:
+                    text = element.text.strip()
+                    count_str = text.replace(',', '').replace('，', '').strip()
+                    if count_str.isdigit():
+                        total_count = int(count_str)
+                        logger.info(f"📊 從 XPath 獲取到總留言數: {total_count}")
+                        return total_count
+            
+            # 備用：查找包含 "則留言" 或 "comments" 的 h2 元素，然後找其中的數字
+            comment_header = driver.find_element(By.XPATH, '//h2[@id="count" and (contains(.,"則留言") or contains(.,"comments"))]')
+            if comment_header:
+                text = comment_header.text.strip()
+                numbers = re.findall(r'[\d,]+', text.replace(',', ''))
+                if numbers:
+                    count_str = numbers[0].replace(',', '')
+                    if count_str.isdigit():
+                        total_count = int(count_str)
+                        logger.info(f"📊 從標題獲取到總留言數: {total_count}")
+                        return total_count
+        except:
+            pass
+        
+        logger.warning("⚠️ 無法獲取總留言數，將使用連續無增長判斷")
+        return None
+        
+    except Exception as e:
+        logger.warning(f"⚠️ 獲取總留言數失敗: {e}")
+        return None
+
+def scroll_to_bottom_and_collect_buttons(driver, skip_large_videos=True, max_comments=2000):
+    """
+    🔥 第一步：滾動到底部，設置評論排序，展開評論，並收集回覆按鈕
+    
+    Args:
+        driver: WebDriver 實例
+        skip_large_videos: 是否跳過留言數過多的影片（預設 True）
+        max_comments: 最大留言數閾值（預設 2000）
+    
+    Returns:
+        tuple: (all_buttons, total_comment_count, should_skip)
+        - all_buttons: 回覆按鈕列表
+        - total_comment_count: 總留言數
+        - should_skip: 是否應該跳過（True 表示留言數過多，應該跳過）
+    """
     last_comment_count = 0
     no_new_comments_count = 0
-    max_no_new_comments = 20  # 增加：從 3 改為 8，確保真的沒有新評論才停止
+    max_no_new_comments = 10  # 🔥 改為連續 10 次沒有新評論就停止
     last_height = driver.execute_script("return document.documentElement.scrollHeight")
+    total_comment_count = None  # 總留言數
     
     try:
         # 先滾動到評論區域，確保元素可見（滾動到頁面高度的40%位置）
@@ -497,6 +587,14 @@ def scroll_to_bottom_and_collect_buttons(driver):
                     time.sleep(3)
                 except Exception as e2:
                     logger.warning(f"⚠️ 無法找到「由新到舊」或「最新」選項: {e2}")
+        
+        # 🔥 點完排序依據後再獲取總留言數
+        total_comment_count = get_total_comment_count(driver)
+        
+        # 🔥 檢查是否應該跳過（在開始滾動前檢查）
+        if skip_large_videos and total_comment_count is not None and total_comment_count > max_comments:
+            logger.warning(f"⏭️ 跳過影片（留言數: {total_comment_count} > {max_comments}）")
+            return ([], total_comment_count, True)  # 返回空按鈕列表和跳過標記
     except Exception as e:
         # 使用 try-except 包裝 print 語句，避免 I/O operation on closed file 錯誤
         try:
@@ -524,7 +622,6 @@ def scroll_to_bottom_and_collect_buttons(driver):
     
     scroll_start_time = time.time()
     scroll_attempts = 0
-    
     logger.info("📜 開始滾動到底部載入所有評論（使用慢速滾動，無超時限制，請耐心等待）...")
     
     while True:
@@ -550,19 +647,19 @@ def scroll_to_bottom_and_collect_buttons(driver):
                     time.sleep(0.5)
                     continue
             
-            # 滾動（優化：使用更小的滾動距離和更長的等待時間，確保穩定載入）
-            scroll_distance = 300  # 更小的滾動距離：300px，更慢更穩定
-            wait_time = 0.8  # 更長的等待時間：0.8 秒，確保內容完全載入
+            # 滾動（🔥 滾動距離乘以5，加快滾動速度）
+            scroll_distance = 1500  # 基礎滾動距離：300px * 5 = 1500px
+            wait_time = 0.8  # 等待時間：0.8 秒，確保內容完全載入
             
             # 根據滾動次數動態調整（前1000次更慢，之後稍微加快）
             if scroll_attempts < 1000:
-                scroll_distance = 200  # 前1000次：200px
+                scroll_distance = 1000  # 前1000次：200px * 5 = 1000px
                 wait_time = 1.0  # 前1000次：1.0 秒
             elif scroll_attempts < 5000:
-                scroll_distance = 300  # 1000-5000次：300px
+                scroll_distance = 1500  # 1000-5000次：300px * 5 = 1500px
                 wait_time = 0.8  # 1000-5000次：0.8 秒
             else:
-                scroll_distance = 400  # 5000次以上：400px
+                scroll_distance = 2000  # 5000次以上：400px * 5 = 2000px
                 wait_time = 0.6  # 5000次以上：0.6 秒
             
             try:
@@ -599,6 +696,13 @@ def scroll_to_bottom_and_collect_buttons(driver):
                 logger.warning(f"⚠️ 查找評論元素超時，使用上次的評論數量")
                 current_comment_count = last_comment_count
             
+            # 🔥 改進的停止條件：
+            # 1. 如果有總留言數，且已載入的留言數達到總數，則停止
+            # 2. 如果連續 10 次沒有新評論，則停止
+            if total_comment_count is not None and current_comment_count >= total_comment_count:
+                logger.info(f"✅ 已載入所有留言！目標: {total_comment_count}，實際: {current_comment_count}")
+                break
+            
             # 檢查是否真的到底部：滾動位置 + 視窗高度 >= 頁面高度 - 50px（更嚴格的容差）
             is_at_bottom = (new_scroll + window_height >= new_height - 50)
             
@@ -607,55 +711,34 @@ def scroll_to_bottom_and_collect_buttons(driver):
             
             if current_comment_count == last_comment_count:
                 no_new_comments_count += 1
-                # 更嚴格的停止條件：連續沒有新評論 + 已到底部 + 頁面高度不再增長
-                # 注意：不檢查滾動位置變化，因為 YouTube 會一直無窮往下滾動
-                if (no_new_comments_count >= max_no_new_comments and 
-                    is_at_bottom and 
-                    not height_growing):
-                    # 最後確認：再滾動幾次並檢查
-                    logger.info(f"🔍 疑似到底部，進行最後確認（連續 {no_new_comments_count} 次沒有新評論）...")
-                    confirmation_passed = 0
-                    for confirm_attempt in range(5):
-                        try:
-                            driver.execute_script("window.scrollBy(0, 500);")
-                            time.sleep(1)
-                            confirm_scroll = driver.execute_script("return window.pageYOffset || document.documentElement.scrollTop;")
-                            confirm_height = driver.execute_script("return document.documentElement.scrollHeight;")
-                            confirm_comments = driver.find_elements(By.XPATH, '//*[@id="contents"]/ytd-comment-thread-renderer')
-                            confirm_count = len(confirm_comments)
-                            
-                            if confirm_count > current_comment_count:
-                                # 發現新評論，繼續滾動
-                                logger.info(f"✅ 確認過程中發現新評論（{confirm_count} 個），繼續滾動...")
-                                no_new_comments_count = 0
-                                break
-                            elif confirm_scroll + window_height >= confirm_height - 50:
-                                confirmation_passed += 1
-                        except:
-                            pass
-                    
-                    # 如果5次確認都通過，才真正停止
-                    if confirmation_passed >= 5:
-                        logger.info(f"✅ 已滾動到底部，連續 {no_new_comments_count} 次沒有新評論，確認到底部，停止滾動")
-                        break
-                    else:
-                        no_new_comments_count = max(0, no_new_comments_count - 2)  # 減少計數，繼續滾動
-                # 如果已經到底部但頁面高度還在增長，重置計數器（可能還有內容在載入）
-                elif is_at_bottom and height_growing:
-                    no_new_comments_count = max(0, no_new_comments_count - 1)  # 減少計數，給更多機會
+                # 🔥 改為連續 10 次沒有新評論就停止
+                if no_new_comments_count >= max_no_new_comments:
+                    logger.info(f"✅ 已滾動到底部，連續 {no_new_comments_count} 次沒有新評論，停止滾動")
+                    if total_comment_count is not None:
+                        logger.info(f"📊 目標留言數: {total_comment_count}，實際載入: {current_comment_count}")
+                    break
             else:
                 no_new_comments_count = 0
                 # 每 50 次滾動輸出一次進度（更頻繁的進度更新）
                 if scroll_attempts % 50 == 0:
                     elapsed_time = time.time() - scroll_start_time
-                    logger.info(f"📊 滾動進度：{scroll_attempts} 次，已載入 {current_comment_count} 個評論，耗時 {elapsed_time:.1f} 秒（{elapsed_time/60:.1f} 分鐘）")
+                    progress_info = f"📊 滾動進度：{scroll_attempts} 次，已載入 {current_comment_count} 個評論"
+                    if total_comment_count is not None:
+                        progress_percent = (current_comment_count / total_comment_count * 100) if total_comment_count > 0 else 0
+                        progress_info += f"（目標: {total_comment_count}，進度: {progress_percent:.1f}%）"
+                    progress_info += f"，耗時 {elapsed_time:.1f} 秒（{elapsed_time/60:.1f} 分鐘）"
+                    logger.info(progress_info)
                 # 每 500 次滾動輸出更詳細的進度
                 if scroll_attempts % 500 == 0:
                     elapsed_time = time.time() - scroll_start_time
                     avg_time_per_comment = elapsed_time / current_comment_count if current_comment_count > 0 else 0
                     scroll_speed = scroll_attempts / elapsed_time if elapsed_time > 0 else 0
-                    logger.info(f"📈 詳細進度：已滾動 {scroll_attempts} 次，載入 {current_comment_count} 個評論，"
-                              f"平均 {avg_time_per_comment:.3f} 秒/評論，滾動速度 {scroll_speed:.1f} 次/秒")
+                    progress_info = f"📈 詳細進度：已滾動 {scroll_attempts} 次，載入 {current_comment_count} 個評論"
+                    if total_comment_count is not None:
+                        progress_percent = (current_comment_count / total_comment_count * 100) if total_comment_count > 0 else 0
+                        progress_info += f"（目標: {total_comment_count}，進度: {progress_percent:.1f}%）"
+                    progress_info += f"，平均 {avg_time_per_comment:.3f} 秒/評論，滾動速度 {scroll_speed:.1f} 次/秒"
+                    logger.info(progress_info)
                 
             last_comment_count = current_comment_count
             last_height = new_height
@@ -728,7 +811,8 @@ def scroll_to_bottom_and_collect_buttons(driver):
     except:
         pass
 
-    return all_buttons
+    # 返回按鈕列表、留言數和跳過標記（False 表示不跳過）
+    return (all_buttons, total_comment_count, False)
 
 def collect_reply_buttons_only(driver):
     """🔥 簡化版：只收集回覆按鈕（增加 timeout 處理）"""
@@ -784,6 +868,134 @@ def click_reply_buttons(driver, all_buttons):
     
     return clicked_count
 
+def find_comment_by_username(comments, target_username, exclude_comment=None):
+    """
+    遞迴查找對應用戶名的留言（主留言或回覆）
+    
+    Args:
+        comments: 留言列表（可以是主留言列表或回覆列表）
+        target_username: 目標用戶名（不含 @）
+        exclude_comment: 要排除的留言（避免自己找到自己）
+    
+    Returns:
+        找到的留言對象，或 None
+    """
+    for comment in comments:
+        # 檢查主留言
+        if '主留言' in comment:
+            main_user = comment['主留言'].get('用戶名', '').replace('@', '').strip()
+            if main_user == target_username and comment != exclude_comment:
+                return comment
+        
+        # 檢查回覆
+        if '回覆留言用戶' in comment:
+            reply_user = comment['回覆留言用戶'].replace('@', '').strip()
+            if reply_user == target_username and comment != exclude_comment:
+                return comment
+        
+        # 遞迴檢查嵌套回覆
+        if '回覆' in comment:
+            nested_result = find_comment_by_username(comment['回覆'], target_username, exclude_comment)
+            if nested_result:
+                return nested_result
+    
+    return None
+
+def reorganize_comments_by_mentions(all_comments):
+    """
+    🔥 重組留言結構：將所有開頭是 @用戶名 的留言從原位置移除，搬到對應用戶的回覆底下
+    
+    邏輯：
+    1. 遍歷所有主留言和回覆
+    2. 如果留言內容開頭是 @用戶名，則將它從原位置移除
+    3. 找到對應用戶的留言（主留言或回覆），將它添加到該用戶的回覆底下
+    4. 遞迴處理嵌套回覆
+    """
+    # 第一遍：收集所有需要移動的留言（主留言和回覆）
+    comments_to_move = []
+    
+    def collect_comments_to_move(comments, parent_list=None, parent_index=None):
+        """收集需要移動的留言"""
+        for i, comment in enumerate(comments):
+            # 檢查主留言
+            if '主留言' in comment:
+                main_content = comment['主留言'].get('留言內容', '').strip()
+                if main_content.startswith("@"):
+                    # 提取 @ 後面的用戶名
+                    parts = main_content.split(None, 1)
+                    if len(parts) > 0:
+                        mentioned_user = parts[0].replace("@", "").strip()
+                        if mentioned_user:
+                            comments_to_move.append({
+                                'comment': comment,
+                                'target_user': mentioned_user,
+                                'parent_list': parent_list if parent_list else comments,
+                                'parent_index': i,
+                                'is_main': True
+                            })
+            
+            # 檢查回覆
+            if '回覆留言用戶' in comment:
+                reply_content = comment.get('回覆留言內容', '').strip()
+                if reply_content.startswith("@"):
+                    # 提取 @ 後面的用戶名
+                    parts = reply_content.split(None, 1)
+                    if len(parts) > 0:
+                        mentioned_user = parts[0].replace("@", "").strip()
+                        if mentioned_user:
+                            comments_to_move.append({
+                                'comment': comment,
+                                'target_user': mentioned_user,
+                                'parent_list': parent_list if parent_list else comments,
+                                'parent_index': i,
+                                'is_main': False
+                            })
+            
+            # 遞迴檢查嵌套回覆
+            if '回覆' in comment:
+                collect_comments_to_move(comment['回覆'], comment.get('回覆', []), None)
+    
+    # 收集所有需要移動的留言
+    collect_comments_to_move(all_comments, all_comments, None)
+    
+    # 第二遍：移動留言到正確位置（從後往前處理，避免索引問題）
+    for move_info in reversed(comments_to_move):
+        comment = move_info['comment']
+        target_user = move_info['target_user']
+        parent_list = move_info['parent_list']
+        parent_index = move_info['parent_index']
+        is_main = move_info['is_main']
+        
+        # 從原位置移除
+        if parent_list is not None and parent_index is not None:
+            if parent_index < len(parent_list):
+                parent_list.pop(parent_index)
+        
+        # 找到對應用戶的留言
+        target_comment = find_comment_by_username(all_comments, target_user, comment)
+        
+        if target_comment:
+            # 將留言轉換為回覆格式
+            if is_main:
+                # 主留言轉換為回覆
+                reply_data = {
+                    '回覆留言用戶': comment['主留言'].get('用戶名', ''),
+                    '回覆留言時間': comment['主留言'].get('留言時間', ''),
+                    '回覆留言內容': comment['主留言'].get('留言內容', ''),
+                    '回覆留言按讚數': comment['主留言'].get('按讚數', '0'),
+                    '回覆': comment.get('回覆', [])
+                }
+            else:
+                # 已經是回覆格式，直接使用
+                reply_data = comment
+            
+            # 添加到對應用戶的回覆列表
+            if '回覆' not in target_comment:
+                target_comment['回覆'] = []
+            target_comment['回覆'].append(reply_data)
+    
+    return all_comments
+
 def collect_all_comments_data(driver, button_info=None):
     """🔥 第三步：使用 innerText 解析整個頁面"""
     
@@ -805,8 +1017,11 @@ def collect_all_comments_data(driver, button_info=None):
         try:
             # 直接使用 innerText 解析，不需要複雜的參數
             comment_data = extract_comment_data(thread, driver)
-            if comment_data:
-                all_comments.append(comment_data)
+            if not comment_data:
+                continue
+            
+            # 🔥 先正常添加所有 thread（不做判斷，最後統一重組）
+            all_comments.append(comment_data)
                 
             # 每10個評論輸出一次進度
             if (i + 1) % 10 == 0 or i == len(comment_threads) - 1:
@@ -815,8 +1030,11 @@ def collect_all_comments_data(driver, button_info=None):
                 
         except Exception as e:
             # print(f"❌ 處理評論 {i+1} 失敗: {e}")
-                                continue
-                    
+            continue
+    
+    # 🔥 最後階段：重組留言結構（將所有開頭是 @用戶名 的留言搬到對應用戶的回覆底下）
+    all_comments = reorganize_comments_by_mentions(all_comments)
+    
     return all_comments
 
 
@@ -838,8 +1056,8 @@ def extract_comment_data(thread, driver):
         # 主留言解析
         main_comment = parse_main_comment(lines)
         
-        # 回覆解析
-        replies = parse_replies(lines)
+        # 回覆解析（傳入主留言信息，用於判斷回覆關係）
+        replies = parse_replies(lines, main_comment)
         
         return {
             '主留言': main_comment,
@@ -906,11 +1124,33 @@ def parse_main_comment(lines):
             '按讚數': "0"
         }
 
-def parse_replies(lines):
-    """解析回覆 - 完全參考 test_fast_extraction.py"""
+def parse_replies(lines, main_comment=None):
+    """
+    解析回覆 - 支援多層回覆結構
+    
+    結構：
+    - 第一層回覆：直接回覆主留言
+    - 第二層回覆：回覆第一層回覆（回覆內容開頭是 @第一層用戶名）
+    - 第三層回覆：回覆第二層回覆（回覆內容開頭是 @第二層用戶名）
+    - 以此類推...
+    
+    關鍵邏輯：
+    - 當回覆內容開頭是 @用戶名 時，該回覆應該歸類到那個用戶底下
+    - 建立樹狀結構：每個回覆可以包含子回覆（'回覆' 欄位）
+    - 🔥 如果回覆內容開頭是 @主留言用戶名，則歸類到主留言底下
+    
+    Args:
+        lines: 解析後的文字行列表
+        main_comment: 主留言信息（用於判斷回覆關係）
+    """
     replies = []
     
     try:
+        # 獲取主留言用戶名（用於判斷回覆關係）
+        main_comment_user = None
+        if main_comment and main_comment.get('用戶名'):
+            main_comment_user = main_comment.get('用戶名', '').replace('@', '').strip()
+        
         # 尋找回覆開始位置
         reply_start = -1
         for i, line in enumerate(lines):
@@ -924,6 +1164,10 @@ def parse_replies(lines):
         # 從回覆開始位置解析
         i = reply_start + 1  # 跳過"回覆"按鈕行
         
+        # 儲存所有已解析的回覆（用於查找父回覆）
+        all_replies_flat = []  # 扁平列表，用於快速查找
+        reply_stack = []  # 回覆堆疊，用於追蹤當前層級
+        
         while i < len(lines):
             current_line = lines[i].strip()
             
@@ -934,8 +1178,12 @@ def parse_replies(lines):
             
             # 尋找回覆用戶名（以@開頭且不是特殊字符）
             if current_line.startswith("@") and len(current_line) > 1:
+                reply_user = current_line
+                reply_user_clean = reply_user.replace("@", "").strip()
+                
+                # 解析回覆基本資訊
                 reply_data = {}
-                reply_data['回覆留言用戶'] = current_line
+                reply_data['回覆留言用戶'] = reply_user
                 
                 # 下一行可能是時間
                 if i + 1 < len(lines):
@@ -950,7 +1198,7 @@ def parse_replies(lines):
                     reply_data['回覆留言時間'] = "未知時間"
                     i += 1
                 
-                # 收集內容直到遇到下一個回覆用戶名或數字按讚數
+                # 收集內容
                 content_lines = []
                 while i < len(lines):
                     current_line = lines[i].strip()
@@ -959,8 +1207,8 @@ def parse_replies(lines):
                     if is_unwanted_text(current_line):
                         i += 1
                         continue
-        
-                    # 如果遇到下一個@用戶名（且不是內容中的@標記），停止收集內容
+                    
+                    # 如果遇到下一個@用戶名，檢查是否為新的回覆
                     if current_line.startswith("@") and len(current_line) > 1:
                         # 檢查是否為新的回覆用戶名（通常後面跟著時間）
                         is_new_reply = False
@@ -970,12 +1218,8 @@ def parse_replies(lines):
                                 is_new_reply = True
                         
                         if is_new_reply:
+                            # 停止收集當前回覆的內容
                             break
-                    else:
-                        # 這是內容中的@標記，繼續收集
-                        content_lines.append(current_line)
-                        i += 1
-                        continue
                     
                     # 如果是純數字，可能是按讚數
                     if current_line.isdigit():
@@ -984,14 +1228,65 @@ def parse_replies(lines):
                         break
                     
                     # 收集內容
-                    if current_line:  # 跳過空行
+                    if current_line:
                         content_lines.append(current_line)
-                        i += 1
+                    i += 1
                 
-                reply_data['回覆留言內容'] = " ".join(content_lines) if content_lines else "未知內容"
+                reply_content = " ".join(content_lines) if content_lines else "未知內容"
+                reply_data['回覆留言內容'] = reply_content
                 reply_data['回覆留言按讚數'] = reply_data.get('回覆留言按讚數', '0')
                 
-                replies.append(reply_data)
+                # 🔥 關鍵邏輯：檢查回覆內容開頭是否有 @用戶名，判斷是否為嵌套回覆
+                # 提取回覆內容開頭的 @用戶名（如果有的話）
+                content_start = reply_content.strip()
+                target_user = None
+                
+                # 檢查內容開頭是否有 @用戶名（格式：@用戶名 或 @用戶名 空格）
+                if content_start.startswith("@"):
+                    # 提取 @ 後面的用戶名（直到空格或結尾）
+                    parts = content_start.split(None, 1)  # 最多分割一次
+                    if len(parts) > 0:
+                        mentioned_user = parts[0].replace("@", "").strip()
+                        if mentioned_user:
+                            target_user = mentioned_user
+                
+                # 🔥 優先檢查：如果回覆內容開頭是 @主留言用戶名，則歸類到主留言底下
+                parent_reply = None
+                if target_user and main_comment_user and target_user == main_comment_user:
+                    # 這是回覆主留言的第一層回覆
+                    replies.append(reply_data)
+                    reply_stack = [reply_data]
+                elif target_user:
+                    # 檢查是否為回覆其他回覆（從堆疊中查找）
+                    for parent in reversed(reply_stack):
+                        parent_user_clean = parent['回覆留言用戶'].replace("@", "").strip()
+                        if parent_user_clean == target_user:
+                            parent_reply = parent
+                            break
+                    
+                    # 如果找到父回覆，將當前回覆添加到父回覆的 '回覆' 欄位
+                    if parent_reply:
+                        if '回覆' not in parent_reply:
+                            parent_reply['回覆'] = []
+                        parent_reply['回覆'].append(reply_data)
+                        # 將當前回覆加入堆疊（用於後續可能的更深層回覆）
+                        reply_stack.append(reply_data)
+                    else:
+                        # 沒有找到父回覆，這是第一層回覆（直接回覆主留言）
+                        replies.append(reply_data)
+                        # 清空堆疊，重新開始（因為這是新的第一層回覆）
+                        reply_stack = [reply_data]
+                else:
+                    # 沒有 @用戶名，這是第一層回覆（直接回覆主留言）
+                    replies.append(reply_data)
+                    # 清空堆疊，重新開始（因為這是新的第一層回覆）
+                    reply_stack = [reply_data]
+                
+                # 初始化嵌套回覆欄位
+                if '回覆' not in reply_data:
+                    reply_data['回覆'] = []
+                
+                all_replies_flat.append(reply_data)
             else:
                 i += 1
         
@@ -999,6 +1294,8 @@ def parse_replies(lines):
         
     except Exception as e:
         logger.warning(f"⚠️ 解析回覆失敗: {e}")
+        import traceback
+        logger.debug(traceback.format_exc())
         return []
 
 def parse_reply_text(reply_text):
@@ -1217,6 +1514,7 @@ def crawl_youtube_comments(name, headless=True, num_threads=5, last_crawled_time
     
     # 單執行緒模式（重用瀏覽器）
     driver = None
+    skipped_urls = []  # 🔥 保存跳過的 URL
     try:
         driver = initialize_driver(headless=headless)
         logger.info(f"✅ 瀏覽器驅動建立成功，將重用此實例處理 {len(urls)} 個影片")
@@ -1234,8 +1532,24 @@ def crawl_youtube_comments(name, headless=True, num_threads=5, last_crawled_time
                 except:
                     pass
                 
-                # 第一步：滾動到底部並蒐集按鈕
-                all_buttons = scroll_to_bottom_and_collect_buttons(driver)
+                # 第一步：滾動到底部並蒐集按鈕（內部會檢查留言數）
+                result = scroll_to_bottom_and_collect_buttons(driver, skip_large_videos=True, max_comments=2000)
+                
+                # 處理返回值
+                if isinstance(result, tuple) and len(result) == 3:
+                    all_buttons, total_comment_count, should_skip = result
+                    if should_skip:
+                        logger.warning(f"⏭️ 跳過影片 {i+1}/{len(urls)}: {url[:60]}... (留言數: {total_comment_count} > 2000)")
+                        skipped_urls.append({
+                            "影片網址": url,
+                            "跳過原因": f"留言數過多 ({total_comment_count} > 2000)",
+                            "留言數": total_comment_count,
+                            "跳過時間": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                        })
+                        continue  # 跳過這個影片
+                else:
+                    # 向後兼容
+                    all_buttons = result
                 
                 # 第二步：點擊所有按鈕
                 clicked_count = click_reply_buttons(driver, all_buttons)
@@ -1331,6 +1645,45 @@ def crawl_youtube_comments(name, headless=True, num_threads=5, last_crawled_time
             except Exception as e:
                 logger.warning(f"⚠️ 關閉瀏覽器時發生錯誤: {e}")
     
+    # 🔥 保存跳過的 URL 到單獨文件
+    if skipped_urls:
+        skipped_dir = os.path.join(current_dir, "href", "youtube", target_type, "skipped")
+        os.makedirs(skipped_dir, exist_ok=True)
+        skipped_file = os.path.join(skipped_dir, f"{name}_skipped.json")
+        
+        try:
+            # 讀取現有的跳過 URL（如果存在）
+            existing_skipped = []
+            if os.path.exists(skipped_file):
+                with open(skipped_file, 'r', encoding='utf-8') as f:
+                    existing_skipped = json.load(f)
+            
+            # 合併並去重
+            existing_urls = {item.get("影片網址") for item in existing_skipped if isinstance(item, dict)}
+            new_skipped = existing_skipped.copy()
+            
+            for skipped_item in skipped_urls:
+                url = skipped_item.get("影片網址")
+                if url and url not in existing_urls:
+                    new_skipped.append(skipped_item)
+                    existing_urls.add(url)
+            
+            # 保存
+            with open(skipped_file, 'w', encoding='utf-8') as f:
+                json.dump(new_skipped, f, ensure_ascii=False, indent=2)
+            
+            logger.info(f"📝 已保存 {len(skipped_urls)} 個跳過的 URL 到: {skipped_file}")
+            logger.info(f"📊 跳過原因統計:")
+            skip_reasons = {}
+            for item in skipped_urls:
+                reason = item.get("跳過原因", "未知")
+                skip_reasons[reason] = skip_reasons.get(reason, 0) + 1
+            for reason, count in skip_reasons.items():
+                logger.info(f"   - {reason}: {count} 個")
+        except Exception as e:
+            logger.error(f"❌ 保存跳過的 URL 失敗: {e}")
+    
+    logger.info(f"✅ 完成爬取 {name} 的 {len(all_comments)} 個影片評論")
     return all_comments
 
 class SimpleWebDriverPool:
@@ -1471,12 +1824,21 @@ def crawl_youtube_comments_with_pool(name, webdriver_pool=None, last_crawled_tim
     else:
         use_internal_pool = False
     
+    # 🔥 保存跳過的 URL 列表
+    skipped_urls = []
+    skipped_urls_lock = threading.Lock()
+    
+    def save_skipped_url(url_info):
+        """保存跳過的 URL"""
+        with skipped_urls_lock:
+            skipped_urls.append(url_info)
+    
     try:
         with ThreadPoolExecutor(max_workers=max_threads) as executor:
             future_to_url = {}
         
             for i, url in enumerate(urls):
-                future = executor.submit(process_single_video, url, i+1, len(urls), pool, target_type)
+                future = executor.submit(process_single_video, url, i+1, len(urls), pool, target_type, skip_large_videos=True, max_comments=2000)
                 future_to_url[future] = url
             
             for future in as_completed(future_to_url):
@@ -1484,7 +1846,12 @@ def crawl_youtube_comments_with_pool(name, webdriver_pool=None, last_crawled_tim
                 try:
                     video_data = future.result()
                     if video_data:
-                        safe_append_and_save(video_data)
+                        # 檢查是否為跳過的影片
+                        if "跳過原因" in video_data:
+                            save_skipped_url(video_data)
+                            logger.info(f"📝 已記錄跳過的 URL: {url[:60]}... (留言數: {video_data.get('留言數', 'N/A')})")
+                        else:
+                            safe_append_and_save(video_data)
                 except Exception as e:
                     logger.error(f"❌ 處理影片失敗: {e}")
     finally:
@@ -1492,13 +1859,62 @@ def crawl_youtube_comments_with_pool(name, webdriver_pool=None, last_crawled_tim
         if use_internal_pool:
             pool.cleanup()
     
+    # 🔥 保存跳過的 URL 到單獨文件
+    if skipped_urls:
+        skipped_dir = os.path.join(current_dir, "href", "youtube", target_type, "skipped")
+        os.makedirs(skipped_dir, exist_ok=True)
+        skipped_file = os.path.join(skipped_dir, f"{name}_skipped.json")
+        
+        try:
+            # 讀取現有的跳過 URL（如果存在）
+            existing_skipped = []
+            if os.path.exists(skipped_file):
+                with open(skipped_file, 'r', encoding='utf-8') as f:
+                    existing_skipped = json.load(f)
+            
+            # 合併並去重
+            existing_urls = {item.get("影片網址") for item in existing_skipped if isinstance(item, dict)}
+            new_skipped = existing_skipped.copy()
+            
+            for skipped_item in skipped_urls:
+                url = skipped_item.get("影片網址")
+                if url and url not in existing_urls:
+                    new_skipped.append(skipped_item)
+                    existing_urls.add(url)
+            
+            # 保存
+            with open(skipped_file, 'w', encoding='utf-8') as f:
+                json.dump(new_skipped, f, ensure_ascii=False, indent=2)
+            
+            logger.info(f"📝 已保存 {len(skipped_urls)} 個跳過的 URL 到: {skipped_file}")
+            logger.info(f"📊 跳過原因統計:")
+            skip_reasons = {}
+            for item in skipped_urls:
+                reason = item.get("跳過原因", "未知")
+                skip_reasons[reason] = skip_reasons.get(reason, 0) + 1
+            for reason, count in skip_reasons.items():
+                logger.info(f"   - {reason}: {count} 個")
+        except Exception as e:
+            logger.error(f"❌ 保存跳過的 URL 失敗: {e}")
+    
     # 爬蟲完成後清理 Chrome 緩存
     cleanup_chrome_cache()
     
     return all_comments
 
-def process_single_video(url, index, total, webdriver_pool=None, target_type="legislator"):
-    """處理單個影片"""
+def process_single_video(url, index, total, webdriver_pool=None, target_type="legislator", skip_large_videos=True, max_comments=2000):
+    """
+    處理單個影片
+    
+    Args:
+        url: 影片 URL
+        index: 當前索引
+        total: 總數
+        webdriver_pool: 瀏覽器池
+        target_type: 目標類型
+        skip_large_videos: 是否跳過留言數過多的影片（預設 True）
+        max_comments: 最大留言數閾值（預設 2000）
+    """
     try:
         # 使用傳入的 webdriver_pool 或創建新的 driver
         if webdriver_pool:
@@ -1513,8 +1929,24 @@ def process_single_video(url, index, total, webdriver_pool=None, target_type="le
                 except:
                     pass
                 
-                # 第一步：滾動到底部並蒐集按鈕
-                all_buttons = scroll_to_bottom_and_collect_buttons(driver)
+                # 第一步：滾動到底部並蒐集按鈕（內部會檢查留言數）
+                result = scroll_to_bottom_and_collect_buttons(driver, skip_large_videos=skip_large_videos, max_comments=max_comments)
+                
+                # 處理返回值（可能是 tuple 或 list）
+                if isinstance(result, tuple) and len(result) == 3:
+                    all_buttons, total_comment_count, should_skip = result
+                    if should_skip:
+                        logger.warning(f"⏭️ 跳過影片 {index}/{total}: {url[:60]}... (留言數: {total_comment_count} > {max_comments})")
+                        # 返回特殊標記，表示已跳過
+                        return {
+                            "影片網址": url,
+                            "跳過原因": f"留言數過多 ({total_comment_count} > {max_comments})",
+                            "留言數": total_comment_count,
+                            "跳過時間": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                        }
+                else:
+                    # 向後兼容：如果返回的是舊格式（只有按鈕列表）
+                    all_buttons = result
                 
                 # 第二步：點擊所有按鈕
                 clicked_count = click_reply_buttons(driver, all_buttons)
@@ -1591,7 +2023,11 @@ def process_single_video(url, index, total, webdriver_pool=None, target_type="le
                     pass
                 
                 # 第一步：滾動到底部並蒐集按鈕
-                all_buttons = scroll_to_bottom_and_collect_buttons(driver)
+                result = scroll_to_bottom_and_collect_buttons(driver, skip_large_videos=False)  # 單執行緒版本不跳過
+                if isinstance(result, tuple) and len(result) == 3:
+                    all_buttons, _, _ = result
+                else:
+                    all_buttons = result
                 
                 # 第二步：點擊所有按鈕
                 clicked_count = click_reply_buttons(driver, all_buttons)
@@ -1672,13 +2108,20 @@ def process_single_video(url, index, total, webdriver_pool=None, target_type="le
 if __name__ == '__main__':
     """
     YouTube 爬蟲測試 - 直接爬取指定影片
-    測試 URL: https://www.youtube.com/watch?v=lcontBiJk1o&t=3s
-    輸出檔案: 測試.json
+    用法: python yt_crawler.py [URL]
+    範例: python yt_crawler.py https://www.youtube.com/watch?v=lb1aXoZAM-U
     """
+    import sys
+    
     print("🚀 開始 YouTube 爬蟲測試...")
     
-    # 測試 URL
-    test_url = "https://www.youtube.com/watch?v=lcontBiJk1o&t=3s"
+    # 從命令行參數獲取 URL，如果沒有則使用預設測試 URL
+    if len(sys.argv) > 1:
+        test_url = sys.argv[1]
+    else:
+        test_url = "https://www.youtube.com/watch?v=lb1aXoZAM-U"
+        print("⚠️ 未提供 URL，使用預設測試 URL")
+    
     print(f"📺 測試影片: {test_url}")
     
     # 初始化瀏覽器 (非 headless 模式)
@@ -1703,7 +2146,11 @@ if __name__ == '__main__':
         
         # 第一步：滾動到底部並蒐集按鈕
         print("📜 第一步：滾動到底部並蒐集按鈕...")
-        all_buttons = scroll_to_bottom_and_collect_buttons(driver)
+        result = scroll_to_bottom_and_collect_buttons(driver, skip_large_videos=False)  # 測試腳本不跳過
+        if isinstance(result, tuple) and len(result) == 3:
+            all_buttons, _, _ = result
+        else:
+            all_buttons = result
         
         # 第二步：點擊所有按鈕
         print("🖱️ 第二步：點擊所有按鈕...")
@@ -1774,12 +2221,50 @@ if __name__ == '__main__':
             "留言資料": all_comments,
         }
         
+        # 儲存結果到 JSON 檔案
+        output_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "youtube", "legislator", "測試.json")
+        os.makedirs(os.path.dirname(output_file), exist_ok=True)
+        
+        with open(output_file, 'w', encoding='utf-8') as f:
+            json.dump([final_data], f, ensure_ascii=False, indent=2)
+        
         print("🎉 測試完成！")
         print(f"📊 統計資料:")
         print(f"   - 影片標題: {final_data['影片標題']}")
         print(f"   - 頻道名稱: {final_data['頻道名稱']}")
         print(f"   - 觀看次數: {final_data['觀看次數']}")
         print(f"   - 發布時間: {final_data['發布時間']}")
+        print(f"   - 留言數量: {len(all_comments)}")
+        print(f"   - 結果已儲存至: {output_file}")
+        
+        # 顯示多層回覆結構統計
+        if all_comments:
+            total_replies = 0
+            nested_replies_count = 0
+            for comment in all_comments:
+                replies = comment.get('回覆', [])
+                total_replies += len(replies)
+                for reply in replies:
+                    if reply.get('回覆'):  # 檢查是否有嵌套回覆
+                        nested_replies_count += len(reply.get('回覆', []))
+            
+            print(f"\n📊 回覆結構統計:")
+            print(f"   - 主留言數: {len(all_comments)}")
+            print(f"   - 第一層回覆數: {total_replies}")
+            print(f"   - 第二層以上回覆數: {nested_replies_count}")
+            
+            # 顯示一個有多層回覆的範例
+            for comment in all_comments:
+                replies = comment.get('回覆', [])
+                for reply in replies:
+                    if reply.get('回覆'):
+                        print(f"\n🔍 多層回覆範例:")
+                        print(f"   主留言用戶: {comment.get('主留言', {}).get('用戶名', '未知')}")
+                        print(f"   第一層回覆用戶: {reply.get('回覆留言用戶', '未知')}")
+                        print(f"   第二層回覆數: {len(reply.get('回覆', []))}")
+                        break
+                if any(reply.get('回覆') for reply in replies):
+                    break
                 
     except Exception as e:
         print(f"❌ 測試過程中發生錯誤: {e}")

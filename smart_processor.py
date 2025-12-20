@@ -88,6 +88,20 @@ class SmartDataProcessor:
             logger.error("❌ MongoDB未連接，無法更新")
             return False
         
+        # 🔥 修正 base_dir 路徑：如果 base_dir 是 scripts 目錄，自動調整為上一層（backend 目錄）
+        base_dir = os.path.abspath(base_dir)
+        if os.path.basename(base_dir) == "scripts":
+            # 如果 base_dir 是 scripts 目錄，調整為上一層
+            base_dir = os.path.dirname(base_dir)
+            logger.info(f"🔧 檢測到 base_dir 是 scripts 目錄，自動調整為: {base_dir}")
+        
+        # 驗證 crawler 目錄是否存在
+        crawler_path = os.path.join(base_dir, "crawler")
+        if not os.path.exists(crawler_path):
+            logger.error(f"❌ 找不到 crawler 目錄: {crawler_path}")
+            logger.error(f"💡 請確認 base_dir 設置正確（應該是 backend 目錄）")
+            return False
+        
         # 更新base_dir以使用傳入的參數
         self.base_dir = base_dir
         
@@ -275,26 +289,58 @@ class SmartDataProcessor:
             has_sentiment = existing_sentiment and existing_sentiment.strip() and existing_sentiment not in ["", "null", None]
             has_emotion = existing_emotion and existing_emotion.strip() and existing_emotion not in ["", "null", None]
             
-            # 使用 upsert 操作，避免重複資料
-            result = collection.update_one(
-                {
+            # 🔥 查找現有記錄：使用更寬鬆的查詢條件（不包含 platform）
+            existing_record = collection.find_one({
+                "target": user_record["target"],
+                "user_name": user_record["user_name"]
+            })
+            
+            # 如果找不到，再嘗試包含 platform 的查詢（向後兼容）
+            if not existing_record:
+                existing_record = collection.find_one({
                     "target": user_record["target"],
                     "user_name": user_record["user_name"],
-                    "platform": user_record["platform"]
-                },
-                {
-                    "$set": {
-                        "留言內容": user_record["留言內容"],
+                    "platform": user_record.get("platform", "")
+                })
+            
+            # 準備更新資料，包含 recall_group（如果有）
+            update_data = {
+                        "comments_history": user_record.get("comments_history", []),
                         "日期": user_record.get("日期", ""),
                         "情感標籤": user_record.get("情感標籤", ""),
                         "情緒": user_record.get("情緒", ""),
                         "target_type": user_record.get("target_type", "legislator"),
+                        "platform": user_record.get("platform", ""),
                         "last_updated": datetime.now(),
                         "need_reRun": not (has_sentiment and has_emotion)
                     }
-                },
-                upsert=True
-            )
+            
+            # 如果有 recall_group，添加到更新資料中
+            if user_record.get("recall_group"):
+                update_data["recall_group"] = user_record.get("recall_group")
+            
+            # 🔥 如果找到現有記錄，使用 _id 更新（避免創建新文檔）
+            if existing_record and existing_record.get("_id"):
+                result = collection.update_one(
+                    {"_id": existing_record["_id"]},
+                    {
+                        "$set": update_data,
+                        "$unset": {"留言內容": ""}  # 🔥 移除舊欄位（如果存在）
+                    }
+                )
+            else:
+                # 沒有找到現有記錄，使用 upsert 創建新文檔（但查詢條件不包含 platform）
+                result = collection.update_one(
+                    {
+                        "target": user_record["target"],
+                        "user_name": user_record["user_name"]
+                        # 🔥 不包含 platform，避免因 platform 不同而創建重複文檔
+                    },
+                    {
+                        "$set": update_data
+                    },
+                    upsert=True
+                )
             
             if result.upserted_id or result.modified_count > 0:
                 return True
@@ -317,10 +363,20 @@ class SmartDataProcessor:
         Returns:
             Dict: 用戶記錄
         """
-        # 合併所有平台的留言內容
-        all_comments = []
+        # 🔥 支援多層回覆結構：分開儲存各層留言
+        all_comments = []  # 保留向後兼容的合併留言
         platforms = set()  # 使用 set 避免重複
         latest_date = None
+        
+        # 分層留言結構
+        layered_comments = {
+            '主留言': [],
+            '第一層回覆': [],
+            '第二層回覆': [],
+            '第三層回覆': [],
+            '第四層回覆': [],
+            '第五層回覆': [],
+        }
         
         # 使用用戶層級的 platform 欄位作為主要平台
         user_platform = user_data.get('platform', 'unknown')
@@ -330,16 +386,58 @@ class SmartDataProcessor:
         # 調試日誌
         logger.debug(f"🔍 用戶 {user_name} 的初始平台信息: user_platform={user_platform}")
         
+        # 處理分層留言結構
+        for layer_key in ['主留言', '第一層回覆', '第二層回覆', '第三層回覆', '第四層回覆', '第五層回覆']:
+            layer_comments = user_data.get(layer_key, [])
+            if layer_comments:
+                for comment in layer_comments:
+                    # 從 comment 中提取平台信息
+                    comment_platform = comment.get('platform', '')
+                    if comment_platform and comment_platform != 'unknown':
+                        platforms.add(comment_platform)
+                    
+                    # 提取留言內容（確保內容乾淨，不包含元數據）
+                    comment_text = comment.get('留言內容', '').strip()
+                    if comment_text:
+                        # 🔥 清理留言內容：移除可能的元數據標記（如 "平台：youtube、時間：2025-07-06"）
+                        comment_text = self._clean_comment_text(comment_text)
+                        
+                        # 添加到對應層級
+                        layered_comment_item = {
+                            '內容': comment_text,
+                            '日期': comment.get('日期', ''),
+                            '父留言': comment.get('父留言'),  # 保留父留言信息
+                            '層級': comment.get('層級', 1)
+                        }
+                        
+                        # 🔥 如果留言中有 '用戶' 欄位（表示這是回覆鏈路中其他用戶的留言），也保留
+                        if '用戶' in comment:
+                            layered_comment_item['用戶'] = comment.get('用戶')
+                        
+                        layered_comments[layer_key].append(layered_comment_item)
+                        
+                        # 同時添加到合併列表（向後兼容）
+                        all_comments.append(comment_text)
+                        
+                        # 記錄最新的日期
+                        comment_date = comment.get('日期', '')
+                        if comment_date and (not latest_date or comment_date > latest_date):
+                            latest_date = comment_date
+        
+        # 處理舊格式的 comments（向後兼容）
         for comment in user_data.get('comments', []):
             # 從 comment 中提取平台信息（用於多平台用戶）
             comment_platform = comment.get('platform', '')
             if comment_platform and comment_platform != 'unknown':
                 platforms.add(comment_platform)
             
-            # 提取留言內容
+            # 提取留言內容（確保內容乾淨，不包含元數據）
             comment_text = comment.get('留言內容', '').strip()
             if comment_text:
-                all_comments.append(comment_text)
+                # 🔥 清理留言內容：移除可能的元數據標記
+                comment_text = self._clean_comment_text(comment_text)
+                if comment_text and comment_text not in all_comments:  # 避免重複
+                    all_comments.append(comment_text)
                 
                 # 記錄最新的日期
                 comment_date = comment.get('日期', '')
@@ -381,20 +479,134 @@ class SmartDataProcessor:
         final_platform = ",".join(sorted(platforms)) if platforms else 'unknown'
         logger.debug(f"🔍 用戶 {user_name} 的最終平台信息: platforms={sorted(platforms)}, final_platform={final_platform}")
         
+        # 從 user_data 頂層或留言中提取 recall_group（如果有的話）
+        recall_group = user_data.get('recall_group', '')  # 先檢查頂層
+        if not recall_group:  # 如果頂層沒有，再從 comments 中提取
+            for comment in user_data.get('comments', []):
+                if comment.get('recall_group'):
+                    recall_group = comment.get('recall_group')
+                    break
+        
+        # 🔥 優化：只在有分層結構時才儲存分層留言，避免數據冗餘
+        # 檢查是否有分層留言（至少有一層有內容）
+        has_layered_structure = any(
+            layered_comments[layer_key] 
+            for layer_key in ['主留言', '第一層回覆', '第二層回覆', '第三層回覆', '第四層回覆', '第五層回覆']
+        )
+        
+        # 🔥 新格式：構建 comments_history 陣列
+        comments_history = []
+        
+        # 處理分層留言結構，轉換為 comments_history 格式
+        for layer_key in ['主留言', '第一層回覆', '第二層回覆', '第三層回覆', '第四層回覆', '第五層回覆']:
+            layer_comments = layered_comments.get(layer_key, [])
+            for comment in layer_comments:
+                comment_text = comment.get('內容', '').strip()
+                if not comment_text:
+                    continue
+                
+                # 構建回覆路徑（只儲存直接父留言的關聯，不遞迴）
+                reply_path = []
+                parent_comment = comment.get('父留言')
+                if parent_comment:
+                    # 只儲存直接父留言的關聯（通過 user_name 和可能的 comment_id）
+                    reply_path.append({
+                        "user_name": parent_comment.get('用戶', ''),
+                        "layer": comment.get('層級', 1) - 1  # 父留言的層級
+                        # 注意：comment_id 需要在後續處理中填充（如果有的話）
+                    })
+                
+                comments_history.append({
+                    "comment_id": str(uuid.uuid4()),  # 生成唯一ID
+                    "content": comment_text,  # 乾淨的留言內容
+                    "platform": comment.get('platform', final_platform),
+                    "date": comment.get('日期', processed_date),
+                    "reply_path": reply_path  # 回覆路徑（只存關聯，不複製內容）
+                })
+        
+        # 處理舊格式的 comments（向後兼容）
+        for comment in user_data.get('comments', []):
+            comment_text = comment.get('留言內容', '').strip()
+            if comment_text:
+                comment_text = self._clean_comment_text(comment_text)
+                if comment_text and comment_text not in [c.get('content', '') for c in comments_history]:
+                    comments_history.append({
+                        "comment_id": str(uuid.uuid4()),
+                        "content": comment_text,
+                        "platform": comment.get('platform', final_platform),
+                        "date": comment.get('日期', processed_date),
+                        "reply_path": []
+                    })
+        
         record = {
             "target": target,  # 使用 target 欄位
             "user_name": user_name,
-            "留言內容": "\n---\n".join(all_comments),
+            # 🔥 新格式：使用 comments_history 陣列（唯一格式）
+            "comments_history": comments_history,
             "情感標籤": "",
             "情緒": "",
             "日期": processed_date or datetime.now().strftime("%Y-%m-%d"),  # 使用處理後的日期
             "platform": final_platform,
             "target_type": target_type,  # 添加目標類型
             "last_updated": datetime.utcnow(),
-            "need_reRun": not (has_sentiment and has_emotion)  # 如果已有情感標籤和情緒就設為false
+            "need_reRun": not (has_sentiment and has_emotion),  # 如果已有情感標籤和情緒就設為false
+            "recall_group": recall_group if recall_group else None,  # 罷團名稱（如果有，用來識別罷團資料）
         }
         
         return record
+    
+    def _clean_comment_text(self, comment_text: str) -> str:
+        """
+        清理留言內容，移除元數據標記和影片標題前綴
+        
+        移除：
+        1. 元數據標記（如 "平台：youtube、時間：2025-07-06"）
+        2. YouTube 影片標題前綴（如 "來源：[新聞] 標題 :"）
+        
+        Args:
+            comment_text: 原始留言內容
+            
+        Returns:
+            str: 清理後的留言內容
+        """
+        if not comment_text:
+            return comment_text
+        
+        cleaned_text = comment_text
+        
+        # 🔥 移除 YouTube 影片標題前綴
+        # 匹配模式：來源：[類型] 標題 : 或 來源：標題 : 或 [類型] 標題 :
+        # 範例："來源：[新聞] 廖偉翔氣爆直播遭青鳥出征 義消逆風澄清 : 青鳥出張嘴而已"
+        # 應該只保留："青鳥出張嘴而已"
+        video_title_patterns = [
+            r'^來源[：:]\s*\[[^\]]+\]\s*[^：:]+[：:]\s*',  # 來源：[類型] 標題 :
+            r'^來源[：:]\s*[^：:]+[：:]\s*',  # 來源：標題 :
+            r'^\[[^\]]+\]\s*[^：:]+[：:]\s*',  # [類型] 標題 :
+            r'^來源[：:]\s*',  # 來源：
+        ]
+        
+        for pattern in video_title_patterns:
+            cleaned_text = re.sub(pattern, '', cleaned_text, flags=re.IGNORECASE)
+        
+        # 移除常見的元數據模式
+        patterns_to_remove = [
+            r'平台[：:]\s*\w+',  # 平台：youtube
+            r'時間[：:]\s*\d{4}-\d{2}-\d{2}',  # 時間：2025-07-06
+            r'日期[：:]\s*\d{4}-\d{2}-\d{2}',  # 日期：2025-07-06
+            r'platform[：:]\s*\w+',  # platform: youtube
+            r'time[：:]\s*\d{4}-\d{2}-\d{2}',  # time: 2025-07-06
+            r'date[：:]\s*\d{4}-\d{2}-\d{2}',  # date: 2025-07-06
+        ]
+        
+        for pattern in patterns_to_remove:
+            cleaned_text = re.sub(pattern, '', cleaned_text, flags=re.IGNORECASE)
+        
+        # 移除多餘的空白字符和標點符號
+        cleaned_text = re.sub(r'[、，,]\s*[、，,]+', '，', cleaned_text)  # 移除重複的標點
+        cleaned_text = re.sub(r'\s+', ' ', cleaned_text)  # 多個空白字符合併為一個
+        cleaned_text = cleaned_text.strip()
+        
+        return cleaned_text
     
     def _convert_relative_date_to_absolute(self, relative_date: str) -> str:
         """
@@ -485,12 +697,20 @@ class SmartDataProcessor:
             bool: 更新是否成功
         """
         try:
-            # 查找現有記錄
+            # 🔥 查找現有記錄：使用更寬鬆的查詢條件（不包含 platform，避免因 platform 不同而創建新文檔）
+            # 優先查找：target + user_name（不包含 platform）
             existing_record = self.crawler_data_collection.find_one({
-                "target": user_record["target"],  # 使用 target 欄位
-                "user_name": user_record["user_name"],
-                "platform": user_record["platform"]
+                "target": user_record["target"],
+                "user_name": user_record["user_name"]
             })
+            
+            # 如果找不到，再嘗試包含 platform 的查詢（向後兼容）
+            if not existing_record:
+                existing_record = self.crawler_data_collection.find_one({
+                    "target": user_record["target"],
+                    "user_name": user_record["user_name"],
+                    "platform": user_record.get("platform", "")
+                })
             
             # 檢查現有記錄的情感標籤和情緒狀態
             existing_sentiment = existing_record.get("情感標籤", "") if existing_record else ""
@@ -498,26 +718,47 @@ class SmartDataProcessor:
             has_sentiment = existing_sentiment and existing_sentiment.strip() and existing_sentiment not in ["", "null", None]
             has_emotion = existing_emotion and existing_emotion.strip() and existing_emotion not in ["", "null", None]
             
-            # 使用 upsert 操作，避免重複資料
-            result = self.crawler_data_collection.update_one(
-                {
-                    "target": user_record["target"],
-                    "user_name": user_record["user_name"],
-                    "platform": user_record["platform"]
-                },
-                {
-                    "$set": {
-                        "留言內容": user_record["留言內容"],
-                        "日期": user_record.get("日期", ""),
-                        "情感標籤": user_record.get("情感標籤", ""),
-                        "情緒": user_record.get("情緒", ""),
-                        "target_type": user_record.get("target_type", "legislator"),
-                        "last_updated": datetime.now(),
-                        "need_reRun": not (has_sentiment and has_emotion)
+            # 🔥 如果找到現有記錄，使用 _id 更新（避免創建新文檔）
+            if existing_record and existing_record.get("_id"):
+                # 使用 _id 更新現有文檔
+                result = self.crawler_data_collection.update_one(
+                    {"_id": existing_record["_id"]},
+                    {
+                        "$set": {
+                            "comments_history": user_record.get("comments_history", []),
+                            "日期": user_record.get("日期", ""),
+                            "情感標籤": user_record.get("情感標籤", ""),
+                            "情緒": user_record.get("情緒", ""),
+                            "target_type": user_record.get("target_type", "legislator"),
+                            "platform": user_record.get("platform", ""),  # 更新 platform
+                            "last_updated": datetime.now(),
+                            "need_reRun": not (has_sentiment and has_emotion)
+                        },
+                        "$unset": {"留言內容": ""}  # 🔥 移除舊欄位（如果存在）
                     }
-                },
-                upsert=True
-            )
+                )
+            else:
+                # 沒有找到現有記錄，使用 upsert 創建新文檔（但查詢條件不包含 platform，避免重複）
+                result = self.crawler_data_collection.update_one(
+                    {
+                        "target": user_record["target"],
+                        "user_name": user_record["user_name"]
+                        # 🔥 不包含 platform，避免因 platform 不同而創建重複文檔
+                    },
+                    {
+                        "$set": {
+                            "comments_history": user_record.get("comments_history", []),
+                            "日期": user_record.get("日期", ""),
+                            "情感標籤": user_record.get("情感標籤", ""),
+                            "情緒": user_record.get("情緒", ""),
+                            "target_type": user_record.get("target_type", "legislator"),
+                            "platform": user_record.get("platform", ""),
+                            "last_updated": datetime.now(),
+                            "need_reRun": not (has_sentiment and has_emotion)
+                        }
+                    },
+                    upsert=True
+                )
             
             if result.upserted_id or result.modified_count > 0:
                 action = "插入" if result.upserted_id else "更新"

@@ -177,7 +177,7 @@ class OllamaAnalyzer:
     
     def build_prompt(self, combined_content: str, user_name: str, target: str, 
                      positive_party: str = "國民黨", negative_party: str = "民進黨", 
-                     mode: str = "legislators") -> str:
+                     mode: str = "legislators", layered_comments: Dict = None) -> str:
         """
         構建情感分析提示詞（與 Gemini 相同格式）
         """
@@ -232,7 +232,7 @@ class OllamaAnalyzer:
 
 【使用者留言內容】
 使用者：{user_name}
-留言內容：{combined_content}
+{self._format_layered_comments(combined_content, layered_comments)}
 
 請分析並回傳 JSON 結果：
         """
@@ -281,13 +281,161 @@ class OllamaAnalyzer:
 
 【使用者留言內容】
 使用者：{user_name}
-留言內容：{combined_content}
+{self._format_layered_comments(combined_content, layered_comments)}
 
 請分析並回傳 JSON 結果：
         """
         else:
             # 其他模式的提示詞（預設使用 legislators）
-            return self.build_prompt(combined_content, user_name, target, positive_party, negative_party, "legislators")
+            return self.build_prompt(combined_content, user_name, target, positive_party, negative_party, "legislators", layered_comments)
+    
+    def _format_layered_comments(self, combined_content: str, layered_comments: Dict = None) -> str:
+        """
+        格式化分層留言內容
+        
+        如果有分層留言結構（YouTube 等多層回覆平台），會特別標註：
+        - 前面的留言是上下文參考
+        - 最後的留言才是要判斷的目標
+        
+        如果沒有分層結構（Threads、PTT 等），直接使用合併後的留言內容。
+        
+        Args:
+            combined_content: 合併後的留言內容（所有平台都有）
+            layered_comments: 分層留言結構字典（僅 YouTube 等多層回覆平台有）
+            
+        Returns:
+            格式化後的留言內容字符串
+        """
+        if not layered_comments:
+            # 沒有分層結構（Threads、PTT 等），直接使用合併後的留言內容
+            return f"留言內容：{combined_content}"
+        
+        # 構建分層留言格式
+        formatted_parts = []
+        
+        # 按照層級順序處理：主留言 -> 第一層回覆 -> 第二層回覆 -> ...
+        layer_order = ['主留言', '第一層回覆', '第二層回覆', '第三層回覆', '第四層回覆', '第五層回覆']
+        
+        all_layers = []
+        for layer_key in layer_order:
+            layer_comments = layered_comments.get(layer_key, [])
+            if layer_comments:
+                for comment in layer_comments:
+                    comment_content = comment.get('內容', '').strip()
+                    if comment_content:
+                        all_layers.append({
+                            '層級': layer_key,
+                            '內容': comment_content,
+                            '父留言': comment.get('父留言')
+                        })
+        
+        if not all_layers:
+            # 如果分層結構為空，使用合併內容
+            return f"留言內容：{combined_content}"
+        
+        # 構建格式化字符串
+        formatted_parts.append("【留言結構說明】")
+        formatted_parts.append("以下留言按照時間順序和回覆關係排列，前面的留言是上下文參考，最後的留言才是要判斷的目標。")
+        formatted_parts.append("")
+        
+        # 逐層顯示留言
+        for i, layer_item in enumerate(all_layers):
+            layer_name = layer_item['層級']
+            content = layer_item['內容']
+            parent = layer_item.get('父留言')
+            
+            # 標註是否為最後一則留言
+            is_last = (i == len(all_layers) - 1)
+            
+            formatted_parts.append(f"【{layer_name}】{'（最後一則留言，這是判斷目標）' if is_last else '（上下文參考）'}")
+            if parent:
+                parent_user = parent.get('用戶', '')
+                parent_content = parent.get('內容', '')
+                if parent_user and parent_content:
+                    formatted_parts.append(f"  回覆對象：{parent_user}")
+                    formatted_parts.append(f"  回覆內容：{parent_content}")
+            formatted_parts.append(f"  留言內容：{content}")
+            formatted_parts.append("")
+        
+        formatted_parts.append("【重要提示】")
+        formatted_parts.append("請根據最後一則留言（標註為「判斷目標」）來判斷用戶的立場和情緒。")
+        formatted_parts.append("前面的留言僅作為上下文參考，幫助理解最後一則留言的語境和意圖。")
+        
+        return "\n".join(formatted_parts)
+    
+    def _get_layer_key(self, layer: int) -> str:
+        """根據層級獲取對應的欄位名稱"""
+        layer_map = {
+            1: '主留言',
+            2: '第一層回覆',
+            3: '第二層回覆',
+            4: '第三層回覆',
+            5: '第四層回覆',
+            6: '第五層回覆',
+        }
+        return layer_map.get(layer, f'第{layer}層回覆')
+    
+    def _build_layered_from_comments_history(self, comments_history: List[Dict], target: str) -> Dict:
+        """
+        從 comments_history 重建分層結構（用於分析）
+        
+        🔥 優化：移除 MongoDB 查詢，只使用 reply_path 中的信息，大幅提升速度
+        
+        Args:
+            comments_history: comments_history 陣列
+            target: 目標名稱（保留參數以兼容，但不再使用）
+            
+        Returns:
+            Dict: 分層留言結構
+        """
+        layered_comments = {
+            '主留言': [],
+            '第一層回覆': [],
+            '第二層回覆': [],
+            '第三層回覆': [],
+            '第四層回覆': [],
+            '第五層回覆': []
+        }
+        
+        # 🔥 優化：不再查詢 MongoDB，只使用 reply_path 中的信息
+        # 處理每個留言
+        for comment in comments_history:
+            content = comment.get('content', '').strip()
+            if not content:
+                continue
+            
+            reply_path = comment.get('reply_path', [])
+            
+            # 判斷層級：
+            # 1. 如果有 reply_path，從 reply_path 的長度判斷層級（reply_path 長度 + 1）
+            # 2. 如果沒有 reply_path，判斷是否以 @ 開頭
+            if reply_path:
+                # 從 reply_path 的長度判斷層級
+                layer = len(reply_path) + 1
+            elif content.strip().startswith('@'):
+                layer = 2  # 預設為第一層回覆
+            else:
+                layer = 1  # 主留言
+            
+            layer_key = self._get_layer_key(layer)
+            
+            # 🔥 簡化：只使用 reply_path 中的信息，不查詢 MongoDB
+            parent_comment_info = None
+            if reply_path:
+                parent_path = reply_path[0]  # 只取直接父留言
+                parent_comment_info = {
+                    '用戶': parent_path.get('user_name', ''),
+                    '層級': parent_path.get('layer', layer - 1)
+                }
+            
+            layered_comments[layer_key].append({
+                '內容': content,
+                '日期': comment.get('date', ''),
+                '父留言': parent_comment_info,
+                '層級': layer
+            })
+        
+        return layered_comments
     
     def call_ollama(self, prompt: str, max_retries: int = 3, timeout: int = 180) -> Optional[str]:
         """
@@ -489,7 +637,7 @@ class OllamaAnalyzer:
     def analyze_user_comments(self, user_name: str, combined_content: str, 
                              target: str, positive_party: str, negative_party: str,
                              output_path: str, log_path: str, max_retries: int = 2, 
-                             mode: str = "legislators") -> Dict[str, Any]:
+                             mode: str = "legislators", layered_comments: Dict = None) -> Dict[str, Any]:
         """
         分析單一使用者的留言內容（與 GeminiAnalyzer 介面相容）
         
@@ -503,13 +651,14 @@ class OllamaAnalyzer:
             log_path: 日誌檔案路徑（保留相容性，但可能不使用）
             max_retries: 最大重試次數
             mode: 分析模式
+            layered_comments: 分層留言結構（可選）
             
         Returns:
             分析結果字典
         """
         try:
-            # 建立提示詞
-            prompt = self.build_prompt(combined_content, user_name, target, positive_party, negative_party, mode)
+            # 建立提示詞（支援分層留言結構）
+            prompt = self.build_prompt(combined_content, user_name, target, positive_party, negative_party, mode, layered_comments)
             
             # 呼叫 Ollama
             response_text = self.call_ollama(prompt, max_retries)
@@ -609,12 +758,167 @@ class OllamaAnalyzer:
                 "error": str(e)
             }
     
+    def _process_single_user(self, user_name: str, user_info: Dict[str, Any],
+                             legislator_name: str, positive_party: str, negative_party: str,
+                             mode: str) -> Dict[str, Any]:
+        """
+        處理單一用戶（用於批次內部的多執行緒處理）
+        
+        Args:
+            user_name: 用戶名稱
+            user_info: 用戶資訊
+            legislator_name: 立委名稱或事件名稱
+            positive_party: 正面政黨
+            negative_party: 負面政黨
+            mode: 分析模式
+            
+        Returns:
+            分析結果字典
+        """
+        try:
+            combined_content = user_info.get("combined_content", "")
+            
+            if not combined_content or not combined_content.strip():
+                logger.debug(f"⚠️  用戶 {user_name} 的留言內容為空，跳過")
+                return None
+            
+            # 🔥 在分析時構建分層結構（延遲構建，避免在載入時查詢 MongoDB）
+            layered_comments = None
+            comments_history = user_info.get("comments_history", [])
+            if comments_history:
+                layered_comments = self._build_layered_from_comments_history(comments_history, legislator_name)
+            
+            # 分析用戶留言
+            result = self.analyze_user_comments(
+                user_name=user_name,
+                combined_content=combined_content,
+                target=legislator_name,
+                positive_party=positive_party,
+                negative_party=negative_party,
+                output_path="",  # 不使用
+                log_path="",  # 不使用
+                mode=mode,
+                layered_comments=layered_comments  # 傳入分層留言結構
+            )
+            
+            # 🔥 即時更新 MongoDB（與 Gemini 相同邏輯）
+            if result.get("error") is None and result.get("Label"):
+                # 獲取該用戶的所有 doc_id
+                doc_ids = user_info.get("doc_ids", [])
+                if not doc_ids and user_info.get("doc_id"):
+                    doc_ids = [user_info.get("doc_id")]
+                
+                # 立即更新所有相關記錄
+                if doc_ids:
+                    self._update_mongodb_immediately(
+                        doc_ids=doc_ids,
+                        user_name=user_name,
+                        target=legislator_name,
+                        label=result.get("Label"),
+                        emotion=result.get("Emotion")
+                    )
+            
+            # 更新進度
+            with self.progress_lock:
+                self.total_processed += 1
+                if self.total_processed % 100 == 0:
+                    logger.info(f"📊 已處理: {self.total_processed} 個用戶（失敗: {self.total_failed}）")
+            
+            return result
+            
+        except Exception as e:
+            logger.error(f"❌ 處理用戶 {user_name} 時發生錯誤: {e}")
+            with self.progress_lock:
+                self.total_failed += 1
+            return {
+                "user_name": user_name,
+                "Label": None,
+                "Emotion": None,
+                "error": str(e)
+            }
+    
+    def _process_batch_users(self, batch_index: int, batch_users: Dict[tuple, Dict],
+                            positive_party: str, negative_party: str, mode: str) -> List[Dict]:
+        """
+        處理一批用戶（不分立委，統一處理）
+        
+        Args:
+            batch_index: 批次索引
+            batch_users: 批次用戶資料（key: (user_name, target), value: user_info）
+            positive_party: 正面政黨
+            negative_party: 負面政黨
+            mode: 分析模式
+            
+        Returns:
+            List[Dict]: 分析結果列表
+        """
+        results = []
+        
+        # 🔥 批次內部使用多執行緒處理用戶
+        with ThreadPoolExecutor(max_workers=self.max_workers) as executor:
+            futures = {}
+            for user_key, user_info in batch_users.items():
+                user_name = user_info["user_name"]
+                target = user_info["target"]
+                
+                future = executor.submit(
+                    self._process_single_user,
+                    user_name,
+                    user_info,
+                    target,  # 傳入 target，用於構建提示詞
+                    positive_party,
+                    negative_party,
+                    mode
+                )
+                futures[future] = user_key
+            
+            # 收集結果
+            for future in as_completed(futures):
+                user_key = futures[future]
+                try:
+                    result = future.result()
+                    if result is not None:
+                        results.append(result)
+                except Exception as e:
+                    user_name = batch_users[user_key]["user_name"]
+                    logger.error(f"❌ 用戶 {user_name} 處理失敗: {e}")
+                    with self.progress_lock:
+                        self.total_failed += 1
+        
+        # 🔥 按 target 分組儲存臨時檔案（因為 merge_temp_results 需要按 target 讀取）
+        target_results = {}
+        for result in results:
+            # 從 user_info 中獲取 target（結果中沒有 target）
+            # 需要從 batch_users 中查找
+            user_name = result.get("user_name", "")
+            target = None
+            for user_key, user_info in batch_users.items():
+                if user_info["user_name"] == user_name:
+                    target = user_info["target"]
+                    break
+            
+            if target:
+                if target not in target_results:
+                    target_results[target] = []
+                target_results[target].append(result)
+        
+        # 儲存臨時檔案（按 target 分組）
+        for target, target_result_list in target_results.items():
+            # 找到該 target 的第一個批次索引（簡單使用 batch_index）
+            temp_file = os.path.join(self.temp_dir, f"{target}_batch_{batch_index}.json")
+            append_json_data(temp_file, target_result_list)
+        
+        logger.info(f"✅ 批次 {batch_index} 完成: {len(results)} 個用戶")
+        return results
+    
     def run_batch(self, batch_index: int, batch_data: Dict[str, Any],
                   legislator_name: str, positive_party: str, negative_party: str, 
                   mode: str = "legislators") -> bool:
         """
-        執行單一批次的處理（多執行緒工作函數）
+        執行單一批次的處理（批次內部使用多執行緒）
         支援即時更新 MongoDB（與 Gemini 相同邏輯）
+        
+        🔥 優化：批次內部也使用多執行緒處理用戶，大幅提升速度
         
         Args:
             batch_index: 批次索引
@@ -633,49 +937,33 @@ class OllamaAnalyzer:
             
             results = []
             
-            for user_name, user_info in users.items():
-                combined_content = user_info.get("combined_content", "")
+            # 🔥 批次內部也使用多執行緒處理用戶（大幅提升速度）
+            # 使用與外部相同的 max_workers，確保充分利用並行能力
+            with ThreadPoolExecutor(max_workers=self.max_workers) as executor:
+                futures = {}
+                for user_name, user_info in users.items():
+                    future = executor.submit(
+                        self._process_single_user,
+                        user_name,
+                        user_info,
+                        legislator_name,
+                        positive_party,
+                        negative_party,
+                        mode
+                    )
+                    futures[future] = user_name
                 
-                if not combined_content or not combined_content.strip():
-                    logger.debug(f"⚠️  用戶 {user_name} 的留言內容為空，跳過")
-                    continue
-                
-                # 分析用戶留言
-                result = self.analyze_user_comments(
-                    user_name=user_name,
-                    combined_content=combined_content,
-                    target=legislator_name,
-                    positive_party=positive_party,
-                    negative_party=negative_party,
-                    output_path="",  # 不使用
-                    log_path="",  # 不使用
-                    mode=mode
-                )
-                
-                results.append(result)
-                
-                # 🔥 即時更新 MongoDB（與 Gemini 相同邏輯）
-                if result.get("error") is None and result.get("Label"):
-                    # 獲取該用戶的所有 doc_id
-                    doc_ids = user_info.get("doc_ids", [])
-                    if not doc_ids and user_info.get("doc_id"):
-                        doc_ids = [user_info.get("doc_id")]
-                    
-                    # 立即更新所有相關記錄
-                    if doc_ids:
-                        self._update_mongodb_immediately(
-                            doc_ids=doc_ids,
-                            user_name=user_name,
-                            target=legislator_name,
-                            label=result.get("Label"),
-                            emotion=result.get("Emotion")
-                        )
-                
-                # 更新進度
-                with self.progress_lock:
-                    self.total_processed += 1
-                    if self.total_processed % 100 == 0:
-                        logger.info(f"📊 已處理: {self.total_processed} 個用戶（失敗: {self.total_failed}）")
+                # 收集結果
+                for future in as_completed(futures):
+                    user_name = futures[future]
+                    try:
+                        result = future.result()
+                        if result is not None:
+                            results.append(result)
+                    except Exception as e:
+                        logger.error(f"❌ 用戶 {user_name} 處理失敗: {e}")
+                        with self.progress_lock:
+                            self.total_failed += 1
             
             # 儲存批次結果（保留用於備份和合併）
             if results:
@@ -686,6 +974,8 @@ class OllamaAnalyzer:
             
         except Exception as e:
             logger.error(f"❌ 批次 {batch_index} 處理失敗: {e}")
+            import traceback
+            logger.error(traceback.format_exc())
             with self.progress_lock:
                 self.total_failed += len(batch_data.get("users", {}))
             return False
@@ -828,8 +1118,10 @@ class OllamaAnalyzer:
         """
         分析 MongoDB 中的記錄（與 GeminiAnalyzer 介面相容）
         
+        🔥 優化：不再按立委分開處理，所有用戶一起處理，提高並行度
+        
         Args:
-            targets: 目標列表
+            targets: 目標列表（可選，用於過濾）
             target_type: 目標類型
             positive_party: 正面政黨
             negative_party: 負面政黨
@@ -839,151 +1131,186 @@ class OllamaAnalyzer:
             是否成功
         """
         try:
-            if targets is None:
-                # 從 MongoDB 查詢所有需要分析的目標
-                query = {
-                    "$or": [
-                        {"need_reRun": True},
-                        {"情感標籤": {"$in": [None, ""]}},
-                        {"情緒": {"$in": [None, ""]}}
-                    ]
-                }
-                
-                distinct_targets = self.crawler_data_collection.distinct("target", query)
-                targets = [t for t in distinct_targets if t]
+            # 🔥 優化：一次查詢所有需要分析的用戶，不分立委
+            # 查詢條件：需要重新分析 或 情感標籤/情緒為空或不存在 或 非標準值
+            valid_sentiments = {"POSITIVE", "NEGATIVE", "NEUTRAL"}
+            base_query = {
+                "target_type": target_type
+            }
             
-            logger.info(f"📋 找到 {len(targets)} 個需要分析的目標")
+            # 如果指定了 targets，加入過濾條件
+            if targets:
+                base_query["target"] = {"$in": targets}
             
-            for target in targets:
-                # 查詢需要分析的用戶
-                # 使用更寬鬆的查詢條件，確保能抓到新插入的資料
-                base_query = {
-                    "target": target,
-                    "target_type": target_type
-                }
+            query = {
+                **base_query,
+                "$or": [
+                    {"need_reRun": True},
+                    {"need_reRun": {"$exists": False}},  # 新插入的資料可能沒有這個欄位
+                    {"情感標籤": {"$in": [None, ""]}},
+                    {"情感標籤": {"$exists": False}},  # 新插入的資料可能沒有這個欄位
+                    {"情感標籤": {"$nin": list(valid_sentiments)}},  # 非標準值（如 UNKNOWN, Failed 等）
+                    {"情緒": {"$in": [None, ""]}},
+                    {"情緒": {"$exists": False}}  # 新插入的資料可能沒有這個欄位
+                ]
+            }
+            
+            # 先統計總數
+            total_count = self.crawler_data_collection.count_documents(base_query)
+            query_count = self.crawler_data_collection.count_documents(query)
+            logger.info(f"📊 {target_type} 總記錄數: {total_count}，符合查詢條件: {query_count}")
+            
+            # 🔥 一次載入所有需要分析的用戶（不分立委）
+            # 使用 batch_size 和 max_time_ms 避免 cursor 超時（處理大量數據時）
+            all_users_data = {}  # key: (user_name, target), value: user_info
+            processed_docs = 0
+            empty_content_count = 0
+            
+            # 🔥 使用 batch_size 和 no_cursor_timeout 避免 cursor 超時
+            # batch_size: 每次從 MongoDB 獲取 1000 條記錄
+            # no_cursor_timeout: 禁用 cursor 超時（處理大量數據時必需）
+            logger.info(f"🔄 開始遍歷 {query_count} 筆記錄，載入用戶資料...")
+            cursor = self.crawler_data_collection.find(query, no_cursor_timeout=True).batch_size(1000).max_time_ms(3600000)
+            try:
+                # 🔥 添加進度日誌，每處理 10000 筆記錄輸出一次
+                progress_interval = 10000
+                last_log_time = time.time()
+                start_time = time.time()
                 
-                # 查詢條件：需要重新分析 或 情感標籤/情緒為空或不存在
-                query = {
-                    **base_query,
-                    "$or": [
-                        {"need_reRun": True},
-                        {"need_reRun": {"$exists": False}},  # 新插入的資料可能沒有這個欄位
-                        {"情感標籤": {"$in": [None, ""]}},
-                        {"情感標籤": {"$exists": False}},  # 新插入的資料可能沒有這個欄位
-                        {"情緒": {"$in": [None, ""]}},
-                        {"情緒": {"$exists": False}}  # 新插入的資料可能沒有這個欄位
-                    ]
-                }
-                
-                # 先統計總數
-                total_count = self.crawler_data_collection.count_documents(base_query)
-                query_count = self.crawler_data_collection.count_documents(query)
-                logger.info(f"📊 {target} 總記錄數: {total_count}，符合查詢條件: {query_count}")
-                
-                users_data = {}
-                processed_docs = 0
-                empty_content_count = 0
-                
-                for doc in self.crawler_data_collection.find(query):
+                for doc in cursor:
                     processed_docs += 1
+                    
+                    # 🔥 每處理一定數量的記錄就輸出進度
+                    if processed_docs % progress_interval == 0:
+                        elapsed = time.time() - last_log_time
+                        total_elapsed = time.time() - start_time
+                        rate = progress_interval / elapsed if elapsed > 0 else 0
+                        progress_pct = (processed_docs / query_count * 100) if query_count > 0 else 0
+                        eta_seconds = (query_count - processed_docs) / rate if rate > 0 else 0
+                        eta_minutes = eta_seconds / 60
+                        logger.info(f"📊 已處理 {processed_docs}/{query_count} 筆記錄（{progress_pct:.1f}%，{rate:.1f} 筆/秒），有效用戶數: {len(all_users_data)}，預計剩餘時間: {eta_minutes:.1f} 分鐘")
+                        last_log_time = time.time()
+                    
                     user_name = doc.get("user_name", "")
-                    if not user_name:
+                    target = doc.get("target", "")
+                    if not user_name or not target:
                         continue
                     
-                    # 收集用戶的所有留言
-                    # MongoDB 中可能有多種格式：
-                    # 1. 直接有 "留言內容" 欄位（smart_processor 儲存的格式）
-                    # 2. 有 "comments" 陣列（舊格式）
+                    # 🔥 使用 (user_name, target) 作為唯一鍵，因為同一用戶可能針對不同立委
+                    user_key = (user_name, target)
+                    
+                    # 🔥 收集用戶的所有留言（統一使用 comments_history 格式）
                     combined_content = ""
                     
-                    # 優先使用 "留言內容" 欄位
-                    if "留言內容" in doc and doc.get("留言內容"):
-                        combined_content = doc.get("留言內容", "")
-                    # 其次嘗試 "comments" 陣列
-                    elif "comments" in doc and doc.get("comments"):
-                        comments = doc.get("comments", [])
-                        if isinstance(comments, list):
-                            # 從 comments 陣列中提取內容
-                            comment_texts = []
-                            for c in comments:
-                                if isinstance(c, dict):
-                                    # 可能是 {"content": "...", "留言內容": "..."} 格式
-                                    comment_text = c.get("content", "") or c.get("留言內容", "")
-                                    if comment_text:
-                                        comment_texts.append(comment_text)
-                                elif isinstance(c, str):
-                                    comment_texts.append(c)
-                            combined_content = " ".join(comment_texts)
-                    # 最後嘗試其他可能的欄位
-                    else:
-                        combined_content = doc.get("content", "") or doc.get("text", "")
+                    # 從 comments_history 中提取所有內容
+                    comments_history = doc.get("comments_history", [])
+                    if comments_history:
+                        # 從 comments_history 中提取所有內容
+                        all_contents = [c.get('content', '').strip() for c in comments_history if c.get('content')]
+                        combined_content = "\n---\n".join(all_contents) if all_contents else ""
+                        
+                        # 🔥 延遲構建分層結構：先快速載入數據，分層結構在分析時再構建
+                        # 這樣可以避免在載入時對每筆記錄都查詢 MongoDB
                     
                     if not combined_content or not combined_content.strip():
                         empty_content_count += 1
-                        logger.debug(f"⚠️  用戶 {user_name} 沒有留言內容，跳過")
+                        logger.debug(f"⚠️  用戶 {user_name} ({target}) 沒有留言內容，跳過")
                         continue
                     
-                    if user_name not in users_data:
-                        users_data[user_name] = {
+                    if user_key not in all_users_data:
+                        all_users_data[user_key] = {
+                            "user_name": user_name,
+                            "target": target,
                             "combined_content": combined_content,
+                            "comments_history": comments_history,  # 保存原始 comments_history，用於後續構建分層結構
                             "doc_id": doc.get("_id"),
-                            "doc_ids": [doc.get("_id")]  # 儲存所有相關的 doc_id，用於即時更新
+                            "doc_ids": [doc.get("_id")]
                         }
                     else:
-                        # 合併同一用戶的多筆留言
-                        users_data[user_name]["combined_content"] += "\n---\n" + combined_content
+                        # 合併同一用戶（同一立委）的多筆留言
+                        all_users_data[user_key]["combined_content"] += "\n---\n" + combined_content
+                        # 合併 comments_history
+                        if comments_history:
+                            if "comments_history" not in all_users_data[user_key]:
+                                all_users_data[user_key]["comments_history"] = []
+                            all_users_data[user_key]["comments_history"].extend(comments_history)
                         # 記錄所有相關的 doc_id
-                        if "doc_ids" not in users_data[user_name]:
-                            users_data[user_name]["doc_ids"] = [users_data[user_name].get("doc_id")]
-                        users_data[user_name]["doc_ids"].append(doc.get("_id"))
+                        all_users_data[user_key]["doc_ids"].append(doc.get("_id"))
+            finally:
+                # 確保關閉 cursor，釋放資源
+                try:
+                    cursor.close()
+                except:
+                    pass
+            
+            logger.info(f"📊 處理了 {processed_docs} 筆記錄，有效用戶數: {len(all_users_data)}，空內容: {empty_content_count}")
+            
+            if not all_users_data:
+                logger.warning(f"⚠️  沒有需要分析的用戶（查詢條件可能太嚴格）")
+                return True
+            
+            # 🔥 根據 target_type 決定 mode
+            if target_type == "event":
+                mode = "events"
+            elif target_type == "politician":
+                mode = "politician"
+            else:
+                mode = "legislators"
+            
+            # 🔥 轉換為舊格式（為了兼容 analyze_legislator_emotions）
+            # 但我們需要修改 analyze_legislator_emotions 來處理多個 target
+            # 或者直接在這裡處理所有用戶，不分立委
+            
+            # 🔥 直接處理所有用戶，不分立委，統一分批次處理
+            logger.info(f"📊 找到 {len(all_users_data)} 個需要分析的用戶（模式: {mode}），將一起分批次處理")
+            
+            # 🔥 優化：直接使用 all_users_data，避免不必要的複製
+            # 分割成批次（不分立委，所有用戶一起分批次）
+            user_list = list(all_users_data.items())
+            batches = []
+            for i in range(0, len(user_list), batch_size):
+                batch_users = dict(user_list[i:i+batch_size])
+                batches.append(batch_users)
+            
+            logger.info(f"📦 分割成 {len(batches)} 個批次（每批次 {batch_size} 個用戶）")
+            
+            # 🔥 優化：限制並行批次數量，避免創建過多執行緒
+            # 使用較小的並行度處理批次，因為每個批次內部已經是多執行緒的
+            max_concurrent_batches = min(len(batches), max(1, self.max_workers // 2))
+            logger.info(f"🔄 將使用 {max_concurrent_batches} 個並行批次（每個批次內部使用 {self.max_workers} 個執行緒）")
+            
+            # 🔥 多執行緒處理所有批次（不分立委）
+            with ThreadPoolExecutor(max_workers=max_concurrent_batches) as executor:
+                futures = []
+                for batch_index, batch_users in enumerate(batches):
+                    # 提交批次任務
+                    future = executor.submit(
+                        self._process_batch_users,
+                        batch_index, batch_users, positive_party, negative_party, mode
+                    )
+                    futures.append((future, batch_index))
                 
-                logger.info(f"📊 {target} 處理了 {processed_docs} 筆記錄，有效用戶數: {len(users_data)}，空內容: {empty_content_count}")
-                
-                if not users_data:
-                    logger.warning(f"⚠️  {target} 沒有需要分析的用戶（查詢條件可能太嚴格）")
-                    # 嘗試更寬鬆的查詢條件
-                    relaxed_query = {
-                        "target": target,
-                        "target_type": target_type
-                    }
-                    relaxed_count = self.crawler_data_collection.count_documents(relaxed_query)
-                    logger.info(f"📊 {target} 總記錄數: {relaxed_count}（不考慮 need_reRun 和情感標籤）")
-                    
-                    if relaxed_count > 0:
-                        logger.info(f"💡 建議：所有記錄都已分析過，或查詢條件需要調整")
-                    continue
-                
-                # 根據 target_type 決定 mode
-                if target_type == "event":
-                    mode = "events"
-                elif target_type == "politician":
-                    mode = "politician"
-                else:
-                    mode = "legislators"
-                
-                logger.info(f"📊 {target} 找到 {len(users_data)} 個需要分析的用戶（模式: {mode}）")
-                
-                # 檢查用戶資料中的 combined_content
-                empty_content_count = 0
-                for user_name, user_info in users_data.items():
-                    combined_content = user_info.get("combined_content", "")
-                    if not combined_content or not combined_content.strip():
-                        empty_content_count += 1
-                
-                if empty_content_count > 0:
-                    logger.warning(f"⚠️  {target} 有 {empty_content_count} 個用戶的留言內容為空")
-                
-                # 分析
-                user_data = {"users": users_data}
-                success = self.analyze_legislator_emotions(
-                    target, user_data, positive_party, negative_party, batch_size, mode
-                )
-                
-                if success:
-                    # 更新 MongoDB
-                    self._update_mongodb_results(target)
-                    # 合併結果（傳入 target_type）
-                    self.merge_temp_results(target, target_type=target_type)
+                # 等待所有批次完成，並顯示進度
+                completed_batches = 0
+                for future, batch_index in as_completed(futures):
+                    try:
+                        batch_results = future.result()
+                        completed_batches += 1
+                        logger.info(f"✅ 批次進度: {completed_batches}/{len(batches)} 完成")
+                        # 批次結果已經在 _process_batch_users 中即時更新 MongoDB
+                    except Exception as e:
+                        logger.error(f"❌ 批次 {batch_index} 處理失敗: {e}")
+                        completed_batches += 1
+            
+            # 🔥 按 target 分組結果，用於合併臨時檔案
+            # 收集所有唯一的 target
+            unique_targets = set()
+            for user_key, user_info in all_users_data.items():
+                unique_targets.add(user_info["target"])
+            
+            # 合併臨時檔案（按 target 分組）
+            for target in unique_targets:
+                self.merge_temp_results(target, target_type=target_type)
             
             return True
             
@@ -1071,7 +1398,9 @@ class OllamaAnalyzer:
                     if not user_name or not label:
                         continue
                     
-                    # 更新 MongoDB（僅更新尚未更新的記錄）
+                    # 更新 MongoDB（更新所有需要更新的記錄，包括非標準值）
+                    # 標準情感標籤值
+                    valid_sentiments = {"POSITIVE", "NEGATIVE", "NEUTRAL"}
                     update_result = self.crawler_data_collection.update_many(
                         {
                             "user_name": user_name, 
@@ -1079,6 +1408,7 @@ class OllamaAnalyzer:
                             "$or": [
                                 {"情感標籤": {"$in": [None, ""]}},
                                 {"情感標籤": {"$exists": False}},
+                                {"情感標籤": {"$nin": list(valid_sentiments)}},  # 非標準值（如 UNKNOWN, Failed 等）
                                 {"need_reRun": True}
                             ]
                         },

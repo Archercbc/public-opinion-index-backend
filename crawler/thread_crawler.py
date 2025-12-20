@@ -2133,6 +2133,12 @@ def crawl_threads_all_in_one(name, output_dir=None, headless=False, num_threads=
         # 步驟1: 搜尋並收集URL（單執行緒）或讀取現有URL
         if skip_url_collection:
             # 跳過URL收集，直接讀取現有文件
+            # 🔥 如果傳入了 ext_driver 和 ext_cookies，使用它們（避免重複登入）
+            if ext_driver is not None and ext_cookies is not None:
+                driver = ext_driver
+                cookies = ext_cookies
+                print("✅ 使用外部傳入的瀏覽器和 cookies（跳過URL收集階段）")
+            
             href_file_path = os.path.join(href_dir, f"{name}.json")
             if os.path.exists(href_file_path):
                 try:
@@ -2328,26 +2334,46 @@ def crawl_threads_all_in_one(name, output_dir=None, headless=False, num_threads=
         print(f"🚀 開始單執行緒登入爬取 {len(post_urls)} 個貼文內容...")
         
         # 如果沒有driver，需要重新初始化（例如從文件讀取URL的情況）
+        # 🔥 但如果傳入了 ext_driver，應該已經在上面設置了，這裡不應該重新創建
         if not driver:
-            print("🔐 重新初始化瀏覽器並登入 Threads...")
-            driver = initialize_driver(headless=headless, thread_id=1)
-            cookies = login_to_threads(driver, "REDACTED", "REDACTED")
-            if not cookies:
-                print("❌ 登入失敗，無法獲取 cookies")
-        if driver:
-            try:
-                driver.quit()
-            except:
-                pass
-                return {
-                    'name': name,
-                    'platform': 'threads',
-                    'url_count': len(post_urls),
-                    'video_count': 0,
-                    'status': 'error',
-                    'error': '登入失敗，無法獲取 cookies'
-                }
-            print("✅ 登入成功，開始爬取內容")
+            # 檢查是否傳入了 ext_driver（但可能因為某些原因沒有設置）
+            if ext_driver is not None and ext_cookies is not None:
+                driver = ext_driver
+                cookies = ext_cookies
+                print("✅ 使用外部傳入的瀏覽器和 cookies（資料爬取階段）")
+            else:
+                print("🔐 重新初始化瀏覽器並登入 Threads...")
+                driver = initialize_driver(headless=headless, thread_id=1)
+                cookies = login_to_threads(driver, "REDACTED", "REDACTED")
+                if not cookies:
+                    print("❌ 登入失敗，無法獲取 cookies")
+                    if driver:
+                        try:
+                            driver.quit()
+                        except:
+                            pass
+                    return {
+                        'name': name,
+                        'platform': 'threads',
+                        'url_count': len(post_urls),
+                        'video_count': 0,
+                        'status': 'error',
+                        'error': '登入失敗，無法獲取 cookies'
+                    }
+        
+        # 確保 driver 和 cookies 都已設置
+        if not driver:
+            print("❌ 沒有可用的 WebDriver")
+            return {
+                'name': name,
+                'platform': 'threads',
+                'url_count': len(post_urls),
+                'video_count': 0,
+                'status': 'error',
+                'error': '沒有可用的 WebDriver'
+            }
+        
+        print("✅ 登入成功，開始爬取內容")
         
         # 使用單執行緒登入模式爬取（重用driver）
         print("🔄 使用單執行緒登入模式進行內容抓取...")
@@ -3453,6 +3479,196 @@ def extract_threads_post_content(driver, url):
     except Exception as e:
         print(f"❌ 提取貼文內容失敗: {e}")
         return None
+def crawl_threads_content_multithreaded(target, target_type="legislator", cookies=None, num_threads=3, data_dir=None):
+    """
+    多執行緒爬取 Threads 內容（不登入，使用 cookies）
+    
+    參數:
+        target: 目標名稱（立委名稱）
+        target_type: 目標類型
+        cookies: 已登入的 cookies（從 URL 收集階段獲取）
+        num_threads: 執行緒數量
+        data_dir: 資料輸出目錄
+    
+    返回:
+        int: 成功爬取的貼文數量
+    """
+    import os
+    import json
+    import queue
+    import threading
+    import time
+    import random
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    
+    current_dir = os.path.dirname(os.path.abspath(__file__))
+    if data_dir is None:
+        data_dir = os.path.join(current_dir, "data", "threads", target_type)
+    os.makedirs(data_dir, exist_ok=True)
+    
+    # 讀取 URL 文件
+    href_dir = os.path.join(current_dir, "href", "threads", target_type)
+    href_file = os.path.join(href_dir, f"{target}.json")
+    output_file = os.path.join(data_dir, f"{target}.json")
+    
+    if not os.path.exists(href_file):
+        print(f"❌ 找不到 URL 文件: {href_file}")
+        return 0
+    
+    # 讀取 URL 列表
+    with open(href_file, 'r', encoding='utf-8') as f:
+        url_data = json.load(f)
+    
+    # 處理 URL 格式（支援字典和字串）
+    post_urls = []
+    for item in url_data:
+        if isinstance(item, dict) and 'url' in item:
+            post_urls.append(item)
+        elif isinstance(item, str):
+            post_urls.append({'url': item, 'time': None})
+    
+    if not post_urls:
+        print(f"⚠️ {target} 沒有 URL 需要處理")
+        return 0
+    
+    print(f"🚀 開始多執行緒爬取 {target} 的 {len(post_urls)} 個貼文（不登入，使用 cookies）")
+    
+    # 載入現有資料
+    existing_results = []
+    if os.path.exists(output_file):
+        try:
+            with open(output_file, 'r', encoding='utf-8') as f:
+                existing_results = json.load(f)
+        except:
+            existing_results = []
+    
+    # 統計變數（線程安全）
+    success_count = 0
+    error_count = 0
+    result_lock = threading.Lock()
+    processed_urls = {item.get('url') for item in existing_results if isinstance(item, dict) and 'url' in item}
+    processed_urls_lock = threading.Lock()  # 用於保護 processed_urls 的線程安全
+    
+    def worker(worker_id, url_queue):
+        """工作執行緒函數"""
+        nonlocal success_count, error_count
+        
+        # 為每個執行緒建立一個 driver（不登入，只使用 cookies）
+        driver = None
+        try:
+            driver = initialize_driver(headless=True, thread_id=worker_id)
+            
+            # 設置 cookies（如果有的話）
+            if cookies:
+                try:
+                    driver.get("https://www.threads.net")
+                    time.sleep(2)
+                    for cookie in cookies:
+                        try:
+                            driver.add_cookie(cookie)
+                        except:
+                            pass
+                    driver.refresh()
+                    time.sleep(2)
+                    print(f"✅ 執行緒 {worker_id} 已設置 cookies")
+                except Exception as e:
+                    print(f"⚠️ 執行緒 {worker_id} 設置 cookies 失敗: {e}")
+            
+            while True:
+                try:
+                    url_item = url_queue.get_nowait()
+                except queue.Empty:
+                    break
+                
+                # 處理 URL 格式
+                if isinstance(url_item, dict) and 'url' in url_item:
+                    url = url_item['url']
+                elif isinstance(url_item, str):
+                    url = url_item
+                else:
+                    url_queue.task_done()
+                    continue
+                
+                # 檢查是否已處理（線程安全）
+                with processed_urls_lock:
+                    if url in processed_urls:
+                        url_queue.task_done()
+                        continue
+                
+                try:
+                    # 使用 crawl_single_url_via_profile 爬取（需要 cookies）
+                    post_data, error = crawl_single_url_via_profile(driver, url, cookies, target)
+                    
+                    if post_data:
+                        with result_lock:
+                            # 再次檢查是否已處理（避免重複處理）
+                            with processed_urls_lock:
+                                if url in processed_urls:
+                                    url_queue.task_done()
+                                    continue
+                                processed_urls.add(url)
+                            
+                            # 讀取現有資料
+                            try:
+                                with open(output_file, 'r', encoding='utf-8') as f:
+                                    current_data = json.load(f)
+                            except:
+                                current_data = []
+                            
+                            # 添加新資料
+                            current_data.append(post_data)
+                            
+                            # 保存
+                            with open(output_file, 'w', encoding='utf-8') as f:
+                                json.dump(current_data, f, ensure_ascii=False, indent=2)
+                            
+                            success_count += 1
+                            print(f"✅ 執行緒 {worker_id} 完成: {url}")
+                    else:
+                        with result_lock:
+                            error_count += 1
+                            print(f"❌ 執行緒 {worker_id} 失敗: {url} - {error}")
+                    
+                except Exception as e:
+                    with result_lock:
+                        error_count += 1
+                        print(f"❌ 執行緒 {worker_id} 錯誤: {url} - {e}")
+                finally:
+                    url_queue.task_done()
+                    # 隨機延遲
+                    time.sleep(random.uniform(2, 5))
+        
+        except Exception as e:
+            print(f"❌ 執行緒 {worker_id} 發生異常: {e}")
+            import traceback
+            traceback.print_exc()
+        finally:
+            if driver:
+                try:
+                    driver.quit()
+                except:
+                    pass
+    
+    # 創建 URL 隊列（只添加未處理的 URL）
+    url_queue = queue.Queue()
+    for url_item in post_urls:
+        url = url_item.get('url') if isinstance(url_item, dict) else url_item
+        if url not in processed_urls:
+            url_queue.put(url_item)
+    
+    # 啟動執行緒
+    threads = []
+    for i in range(min(num_threads, url_queue.qsize())):
+        t = threading.Thread(target=worker, args=(i+1, url_queue))
+        t.start()
+        threads.append(t)
+    
+    # 等待所有執行緒完成
+    for t in threads:
+        t.join()
+    
+    print(f"🎉 {target} 多執行緒爬取完成！成功: {success_count}, 失敗: {error_count}")
+    return success_count
 
 def main():
     """主函數 - 測試不登入多執行緒爬取"""
