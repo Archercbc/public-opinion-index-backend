@@ -216,6 +216,8 @@ class YouTubeEigenvectorAnalyzer:
         """
         建立共現圖（無向圖）
         
+        🔥 更新：支援從 MongoDB comments_history 讀取數據
+        
         返回：
         - graph: 共現圖
         - node_sentiments: 用戶情感標籤
@@ -225,6 +227,11 @@ class YouTubeEigenvectorAnalyzer:
         node_sentiments = {}
         user_nodes = set()
         
+        # 🔥 優先從 MongoDB 讀取 comments_history
+        if self.db:
+            self._build_cocomment_graph_from_mongodb(graph, node_sentiments, user_nodes, video_to_legislator)
+        
+        # 🔥 從 JSON 檔案讀取（向後兼容）
         for video in videos:
             video_url = video.get("影片網址", "")
             comments_data = video.get("留言資料", [])
@@ -266,6 +273,85 @@ class YouTubeEigenvectorAnalyzer:
         logger.info(f"✅ 共現圖建圖完成：{len(user_nodes)} 個用戶節點，{graph.number_of_edges()} 條邊")
         return graph, node_sentiments, user_nodes
     
+    def _build_cocomment_graph_from_mongodb(
+        self,
+        graph: nx.Graph,
+        node_sentiments: Dict[str, str],
+        user_nodes: Set[str],
+        video_to_legislator: Dict[str, str]
+    ) -> None:
+        """
+        從 MongoDB comments_history 建立共現圖
+        
+        Args:
+            graph: 圖對象（會修改）
+            node_sentiments: 情感標籤字典（會修改）
+            user_nodes: 用戶節點集合（會修改）
+            video_to_legislator: 影片到立委的映射（用於過濾）
+        """
+        if not self.db:
+            return
+        
+        coll = self.db["crawler_data"]
+        
+        # 🔥 按立委分組處理（因為共現圖是按立委建立的）
+        legislators = set(video_to_legislator.values()) if video_to_legislator else set()
+        
+        for legislator_name in legislators:
+            query = {
+                "target": legislator_name,
+                "target_type": "legislator",
+                "platform": "youtube",
+                "comments_history": {"$exists": True, "$ne": []}
+            }
+            
+            # 收集該立委下的所有用戶（從 comments_history）
+            legislator_users = set()
+            
+            for doc in coll.find(query, {"user_name": 1, "comments_history": 1, "情感標籤": 1}):
+                user_name = doc.get("user_name", "").strip()
+                if not user_name:
+                    continue
+                
+                comments_history = doc.get("comments_history", [])
+                if not comments_history:
+                    continue
+                
+                normalized_user = self._normalize_username(user_name)
+                if normalized_user:
+                    legislator_users.add(normalized_user)
+                    user_nodes.add(normalized_user)
+                    
+                    # 載入情感標籤
+                    if normalized_user not in node_sentiments:
+                        sentiment = doc.get("情感標籤", "").strip().upper()
+                        node_sentiments[normalized_user] = self.user_sentiments.get(normalized_user, sentiment if sentiment in ["POSITIVE", "NEGATIVE", "NEUTRAL"] else "未知")
+                
+                # 處理回覆關係中的用戶
+                for comment in comments_history:
+                    reply_path = comment.get("reply_path", [])
+                    if reply_path:
+                        # 回覆關係：找到父用戶
+                        parent_info = reply_path[0]
+                        parent_user_name = parent_info.get("user_name", "").strip()
+                        if parent_user_name:
+                            parent_user = self._normalize_username(parent_user_name)
+                            if parent_user:
+                                legislator_users.add(parent_user)
+                                user_nodes.add(parent_user)
+                                
+                                if parent_user not in node_sentiments:
+                                    node_sentiments[parent_user] = self.user_sentiments.get(parent_user, "未知")
+            
+            # 在該立委下留言的所有用戶之間建立邊
+            legislator_users_list = list(legislator_users)
+            for i, u in enumerate(legislator_users_list):
+                for v in legislator_users_list[i+1:]:
+                    if graph.has_edge(u, v):
+                        graph[u][v]['weight'] += 1
+                    else:
+                        graph.add_edge(u, v, weight=1)
+    
     def _build_reply_graph(
         self,
         videos: List[Dict[str, Any]],
@@ -281,6 +367,11 @@ class YouTubeEigenvectorAnalyzer:
         graph = nx.DiGraph()
         node_sentiments = {}
         
+        # 🔥 優先從 MongoDB 讀取 comments_history
+        if self.db:
+            self._build_reply_graph_from_mongodb(graph, node_sentiments, video_to_legislator)
+        
+        # 🔥 從 JSON 檔案讀取（向後兼容）
         for video in videos:
             comments_data = video.get("留言資料", [])
             
@@ -313,6 +404,74 @@ class YouTubeEigenvectorAnalyzer:
         
         logger.info(f"✅ 回覆圖建圖完成：{graph.number_of_nodes()} 個用戶節點，{graph.number_of_edges()} 條回覆邊")
         return graph, node_sentiments
+    
+    def _build_reply_graph_from_mongodb(
+        self,
+        graph: nx.DiGraph,
+        node_sentiments: Dict[str, str],
+        video_to_legislator: Dict[str, str]
+    ) -> None:
+        """
+        從 MongoDB comments_history 建立回覆圖
+        
+        Args:
+            graph: 圖對象（會修改）
+            node_sentiments: 情感標籤字典（會修改）
+            video_to_legislator: 影片到立委的映射（用於過濾）
+        """
+        if not self.db:
+            return
+        
+        coll = self.db["crawler_data"]
+        
+        # 🔥 按立委分組處理
+        legislators = set(video_to_legislator.values()) if video_to_legislator else set()
+        
+        for legislator_name in legislators:
+            query = {
+                "target": legislator_name,
+                "target_type": "legislator",
+                "platform": "youtube",
+                "comments_history": {"$exists": True, "$ne": []}
+            }
+            
+            for doc in coll.find(query, {"user_name": 1, "comments_history": 1, "情感標籤": 1}):
+                user_name = doc.get("user_name", "").strip()
+                if not user_name:
+                    continue
+                
+                comments_history = doc.get("comments_history", [])
+                if not comments_history:
+                    continue
+                
+                current_user = self._normalize_username(user_name)
+                if not current_user:
+                    continue
+                
+                # 載入情感標籤
+                if current_user not in node_sentiments:
+                    sentiment = doc.get("情感標籤", "").strip().upper()
+                    node_sentiments[current_user] = self.user_sentiments.get(current_user, sentiment if sentiment in ["POSITIVE", "NEGATIVE", "NEUTRAL"] else "未知")
+                
+                # 處理每個留言的回覆關係
+                for comment in comments_history:
+                    reply_path = comment.get("reply_path", [])
+                    if reply_path:
+                        # 回覆關係：找到父用戶
+                        parent_info = reply_path[0]
+                        parent_user_name = parent_info.get("user_name", "").strip()
+                        if parent_user_name:
+                            parent_user = self._normalize_username(parent_user_name)
+                            if parent_user and parent_user != current_user:
+                                # 載入父用戶的情感標籤
+                                if parent_user not in node_sentiments:
+                                    node_sentiments[parent_user] = self.user_sentiments.get(parent_user, "未知")
+                                
+                                # 建立有向邊：回覆者 -> 被回覆者
+                                if graph.has_edge(current_user, parent_user):
+                                    graph[current_user][parent_user]['weight'] += 1
+                                else:
+                                    graph.add_edge(current_user, parent_user, weight=1)
     
     def _calculate_eigenvector_centrality(
         self,
@@ -894,6 +1053,65 @@ def save_results_to_excel(
                 df_legislator_core = pd.concat([description_row, df_legislator_core], ignore_index=True)
                 df_legislator_core.to_excel(writer, sheet_name='2_各立委核心用戶Top20', index=False)
                 logger.info(f"✅ Sheet 2 完成（{len(legislator_core_users)} 筆資料）")
+            
+            # ========== Sheet 3：抱團用戶群組（>=3 人）==========
+            logger.info("正在生成 Sheet 3: 抱團用戶群組...")
+            cocomment_graph = all_network_result.get("cocomment_graph")
+            if cocomment_graph:
+                # 轉換為無向圖（如果 A 和 B 有共現，則視為有連接）
+                undirected = cocomment_graph.to_undirected()
+                
+                # 找出所有 clique（完全子圖，>=3 人）
+                cliques = list(nx.find_cliques(undirected))
+                large_cliques = [clique for clique in cliques if len(clique) >= 3]
+                
+                # 按群組大小排序
+                large_cliques_sorted = sorted(large_cliques, key=len, reverse=True)
+                
+                clique_data = []
+                for idx, clique in enumerate(large_cliques_sorted, 1):
+                    # 統計群組中的情感分佈
+                    positive_count = sum(1 for user in clique if node_sentiments.get(user) == "POSITIVE")
+                    negative_count = sum(1 for user in clique if node_sentiments.get(user) == "NEGATIVE")
+                    neutral_count = sum(1 for user in clique if node_sentiments.get(user) == "NEUTRAL")
+                    
+                    # 取得群組成員的 Eigenvector 分數
+                    clique_eigenvector_scores = [
+                        (user, eigenvector_cocomment.get(user, 0.0)) 
+                        for user in clique
+                    ]
+                    clique_eigenvector_scores.sort(key=lambda x: x[1], reverse=True)
+                    
+                    # 整理用戶名稱列表（按 Eigenvector 排序）
+                    user_names = [user for user, _ in clique_eigenvector_scores]
+                    user_names_str = ", ".join(user_names)
+                    
+                    clique_data.append({
+                        "群組ID": idx,
+                        "群組人數": len(clique),
+                        "POSITIVE人數": positive_count,
+                        "NEGATIVE人數": negative_count,
+                        "NEUTRAL人數": neutral_count,
+                        "用戶名稱": user_names_str,
+                    })
+                
+                if clique_data:
+                    df_cliques = pd.DataFrame(clique_data)
+                    description_row = pd.DataFrame([{
+                        "群組ID": "【說明】此分頁包含抱團用戶群組（>=3 人，相互有共現關係）。群組中的用戶經常在同一影片下留言，可能是同一陣營的活躍用戶。",
+                        "群組人數": "",
+                        "POSITIVE人數": "群組中 POSITIVE（反對罷免）用戶數",
+                        "NEGATIVE人數": "群組中 NEGATIVE（支持罷免）用戶數",
+                        "NEUTRAL人數": "群組中 NEUTRAL（中立）用戶數",
+                        "用戶名稱": "群組成員列表（按 Eigenvector 分數排序）",
+                    }])
+                    df_cliques = pd.concat([description_row, df_cliques], ignore_index=True)
+                    df_cliques.to_excel(writer, sheet_name='3_抱團用戶群組', index=False)
+                    logger.info(f"✅ Sheet 3 完成（{len(clique_data)} 個群組）")
+                else:
+                    logger.info("✅ Sheet 3 完成（沒有找到 >=3 人的群組）")
+            else:
+                logger.warning("沒有共現圖，無法檢測抱團群組")
         
         if output_file.exists():
             file_size = output_file.stat().st_size

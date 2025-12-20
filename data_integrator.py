@@ -21,11 +21,23 @@ class DataIntegrator:
     """數據整合器，整合所有平台的爬取資料"""
     
     def __init__(self, base_dir="."):
+        # 🔥 修正 base_dir 路徑：如果 base_dir 是 scripts 目錄，自動調整為上一層（backend 目錄）
+        base_dir = os.path.abspath(base_dir)
+        if os.path.basename(base_dir) == "scripts":
+            # 如果 base_dir 是 scripts 目錄，調整為上一層
+            base_dir = os.path.dirname(base_dir)
+            logger.info(f"🔧 DataIntegrator: 檢測到 base_dir 是 scripts 目錄，自動調整為: {base_dir}")
+        
         self.base_dir = base_dir
         self.crawler_dir = os.path.join(base_dir, "crawler")
         self.data_dir = os.path.join(self.crawler_dir, "data")
         self.processed_dir = os.path.join(self.crawler_dir, "processed")
         self.user_data_dir = os.path.join(self.processed_dir, "user_data")
+        
+        # 驗證 crawler 目錄是否存在
+        if not os.path.exists(self.crawler_dir):
+            logger.warning(f"⚠️ DataIntegrator: 找不到 crawler 目錄: {self.crawler_dir}")
+            logger.warning(f"💡 請確認 base_dir 設置正確（應該是 backend 目錄）")
         
         # 確保目錄存在
         os.makedirs(self.user_data_dir, exist_ok=True)
@@ -314,6 +326,7 @@ class DataIntegrator:
             List[Dict]: 整合後的標準化數據列表
         """
         logger.info(f"🔄 開始整合 {legislator_name} 的所有平台數據...")
+        logger.info(f"  📁 數據目錄: {self.data_dir}")
         
         all_data = []
         
@@ -324,14 +337,18 @@ class DataIntegrator:
             platform_data = self.load_platform_data(legislator_name, platform, target_type)
             if platform_data:
                 all_data.extend(platform_data)
-                # logger.info(f"  ✅ {platform}: {len(platform_data)} 筆數據")
+                logger.info(f"  ✅ {platform}: {len(platform_data)} 筆數據")
+            else:
+                logger.debug(f"  ⚠️ {platform}: 無數據")
         
         # 生成整合報告
-        # logger.info(f"📊 整合完成: {legislator_name} 共 {len(all_data)} 筆數據")
-        
-        # 保存整合後的數據到 alldata 文件
         if all_data:
+            logger.info(f"📊 整合完成: {legislator_name} 共 {len(all_data)} 筆數據")
+            # 保存整合後的數據到 alldata 文件
             self.save_integrated_data(legislator_name, all_data, target_type)
+        else:
+            logger.warning(f"⚠️ {legislator_name} 整合完成，但沒有找到任何數據")
+            logger.warning(f"  💡 請檢查數據文件是否存在於: {self.data_dir}")
         
         return all_data
     
@@ -363,6 +380,7 @@ class DataIntegrator:
         """載入並標準化特定平台的數據"""
         platform_dir = os.path.join(self.data_dir, platform)
         if not os.path.exists(platform_dir):
+            logger.debug(f"  ⚠️ {platform} 平台目錄不存在: {platform_dir}")
             return []
         
         # 支援新的資料夾結構
@@ -375,7 +393,10 @@ class DataIntegrator:
             data_file = os.path.join(platform_dir, f"{legislator_name}.json")
         
         if not os.path.exists(data_file):
+            logger.debug(f"  ⚠️ {platform} 數據文件不存在: {data_file}")
             return []
+        
+        logger.info(f"  📂 找到 {platform} 數據文件: {data_file}")
         
         try:
             with open(data_file, 'r', encoding='utf-8') as f:
@@ -425,7 +446,7 @@ class DataIntegrator:
                                         )
                                         
                                         if normalized_time:  # 只有當日期可以正確解析時才添加
-                                            normalized.append({
+                                            normalized_item = {
                                                 'platform': 'youtube',
                                                 'title': video_title,
                                                 'user': main_comment.get('用戶名', ''),
@@ -438,7 +459,13 @@ class DataIntegrator:
                                                 'publish_time': publish_time,
                                                 'view_count': view_count,
                                                 'target_type': target_type
-                                            })
+                                            }
+                                            # 保留 recall_group（如果有的話）
+                                            if comment.get('recall_group'):
+                                                normalized_item['recall_group'] = comment.get('recall_group')
+                                            elif video.get('recall_group'):
+                                                normalized_item['recall_group'] = video.get('recall_group')
+                                            normalized.append(normalized_item)
                                     
                                     # 處理回覆
                                     replies = comment.get('回覆', [])
@@ -451,7 +478,7 @@ class DataIntegrator:
                                             )
                                             
                                             if normalized_reply_time:  # 只有當日期可以正確解析時才添加
-                                                normalized.append({
+                                                normalized_reply_item = {
                                                     'platform': 'youtube',
                                                     'title': video_title,
                                                     'user': reply.get('回覆留言用戶', ''),
@@ -464,7 +491,15 @@ class DataIntegrator:
                                                     'publish_time': publish_time,
                                                     'view_count': view_count,
                                                     'is_reply': True
-                                                })
+                                                }
+                                                # 保留 recall_group（如果有的話）
+                                                if reply.get('recall_group'):
+                                                    normalized_reply_item['recall_group'] = reply.get('recall_group')
+                                                elif comment.get('recall_group'):
+                                                    normalized_reply_item['recall_group'] = comment.get('recall_group')
+                                                elif video.get('recall_group'):
+                                                    normalized_reply_item['recall_group'] = video.get('recall_group')
+                                                normalized.append(normalized_reply_item)
             
             elif platform == 'ptt':
                 if isinstance(data, list):
@@ -485,7 +520,7 @@ class DataIntegrator:
                             )
                             
                             if normalized_comment_time:  # 只有當日期可以正確解析時才添加
-                                normalized.append({
+                                normalized_item = {
                                     'platform': 'ptt',
                                     'title': comment.get('post_title', ''),
                                     'user': comment.get('comment_author', ''),
@@ -497,7 +532,11 @@ class DataIntegrator:
                                     'comment_tag': comment.get('comment_tag', ''),
                                     'post_id': comment.get('post_id', ''),
                                     'target_type': target_type
-                                })
+                                }
+                                # 保留 recall_group（如果有的話）
+                                if comment.get('recall_group'):
+                                    normalized_item['recall_group'] = comment.get('recall_group')
+                                normalized.append(normalized_item)
             
             elif platform == 'threads':
                 # Threads數據格式處理 - 支援新格式
@@ -513,7 +552,7 @@ class DataIntegrator:
                                 )
                                 
                                 if normalized_post_time:  # 只有當日期可以正確解析時才添加
-                                    normalized.append({
+                                    normalized_item = {
                                         'platform': 'threads',
                                         'title': post.get('content', '')[:100] + '...' if len(post.get('content', '')) > 100 else post.get('content', ''),
                                         'user': post.get('user', ''),
@@ -526,7 +565,11 @@ class DataIntegrator:
                                         'shares': post.get('shares', 0),
                                         'is_reply': post.get('is_reply', False),
                                         'target_type': target_type
-                                    })
+                                    }
+                                    # 保留 recall_group（如果有的話）
+                                    if post.get('recall_group'):
+                                        normalized_item['recall_group'] = post.get('recall_group')
+                                    normalized.append(normalized_item)
                             else:
                                 # 舊格式：處理主貼文
                                 crawl_time = post.get('抓取時間', '')
@@ -538,7 +581,7 @@ class DataIntegrator:
                                     )
                                     
                                     if normalized_post_time:  # 只有當日期可以正確解析時才添加
-                                        normalized.append({
+                                        normalized_item = {
                                             'platform': 'threads',
                                             'title': main_post.get('內容', ''),
                                             'user': main_post.get('用戶', ''),
@@ -549,7 +592,13 @@ class DataIntegrator:
                                             'url': post.get('threads_post_url', ''),
                                             'post_id': post.get('threads_post_id', ''),
                                             'crawl_time': crawl_time
-                                        })
+                                        }
+                                        # 保留 recall_group（如果有的話）
+                                        if main_post.get('recall_group'):
+                                            normalized_item['recall_group'] = main_post.get('recall_group')
+                                        elif post.get('recall_group'):
+                                            normalized_item['recall_group'] = post.get('recall_group')
+                                        normalized.append(normalized_item)
                                 
                                 # 處理回覆
                                 replies = post.get('回覆', [])
@@ -561,7 +610,7 @@ class DataIntegrator:
                                         )
                                         
                                         if normalized_reply_time:  # 只有當日期可以正確解析時才添加
-                                            normalized.append({
+                                            normalized_reply_item = {
                                                 'platform': 'threads',
                                                 'title': main_post.get('內容', ''),
                                                 'user': reply.get('用戶', ''),
@@ -573,7 +622,15 @@ class DataIntegrator:
                                                 'post_id': post.get('threads_post_id', ''),
                                                 'comment_id': reply.get('threads_comment_id', ''),
                                                 'crawl_time': crawl_time
-                                            })
+                                            }
+                                            # 保留 recall_group（如果有的話）
+                                            if reply.get('recall_group'):
+                                                normalized_reply_item['recall_group'] = reply.get('recall_group')
+                                            elif main_post.get('recall_group'):
+                                                normalized_reply_item['recall_group'] = main_post.get('recall_group')
+                                            elif post.get('recall_group'):
+                                                normalized_reply_item['recall_group'] = post.get('recall_group')
+                                            normalized.append(normalized_reply_item)
             
             return normalized
             
@@ -619,6 +676,15 @@ class DataIntegrator:
                 continue
         
         # 為每個用戶添加平台信息（統一使用 platform 欄位）
+        # 同時提取 recall_group（如果有的話）
+        recall_group = None
+        
+        # 從 integrated_data 中提取 recall_group
+        for item in integrated_data:
+            if item.get('recall_group'):
+                recall_group = item.get('recall_group')
+                break
+        
         for user_name, user_data in gemini_data.items():
             if isinstance(user_data, dict) and 'comments' in user_data:
                 # 提取平台信息
@@ -631,6 +697,10 @@ class DataIntegrator:
                 final_platform = ','.join(sorted(platforms)) if platforms else 'unknown'
                 user_data['platform'] = final_platform
                 logger.debug(f"🔍 用戶 {user_name} 的平台信息: platforms={platforms}, final_platform={final_platform}")
+                
+                # 添加 recall_group（如果有的話）
+                if recall_group:
+                    user_data['recall_group'] = recall_group
         
         # 保存Gemini格式數據（支援新的資料夾結構）
         user_data_target_dir = os.path.join(self.user_data_dir, target_type)
@@ -699,7 +769,21 @@ class DataIntegrator:
         return processed_users
     
     def process_youtube_data(self, data: List[Dict], platform: str) -> Dict[str, Any]:
-        """處理YouTube數據為Gemini格式"""
+        """
+        處理YouTube數據為Gemini格式 - 支援多層回覆結構
+        
+        結構：
+        - 主留言：第一層
+        - 回覆：第二層（直接回覆主留言）
+        - 回覆的回覆：第三層（回覆第二層，回覆內容開頭是 @第二層用戶名）
+        - 以此類推...
+        
+        儲存方式：
+        - 主留言：儲存在用戶的 '主留言' 欄位
+        - 第一層回覆：儲存在用戶的 '第一層回覆' 欄位
+        - 第二層回覆：儲存在用戶的 '第二層回覆' 欄位
+        - 以此類推...
+        """
         processed_users = {}
         for item in data:
             try:
@@ -721,9 +805,15 @@ class DataIntegrator:
                         main_comment_with_video['標題'] = item.get('video_title', '')
                         main_comment_with_video['video_url'] = item.get('video_url', '')
                         main_comment_with_video['view_count'] = item.get('view_count', '0')
-                        self._process_single_comment(main_comment_with_video, platform, processed_users)
+                        self._process_single_comment_with_layers(
+                            main_comment_with_video, 
+                            platform, 
+                            processed_users,
+                            layer=1,  # 主留言是第一層
+                            parent_comment=None
+                        )
                     
-                    # 處理回覆
+                    # 處理回覆（遞迴處理多層回覆）
                     replies = comment_item.get('回覆', [])
                     for reply in replies:
                         # 添加影片信息到回覆
@@ -731,7 +821,29 @@ class DataIntegrator:
                         reply_with_video['標題'] = item.get('video_title', '')
                         reply_with_video['video_url'] = item.get('video_url', '')
                         reply_with_video['view_count'] = item.get('view_count', '0')
-                        self._process_single_comment(reply_with_video, platform, processed_users)
+                        
+                        # 構建回覆鏈路：包含主留言
+                        reply_chain = []
+                        if main_comment:
+                            main_user = main_comment.get('用戶名', '').strip()
+                            main_content = main_comment.get('留言內容', '').strip()
+                            main_time = main_comment.get('留言時間', '')
+                            if main_user and main_content:
+                                reply_chain.append({
+                                    '用戶': main_user,
+                                    '內容': main_content,
+                                    '日期': main_time,
+                                    '層級': 1  # 主留言
+                                })
+                        
+                        self._process_single_comment_with_layers(
+                            reply_with_video, 
+                            platform, 
+                            processed_users,
+                            layer=2,  # 第一層回覆是第二層
+                            parent_comment=main_comment,
+                            reply_chain=reply_chain  # 傳遞回覆鏈路
+                        )
                         
             except Exception as e:
                 logger.warning(f"⚠️ 處理YouTube數據項目失敗: {e}")
@@ -739,6 +851,183 @@ class DataIntegrator:
         
         logger.info(f"  ✅ YouTube數據處理完成，共處理 {len(processed_users)} 位用戶")
         return processed_users
+    
+    def _process_single_comment_with_layers(self, comment: Dict, platform: str, 
+                                           processed_users: Dict[str, Any],
+                                           layer: int = 1, parent_comment: Dict = None,
+                                           reply_chain: List[Dict] = None):
+        """
+        處理單個留言（支援多層回覆結構）
+        
+        Args:
+            comment: 留言數據
+            platform: 平台名稱
+            processed_users: 已處理的用戶數據
+            layer: 層級（1=主留言, 2=第一層回覆, 3=第二層回覆, ...）
+            parent_comment: 父留言（用於判斷回覆關係）
+            reply_chain: 回覆鏈路（包含所有前序留言，用於構建完整的分層結構）
+        """
+        try:
+            # 提取用戶信息
+            user_id = comment.get('用戶名', '').strip() or comment.get('回覆留言用戶', '').replace('@', '').strip()
+            if not user_id or user_id == '':
+                logger.debug(f"  ⚠️ 用戶名為空: {comment}")
+                return
+            
+            # 提取留言內容
+            comment_text = comment.get('留言內容', '').strip() or comment.get('回覆留言內容', '').strip()
+            if not comment_text:
+                logger.debug(f"  ⚠️ 留言內容為空: {comment}")
+                return
+            
+            # 提取標題（從父級獲取）
+            title = comment.get('標題', '')
+            
+            # 提取時間
+            comment_time = comment.get('留言時間', '') or comment.get('回覆留言時間', '')
+            
+            # 初始化用戶數據
+            if user_id not in processed_users:
+                processed_users[user_id] = {
+                    'comments': [],
+                    'latest_date': comment_time,
+                    'comment_count': 0,
+                    '主留言': [],  # 第一層：主留言
+                    '第一層回覆': [],  # 第二層：回覆主留言
+                    '第二層回覆': [],  # 第三層：回覆第一層回覆
+                    '第三層回覆': [],  # 第四層：回覆第二層回覆
+                    # 可以繼續擴展更多層級
+                }
+            
+            # 🔥 構建回覆鏈路：如果當前留言是回覆，將父留言鏈路加入
+            if reply_chain is None:
+                reply_chain = []
+            
+            # 如果有父留言，將父留言加入鏈路
+            if parent_comment:
+                parent_user = parent_comment.get('用戶名', '').strip() or parent_comment.get('回覆留言用戶', '').replace('@', '').strip()
+                parent_content = parent_comment.get('留言內容', '').strip() or parent_comment.get('回覆留言內容', '').strip()
+                if parent_user and parent_content:
+                    # 將父留言加入鏈路（如果還沒有的話）
+                    parent_comment_data = {
+                        '用戶': parent_user,
+                        '內容': parent_content,
+                        '日期': parent_comment.get('留言時間', '') or parent_comment.get('回覆留言時間', ''),
+                        '層級': layer - 1  # 父留言的層級
+                    }
+                    # 檢查是否已在鏈路中（避免重複）
+                    if not any(c.get('用戶') == parent_user and c.get('內容') == parent_content for c in reply_chain):
+                        reply_chain.append(parent_comment_data)
+            
+            # 🔥 將回覆鏈路中的所有前序留言加入到當前用戶的分層結構中
+            for chain_item in reply_chain:
+                chain_layer = chain_item.get('層級', 1)
+                chain_layer_key = self._get_layer_key(chain_layer)
+                chain_user = chain_item.get('用戶', '')
+                chain_content = chain_item.get('內容', '')
+                chain_date = chain_item.get('日期', '')
+                
+                # 檢查該層級是否已有該留言（避免重複）
+                existing = False
+                for existing_comment in processed_users[user_id][chain_layer_key]:
+                    if (existing_comment.get('留言內容', '') == chain_content and 
+                        existing_comment.get('用戶', '') == chain_user):
+                        existing = True
+                        break
+                
+                if not existing:
+                    chain_comment_data = {
+                        '標題': title,
+                        '留言內容': chain_content,
+                        '日期': chain_date,
+                        'platform': platform,
+                        '層級': chain_layer,
+                        '用戶': chain_user,  # 標記這是其他用戶的留言
+                        '父留言': None
+                    }
+                    processed_users[user_id][chain_layer_key].append(chain_comment_data)
+            
+            # 根據層級儲存到對應欄位
+            layer_key = self._get_layer_key(layer)
+            
+            # 構建當前留言數據（包含層級信息和父留言信息）
+            comment_data = {
+                '標題': title,
+                '留言內容': comment_text,
+                '日期': comment_time,
+                'platform': platform,
+                '層級': layer,
+                '父留言': None  # 預設為 None
+            }
+            
+            # 如果有父留言，記錄父留言信息
+            if parent_comment:
+                parent_user = parent_comment.get('用戶名', '').strip() or parent_comment.get('回覆留言用戶', '').replace('@', '').strip()
+                parent_content = parent_comment.get('留言內容', '').strip() or parent_comment.get('回覆留言內容', '').strip()
+                if parent_user and parent_content:
+                    comment_data['父留言'] = {
+                        '用戶': parent_user,
+                        '內容': parent_content[:100]  # 只保留前100字元作為參考
+                    }
+            
+            # 儲存當前留言到對應層級的欄位
+            processed_users[user_id][layer_key].append(comment_data)
+            
+            # 將當前留言加入回覆鏈路（用於遞迴處理下一層回覆）
+            current_reply_chain = reply_chain + [{
+                '用戶': user_id,
+                '內容': comment_text,
+                '日期': comment_time,
+                '層級': layer
+            }]
+            
+            # 同時保留舊的 comments 欄位（向後兼容）
+            processed_users[user_id]['comments'].append({
+                '標題': title,
+                '留言內容': comment_text,
+                '日期': comment_time,
+                'platform': platform
+            })
+            
+            processed_users[user_id]['comment_count'] += 1
+            
+            # 更新最新日期
+            if comment_time and (not processed_users[user_id]['latest_date'] or comment_time > processed_users[user_id]['latest_date']):
+                processed_users[user_id]['latest_date'] = comment_time
+            
+            # 🔥 遞迴處理嵌套回覆（如果有的話）
+            nested_replies = comment.get('回覆', [])
+            if nested_replies and isinstance(nested_replies, list):
+                for nested_reply in nested_replies:
+                    nested_reply_with_video = nested_reply.copy()
+                    nested_reply_with_video['標題'] = title
+                    nested_reply_with_video['video_url'] = comment.get('video_url', '')
+                    nested_reply_with_video['view_count'] = comment.get('view_count', '0')
+                    # 遞迴處理下一層回覆，傳遞完整的回覆鏈路
+                    self._process_single_comment_with_layers(
+                        nested_reply_with_video,
+                        platform,
+                        processed_users,
+                        layer=layer + 1,  # 下一層
+                        parent_comment=comment,
+                        reply_chain=current_reply_chain  # 傳遞完整的回覆鏈路
+                    )
+                
+        except Exception as e:
+            logger.warning(f"⚠️ 處理單個留言失敗: {e}")
+            return
+    
+    def _get_layer_key(self, layer: int) -> str:
+        """根據層級獲取對應的欄位名稱"""
+        layer_map = {
+            1: '主留言',
+            2: '第一層回覆',
+            3: '第二層回覆',
+            4: '第三層回覆',
+            5: '第四層回覆',
+            6: '第五層回覆',
+        }
+        return layer_map.get(layer, f'第{layer}層回覆')
     
     def _process_single_comment(self, comment: Dict, platform: str, processed_users: Dict[str, Any]):
         """處理單個留言"""

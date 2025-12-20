@@ -88,6 +88,19 @@ class IntelligentSocialMediaAnalyzer:
     """智能社會媒體分析系統主控制器"""
     
     def __init__(self, base_dir: str = "."):
+        # 🔥 修正 base_dir 路徑：如果 base_dir 是 scripts 目錄，自動調整為上一層（backend 目錄）
+        base_dir = os.path.abspath(base_dir)
+        if os.path.basename(base_dir) == "scripts":
+            # 如果 base_dir 是 scripts 目錄，調整為上一層
+            base_dir = os.path.dirname(base_dir)
+            logger.info(f"🔧 檢測到 base_dir 是 scripts 目錄，自動調整為: {base_dir}")
+        
+        # 驗證 crawler 目錄是否存在
+        crawler_path = os.path.join(base_dir, "crawler")
+        if not os.path.exists(crawler_path):
+            logger.warning(f"⚠️ 找不到 crawler 目錄: {crawler_path}")
+            logger.warning(f"💡 請確認 base_dir 設置正確（應該是 backend 目錄）")
+        
         self.base_dir = base_dir
         self.legislators = self.load_legislators()
         self.politicians = self.load_politicians()
@@ -289,7 +302,7 @@ class IntelligentSocialMediaAnalyzer:
     def run_crawling_stage(self, days: int = None, platforms: List[str] = None, 
                           targets: List[str] = None, target_type: str = "legislator", use_proxy: bool = True,
                           skip_url_collection: bool = False, url_collection_platforms: List[str] = None,
-                          event_keywords: Dict[str, List[str]] = None) -> bool:
+                          event_keywords: Dict[str, List[str]] = None, threads_urls: Dict[str, str] = None) -> bool:
         """
         第一階段：爬蟲數據收集
         
@@ -326,14 +339,15 @@ class IntelligentSocialMediaAnalyzer:
             
             # 統一使用 crawl_all_legislators 方法，但傳入 target_type
             result = self.crawler_manager.crawl_all_legislators(
-                legislators=targets,
+                targets=targets,  # 修正：使用 targets 而不是 legislators
                 days=days,
                 platforms=platforms,
                 skip_url_collection=skip_url_collection,
                 url_collection_platforms=url_collection_platforms,
                 use_proxy=True,
                 target_type=target_type,  # 傳入目標類型
-                event_keywords=event_keywords  # 傳入事件關鍵詞
+                event_keywords=event_keywords,  # 傳入事件關鍵詞（用於 YouTube）
+                threads_urls=threads_urls  # 傳入 Threads 個人檔案（如果有，直接從個人檔案抓取；否則使用關鍵字搜尋）
             )
             
             if result:
@@ -424,11 +438,16 @@ class IntelligentSocialMediaAnalyzer:
                 else:
                     result = integrate_legislator_data(target, self.base_dir, target_type=target_type)
                 
-                if result:
+                # 修正：空字典 {} 表示整合成功但沒有數據，不應該視為失敗
+                # None 才表示真正的失敗（異常情況）
+                if result is not None:
                     success_count += 1
-                    # logger.info(f"✅ {target} 數據整合完成")
+                    if result:
+                        logger.info(f"✅ {target} 數據整合完成，找到 {len(result.get('users', {}))} 位用戶")
+                    else:
+                        logger.info(f"✅ {target} 數據整合完成，但沒有找到數據（可能數據已在MongoDB中）")
                 else:
-                    logger.warning(f"⚠️ {target} 數據整合失敗或無數據")
+                    logger.warning(f"⚠️ {target} 數據整合失敗（返回 None）")
                 
             except Exception as e:
                 logger.error(f"❌ {target} 數據整合失敗: {e}")
@@ -476,7 +495,7 @@ class IntelligentSocialMediaAnalyzer:
             logger.error(f"❌ 第三階段執行失敗: {e}")
             return False
 
-    def run_gemini_analysis_stage(self, targets: List[str] = None, target_type: str = "legislator", batch_size: int = 1000, update_sentiment: bool = True, use_ollama: bool = False, ollama_model: str = "qwen2:7b-instruct-q4_K_M") -> bool:
+    def run_gemini_analysis_stage(self, targets: List[str] = None, target_type: str = "legislator", batch_size: int = 1000, update_sentiment: bool = True, use_ollama: bool = True, ollama_model: str = "qwen2:7b-instruct-q4_K_M") -> bool:
         """
         情感分析階段：使用 Gemini 或 Ollama 判斷並更新數據統計
         

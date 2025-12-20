@@ -91,11 +91,13 @@ def collect_ptt_urls(legislator: str, days: int = None, keywords: List[str] = No
         
         try:
             # 准备搜索关键字列表
-            search_keywords = [legislator]
-            if keywords:
-                search_keywords.extend(keywords)
-            
-            logger.info(f"🔍 将使用 {len(search_keywords)} 个关键字进行PTT搜索: {search_keywords}")
+            # 如果有提供關鍵字（例如罷團名稱），優先使用關鍵字，否則使用立委名稱
+            if keywords and len(keywords) > 0:
+                search_keywords = keywords  # 只使用關鍵字（罷團名稱）
+                logger.info(f"🔍 PTT: 使用關鍵字搜尋（不使用立委名稱）: {search_keywords}")
+            else:
+                search_keywords = [legislator]  # 沒有關鍵字時才使用立委名稱
+                logger.info(f"🔍 PTT: 使用立委名稱搜尋: {search_keywords}")
             
             all_urls = set()  # 使用set避免重复URL
             
@@ -154,11 +156,13 @@ def collect_threads_urls(legislator: str, days: int = None, keywords: List[str] 
             cookies = login_to_threads(driver, "a102358575@gmail.com", "A1B2C3D4E5F6G7H8I9")
             
             # 准备搜索关键字列表
-            search_keywords = [legislator]
-            if keywords:
-                search_keywords.extend(keywords)
-            
-            logger.info(f"🔍 将使用 {len(search_keywords)} 个关键字进行Threads搜索: {search_keywords}")
+            # 如果有提供關鍵字（例如罷團名稱），優先使用關鍵字，否則使用立委名稱
+            if keywords and len(keywords) > 0:
+                search_keywords = keywords  # 只使用關鍵字（罷團名稱）
+                logger.info(f"🔍 Threads: 使用關鍵字搜尋（不使用立委名稱）: {search_keywords}")
+            else:
+                search_keywords = [legislator]  # 沒有關鍵字時才使用立委名稱
+                logger.info(f"🔍 Threads: 使用立委名稱搜尋: {search_keywords}")
             
             all_post_urls = set()  # 使用set避免重复URL
             
