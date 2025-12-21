@@ -25,7 +25,7 @@ import argparse
 import json
 import logging
 from pathlib import Path
-from typing import Dict, List, Any, Optional, Set, Tuple
+from typing import Dict, List, Any, Optional, Set, Tuple, Callable
 from collections import defaultdict
 
 import networkx as nx
@@ -207,6 +207,58 @@ class YouTubeEigenvectorAnalyzer:
         if not username:
             return ""
         return username.strip()
+
+    def _process_nested_replies(
+        self,
+        replies: List[Dict[str, Any]],
+        callback: Callable[[Dict[str, Any], Optional[str]], None],
+        parent_user: Optional[str] = None
+    ) -> None:
+        """
+        遞歸處理多層次回復結構
+        
+        參數：
+        - replies: 回復列表（可以是第一層回復或嵌套回復）
+        - callback: 處理每個回復的回調函數，簽名為 (reply_dict, parent_user) -> None
+        - parent_user: 父回復的用戶名（用於建立回復關係）
+        
+        功能：
+        - 遞歸遍歷所有層級的回復
+        - 對每個回復調用 callback 函數
+        - 支援多層嵌套結構（每個回復可以包含 '回覆' 欄位）
+        
+        結構範例：
+        - 第一層回復：直接回復主留言
+        - 第二層回復：回復第一層回復（在回復的 '回覆' 欄位中）
+        - 第三層回復：回復第二層回復（在第二層回復的 '回覆' 欄位中）
+        - 以此類推...
+        """
+        if not replies:
+            return
+        
+        for reply in replies:
+            if not isinstance(reply, dict):
+                continue
+            
+            # 處理當前回復
+            callback(reply, parent_user)
+            
+            # 取得當前回復的用戶名（用於子回復的父用戶）
+            reply_user_raw = reply.get("回覆留言用戶", "").strip()
+            if not reply_user_raw:
+                # 嘗試其他可能的欄位名稱
+                reply_user_raw = reply.get("回覆留言者", "").strip()
+            
+            current_reply_user = self._normalize_username(reply_user_raw) if reply_user_raw else None
+            
+            # 遞歸處理嵌套回復
+            nested_replies = reply.get("回覆", [])
+            if nested_replies:
+                self._process_nested_replies(
+                    nested_replies,
+                    callback,
+                    parent_user=current_reply_user  # 當前回復的用戶成為子回復的父用戶
+                )
     
     def _build_cocomment_graph(
         self,
@@ -228,7 +280,7 @@ class YouTubeEigenvectorAnalyzer:
         user_nodes = set()
         
         # 🔥 優先從 MongoDB 讀取 comments_history
-        if self.db:
+        if self.db is not None:
             self._build_cocomment_graph_from_mongodb(graph, node_sentiments, user_nodes, video_to_legislator)
         
         # 🔥 從 JSON 檔案讀取（向後兼容）
@@ -251,15 +303,24 @@ class YouTubeEigenvectorAnalyzer:
                         if user not in node_sentiments:
                             node_sentiments[user] = self.user_sentiments.get(user, "未知")
                 
-                # 處理回覆
-                for reply in comment_item.get("回覆", []):
-                    reply_user = self._normalize_username(reply.get("回覆留言用戶", ""))
+                # 處理回覆（遞歸處理多層次回復）
+                replies = comment_item.get("回覆", [])
+                
+                def process_reply_for_cocomment(reply_dict: Dict[str, Any], parent_user: Optional[str]) -> None:
+                    """處理回復，將回復者加入影片用戶列表"""
+                    reply_user_raw = reply_dict.get("回覆留言用戶", "").strip()
+                    if not reply_user_raw:
+                        reply_user_raw = reply_dict.get("回覆留言者", "").strip()
+                    reply_user = self._normalize_username(reply_user_raw)
+                    
                     if reply_user:
                         video_users.add(reply_user)
                         user_nodes.add(reply_user)
                         
                         if reply_user not in node_sentiments:
                             node_sentiments[reply_user] = self.user_sentiments.get(reply_user, "未知")
+                
+                self._process_nested_replies(replies, process_reply_for_cocomment)
             
             # 在該影片下留言的所有用戶之間建立邊
             video_users_list = list(video_users)
@@ -289,7 +350,7 @@ class YouTubeEigenvectorAnalyzer:
             user_nodes: 用戶節點集合（會修改）
             video_to_legislator: 影片到立委的映射（用於過濾）
         """
-        if not self.db:
+        if self.db is None:
             return
         
         coll = self.db["crawler_data"]
@@ -368,7 +429,7 @@ class YouTubeEigenvectorAnalyzer:
         node_sentiments = {}
         
         # 🔥 優先從 MongoDB 讀取 comments_history
-        if self.db:
+        if self.db is not None:
             self._build_reply_graph_from_mongodb(graph, node_sentiments, video_to_legislator)
         
         # 🔥 從 JSON 檔案讀取（向後兼容）
@@ -387,20 +448,34 @@ class YouTubeEigenvectorAnalyzer:
                 if main_user not in node_sentiments:
                     node_sentiments[main_user] = self.user_sentiments.get(main_user, "未知")
                 
-                # 處理回覆
-                for reply in comment_item.get("回覆", []):
-                    reply_user = self._normalize_username(reply.get("回覆留言用戶", ""))
+                # 處理回覆（遞歸處理多層次回復）
+                replies = comment_item.get("回覆", [])
+                
+                def process_reply_for_reply_graph(reply_dict: Dict[str, Any], parent_user: Optional[str]) -> None:
+                    """處理回復，建立回復關係邊"""
+                    reply_user_raw = reply_dict.get("回覆留言用戶", "").strip()
+                    if not reply_user_raw:
+                        reply_user_raw = reply_dict.get("回覆留言者", "").strip()
+                    reply_user = self._normalize_username(reply_user_raw)
+                    
                     if not reply_user:
-                        continue
+                        return
                     
                     if reply_user not in node_sentiments:
                         node_sentiments[reply_user] = self.user_sentiments.get(reply_user, "未知")
                     
-                    # 建立有向邊：reply_user → main_user（回覆者回覆主留言者）
-                    if graph.has_edge(reply_user, main_user):
-                        graph[reply_user][main_user]['weight'] += 1
-                    else:
-                        graph.add_edge(reply_user, main_user, weight=1)
+                    # 建立回復邊（user → user）
+                    # 如果 parent_user 存在，回復 parent_user；否則回復主留言者
+                    target_user = parent_user if parent_user else main_user
+                    
+                    if reply_user != target_user:
+                        # 建立有向邊：reply_user → target_user
+                        if graph.has_edge(reply_user, target_user):
+                            graph[reply_user][target_user]['weight'] += 1
+                        else:
+                            graph.add_edge(reply_user, target_user, weight=1)
+                
+                self._process_nested_replies(replies, process_reply_for_reply_graph)
         
         logger.info(f"✅ 回覆圖建圖完成：{graph.number_of_nodes()} 個用戶節點，{graph.number_of_edges()} 條回覆邊")
         return graph, node_sentiments
@@ -419,7 +494,7 @@ class YouTubeEigenvectorAnalyzer:
             node_sentiments: 情感標籤字典（會修改）
             video_to_legislator: 影片到立委的映射（用於過濾）
         """
-        if not self.db:
+        if self.db is None:
             return
         
         coll = self.db["crawler_data"]
@@ -768,10 +843,16 @@ class YouTubeEigenvectorAnalyzer:
                                 user_comment_details[user_id]["comment_contents"].append(comment_text)
                             user_comment_details[user_id]["comment_lengths"].append(len(comment_text))
                 
-                # 處理回覆
+                # 處理回覆（遞歸處理多層次回復）
                 replies = comment_item.get("回覆", [])
-                for reply in replies:
-                    reply_user = self._normalize_username(reply.get("回覆留言用戶", ""))
+                
+                def process_reply_for_stats(reply_dict: Dict[str, Any], parent_user: Optional[str]) -> None:
+                    """處理回復，統計回復資訊"""
+                    reply_user_raw = reply_dict.get("回覆留言用戶", "").strip()
+                    if not reply_user_raw:
+                        reply_user_raw = reply_dict.get("回覆留言者", "").strip()
+                    reply_user = self._normalize_username(reply_user_raw)
+                    
                     if reply_user and reply_user in user_nodes:
                         if reply_user not in user_attributes:
                             user_attributes[reply_user] = {
@@ -786,17 +867,22 @@ class YouTubeEigenvectorAnalyzer:
                         user_comment_details[reply_user]["replies"] += 1
                         
                         # 收集回覆內容
-                        reply_text = reply.get("回覆留言內容", "").strip()
+                        reply_text = reply_dict.get("回覆留言內容", "").strip()
+                        if not reply_text:
+                            reply_text = reply_dict.get("回覆留言", "").strip()
                         if reply_text:
                             if len(user_comment_details[reply_user]["comment_contents"]) < 10:
                                 user_comment_details[reply_user]["comment_contents"].append(reply_text)
                             user_comment_details[reply_user]["comment_lengths"].append(len(reply_text))
                     
-                    # 統計被回覆數（主留言的用戶被回覆）
-                    if main_comment:
-                        main_user_id = self._normalize_username(main_comment.get("用戶名", ""))
-                        if main_user_id and main_user_id in user_nodes:
-                            user_comment_details[main_user_id]["replied_count"] += 1
+                    # 統計被回覆數（被回復的用戶）
+                    target_user = parent_user if parent_user else (main_comment.get("用戶名", "") if main_comment else None)
+                    if target_user:
+                        target_user_id = self._normalize_username(target_user)
+                        if target_user_id and target_user_id in user_nodes:
+                            user_comment_details[target_user_id]["replied_count"] += 1
+                
+                self._process_nested_replies(replies, process_reply_for_stats)
         
         # 轉換集合為列表和計算統計
         for user_id, attrs in user_attributes.items():

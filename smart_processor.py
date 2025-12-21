@@ -266,6 +266,43 @@ class SmartDataProcessor:
             logger.error(f"❌ 載入 {target} 現有數據失敗: {e}")
             return {}
     
+    def _find_parent_comment_id(self, target: str, parent_user: str, parent_content: str, collection) -> Optional[str]:
+        """
+        查找父留言的 comment_id（跨用戶情況）
+        
+        Args:
+            target: 目標名稱
+            parent_user: 父留言的用戶名
+            parent_content: 父留言的內容（用於匹配）
+            collection: MongoDB collection
+            
+        Returns:
+            Optional[str]: 父留言的 comment_id，如果找不到則返回 None
+        """
+        try:
+            # 查詢父用戶的文檔
+            parent_doc = collection.find_one({
+                "target": target,
+                "user_name": parent_user
+            })
+            
+            if not parent_doc:
+                return None
+            
+            # 在父用戶的 comments_history 中查找匹配的留言
+            comments_history = parent_doc.get("comments_history", [])
+            for comment in comments_history:
+                comment_content = comment.get("content", "").strip()
+                # 使用內容匹配（前 100 字元，因為 parent_content 可能被截斷）
+                if comment_content and parent_content:
+                    if comment_content.startswith(parent_content[:100]) or parent_content[:100] in comment_content:
+                        return comment.get("comment_id")
+            
+            return None
+        except Exception as e:
+            logger.debug(f"  ⚠️ 查找父留言 comment_id 失敗: {e}")
+            return None
+    
     def _smart_update_user_record_thread_safe(self, user_record: Dict, existing_data: Dict[str, Dict], collection) -> bool:
         """
         多執行緒安全的智能更新用戶記錄（使用記憶體中的數據比對）
@@ -303,9 +340,32 @@ class SmartDataProcessor:
                     "platform": user_record.get("platform", "")
                 })
             
+            # 🔥 填充 comments_history 中 reply_path 的 comment_id（跨用戶情況）
+            comments_history = user_record.get("comments_history", [])
+            for comment in comments_history:
+                reply_path = comment.get("reply_path", [])
+                if reply_path:
+                    for path_item in reply_path:
+                        # 如果 reply_path 中缺少 comment_id，嘗試查找
+                        if "comment_id" not in path_item or not path_item.get("comment_id"):
+                            parent_user = path_item.get("user_name", "")
+                            if parent_user and parent_user != user_record["user_name"]:
+                                # 跨用戶情況：查詢 MongoDB 獲取父留言的 comment_id
+                                # 注意：這裡我們無法獲取 parent_content，所以只能查詢第一個匹配的留言
+                                # 這是一個限制，但可以通過後續的遷移腳本來完善
+                                parent_doc = collection.find_one({
+                                    "target": user_record["target"],
+                                    "user_name": parent_user
+                                })
+                                if parent_doc:
+                                    parent_comments = parent_doc.get("comments_history", [])
+                                    if parent_comments:
+                                        # 使用第一個留言的 comment_id（這是一個簡化處理）
+                                        path_item["comment_id"] = parent_comments[0].get("comment_id")
+            
             # 準備更新資料，包含 recall_group（如果有）
             update_data = {
-                        "comments_history": user_record.get("comments_history", []),
+                        "comments_history": comments_history,  # 🔥 使用填充後的 comments_history
                         "日期": user_record.get("日期", ""),
                         "情感標籤": user_record.get("情感標籤", ""),
                         "情緒": user_record.get("情緒", ""),
@@ -497,7 +557,20 @@ class SmartDataProcessor:
         # 🔥 新格式：構建 comments_history 陣列
         comments_history = []
         
-        # 處理分層留言結構，轉換為 comments_history 格式
+        # 🔥 第一步：為所有留言生成 comment_id 並建立映射表
+        # 映射表：content -> comment_id（用於查找同一用戶內的父留言 comment_id）
+        content_to_comment_id = {}
+        
+        # 第一次遍歷：為所有留言預先生成 comment_id
+        for layer_key in ['主留言', '第一層回覆', '第二層回覆', '第三層回覆', '第四層回覆', '第五層回覆']:
+            layer_comments = layered_comments.get(layer_key, [])
+            for comment in layer_comments:
+                comment_text = comment.get('內容', '').strip()
+                if comment_text:
+                    comment_id = str(uuid.uuid4())
+                    content_to_comment_id[comment_text] = comment_id
+        
+        # 🔥 第二步：構建 comments_history 和 reply_path（填充 comment_id）
         for layer_key in ['主留言', '第一層回覆', '第二層回覆', '第三層回覆', '第四層回覆', '第五層回覆']:
             layer_comments = layered_comments.get(layer_key, [])
             for comment in layer_comments:
@@ -505,24 +578,53 @@ class SmartDataProcessor:
                 if not comment_text:
                     continue
                 
+                comment_id = content_to_comment_id.get(comment_text)
+                
                 # 構建回覆路徑（只儲存直接父留言的關聯，不遞迴）
                 reply_path = []
                 parent_comment = comment.get('父留言')
                 if parent_comment:
-                    # 只儲存直接父留言的關聯（通過 user_name 和可能的 comment_id）
-                    reply_path.append({
-                        "user_name": parent_comment.get('用戶', ''),
+                    parent_user = parent_comment.get('用戶', '')
+                    parent_content = parent_comment.get('內容', '')
+                    
+                    # 🔥 嘗試查找父留言的 comment_id
+                    parent_comment_id = None
+                    if parent_content:
+                        # 如果父留言屬於同一用戶，從映射表中查找
+                        parent_comment_id = content_to_comment_id.get(parent_content)
+                    
+                    # 構建 reply_path（包含 comment_id，如果找到的話）
+                    reply_path_item = {
+                        "user_name": parent_user,
                         "layer": comment.get('層級', 1) - 1  # 父留言的層級
-                        # 注意：comment_id 需要在後續處理中填充（如果有的話）
-                    })
+                    }
+                    if parent_comment_id:
+                        reply_path_item["comment_id"] = parent_comment_id
+                    
+                    reply_path.append(reply_path_item)
                 
-                comments_history.append({
-                    "comment_id": str(uuid.uuid4()),  # 生成唯一ID
+                # 🔥 只在有有效值時才添加 platform 和 date
+                comment_obj = {
+                    "comment_id": comment_id,  # 使用預先生成的 ID
                     "content": comment_text,  # 乾淨的留言內容
-                    "platform": comment.get('platform', final_platform),
-                    "date": comment.get('日期', processed_date),
-                    "reply_path": reply_path  # 回覆路徑（只存關聯，不複製內容）
-                })
+                    "reply_path": reply_path  # 回覆路徑（包含 comment_id，如果找到的話）
+                }
+                
+                # 只在有有效值時才添加 platform
+                comment_platform = comment.get('platform', final_platform)
+                if comment_platform and comment_platform != 'unknown' and comment_platform.strip():
+                    comment_obj["platform"] = comment_platform
+                elif final_platform and final_platform != 'unknown' and final_platform.strip():
+                    comment_obj["platform"] = final_platform
+                
+                # 只在有有效值時才添加 date
+                comment_date = comment.get('日期', processed_date)
+                if comment_date and comment_date.strip():
+                    comment_obj["date"] = comment_date
+                elif processed_date and processed_date.strip():
+                    comment_obj["date"] = processed_date
+                
+                comments_history.append(comment_obj)
         
         # 處理舊格式的 comments（向後兼容）
         for comment in user_data.get('comments', []):
@@ -530,13 +632,27 @@ class SmartDataProcessor:
             if comment_text:
                 comment_text = self._clean_comment_text(comment_text)
                 if comment_text and comment_text not in [c.get('content', '') for c in comments_history]:
-                    comments_history.append({
+                    comment_obj = {
                         "comment_id": str(uuid.uuid4()),
                         "content": comment_text,
-                        "platform": comment.get('platform', final_platform),
-                        "date": comment.get('日期', processed_date),
                         "reply_path": []
-                    })
+                    }
+                    
+                    # 只在有有效值時才添加 platform
+                    comment_platform = comment.get('platform', final_platform)
+                    if comment_platform and comment_platform != 'unknown' and comment_platform.strip():
+                        comment_obj["platform"] = comment_platform
+                    elif final_platform and final_platform != 'unknown' and final_platform.strip():
+                        comment_obj["platform"] = final_platform
+                    
+                    # 只在有有效值時才添加 date
+                    comment_date = comment.get('日期', processed_date)
+                    if comment_date and comment_date.strip():
+                        comment_obj["date"] = comment_date
+                    elif processed_date and processed_date.strip():
+                        comment_obj["date"] = processed_date
+                    
+                    comments_history.append(comment_obj)
         
         record = {
             "target": target,  # 使用 target 欄位
