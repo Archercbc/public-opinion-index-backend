@@ -1,0 +1,29 @@
+=== 李彥秀 分析完成時間: 2025-12-20 19:57:58 ===
+總計分析用戶數: 1063
+成功分析: 1062
+分析失敗: 1
+
+情感分布:
+  Failed: 1
+  anger: 412
+  approval: 2
+  confusion: 6
+  disappointment: 18
+  disgust: 132
+  fear: 7
+  frustration: 3
+  gratitude: 19
+  hope: 1
+  joy: 420
+  motivation: 3
+  neutral: 12
+  pride: 4
+  sadness: 15
+  satisfaction: 3
+  trust: 5
+
+立場分布:
+  Failed: 1
+  NEGATIVE: 590
+  NEUTRAL: 12
+  POSITIVE: 460
