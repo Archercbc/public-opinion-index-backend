@@ -1,0 +1,20 @@
+=== 羅智強 分析完成時間: 2025-12-20 19:57:58 ===
+總計分析用戶數: 151
+成功分析: 151
+分析失敗: 0
+
+情感分布:
+  admiration: 3
+  anger: 46
+  disappointment: 1
+  disgust: 23
+  gratitude: 2
+  joy: 58
+  love: 1
+  pride: 2
+  sadness: 11
+  thankfulness: 4
+
+立場分布:
+  NEGATIVE: 80
+  POSITIVE: 71
