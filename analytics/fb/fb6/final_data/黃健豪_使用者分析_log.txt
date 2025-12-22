@@ -1,0 +1,17 @@
+=== 黃健豪 分析完成時間: 2025-12-20 19:57:58 ===
+總計分析用戶數: 169
+成功分析: 169
+分析失敗: 0
+
+情感分布:
+  anger: 56
+  anticipation: 1
+  disgust: 44
+  fear: 1
+  joy: 36
+  sadness: 9
+  trust: 22
+
+立場分布:
+  NEGATIVE: 112
+  POSITIVE: 57
