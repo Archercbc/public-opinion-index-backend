@@ -557,10 +557,22 @@ class YouTubeEigenvectorAnalyzer:
         """
         計算 Eigenvector Centrality（優化版：使用 SciPy 稀疏矩陣）
         
+        公式：A × x = λ × x
+        - A：鄰接矩陣（A_ij = 用戶 i 和用戶 j 的回覆次數總和）
+        - x：特徵向量（Eigenvector），即中心性分數
+        - λ：最大特徵值（用於正規化）
+        
+        計算原理：
+        - 一個節點的重要性，不僅取決於它連接了多少節點，更取決於它連接的節點本身有多重要
+        - 使用迭代方法：x_i^(t+1) = (1/λ_max) × Σ_j A_ij × x_j^(t)
+        - 正規化：使用 L2 正規化（而非總和正規化），這樣不同規模的圖可以比較相對重要性
+        
         優化策略：
-        1. 對於大型圖（>5萬節點），使用 SciPy 稀疏矩陣（快 5-10 倍）
+        1. 對於大型圖（>5萬節點，>100萬邊），使用 SciPy 稀疏矩陣（快 5-10 倍，記憶體減少 90%）
         2. 對於小型圖，使用 NetworkX 標準方法（更簡單）
         3. 如果 SciPy 不可用，自動回退到 NetworkX
+        
+        詳細方法論請參考：backend/analytics/docs/eigenvector_calculation_methodology.md
         """
         import time
         start_time = time.time()

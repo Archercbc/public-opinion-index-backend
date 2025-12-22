@@ -3,14 +3,7 @@
 """
 YouTube Modularity 計算模組（選項 B：真正的雙社群 Modularity - NEW 邏輯版本）
 
-專注於 Modularity（Q 值）計算，不包含 Eigenvector 計算。
-
-注意：Eigenvector Centrality 計算已移至 yt_eigenvector.py
-- Modularity 計算：使用此模組（yt_modularity_full.py）
-- Eigenvector 計算：使用 yt_eigenvector.py
-- 輸出位置：
-  - Modularity：outputs/modularity/
-  - Eigenvector：outputs/eigenvector/
+專注於 Modularity（Q 值）計算。
 
 ================================================================================
 📋 整體邏輯流程說明
@@ -31,46 +24,46 @@ YouTube Modularity 計算模組（選項 B：真正的雙社群 Modularity - NEW
     - 移除發言次數超過閾值的用戶（視為機器人或重複發言）
     - 統計資訊：總留言數、有效留言數、過濾用戶數等
 
-2.2 過濾語義相似的留言（NEW：使用 Hugging Face 文本相似度檢測）
-    - 使用 sentence-transformers 模型計算留言的語義向量
-    - 模型：paraphrase-multilingual-MiniLM-L12-v2（支援中文）
+2.2 過濾語義相似的留言（極速版：使用 TF-IDF + 稀疏矩陣）
+    - 使用 scikit-learn 的 TfidfVectorizer 計算文本特徵（速度快 100-500 倍）
+    - 字元級 N-gram (2-3 字元) 特徵提取，對中文容錯率高
+    - 使用稀疏矩陣運算，記憶體佔用極低
     - 計算所有留言之間的餘弦相似度
     - 相似度 ≥ 0.85 的留言視為相似留言群組
     - 保留每個群組中最早出現的留言，過濾其他相似留言
     - 可檢測不同用戶但內容相似的留言（例如：「加油」、「市場加油」、「要加油」）
     - 統計資訊：過濾的相似留言數
 
-【階段 3：建立共現網路圖（Co-Comment Network）】
-3.1 建圖規則（YouTube SNA 標準做法）：
+【階段 3：建立回覆網路圖（Reply Network）】
+3.1 建圖規則：
     - 節點類型：
       * 用戶節點（user）：所有留言和回覆的用戶
       * ❌ 不包含影片節點（影片作為「議題場域」，不作為節點）
       * ❌ 不包含立委節點（立委只是分類標籤）
     - 邊的類型：
-      * user → user：在同一影片下留言的用戶之間建立連結（共現邊）
-      * 權重 = 兩用戶共同出現的影片數量
-    - 邊的權重：如果兩個用戶在多個影片下共同出現，權重會累加
+      * user → user：用戶 A 回覆用戶 B（有向邊）
+      * 權重 = 回覆次數（不管在哪個影片）
+      * 轉換為無向圖：A_ij = A_ji = (A→B 的次數 + B→A 的次數)
 
 3.2 圖的意義：
-    - 反映「議題場域」中的輿論聚集現象
-    - 可以看到 POSITIVE 內部的共現（同立場用戶傾向在同一影片下留言）
-    - 可以看到 NEGATIVE 內部的共現（同立場用戶傾向在同一影片下留言）
-    - 可以看到跨社群的共現（對立陣營是否在同一影片下留言）
+    - 反映真實的用戶間互動關係
+    - 可以看到 POSITIVE 內部的回覆互動（同立場用戶是否傾向互相回覆）
+    - 可以看到 NEGATIVE 內部的回覆互動（同立場用戶是否傾向互相回覆）
+    - 可以看到跨社群的回覆互動（對立陣營是否互相回覆）
     - Q 值只分群用戶，不包含立委或影片節點
-    - 注意：Eigenvector 計算已移至 yt_eigenvector.py
     
-3.3 為何使用共現網路：
-    - YouTube 回覆稀少，回覆網路極度稀疏
-    - 共現網路能有效捕捉「議題場域」中的輿論聚集
-    - 符合 YouTube SNA 的國際標準做法（Kumar et al., 2018; Rauchfleisch & Kaiser, 2020）
+3.3 為何使用回覆網路：
+    - 回覆關係是真實的用戶間互動，更能反映社群結構
+    - 符合 Modularity 的理論假設（人與人之間的互動）
+    - 共現網路保留作為對照（可選）
 
 【階段 4：計算雙社群 Modularity（Q 值）】
 4.1 公式：Q = (1/2m) × Σ [A_uv - (k_u × k_v)/(2m)] × δ(c_u, c_v)
 
 4.2 參數說明：
-    - m：總邊權重（所有邊的權重總和）
-    - A_uv：邊 (u, v) 的實際權重（實際互動次數）
-    - k_u, k_v：節點 u 和 v 的度數（連接的邊權重總和）
+    - m：總邊權重（所有回覆邊的權重總和）
+    - A_uv：邊 (u, v) 的實際權重（用戶 u 和 v 的回覆次數總和）
+    - k_u, k_v：節點 u 和 v 的度數（k_u = Σ_v A_uv，用戶 u 與所有其他用戶互動的總量）
     - δ(c_u, c_v)：Kronecker Delta 函數
       * = 1 當 u 和 v 屬於同一社群（都是 POSITIVE 或都是 NEGATIVE）
       * = 0 當 u 和 v 屬於不同社群或包含 NEUTRAL/找不到標籤
@@ -149,12 +142,12 @@ NEW 邏輯版本 vs 舊版本：
 
 4. 過濾機制（NEW）：
    - 機器人過濾：使用平均值 + 3標準差作為閾值
-   - 相似留言過濾：使用 Hugging Face sentence-transformers（需安裝）
-   - 如果 sentence-transformers 未安裝，會跳過相似留言檢測，不影響其他功能
+   - 相似留言過濾：使用 TF-IDF + 稀疏矩陣（需安裝 scikit-learn）
+   - 如果 scikit-learn 未安裝，會跳過相似留言檢測，不影響其他功能
 
 5. 依賴套件：
    - 必需：networkx, pymongo
-   - 可選：sentence-transformers, scikit-learn（用於文本相似度檢測）
+   - 可選：scikit-learn（用於文本相似度檢測，TF-IDF 版本）
 
 詳細公式說明請參考 modularity_formula_explanation.md
 """
@@ -181,14 +174,14 @@ except ImportError:
     PANDAS_AVAILABLE = False
     logger.warning("pandas 未安裝，將使用 CSV 格式輸出。安裝方式：pip install pandas openpyxl")
 
-# 嘗試導入 sentence-transformers（用於文本相似度檢測）
+# 嘗試導入 scikit-learn（用於文本相似度檢測，TF-IDF 版本）
 try:
-    from sentence_transformers import SentenceTransformer
+    from sklearn.feature_extraction.text import TfidfVectorizer
+    from sklearn.metrics.pairwise import linear_kernel
     import numpy as np
-    from sklearn.metrics.pairwise import cosine_similarity
-    SENTENCE_TRANSFORMERS_AVAILABLE = True
+    SKLEARN_AVAILABLE = True
 except ImportError:
-    SENTENCE_TRANSFORMERS_AVAILABLE = False
+    SKLEARN_AVAILABLE = False
     # logger 尚未初始化，稍後在類別中處理
 
 # 取得專案根目錄（backend 的上一層）
@@ -210,30 +203,6 @@ except Exception as e:
 logger = logging.getLogger(__name__)
 
 # 從 legislators_config.py 導入事件配置
-try:
-    # 嘗試相對導入（作為模組使用時）
-    from .legislators_config import COMMON_EVENTS, LEGISLATOR_EVENTS, get_legislator_events
-except ImportError:
-    try:
-        # 嘗試絕對導入（直接執行腳本時）
-        from legislators_config import COMMON_EVENTS, LEGISLATOR_EVENTS, get_legislator_events
-    except ImportError:
-        # 如果都無法導入，使用預設配置
-        logger.warning("無法從 legislators_config.py 導入事件配置，使用預設配置")
-        COMMON_EVENTS = [
-            {"date": "2025-07-11", "title": "立法院三讀通過普發一萬"},
-            {"date": "2025-08-01", "title": "總統公告普發現金"},
-            {"date": "2025-08-29", "title": "普發將於公布後 1 個月內啟動"},
-            {"date": "2025-09-06", "title": "普發現金外籍永居人士也可領取"},
-            {"date": "2025-10-01", "title": "普發一萬元啟動"},
-            {"date": "2025-07-05", "title": "雙北機車大掃街"},
-            {"date": "2025-07-25", "title": "凱道路權反罷免"},
-        ]
-        LEGISLATOR_EVENTS = {}
-        def get_legislator_events(legislator_name: str) -> list:
-            return COMMON_EVENTS
-
-
 class YouTubeModularityAnalyzerFull:
     """
     YouTube Modularity 計算器（選項 B：記錄所有用戶互動，計算真正的雙社群 Modularity）
@@ -288,6 +257,11 @@ class YouTubeModularityAnalyzerFull:
         self.client: Optional[MongoClient] = None
         self.db = None
         
+        # 🔥 效能優化：建議在 MongoDB 上建立以下索引以加速查詢：
+        # db.crawler_data.createIndex({ platform: 1, target: 1, target_type: 1 })
+        # db.crawler_data.createIndex({ user_name: 1 })
+        # 這會大幅加速 _load_user_sentiments 和資料讀取的速度
+        
         # 用戶情感標籤快取：{用戶名: 情感標籤}
         # 例如：{"@user123": "POSITIVE", "@user456": "NEGATIVE"}
         self.user_sentiments: Dict[str, str] = {}
@@ -296,31 +270,12 @@ class YouTubeModularityAnalyzerFull:
         self.use_parallel = use_parallel
         self.max_workers = max_workers
         
-        # 文本相似度檢測模型（可選）
-        self.similarity_model = None
-        self.use_gpu = False  # 是否使用 GPU 加速
-        if SENTENCE_TRANSFORMERS_AVAILABLE:
-            try:
-                # 檢查是否有 GPU 可用
-                import torch
-                if torch.cuda.is_available():
-                    self.use_gpu = True
-                    device = 'cuda'
-                    logger.info(f"檢測到 GPU: {torch.cuda.get_device_name(0)}，將使用 GPU 加速")
-                else:
-                    device = 'cpu'
-                    logger.info("未檢測到 GPU，使用 CPU")
-                
-                # 使用中文語義相似度模型（paraphrase-multilingual-MiniLM-L12-v2 支援中文）
-                logger.info("正在載入文本相似度檢測模型...")
-                self.similarity_model = SentenceTransformer('paraphrase-multilingual-MiniLM-L12-v2', device=device)
-                logger.info(f"文本相似度檢測模型載入完成（使用 {device}）")
-            except Exception as e:
-                logger.warning(f"無法載入文本相似度檢測模型: {e}，將跳過相似留言檢測")
-                self.similarity_model = None
+        # 文本相似度檢測（使用 TF-IDF，不需要預載模型）
+        if SKLEARN_AVAILABLE:
+            logger.info("scikit-learn 已安裝，將使用 TF-IDF 進行相似留言檢測")
         else:
-            logger.warning("sentence-transformers 未安裝，將跳過文本相似度檢測功能。"
-                          "安裝方式：pip install sentence-transformers scikit-learn")
+            logger.warning("scikit-learn 未安裝，將跳過文本相似度檢測功能。"
+                          "安裝方式：pip install scikit-learn")
 
     def connect(self) -> None:
         """
@@ -573,348 +528,189 @@ class YouTubeModularityAnalyzerFull:
         self,
         youtube_data: List[Dict[str, Any]],
         similarity_threshold: float = 0.85,
+        video_to_legislator: Optional[Dict[str, str]] = None,
     ) -> Tuple[Set[Tuple[str, int]], List[Dict[str, Any]]]:
         """
-        檢測語義相似的留言（即使來自不同用戶）
+        [分組極速版 - 按影片/立委分組] 檢測語義相似留言
+        
+        優化策略：
+        1. 分組比對 (Partitioning): 僅在「同一個影片」或「同一位立委」內比對相似度。
+           跨立委比對通常無意義（A立委的機器人很少跑去貼B立委一模一樣的文），且極度耗時。
+           理論加速：10~50 倍（取決於分組數量）
+        2. 特徵限制: 限制 TF-IDF 最大特徵數，加速運算。
+        3. 組內文本去重: 先按組去重，再進行向量化，大幅減少計算量。
+        4. 嚴格模式: 如果組內唯一文本量過大（>5萬），只比對長留言（>10字）。
         
         參數：
         - youtube_data: YouTube 影片資料列表
         - similarity_threshold: 相似度閾值（0-1），超過此值視為相似留言
+        - video_to_legislator: 影片網址 -> 立委名稱 的映射（可選，用於按立委分組）
         
         返回值：
         - (需要過濾的留言集合, 被過濾留言的詳細資訊列表)
-          - 留言集合：{(影片網址, 留言索引), ...}
-          - 詳細資訊：[{用戶名, 留言內容, 過濾原因, 相似度}, ...]
-        
-        功能：
-        - 使用 Hugging Face sentence-transformers 計算留言的語義相似度
-        - 檢測相似度超過閾值的留言群組
-        - 保留每個相似群組中最早出現的留言，過濾其他相似留言
         """
-        if not self.similarity_model:
-            logger.debug("文本相似度檢測模型未載入，跳過相似留言檢測")
+        if not SKLEARN_AVAILABLE:
+            logger.debug("scikit-learn 未安裝，跳過相似留言檢測")
             return set(), []
         
-        # 收集所有留言內容和位置資訊（包含用戶名）
-        comments_with_info = []  # [(留言內容, 影片網址, 留言索引, 用戶名), ...]
+        # 1. 按影片/立委分組收集留言
+        # 結構: {group_key: [{"text": str, "url": str, "idx": int, "user": str, "global_idx": int}, ...]}
+        grouped_data = defaultdict(list)
+        all_raw_data = []  # 全局索引對應表，用於最後轉換結果
         
+        logger.info("正在準備留言資料 (按影片/立委分組極速版)...")
         for video in youtube_data:
             video_url = video.get("影片網址", "")
-            comments_data = video.get("留言資料", [])
             
-            for idx, comment_item in enumerate(comments_data):
+            # 決定分組鍵：優先使用影片網址（最細粒度），如果沒有則使用立委名稱
+            if video_to_legislator and video_url in video_to_legislator:
+                group_key = video_to_legislator[video_url]  # 按立委分組（更粗粒度，更快）
+            else:
+                group_key = video_url  # 按影片分組（最細粒度，最準確）
+            
+            for idx, comment_item in enumerate(video.get("留言資料", [])):
                 main_comment = comment_item.get("主留言", {})
                 if not main_comment:
                     continue
                 
-                # 取得留言內容和用戶名
-                comment_text = main_comment.get("留言內容", "").strip()
-                user_name = main_comment.get("用戶名", "").strip()
-                if not comment_text or len(comment_text) < 2:  # 太短的留言跳過
+                text = main_comment.get("留言內容", "").strip()
+                user = main_comment.get("用戶名", "").strip()
+                
+                # 過濾太短的留言 (例如 "好"、"加油")
+                if len(text) < 4:
                     continue
                 
-                comments_with_info.append((comment_text, video_url, idx, user_name))
+                global_idx = len(all_raw_data)
+                item = {
+                    "text": text,
+                    "url": video_url,
+                    "idx": idx,
+                    "user": user,
+                    "group_key": group_key,
+                    "global_idx": global_idx  # 直接保存全局索引，方便後續轉換
+                }
+                all_raw_data.append(item)
+                grouped_data[group_key].append(item)
         
-        if len(comments_with_info) < 2:
+        total_comments = len(all_raw_data)
+        if total_comments < 2:
             return set(), []
         
-        logger.info(f"開始檢測相似留言，共 {len(comments_with_info)} 條留言...")
+        logger.info(f"資料分組完成：共 {len(grouped_data)} 個組，總留言數 {total_comments}")
         
-        # 提取所有留言文本
-        comment_texts = [info[0] for info in comments_with_info]
+        # 2. 對每個組分別進行相似度檢測
+        filtered_indices = set()
+        filtered_details = []
+        total_groups = len(grouped_data)
+        processed_groups = 0
         
-        # 🔹 優化：提前過濾長度差異太大的留言（減少需要計算相似度的留言對）
-        # 計算留言長度，用於快速過濾（轉換為 NumPy 陣列以加速後續過濾）
-        comment_lengths = np.array([len(text) for text in comment_texts], dtype=np.int32)
-        min_length = comment_lengths.min() if len(comment_lengths) > 0 else 0
-        max_length = comment_lengths.max() if len(comment_lengths) > 0 else 0
+        import gc
         
-        # 計算所有留言的語義向量
-        # 根據是否有 GPU 調整批次大小（增加批次大小以加速）
-        batch_size = 128 if self.use_gpu else 64  # 增加批次大小以加速
-        logger.info(f"正在計算語義向量（共 {len(comment_texts)} 條留言，批次大小: {batch_size}）...")
-        try:
-            embeddings = self.similarity_model.encode(
-                comment_texts, 
-                show_progress_bar=True, 
-                batch_size=batch_size,
-                convert_to_numpy=True  # 使用 numpy 陣列以加速後續計算
-            )
-            logger.info(f"語義向量計算完成，向量維度: {embeddings.shape}")
-        except (MemoryError, OSError) as e:
-            logger.error(f"計算語義向量時記憶體不足: {e}")
-            # 釋放記憶體
-            import gc
-            gc.collect()
-            # 重新拋出錯誤，讓上層處理（降低進程數）
-            raise
-        except Exception as e:
-            logger.warning(f"計算語義向量失敗: {e}，跳過相似留言檢測")
-            return set(), []
-        
-        # 🔹 使用批次計算相似度，避免一次性計算整個矩陣（記憶體友好）
-        # 批次大小：大幅增加批次大小以加速計算（根據記憶體情況調整）
-        # 使用更大的批次可以減少迴圈次數，大幅提升速度
-        if len(comments_with_info) > 50000:
-            BATCH_SIZE = 5000  # 超大量留言時使用較大批次
-        elif len(comments_with_info) > 20000:
-            BATCH_SIZE = 3000  # 大量留言時使用較大批次
-        elif len(comments_with_info) > 10000:
-            BATCH_SIZE = 2000  # 中量留言時使用較大批次
-        elif len(comments_with_info) > 5000:
-            BATCH_SIZE = 1000  # 中少量留言時使用標準批次
-        else:
-            BATCH_SIZE = 500  # 少量留言時使用較小批次
-        logger.info(f"使用批次計算相似度（批次大小: {BATCH_SIZE}），加速計算...")
-        
-        # 定義相反的關鍵詞對（如果兩個留言包含相反的關鍵詞，不視為相似）
-        opposite_keywords = [
-            ("支持", "反對"), ("贊成", "反對"), ("同意", "不同意"),
-            ("贊同", "反對"), ("擁護", "反對"), ("挺", "反"),
-            ("支持罷免", "反對罷免"), ("贊成罷免", "反對罷免"),
-        ]
-        
-        # 🔹 優化：預先建立關鍵詞集合，加速檢查
-        pos_keywords = set([pair[0] for pair in opposite_keywords])
-        neg_keywords = set([pair[1] for pair in opposite_keywords])
-        
-        def has_opposite_sentiment(text1: str, text2: str) -> bool:
-            """檢查兩個留言是否包含相反的立場關鍵詞（優化版本）"""
-            # 快速檢查：如果兩個留言都包含正面詞或都包含負面詞，不可能是相反立場
-            text1_has_pos = any(keyword in text1 for keyword in pos_keywords)
-            text1_has_neg = any(keyword in text1 for keyword in neg_keywords)
-            text2_has_pos = any(keyword in text2 for keyword in pos_keywords)
-            text2_has_neg = any(keyword in text2 for keyword in neg_keywords)
+        for group_key, group_items in grouped_data.items():
+            if len(group_items) < 2:
+                continue  # 單個留言不需要比對
             
-            # 如果一個包含正面詞，另一個包含負面詞，視為相反立場
-            if (text1_has_pos and text2_has_neg) or (text1_has_neg and text2_has_pos):
-                    return True
-            return False
-        
-        # 找出相似留言群組
-        filtered_comments = set()
-        filtered_comments_details = []  # 被過濾留言的詳細資訊
-        
-        # 將留言分成多個批次
-        num_comments = len(comments_with_info)
-        
-        # 使用 NumPy 布林陣列來追蹤已訪問的留言（比 Python set 更快）
-        visited = np.zeros(num_comments, dtype=bool)
-        total_pairs = num_comments * (num_comments - 1) // 2
-        checked_pairs = 0
-        
-        logger.info(f"開始比對相似留言（共需檢查約 {total_pairs:,} 個留言對）...")
-        
-        # 🔹 優化：使用更大的批次和矩陣運算加速相似度計算
-        # 策略：將留言分成多個批次，對每個批次一次性計算與所有後續留言的相似度
-        logger.info("開始批次相似度計算（優化版本）...")
-        
-        # 🔹 關鍵優化：預先計算所有向量的範數（避免重複計算）
-        logger.info("預先計算所有向量的範數...")
-        embedding_norms = np.linalg.norm(embeddings, axis=1)  # 一次性計算所有範數
-        logger.info("範數計算完成")
-        
-        # 使用更大的批次大小來減少迴圈次數（根據留言數量動態調整）
-        if num_comments > 500000:
-            SIMILARITY_BATCH_SIZE = 50000  # 超大量留言時使用極大批次
-        elif num_comments > 200000:
-            SIMILARITY_BATCH_SIZE = 30000  # 大量留言時使用較大批次
-        elif num_comments > 100000:
-            SIMILARITY_BATCH_SIZE = 20000  # 中大量留言時使用較大批次
-        else:
-            SIMILARITY_BATCH_SIZE = min(BATCH_SIZE * 10, 10000)  # 相似度計算批次大小（比嵌入批次大）
-        
-        # 預先計算所有留言的索引範圍（用於 NumPy 索引）
-        all_indices = np.arange(num_comments, dtype=np.int32)
-        
-        for i in range(num_comments):
-            if visited[i]:
-                continue
+            processed_groups += 1
+            if processed_groups % 100 == 0:
+                logger.info(f"  處理進度：{processed_groups}/{total_groups} 個組...")
             
-            # 每處理 10000 個留言，顯示進度（減少日誌輸出）
-            if i % 10000 == 0:
-                progress = (i / num_comments) * 100
-                logger.info(f"相似留言檢測進度: {i}/{num_comments} ({progress:.1f}%)")
+            # 2.1 組內文本去重
+            # 結構: {text: [item1, item2, ...]}，每個 item 包含全局索引
+            group_unique_text_map = defaultdict(list)
+            for item in group_items:
+                group_unique_text_map[item['text']].append(item)
             
-            # 找出與留言 i 相似的所有留言
-            similar_indices = []
-            comment_i_text = comments_with_info[i][0]  # 取得留言 i 的內容
-            embedding_i = embeddings[i:i+1]  # 取得留言 i 的向量（保持 2D 形狀）
+            group_unique_texts = list(group_unique_text_map.keys())
+            n_group_unique = len(group_unique_texts)
             
-            # 🔹 關鍵優化：使用 NumPy 向量化過濾（比 Python list comprehension 快 10-100 倍）
-            # 1. 過濾掉已訪問的留言
-            # 2. 過濾掉長度差異太大的留言
-            # 3. 只保留後續留言（j > i）
+            # 如果組內唯一文本量過大，啟用嚴格模式
+            if n_group_unique > 50000:
+                logger.debug(f"  組 '{group_key}' 唯一文本量 ({n_group_unique}) 過大，啟用嚴格模式")
+                filtered_group_texts = [t for t in group_unique_texts if len(t) > 10]
+                filtered_group_map = {text: indices for text, indices in group_unique_text_map.items() if len(text) > 10}
+                group_unique_texts = filtered_group_texts
+                group_unique_text_map = filtered_group_map
+                n_group_unique = len(group_unique_texts)
             
-            # 建立候選索引：所有後續留言（j > i）且未訪問
-            candidate_mask = (all_indices > i) & (~visited)
-            candidate_indices = all_indices[candidate_mask]
+            if n_group_unique < 2:
+                continue  # 去重後只剩一個，不需要比對
             
-            if len(candidate_indices) == 0:
-                continue  # 如果所有後續留言都已被處理，跳過
+            # 2.2 組內 TF-IDF 向量化
+            try:
+                vectorizer = TfidfVectorizer(analyzer='char', ngram_range=(2, 3), min_df=2, max_features=10000)
+                group_tfidf_matrix = vectorizer.fit_transform(group_unique_texts)
+            except ValueError:
+                continue  # 該組資料不足以進行向量化，跳過
             
-            # 🔹 使用 NumPy 向量化過濾長度差異（比 Python list comprehension 快很多）
-            # 🔹 優化：使用更嚴格的長度過濾（20% 而不是 30%），減少更多計算量
-            len_i = comment_lengths[i]
-            min_len = int(len_i * 0.8)  # 從 0.7 改為 0.8，更嚴格
-            max_len = int(len_i * 1.2)  # 從 1.3 改為 1.2，更嚴格
+            # 2.3 組內相似度比對（只比對同組內的文本）
+            # 使用分塊計算，但因為是組內比對，計算量已經大幅減少
+            CHUNK_SIZE = 2000  # 組內比對可以用較小的 chunk
             
-            # 向量化長度過濾
-            length_mask = (comment_lengths[candidate_indices] >= min_len) & (comment_lengths[candidate_indices] <= max_len)
-            remaining_indices = candidate_indices[length_mask]
-            
-            if len(remaining_indices) == 0:
-                continue  # 如果所有後續留言長度差異都太大，跳過
-            
-            # 如果剩餘留言數較少，直接一次性計算
-            if len(remaining_indices) <= SIMILARITY_BATCH_SIZE:
-                try:
-                    # 使用 numpy 的向量化運算加速（比 sklearn 的 cosine_similarity 更快）
-                    remaining_embeddings = embeddings[remaining_indices]
-                    # 🔹 優化：使用預先計算的範數（避免重複計算）
-                    embedding_i_norm = embedding_norms[i]  # 使用預先計算的範數
-                    remaining_norms = embedding_norms[remaining_indices]  # 使用預先計算的範數
-                    # 計算餘弦相似度：dot product / (norm1 * norm2)
-                    dot_products = np.dot(embedding_i, remaining_embeddings.T)[0]
-                    all_similarities = dot_products / (embedding_i_norm * remaining_norms)
+            for i in range(0, n_group_unique, CHUNK_SIZE):
+                end = min(i + CHUNK_SIZE, n_group_unique)
+                
+                # 只計算這個 chunk 與同組內所有文本的相似度
+                cosine_similarities = linear_kernel(group_tfidf_matrix[i:end], group_tfidf_matrix)
+                
+                # 找出相似度高的配對
+                rows, cols = np.where(cosine_similarities >= similarity_threshold)
+                
+                for r, c in zip(rows, cols):
+                    global_row = i + r
                     
-                    # 一次性處理所有相似度（使用 numpy 的布林索引加速）
-                    checked_pairs += len(remaining_indices)
-                    # 找出相似度 >= threshold 的索引
-                    similar_mask = all_similarities >= similarity_threshold
-                    similar_local_indices = np.where(similar_mask)[0]
-                    
-                    # 只處理相似度高的留言對
-                    for local_idx in similar_local_indices:
-                        j = remaining_indices[local_idx]
-                        similarity_score = all_similarities[local_idx]
-                        comment_j_text = comments_with_info[j][0]
-                        
-                        # 檢查是否為相反立場
-                        if has_opposite_sentiment(comment_i_text, comment_j_text):
-                            continue
-                        
-                        similar_indices.append((j, similarity_score))
-                        visited[j] = True  # 使用 NumPy 布林陣列索引
-                            
-                except MemoryError as e:
-                    logger.warning(f"記憶體不足，改用較小批次計算（留言 {i}）: {e}")
-                    # 降級到較小的批次
-                    for batch_start in range(i + 1, num_comments, BATCH_SIZE):
-                        batch_end = min(batch_start + BATCH_SIZE, num_comments)
-                        # 使用 NumPy 索引而不是 Python list
-                        batch_indices = np.arange(batch_start, batch_end, dtype=np.int32)
-                        # 過濾掉已訪問的留言
-                        batch_indices = batch_indices[~visited[batch_indices]]
-                        # 過濾掉長度差異太大的留言（使用更嚴格的過濾）
-                        len_i = comment_lengths[i]
-                        min_len = int(len_i * 0.8)  # 從 0.7 改為 0.8
-                        max_len = int(len_i * 1.2)  # 從 1.3 改為 1.2
-                        length_mask = (comment_lengths[batch_indices] >= min_len) & (comment_lengths[batch_indices] <= max_len)
-                        batch_indices = batch_indices[length_mask]
-                        
-                        if len(batch_indices) == 0:
-                            continue
-                        
-                        try:
-                            # 使用 numpy 的向量化運算加速
-                            batch_embeddings = embeddings[batch_indices]
-                            # 🔹 優化：使用預先計算的範數（避免重複計算）
-                            batch_embedding_i_norm = embedding_norms[i]  # 使用預先計算的範數
-                            batch_norms = embedding_norms[batch_indices]  # 使用預先計算的範數
-                            batch_dot_products = np.dot(embedding_i, batch_embeddings.T)[0]
-                            batch_similarities = batch_dot_products / (batch_embedding_i_norm * batch_norms)
-                            
-                            checked_pairs += len(batch_indices)
-                            # 找出相似度 >= threshold 的索引
-                            similar_mask = batch_similarities >= similarity_threshold
-                            similar_local_indices = np.where(similar_mask)[0]
-                            
-                            for local_idx in similar_local_indices:
-                                j = batch_indices[local_idx]
-                                similarity_score = batch_similarities[local_idx]
-                                comment_j_text = comments_with_info[j][0]
-                                if not has_opposite_sentiment(comment_i_text, comment_j_text):
-                                    similar_indices.append((j, similarity_score))
-                                    visited[j] = True  # 使用 NumPy 布林陣列索引
-                        except MemoryError:
-                            # 如果還是記憶體不足，跳過這個批次
-                            logger.warning(f"跳過批次 {batch_start}-{batch_end}（記憶體不足）")
-                            continue
-            else:
-                # 如果剩餘留言數較多，使用批次計算
-                # 🔹 優化：直接對 remaining_indices 進行批次處理，而不是重新遍歷所有留言
-                for batch_start in range(0, len(remaining_indices), SIMILARITY_BATCH_SIZE):
-                    batch_end = min(batch_start + SIMILARITY_BATCH_SIZE, len(remaining_indices))
-                    batch_indices = remaining_indices[batch_start:batch_end]
-                    
-                    try:
-                        # 使用 numpy 的向量化運算加速
-                        batch_embeddings = embeddings[batch_indices]
-                        # 🔹 優化：使用預先計算的範數（避免重複計算）
-                        batch_embedding_i_norm = embedding_norms[i]  # 使用預先計算的範數
-                        batch_norms = embedding_norms[batch_indices]  # 使用預先計算的範數
-                        batch_dot_products = np.dot(embedding_i, batch_embeddings.T)[0]
-                        batch_similarities = batch_dot_products / (batch_embedding_i_norm * batch_norms)
-                        
-                        checked_pairs += len(batch_indices)
-                        # 找出相似度 >= threshold 的索引（使用 numpy 的布林索引加速）
-                        similar_mask = batch_similarities >= similarity_threshold
-                        similar_local_indices = np.where(similar_mask)[0]
-                        
-                        # 只處理相似度高的留言對
-                        for local_idx in similar_local_indices:
-                            j = batch_indices[local_idx]
-                            similarity_score = batch_similarities[local_idx]
-                            comment_j_text = comments_with_info[j][0]
-                            if not has_opposite_sentiment(comment_i_text, comment_j_text):
-                                similar_indices.append((j, similarity_score))
-                                visited[j] = True  # 使用 NumPy 布林陣列索引
-                                    
-                    except MemoryError as e:
-                        logger.warning(f"記憶體不足，跳過批次 {batch_start}-{batch_end}: {e}")
-                        import gc
-                        gc.collect()
+                    # 只處理下三角
+                    if c >= global_row:
                         continue
                     
-                    # 每檢查 500,000 個留言對，顯示進度（減少日誌頻率）
-                    if checked_pairs % 500000 == 0:
-                        progress = (checked_pairs / total_pairs) * 100
-                        logger.info(f"相似度比對進度: {checked_pairs:,}/{total_pairs:,} ({progress:.1f}%)")
-            
-            # 如果有相似留言，建立群組
-            if similar_indices:
-                # 保留最早的留言（索引最小的），過濾其他相似留言
-                all_similar = [i] + [idx for idx, _ in similar_indices]
-                representative = min(all_similar)  # 代表留言（保留）
-                to_filter = [(idx, sim) for idx, sim in [(i, 1.0)] + similar_indices if idx != representative]
-                
-                # 取得代表留言的資訊
-                rep_comment_text, rep_video_url, _, rep_user = comments_with_info[representative]
-                
-                # 記錄要過濾的留言位置和詳細資訊
-                for idx, similarity_score in to_filter:
-                    comment_text, video_url, comment_idx, user_name = comments_with_info[idx]
-                    filtered_comments.add((video_url, comment_idx))
+                    text_to_remove = group_unique_texts[global_row]
+                    text_to_keep = group_unique_texts[c]
                     
-                    # 記錄詳細資訊
-                    filtered_comments_details.append({
-                        "用戶名": user_name,
-                        "留言內容": comment_text,
-                        "過濾原因": "語義相似留言",
-                        "相似度": f"{similarity_score:.3f}",
-                        "代表留言用戶": rep_user,
-                        "代表留言內容": rep_comment_text[:100],  # 限制長度
-                        "影片網址": video_url,
-                    })
+                    if text_to_remove not in group_unique_text_map:
+                        continue
+                    
+                    # 取得所有包含該文本的項目（每個項目都包含全局索引）
+                    items_to_remove = group_unique_text_map[text_to_remove]
+                    
+                    # 直接使用全局索引記錄
+                    for item_to_remove in items_to_remove:
+                        global_idx = item_to_remove['global_idx']
+                        
+                        if global_idx not in filtered_indices:
+                            filtered_indices.add(global_idx)
+                            
+                            # 記錄詳細資訊（只記一次）
+                            if len(filtered_details) < 1000:  # 限制詳細資訊數量，避免記憶體爆炸
+                                item = all_raw_data[global_idx]
+                                filtered_details.append({
+                                    "用戶名": item['user'],
+                                    "留言內容": item['text'][:30] + "...",
+                                    "過濾原因": "相似留言（組內）",
+                                    "相似度": f"{cosine_similarities[r, c]:.2f}",
+                                    "代表留言": text_to_keep[:30] + "...",
+                                    "影片網址": item['url'],
+                                    "分組": group_key
+                                })
                 
-                logger.debug(f"發現相似留言群組：代表留言索引={representative}, "
-                           f"相似留言數={len(similar_indices)}, "
-                           f"代表留言內容={rep_comment_text[:50]}...")
+                # 釋放記憶體
+                del cosine_similarities
+            
+            # 釋放組內 TF-IDF 矩陣
+            del group_tfidf_matrix
+            if processed_groups % 50 == 0:
+                gc.collect()
         
-        logger.info(f"相似留言檢測完成：發現 {len(filtered_comments)} 條相似留言需要過濾")
+        # 3. 轉換結果
+        result_set = set()
+        for idx in filtered_indices:
+            item = all_raw_data[idx]
+            result_set.add((item['url'], item['idx']))
         
-        return filtered_comments, filtered_comments_details
+        logger.info(f"TF-IDF 檢測完成（按組比對）：共標記 {len(result_set)} 條，處理了 {processed_groups} 個組")
+        
+        # 🔥 記憶體優化：顯式釋放記憶體
+        gc.collect()
+        
+        return result_set, filtered_details
 
     def _detect_and_filter_spam(
         self,
@@ -1031,7 +827,12 @@ class YouTubeModularityAnalyzerFull:
         
         # 🔹 步驟 2：檢測語義相似的留言（即使來自不同用戶）
         # 例如：「加油」、「市場加油」、「要加油」這種相似留言
-        similar_comments_to_filter, similar_comments_details = self._detect_similar_comments(youtube_data, similarity_threshold=0.85)
+        # 🔥 優化：傳入 video_to_legislator，讓函數按立委分組比對，加速 10~50 倍
+        similar_comments_to_filter, similar_comments_details = self._detect_similar_comments(
+            youtube_data, 
+            similarity_threshold=0.85,
+            video_to_legislator=video_to_legislator
+        )
         logger.info(f"相似留言檢測：發現 {len(similar_comments_to_filter)} 條相似留言需要過濾")
         
         # 過濾資料：移除被標記為機器人的用戶的留言和回覆，以及相似留言
@@ -1156,311 +957,23 @@ class YouTubeModularityAnalyzerFull:
         
         return filtered_data, stats
 
-    def _build_cocomment_graph(
-        self,
-        youtube_data: List[Dict[str, Any]],
-        video_to_legislator: Dict[str, str],
-    ) -> Tuple[nx.Graph, Dict[str, str], Dict[str, Dict[str, Any]]]:
-        """
-        建立共現網路（Co-Comment Network）- 主要分析用
-        
-        參數：
-        - youtube_data: YouTube 影片資料列表（包含留言和回覆）
-        - video_to_legislator: 影片網址 -> 立委名稱 的映射（僅用於分類，不作為節點）
-        
-        返回值：
-        - (graph, node_sentiments, user_comment_stats)
-          - graph: NetworkX 無向圖，節點是用戶名，邊是共現關係（帶權重）
-          - node_sentiments: 用戶節點 -> 情感標籤 的映射
-          - user_comment_stats: {用戶名: {"comment_targets": set, "comment_count": int, "valid_comment_count": int}}
-        
-        建圖邏輯（Co-Comment Network）：
-        1. 節點類型：
-           - 用戶節點（user）：所有留言和回覆的用戶
-           - ❌ 不包含影片節點（影片作為「議題場域」，不作為節點）
-           - ❌ 不包含立委節點（立委只是分類標籤）
-        
-        2. 邊的類型：
-           - user → user：在同一影片下留言的用戶之間建立連結（共現邊）
-           - 權重 = 兩用戶共同出現的影片數量
-        
-        3. 意義：
-           - 反映「議題場域」中的輿論聚集現象
-           - 適合分析政治極化和立場分群
-           - 解決 YouTube 回覆稀少導致的圖稀疏問題
-        
-        文獻依據：
-        - Kumar et al. (2018) - Community Interaction and Behavior Modeling on YouTube
-        - Rauchfleisch & Kaiser (2020) - The False Positive Problem of YouTube Networks
-        """
-        from collections import defaultdict
-        
-        # 建立無向圖（Graph），用於表示用戶之間的共現關係
-        graph = nx.Graph()
-        # 儲存每個用戶節點的情感標籤
-        node_sentiments: Dict[str, str] = {}
-        # 儲存每個用戶的留言統計
-        user_comment_stats: Dict[str, Dict[str, Any]] = defaultdict(lambda: {
-            "comment_targets": set(),
-            "comment_count": 0,
-            "valid_comment_count": 0
-        })
-        
-        # 🔥 優先從 MongoDB 讀取 comments_history
-        if self.db:
-            self._build_cocomment_graph_from_mongodb(graph, node_sentiments, user_comment_stats, video_to_legislator)
-        
-        # 步驟 1：收集每個影片的用戶列表（從 JSON 檔案，向後兼容）
-        video_users: Dict[str, Set[str]] = defaultdict(set)
-        
-        for video in youtube_data:
-            video_url = video.get("影片網址", "")
-            if not video_url:
-                continue
-            
-            comments_data = video.get("留言資料", [])
-            
-            for comment_item in comments_data:
-                main_comment = comment_item.get("主留言", {})
-                if not main_comment:
-                    continue
-            
-                main_user_raw = main_comment.get("用戶名", "").strip()
-                main_user = self._normalize_username(main_user_raw)
-                if not main_user:
-                    continue
-                
-                # 記錄該用戶在此影片留言
-                video_users[video_url].add(main_user)
-                
-                # 儲存情感標籤
-                main_sentiment = self._get_user_sentiment(main_user_raw)
-                if main_sentiment:
-                    node_sentiments[main_user] = main_sentiment
-                
-                # 統計留言對象和次數
-                user_comment_stats[main_user]["comment_targets"].add(video_url)
-                user_comment_stats[main_user]["comment_count"] += 1
-                user_comment_stats[main_user]["valid_comment_count"] += 1
-                
-                # 處理回覆（回覆者也算在該影片下留言，遞歸處理多層次回復）
-                replies = comment_item.get("回覆", [])
-                
-                def process_reply_for_cocomment(reply_dict: Dict[str, Any], parent_user: Optional[str]) -> None:
-                    """處理回復，將回復者加入影片用戶列表"""
-                    reply_user_raw = reply_dict.get("回覆留言用戶", "").strip()
-                    if not reply_user_raw:
-                        reply_user_raw = reply_dict.get("回覆留言者", "").strip()
-                    reply_user = self._normalize_username(reply_user_raw)
-                    
-                    if reply_user:
-                        video_users[video_url].add(reply_user)
-                        reply_sentiment = self._get_user_sentiment(reply_user_raw)
-                        if reply_sentiment:
-                            node_sentiments[reply_user] = reply_sentiment
-                        
-                        # 統計回覆對象和次數（回復主留言者）
-                        user_comment_stats[reply_user]["comment_targets"].add(main_user)
-                        user_comment_stats[reply_user]["comment_count"] += 1
-                        user_comment_stats[reply_user]["valid_comment_count"] += 1
-                
-                self._process_nested_replies(replies, process_reply_for_cocomment)
-        
-        # 步驟 2：建立共現邊（優化版本：使用 itertools.combinations 和批量操作）
-        # 對每個影片，將其下的所有用戶兩兩配對
-        from itertools import combinations
-        user_coappearance: Dict[Tuple[str, str], int] = defaultdict(int)
-        
-        total_videos = len(video_users)
-        processed_videos = 0
-        
-        for video_url, users in video_users.items():
-            users_list = list(users)
-            # 🔥 優化：使用 itertools.combinations 替代嵌套循環（更高效）
-            # 確保順序一致（使用 sorted 元組作為 key）
-            for user1, user2 in combinations(users_list, 2):
-                # 確保順序一致（避免 (A,B) 和 (B,A) 重複）
-                if user1 > user2:
-                    user1, user2 = user2, user1
-                user_coappearance[(user1, user2)] += 1
-            
-            processed_videos += 1
-            # 每處理 1000 個影片顯示進度
-            if processed_videos % 1000 == 0:
-                logger.debug(f"共現邊建立進度: {processed_videos}/{total_videos} ({processed_videos/total_videos*100:.1f}%)")
-        
-        # 步驟 3：將共現邊加入圖中（優化版本：批量添加節點和邊）
-        # 🔥 優化：先批量添加所有節點，再批量添加邊（減少圖操作次數）
-        all_users = set()
-        for user1, user2 in user_coappearance.keys():
-            all_users.add(user1)
-            all_users.add(user2)
-        
-        # 批量添加節點
-        graph.add_nodes_from(all_users)
-        
-        # 批量添加邊（使用 add_edges_from 比逐個 add_edge 更快）
-        edges_with_weights = [(user1, user2, {"weight": weight}) 
-                              for (user1, user2), weight in user_coappearance.items()]
-        graph.add_edges_from(edges_with_weights)
-        
-        # 將 set 轉換為 list（用於 JSON 序列化）
-        for user, stats in user_comment_stats.items():
-            stats["comment_targets"] = list(stats["comment_targets"])
-        
-        logger.info(f"建立共現圖：{graph.number_of_nodes()} 個用戶節點，"
-                    f"{graph.number_of_edges()} 條共現邊")
-        
-        return graph, node_sentiments, dict(user_comment_stats)
-    
-    def _build_cocomment_graph_from_mongodb(
-        self,
-        graph: nx.Graph,
-        node_sentiments: Dict[str, str],
-        user_comment_stats: Dict[str, Dict[str, Any]],
-        video_to_legislator: Dict[str, str]
-    ) -> None:
-        """
-        從 MongoDB comments_history 建立共現圖
-        
-        Args:
-            graph: 圖對象（會修改）
-            node_sentiments: 情感標籤字典（會修改）
-            user_comment_stats: 用戶統計字典（會修改）
-            video_to_legislator: 影片到立委的映射（用於過濾）
-        """
-        if not self.db:
-            return
-        
-        from collections import defaultdict
-        coll = self.db["crawler_data"]
-        
-        # 🔥 按立委分組處理（優化版本：批量查詢）
-        legislators = set(video_to_legislator.values()) if video_to_legislator else set()
-        video_users: Dict[str, Set[str]] = defaultdict(set)
-        
-        # 🔥 優化：批量查詢所有立委的資料（減少查詢次數）
-        if legislators:
-            query = {
-                "target": {"$in": list(legislators)},
-                "target_type": "legislator",
-                "platform": "youtube",
-                "comments_history": {"$exists": True, "$ne": []}
-            }
-            
-            # 🔥 優化：使用批量查詢，並添加索引提示
-            # 建議在 MongoDB 中創建索引：db.crawler_data.createIndex({"target": 1, "target_type": 1, "platform": 1})
-            logger.debug(f"批量查詢 {len(legislators)} 位立委的 MongoDB 資料...")
-            doc_count = 0
-            for doc in coll.find(query, {"user_name": 1, "comments_history": 1, "情感標籤": 1, "target": 1}).batch_size(1000):
-                doc_count += 1
-                legislator_name = doc.get("target", "")
-                if not legislator_name or legislator_name not in legislators:
-                    continue
-                
-                user_name = doc.get("user_name", "").strip()
-                if not user_name:
-                    continue
-                
-                comments_history = doc.get("comments_history", [])
-                if not comments_history:
-                    continue
-                
-                current_user = self._normalize_username(user_name)
-                if not current_user:
-                    continue
-                
-                # 載入情感標籤
-                sentiment = doc.get("情感標籤", "").strip().upper()
-                if sentiment in ["POSITIVE", "NEGATIVE", "NEUTRAL"]:
-                    node_sentiments[current_user] = sentiment
-                else:
-                    node_sentiments[current_user] = self._get_user_sentiment(user_name) or "未知"
-                
-                # 處理每個留言
-                for comment in comments_history:
-                    content = comment.get("content", "").strip()
-                    if not content:
-                        continue
-                    
-                    reply_path = comment.get("reply_path", [])
-                    
-                    # 使用虛擬影片 URL（因為 comments_history 中沒有影片資訊）
-                    virtual_video_url = f"mongodb://{legislator_name}/{current_user}"
-                    video_users[virtual_video_url].add(current_user)
-                    
-                    # 統計留言
-                    user_comment_stats[current_user]["comment_targets"].add(virtual_video_url)
-                    user_comment_stats[current_user]["comment_count"] += 1
-                    user_comment_stats[current_user]["valid_comment_count"] += 1
-                    
-                    # 處理回覆關係
-                    if reply_path:
-                        parent_info = reply_path[0]
-                        parent_user_name = parent_info.get("user_name", "").strip()
-                        if parent_user_name:
-                            parent_user = self._normalize_username(parent_user_name)
-                            if parent_user:
-                                video_users[virtual_video_url].add(parent_user)
-                                user_comment_stats[parent_user]["comment_targets"].add(current_user)
-                                user_comment_stats[parent_user]["comment_count"] += 1
-                                user_comment_stats[parent_user]["valid_comment_count"] += 1
-                                
-                                if parent_user not in node_sentiments:
-                                    node_sentiments[parent_user] = self._get_user_sentiment(parent_user_name) or "未知"
-            
-            logger.debug(f"MongoDB 共現圖查詢完成，處理了 {doc_count} 筆文件")
-        
-        # 建立共現邊（優化版本：使用 itertools.combinations）
-        from itertools import combinations
-        user_coappearance: Dict[Tuple[str, str], int] = defaultdict(int)
-        
-        total_videos = len(video_users)
-        processed_videos = 0
-        
-        for video_url, users in video_users.items():
-            users_list = list(users)
-            # 🔥 優化：使用 itertools.combinations 替代嵌套循環
-            for user1, user2 in combinations(users_list, 2):
-                if user1 > user2:
-                    user1, user2 = user2, user1
-                user_coappearance[(user1, user2)] += 1
-            
-            processed_videos += 1
-            # 每處理 1000 個影片顯示進度
-            if processed_videos % 1000 == 0:
-                logger.debug(f"MongoDB 共現邊建立進度: {processed_videos}/{total_videos} ({processed_videos/total_videos*100:.1f}%)")
-        
-        # 將共現邊加入圖中（優化版本：批量添加）
-        # 🔥 優化：先批量添加所有節點，再批量添加邊
-        all_users = set()
-        for user1, user2 in user_coappearance.keys():
-            all_users.add(user1)
-            all_users.add(user2)
-        
-        graph.add_nodes_from(all_users)
-        
-        edges_with_weights = [(user1, user2, {"weight": weight}) 
-                              for (user1, user2), weight in user_coappearance.items()]
-        graph.add_edges_from(edges_with_weights)
-
     def _build_reply_graph_from_mongodb(
         self,
-        graph: nx.Graph,
+        digraph: nx.DiGraph,
         node_sentiments: Dict[str, str],
         user_comment_stats: Dict[str, Dict[str, Any]],
         video_to_legislator: Dict[str, str]
     ) -> None:
         """
-        從 MongoDB comments_history 建立回復圖
+        從 MongoDB comments_history 建立回復圖（有向圖）
         
         Args:
-            graph: 圖對象（會修改）
+            digraph: 有向圖對象（會修改）
             node_sentiments: 情感標籤字典（會修改）
             user_comment_stats: 用戶統計字典（會修改）
             video_to_legislator: 影片到立委的映射（用於過濾）
         """
-        if not self.db:
+        if self.db is None:
             return
         
         coll = self.db["crawler_data"]
@@ -1505,8 +1018,8 @@ class YouTubeModularityAnalyzerFull:
                     node_sentiments[current_user] = self._get_user_sentiment(user_name) or "未知"
                 
                 # 所有用戶都加入圖中作為節點
-                if not graph.has_node(current_user):
-                    graph.add_node(current_user)
+                if not digraph.has_node(current_user):
+                    digraph.add_node(current_user)
                 
                 # 處理每個留言的回覆關係
                 for comment in comments_history:
@@ -1535,16 +1048,16 @@ class YouTubeModularityAnalyzerFull:
                                         node_sentiments[parent_user] = self._get_user_sentiment(parent_user_name) or "未知"
                                     
                                     # 所有父用戶都加入圖中作為節點
-                                    if not graph.has_node(parent_user):
-                                        graph.add_node(parent_user)
+                                    if not digraph.has_node(parent_user):
+                                        digraph.add_node(parent_user)
                                     
-                                    # 建立回復邊（只建立直接父回復的邊，即 i == 0）
+                                    # 建立回復邊（有向：只建立直接父回復的邊，即 i == 0）
                                     # 對於更深層的回復，我們只建立與直接父回復的邊
                                     if i == 0:
-                                        if graph.has_edge(current_user, parent_user):
-                                            graph[current_user][parent_user]["weight"] += 1
+                                        if digraph.has_edge(current_user, parent_user):
+                                            digraph[current_user][parent_user]["weight"] += 1
                                         else:
-                                            graph.add_edge(current_user, parent_user, weight=1)
+                                            digraph.add_edge(current_user, parent_user, weight=1)
                                         
                                         # 統計回覆對象和次數
                                         user_comment_stats[current_user]["comment_targets"].add(parent_user)
@@ -1666,59 +1179,13 @@ class YouTubeModularityAnalyzerFull:
         
         return graph, node_sentiments, user_nodes, video_nodes
 
-    def _build_cocomment_graph_from_bipartite(
-        self,
-        bipartite_graph: nx.Graph,
-        user_nodes: Set[str],
-        node_sentiments: Dict[str, str]
-    ) -> nx.Graph:
-        """
-        從二分圖投影生成共現圖（Bipartite Projection）
-        
-        參數：
-        - bipartite_graph: User-Video 二分圖
-        - user_nodes: 用戶節點集合
-        - node_sentiments: 用戶節點 -> 情感標籤 的映射（保留用於後續分析）
-        
-        返回值：
-        - cocomment_graph: 共現圖（無向圖，只有用戶節點）
-        
-        原理：
-        - 如果兩個用戶都連接到同一個影片，則在他們之間建立邊
-        - 權重 = 共同連接的影片數量
-        
-        這是標準的二部圖投影（Bipartite Projection）
-        
-        文獻依據：
-        - Newman (2001) - Scientific collaboration networks. I. Network construction
-        - Latapy et al. (2008) - Basic notions for the analysis of large two-mode networks
-        """
-        try:
-            # 使用 NetworkX 的二部圖投影函數
-            # 這會自動計算共現邊和權重
-            cocomment_graph = nx.bipartite.weighted_projected_graph(
-                bipartite_graph,
-                user_nodes  # 只投影用戶節點
-            )
-            
-            logger.info(f"從二分圖投影生成共現圖：{cocomment_graph.number_of_nodes()} 個節點，"
-                        f"{cocomment_graph.number_of_edges()} 條邊")
-        except Exception as e:
-            logger.warning(f"無法從二分圖投影生成共現圖: {e}，使用空圖")
-            cocomment_graph = nx.Graph()
-            # 至少保留所有用戶節點
-            for user in user_nodes:
-                cocomment_graph.add_node(user)
-        
-        return cocomment_graph
-
     def _build_reply_graph(
         self,
         youtube_data: List[Dict[str, Any]],
         video_to_legislator: Dict[str, str],
     ) -> Tuple[nx.Graph, Dict[str, str], Dict[str, Dict[str, Any]]]:
         """
-        建立回覆網路（Reply Network）- 補充分析用（對照）
+        建立回覆網路（Reply Network）- 主要分析用
         
         參數：
         - youtube_data: YouTube 影片資料列表（包含留言和回覆）
@@ -1737,16 +1204,18 @@ class YouTubeModularityAnalyzerFull:
            - ❌ 不包含立委節點（立委只是分類標籤）
         
         2. 邊的類型：
-           - user → user：用戶 A 回覆用戶 B（權重 = 回覆次數）
+           - 先建立有向圖記錄回覆關係（A → B：用戶 A 回覆用戶 B）
+           - 轉換為無向圖：A_ij = A_ji = (A→B 的次數 + B→A 的次數)
+           - 權重 = 回覆次數（不管在哪個影片）
         
         3. 意義：
            - 僅保留真實的用戶間回覆關係
-           - 用於對照，驗證共現網路的必要性（通常圖會很稀疏）
+           - 用於計算 Modularity（符合理論假設）
         """
         from collections import defaultdict
         
-        # 建立無向圖（Graph），用於表示用戶之間的回覆關係
-        graph = nx.Graph()
+        # 先建立有向圖（DiGraph）來記錄回覆關係
+        digraph = nx.DiGraph()
         # 儲存每個用戶節點的情感標籤
         node_sentiments: Dict[str, str] = {}
         # 儲存每個用戶的留言統計
@@ -1757,8 +1226,8 @@ class YouTubeModularityAnalyzerFull:
         })
 
         # 🔥 優先從 MongoDB 讀取 comments_history
-        if self.db:
-            self._build_reply_graph_from_mongodb(graph, node_sentiments, user_comment_stats, video_to_legislator)
+        if self.db is not None:
+            self._build_reply_graph_from_mongodb(digraph, node_sentiments, user_comment_stats, video_to_legislator)
         
         # 遍歷所有影片（從 JSON 檔案，向後兼容）
         for video in youtube_data:
@@ -1788,8 +1257,8 @@ class YouTubeModularityAnalyzerFull:
                     node_sentiments[main_user] = main_sentiment
                 
                 # 所有用戶都加入圖中作為節點
-                if not graph.has_node(main_user):
-                    graph.add_node(main_user)
+                if not digraph.has_node(main_user):
+                    digraph.add_node(main_user)
 
                 # 統計留言對象和次數（影片作為留言對象）
                 user_comment_stats[main_user]["comment_targets"].add(video_url)
@@ -1815,19 +1284,19 @@ class YouTubeModularityAnalyzerFull:
                         node_sentiments[reply_user] = reply_sentiment
                     
                     # 所有回覆用戶都加入圖中作為節點
-                    if not graph.has_node(reply_user):
-                        graph.add_node(reply_user)
+                    if not digraph.has_node(reply_user):
+                        digraph.add_node(reply_user)
                     
-                    # 建立回覆邊（user → user）
+                    # 建立回覆邊（有向：user → user）
                     # 如果 parent_user 存在，回復 parent_user；否則回復主留言者
                     target_user = parent_user if parent_user else main_user
                     
                     if reply_user != target_user:
                         # 如果邊已存在，權重加 1；否則建立新邊，權重為 1
-                        if graph.has_edge(reply_user, target_user):
-                            graph[reply_user][target_user]["weight"] += 1
+                        if digraph.has_edge(reply_user, target_user):
+                            digraph[reply_user][target_user]["weight"] += 1
                         else:
-                            graph.add_edge(reply_user, target_user, weight=1)
+                            digraph.add_edge(reply_user, target_user, weight=1)
 
                         # 統計回覆對象和次數
                         user_comment_stats[reply_user]["comment_targets"].add(target_user)
@@ -1836,373 +1305,30 @@ class YouTubeModularityAnalyzerFull:
                 
                 self._process_nested_replies(replies, process_reply_for_reply_graph)
 
+        # 將有向圖轉換為無向圖（用於 Modularity 計算）
+        # A_ij = A_ji = (A→B 的次數 + B→A 的次數)
+        graph = nx.Graph()
+        for u, v, data in digraph.edges(data=True):
+            weight = data.get('weight', 1)
+            if graph.has_edge(u, v):
+                graph[u][v]['weight'] += weight
+            else:
+                graph.add_edge(u, v, weight=weight)
+        
+        # 添加所有節點（確保孤立節點也被包含）
+        graph.add_nodes_from(digraph.nodes())
+
         # 將 set 轉換為 list（用於 JSON 序列化）
         for user, stats in user_comment_stats.items():
             stats["comment_targets"] = list(stats["comment_targets"])
         
         logger.info(f"建立回覆圖：{graph.number_of_nodes()} 個用戶節點，"
-                    f"{graph.number_of_edges()} 條回覆邊")
+                    f"{graph.number_of_edges()} 條回覆邊（無向圖，權重 = 回覆次數總和）")
         
         return graph, node_sentiments, dict(user_comment_stats)
 
     # 注意：Eigenvector 計算已移至 yt_eigenvector.py
     # 此模組專注於 Modularity（Q 值）計算
-    
-    def _calculate_user_pagerank(
-        self,
-        graph: nx.Graph,
-        node_sentiments: Dict[str, str]
-    ) -> Dict[str, float]:
-        """
-        計算每個用戶節點的 PageRank（僅用於影片級分析）
-        
-        注意：此方法僅用於影片級分析，不計算 Eigenvector
-        Eigenvector 計算請使用 yt_eigenvector.py
-        """
-        # 建立有向圖（從無向圖轉換）
-        directed_graph = nx.DiGraph()
-        for u, v, data in graph.edges(data=True):
-            weight = data.get('weight', 1)
-            # 建立雙向邊
-            directed_graph.add_edge(u, v, weight=weight)
-            directed_graph.add_edge(v, u, weight=weight)
-        
-        # 取得所有節點（共現圖中只有用戶節點）
-        user_nodes = list(graph.nodes())
-        num_edges = graph.number_of_edges()
-        
-        if len(user_nodes) == 0:
-            return {}
-        
-        # 初始化結果字典
-        pagerank_results = {}
-        for user in user_nodes:
-            pagerank_results[user] = 0.0
-        
-        # 計算 PageRank
-        try:
-            logger.info(f"  計算 PageRank（{len(user_nodes)} 個節點，{num_edges} 條邊）...")
-            pagerank = nx.pagerank(directed_graph, weight='weight', max_iter=1000)
-            
-            # 檢查計算結果
-            non_zero_count = sum(1 for v in pagerank.values() if v > 0)
-            max_pagerank = max(pagerank.values()) if pagerank else 0.0
-            min_pagerank = min(pagerank.values()) if pagerank else 0.0
-            
-            for user in user_nodes:
-                pagerank_results[user] = pagerank.get(user, 0.0)
-            
-            logger.info(f"  ✅ PageRank 計算完成：{non_zero_count}/{len(user_nodes)} 個用戶有非零值，範圍 [{min_pagerank:.6f}, {max_pagerank:.6f}]")
-        except Exception as e:
-            logger.warning(f"  無法計算 PageRank: {e}，設為 0")
-            import traceback
-            traceback.print_exc()
-            for user in user_nodes:
-                pagerank_results[user] = 0.0
-        
-        return pagerank_results
-
-    # 注意：Eigenvector 計算已移至 yt_eigenvector.py
-    # 此方法已移除，請使用 yt_eigenvector.py 進行 Eigenvector 計算
-
-    def _calculate_user_pagerank(
-        self,
-        graph: nx.Graph,
-        node_sentiments: Dict[str, str]
-    ) -> Dict[str, float]:
-        """
-        計算每個用戶節點的 PageRank
-        
-        參數：
-        - graph: NetworkX 無向圖（共現圖，只有用戶節點）
-        - node_sentiments: 用戶節點 -> 情感標籤 的映射
-        
-        返回值：
-        - {用戶名: pagerank_value}
-        - 所有用戶節點都有值
-        - 如果計算失敗，值設為 0.0
-        
-        邏輯：
-        - 將無向圖轉換為有向圖（雙向邊）
-        - 計算 PageRank（考慮邊權重）
-        """
-        # 建立有向圖（從無向圖轉換）
-        directed_graph = nx.DiGraph()
-        for u, v, data in graph.edges(data=True):
-            weight = data.get('weight', 1)
-            # 建立雙向邊
-            directed_graph.add_edge(u, v, weight=weight)
-            directed_graph.add_edge(v, u, weight=weight)
-        
-        # 取得所有節點（共現圖中只有用戶節點）
-        user_nodes = list(graph.nodes())
-        
-        if len(user_nodes) == 0:
-            logger.warning("  沒有用戶節點，無法計算 PageRank")
-            return {}
-        
-        # 檢查是否有邊
-        num_edges = directed_graph.number_of_edges()
-        if num_edges == 0:
-            logger.warning(f"  圖中沒有邊（{len(user_nodes)} 個節點），PageRank 將全部為 0")
-            return {user: 0.0 for user in user_nodes}
-        
-        # 初始化結果字典
-        pagerank_results = {}
-        for user in user_nodes:
-            pagerank_results[user] = 0.0
-        
-        # 計算 PageRank
-        try:
-            logger.info(f"  計算 PageRank（{len(user_nodes)} 個節點，{num_edges} 條邊）...")
-            pagerank = nx.pagerank(directed_graph, weight='weight', max_iter=1000)
-            
-            # 檢查計算結果
-            non_zero_count = sum(1 for v in pagerank.values() if v > 0)
-            max_pagerank = max(pagerank.values()) if pagerank else 0.0
-            min_pagerank = min(pagerank.values()) if pagerank else 0.0
-            
-            for user in user_nodes:
-                pagerank_results[user] = pagerank.get(user, 0.0)
-            
-            logger.info(f"  ✅ PageRank 計算完成：{non_zero_count}/{len(user_nodes)} 個用戶有非零值，範圍 [{min_pagerank:.6f}, {max_pagerank:.6f}]")
-        except Exception as e:
-            logger.warning(f"  無法計算 PageRank: {e}，設為 0")
-            import traceback
-            traceback.print_exc()
-            for user in user_nodes:
-                pagerank_results[user] = 0.0
-        
-        return pagerank_results
-
-    def _calculate_user_video_affinity(
-        self,
-        bipartite_graph: nx.Graph,
-        user_nodes: Set[str],
-        video_nodes: Set[str]
-    ) -> Dict[str, Dict[str, Any]]:
-        """
-        計算用戶對影片的關注度
-        
-        參數：
-        - bipartite_graph: User-Video 二分圖
-        - user_nodes: 用戶節點集合
-        - video_nodes: 影片節點集合
-        
-        返回值：
-        {
-            用戶名: {
-                "video_count": int,           # 留言的影片數量
-                "total_comments": int,        # 總留言次數
-                "videos": List[str],          # 留言過的影片列表
-                "top_video": Optional[str],    # 最常留言的影片
-            }
-        }
-        """
-        results = {}
-        
-        for user in user_nodes:
-            if user not in bipartite_graph:
-                results[user] = {
-                    "video_count": 0,
-                    "total_comments": 0,
-                    "videos": [],
-                    "top_video": None,
-                }
-                continue
-            
-            # 取得該用戶連接的所有影片
-            connected_videos = []
-            for neighbor in bipartite_graph.neighbors(user):
-                if neighbor in video_nodes:
-                    weight = bipartite_graph[user][neighbor].get('weight', 1)
-                    connected_videos.append((neighbor, weight))
-            
-            # 按權重排序
-            connected_videos.sort(key=lambda x: x[1], reverse=True)
-            
-            results[user] = {
-                "video_count": len(connected_videos),
-                "total_comments": sum(weight for _, weight in connected_videos),
-                "videos": [video for video, _ in connected_videos],
-                "top_video": connected_videos[0][0] if connected_videos else None,
-            }
-        
-        logger.info(f"計算用戶對影片的關注度：{len(results)} 個用戶")
-        
-        return results
-
-    def _calculate_event_support(
-        self,
-        youtube_data: List[Dict[str, Any]],
-        video_to_legislator: Dict[str, str]
-    ) -> Dict[str, Dict[str, Any]]:
-        """
-        計算事件前後支持度
-        
-        參數：
-        - youtube_data: YouTube 影片資料列表（過濾後）
-        - video_to_legislator: 影片網址 -> 立委名稱 的映射
-        
-        返回值：
-        - {事件日期: {"event_title": str, "before_support": float, "after_support": float, "before_positive": int, "before_negative": int, "after_positive": int, "after_negative": int}}
-        """
-        event_support_stats = {}
-        
-        # 收集所有留言及其日期和情感標籤
-        all_comments_with_date = []
-        
-        for video in youtube_data:
-            video_url = video.get("影片網址", "")
-            comments_data = video.get("留言資料", [])
-            
-            for comment_item in comments_data:
-                main_comment = comment_item.get("主留言", {})
-                if not main_comment:
-                    continue
-                
-                main_user_raw = main_comment.get("用戶名", "").strip()
-                main_user = self._normalize_username(main_user_raw)
-                if not main_user:
-                    continue
-                
-                # 取得留言時間
-                comment_time_str = main_comment.get("時間", "") or main_comment.get("留言時間", "")
-                comment_date = self._parse_comment_date(comment_time_str)
-                
-                # 取得情感標籤
-                sentiment = self._get_user_sentiment(main_user_raw)
-                
-                if comment_date:
-                    all_comments_with_date.append({
-                        "date": comment_date,
-                        "sentiment": sentiment,
-                        "user": main_user
-                    })
-                
-                # 處理回覆
-                # 處理回覆（遞歸處理多層次回復）
-                replies = comment_item.get("回覆", [])
-                
-                def process_reply_for_event_support(reply_dict: Dict[str, Any], parent_user: Optional[str]) -> None:
-                    """處理回復，收集日期和情感資訊"""
-                    reply_user_raw = reply_dict.get("回覆留言用戶", "").strip()
-                    if not reply_user_raw:
-                        reply_user_raw = reply_dict.get("回覆留言者", "").strip()
-                    reply_user = self._normalize_username(reply_user_raw)
-                    
-                    if not reply_user:
-                        return
-                    
-                    reply_time_str = reply_dict.get("時間", "")
-                    if not reply_time_str:
-                        reply_time_str = reply_dict.get("回覆留言時間", "")
-                    reply_date = self._parse_comment_date(reply_time_str)
-                    reply_sentiment = self._get_user_sentiment(reply_user_raw)
-                    
-                    if reply_date:
-                        all_comments_with_date.append({
-                            "date": reply_date,
-                            "sentiment": reply_sentiment,
-                            "user": reply_user
-                        })
-                
-                self._process_nested_replies(replies, process_reply_for_event_support)
-        
-        # 對每個事件計算前後支持度
-        logger.info(f"  開始計算事件支持度，共有 {len(COMMON_EVENTS)} 個事件，已收集 {len(all_comments_with_date)} 筆有日期的留言")
-        
-        for event in COMMON_EVENTS:
-            event_date_str = event["date"]
-            event_title = event["title"]
-            
-            try:
-                event_date = datetime.strptime(event_date_str, "%Y-%m-%d").date()
-            except Exception as e:
-                logger.warning(f"  無法解析事件日期 {event_date_str}: {e}")
-                continue
-            
-            # 事件前一個月（精確的一個月，例如：06/11-07/11）
-            # 計算前一個月的開始日期（事件日期的前一個月同一天）
-            if event_date.month == 1:
-                before_start = event_date.replace(year=event_date.year - 1, month=12)
-            else:
-                before_start = event_date.replace(month=event_date.month - 1)
-            before_end = event_date  # 事件日期（不包含）
-            
-            # 事件後一個月（精確的一個月，例如：07/11-08/11）
-            # 計算後一個月的結束日期（事件日期的後一個月同一天）
-            after_start = event_date  # 事件日期（包含）
-            if event_date.month == 12:
-                after_end = event_date.replace(year=event_date.year + 1, month=1)
-            else:
-                after_end = event_date.replace(month=event_date.month + 1)
-            
-            # 過濾留言
-            before_comments = [c for c in all_comments_with_date if before_start <= c["date"] < before_end]
-            after_comments = [c for c in all_comments_with_date if after_start <= c["date"] < after_end]
-            
-            # 計算支持度
-            before_positive = len([c for c in before_comments if c["sentiment"] == "POSITIVE"])
-            before_negative = len([c for c in before_comments if c["sentiment"] == "NEGATIVE"])
-            before_total = before_positive + before_negative
-            before_support = (before_positive / before_total * 100) if before_total > 0 else 0.0
-            
-            after_positive = len([c for c in after_comments if c["sentiment"] == "POSITIVE"])
-            after_negative = len([c for c in after_comments if c["sentiment"] == "NEGATIVE"])
-            after_total = after_positive + after_negative
-            after_support = (after_positive / after_total * 100) if after_total > 0 else 0.0
-            
-            logger.debug(f"  事件 {event_title} ({event_date_str}): 前 [{before_start} - {before_end}): {before_total} 筆留言 (POSITIVE: {before_positive}, NEGATIVE: {before_negative}, 支持度: {before_support:.2f}%); 後 [{after_start} - {after_end}): {after_total} 筆留言 (POSITIVE: {after_positive}, NEGATIVE: {after_negative}, 支持度: {after_support:.2f}%)")
-            
-            event_support_stats[event_date_str] = {
-                "event_title": event_title,
-                "event_date": event_date_str,
-                "before_support": before_support,
-                "after_support": after_support,
-                "before_positive": before_positive,
-                "before_negative": before_negative,
-                "after_positive": after_positive,
-                "after_negative": after_negative,
-                "before_total": before_total,
-                "after_total": after_total
-            }
-        
-        return event_support_stats
-
-    def _parse_comment_date(self, time_str: str) -> Optional[date]:
-        """
-        解析留言日期
-        
-        參數：
-        - time_str: 時間字符串（可能是 ISO 格式或相對時間）
-        
-        返回值：
-        - date 對象或 None
-        """
-        import re
-        
-        if not time_str:
-            return None
-        
-        try:
-            # 格式1: ISO 格式 "2024-01-01T00:00:00Z"
-            if 'T' in time_str and ('Z' in time_str or '+' in time_str):
-                dt = datetime.fromisoformat(time_str.replace('Z', '+00:00').split('+')[0])
-                return dt.date()
-            
-            # 格式2: 日期格式 "2024-01-01"
-            if re.match(r'\d{4}-\d{2}-\d{2}', time_str):
-                return datetime.strptime(time_str.split('T')[0], "%Y-%m-%d").date()
-            
-            # 格式3: 相對時間 "4 個月前"、"2 小時前" 等
-            # 這裡簡化處理，如果無法解析則返回 None
-            # 實際應用中可能需要更複雜的相對時間解析
-            
-        except Exception as e:
-            logger.debug(f"無法解析時間字符串 '{time_str}': {e}")
-        
-        return None
 
     @staticmethod
     def _compute_modularity_by_sentiment(
@@ -2211,10 +1337,13 @@ class YouTubeModularityAnalyzerFull:
         sentiment_filter: Optional[str] = None
     ) -> Tuple[float, float, Dict[str, List[str]], Dict[str, int]]:
         """
-        手動計算真正的雙社群 Modularity（POSITIVE vs NEGATIVE）
+        [優化版] 計算結構化 Modularity
+        
+        🔥 關鍵修正：sentiment 只用來「選人」，community 要「重新用演算法算」
+        使用 Louvain 演算法自動偵測社群結構，並使用 NetworkX 內建函數計算 Q 值（速度提升 10~50 倍）
         
         參數：
-        - graph: NetworkX 無向圖（共現圖，只有用戶節點，邊是共現關係）
+        - graph: NetworkX 無向圖（回覆圖，只有用戶節點，邊是回覆關係）
         - node_sentiments: 用戶節點 -> 情感標籤 的映射
         - sentiment_filter: 情感過濾（"POSITIVE" 只計算正面，"NEGATIVE" 只計算負面，None 計算總體）
         
@@ -2222,647 +1351,244 @@ class YouTubeModularityAnalyzerFull:
         - (modularity 值, 矩陣密度, 按社群分組的節點列表, 邊分佈統計)
           - modularity 值：Q 值，範圍通常在 -1 到 1 之間
           - 矩陣密度：實際邊數 / 最大可能邊數
-          - 按社群分組的節點列表：{情感標籤: [節點列表]}
+          - 按社群分組的節點列表：{社群標籤: [節點列表]}
           - 邊分佈統計：{邊類型: 數量}
         
-        公式（手動計算，不使用 NetworkX）：
-        Q = (1/2m) × Σ [A_uv - (k_u × k_v)/(2m)] × δ(c_u, c_v)
-        
-        其中：
-        - m：總邊權重（所有共現邊的權重總和）
-        - A_uv：邊 (u, v) 的實際權重（兩用戶共同出現的影片數量）
-        - k_u, k_v：節點 u 和 v 的度數（連接的邊權重總和）
-        - δ(c_u, c_v)：Kronecker Delta 函數
-          - = 1 當 u 和 v 屬於同一社群（都是 POSITIVE 或都是 NEGATIVE）
-          - = 0 當 u 和 v 屬於不同社群或包含 NEUTRAL/找不到標籤的用戶
+        🔥 關鍵邏輯（三層結構）：
+        1. 資料篩選層：sentiment_filter 用來「選人」（只保留該情感的節點和相關邊）
+        2. 網路結構層：A_ij（回覆關係）反映真實的用戶間互動
+        3. 社群定義層：
+           - 當 sentiment_filter=None（Q₁ - 整體）：使用 sentiment 作為社群標籤（POSITIVE vs NEGATIVE）
+           - 當 sentiment_filter="POSITIVE"（Q₂）或 "NEGATIVE"（Q₃）：
+             * 在子圖上使用 Louvain 演算法重新進行社群偵測
+             * 找出互動結構自己長出來的社群（可能有多個小圈圈）
+             * 用偵測出的社群標籤計算 Modularity
         
         意義：
-        - Q > 0：同立場用戶傾向在同一影片下留言（分群明顯，同溫層效應）
-        - Q ≈ 0：用戶留言分布接近隨機（沒有明顯分群）
-        - Q < 0：對立陣營反而常在同一影片下留言（POSITIVE 常與 NEGATIVE 共現）
-        
-        注意：
-        - 完全手動計算，不使用 NetworkX 的 modularity 函數
-        - 只有當存在至少兩個社群時才能計算分離度
-        - 基於共現網路（Co-Comment Network），反映「議題場域」中的輿論聚集
+        - Q > 0：同社群用戶傾向彼此回覆（分群明顯，組織性高）
+        - Q ≈ 0：用戶回覆分布接近隨機（沒有明顯分群）
+        - Q < 0：不同社群反而常互回覆（跨社群互動多）
         """
-        # 如果圖中沒有節點，直接返回 0
-        if graph.number_of_nodes() == 0:
+        # 0. 基礎檢查
+        if graph.number_of_nodes() == 0 or graph.number_of_edges() == 0:
             return 0.0, 0.0, {}, {}
 
-        # 取得所有節點（共現圖中只有用戶節點）
-        user_nodes = set(graph.nodes())
-        
-        # 如果指定了情感過濾，只保留該情感的節點和相關邊
+        # 1. 建立分析用的子圖
         if sentiment_filter:
-            filtered_nodes = {node for node in user_nodes if node_sentiments.get(node) == sentiment_filter}
-            if not filtered_nodes:
+            # 只保留特定立場的節點（資料篩選層）
+            filtered_nodes = {n for n in graph.nodes() if node_sentiments.get(n) == sentiment_filter}
+            if len(filtered_nodes) < 2:
                 return 0.0, 0.0, {}, {}
-            # 建立子圖（只包含該情感的節點）
-            graph = graph.subgraph(filtered_nodes).copy()
-            user_nodes = filtered_nodes
+            G_analyze = graph.subgraph(filtered_nodes).copy()
+        else:
+            # 分析全圖
+            G_analyze = graph
 
-        # 計算總邊數 m（權重總和）
-        # 共現圖中只有用戶-用戶邊，沒有影片節點
-        total_weight = 0
-        for u, v, data in graph.edges(data=True):
-            total_weight += data.get('weight', 1)
-        m = total_weight
-
-        # 根據情感標籤將用戶節點劃分為不同社群
-        positive_community = {node for node in user_nodes if node_sentiments.get(node) == "POSITIVE"}
-        negative_community = {node for node in user_nodes if node_sentiments.get(node) == "NEGATIVE"}
-        neutral_community = {node for node in user_nodes if node_sentiments.get(node) == "NEUTRAL"}
-
-        # 建立社群列表（只包含有節點的社群）
-        communities = []
-        if len(positive_community) > 0:
-            communities.append(positive_community)
-        if len(negative_community) > 0:
-            communities.append(negative_community)
-        if len(neutral_community) > 0:
-            communities.append(neutral_community)
-
-        # 如果沒有任何社群，返回 0
-        if len(communities) == 0:
+        # 移除孤立點（這很重要，孤立點沒意義且會干擾計算）
+        G_analyze = G_analyze.copy()
+        G_analyze.remove_nodes_from(list(nx.isolates(G_analyze)))
+        
+        if G_analyze.number_of_nodes() == 0:
+            return 0.0, 0.0, {}, {}
+        
+        if G_analyze.number_of_edges() == 0:
             return 0.0, 0.0, {}, {}
 
-        # 統計邊的分佈（用於後續分析和輸出）
-        positive_edges = 0  # POSITIVE 用戶之間的邊
-        negative_edges = 0  # NEGATIVE 用戶之間的邊
-        cross_edges = 0     # POSITIVE ↔ NEGATIVE 之間的邊
-        neutral_edges = 0   # 包含 NEUTRAL 或找不到標籤的邊
-        
-        # 遍歷所有邊，根據兩端節點的情感標籤分類
-        # 共現圖中只有用戶-用戶邊，沒有影片節點
-        for u, v, data in graph.edges(data=True):
-            weight = data.get('weight', 1)  # 邊的權重
-            
-            # 兩個都是用戶節點，參與 modularity 計算
-            u_sentiment = node_sentiments.get(u)  # 節點 u 的情感標籤
-            v_sentiment = node_sentiments.get(v)  # 節點 v 的情感標籤
-            
-            # 分類邊的類型（只考慮用戶-用戶邊）
-            if u_sentiment == "POSITIVE" and v_sentiment == "POSITIVE":
-                positive_edges += weight  # POSITIVE 內部邊
-            elif u_sentiment == "NEGATIVE" and v_sentiment == "NEGATIVE":
-                negative_edges += weight  # NEGATIVE 內部邊
-            elif u_sentiment == "NEUTRAL" or v_sentiment == "NEUTRAL":
-                # 包含 NEUTRAL 的邊（可能是 POSITIVE-NEUTRAL 或 NEGATIVE-NEUTRAL）
-                neutral_edges += weight
-            elif u_sentiment and v_sentiment:
-                # POSITIVE 與 NEGATIVE 之間的跨社群邊（兩個都有情感標籤且不同）
-                cross_edges += weight
+        try:
+            # 2. 🔥 核心：使用 Louvain 自動偵測社群（Community Detection）
+            # 這代表我們看的是「互動結構自然形成的群聚」，而非人為標籤
+            if sentiment_filter:
+                # 情況 1：有 sentiment_filter（Q₂ 或 Q₃）
+                # 在子圖上重新進行社群偵測，找出互動結構自己長出來的社群
+                try:
+                    # 優先使用 louvain_communities（NetworkX 2.6+）
+                    if hasattr(nx.community, 'louvain_communities'):
+                        communities_list = list(nx.community.louvain_communities(
+                            G_analyze, weight='weight', seed=42
+                        ))
+                    # 如果沒有，嘗試使用 greedy_modularity_communities
+                    elif hasattr(nx.community, 'greedy_modularity_communities'):
+                        communities_list = list(nx.community.greedy_modularity_communities(
+                            G_analyze, weight='weight'
+                        ))
+                    # 如果都沒有，使用連通分量作為社群
+                    else:
+                        communities_list = [set(comp) for comp in nx.connected_components(G_analyze)]
+                        logger.info(f"使用連通分量作為社群（共 {len(communities_list)} 個連通分量）")
+                except Exception as e:
+                    logger.warning(f"社群偵測失敗: {e}，回退到連通分量")
+                    communities_list = [set(comp) for comp in nx.connected_components(G_analyze)]
+                
+                if len(communities_list) < 2:
+                    logger.info(f"Modularity 計算：在 {sentiment_filter} 子圖中只偵測到 {len(communities_list)} 個社群，無法計算分離度，Q = 0")
+                    return 0.0, 0.0, {}, {}
             else:
-                # 包含找不到情感標籤的用戶的邊，歸類為 neutral_edges
-                neutral_edges += weight
-        
-        edge_distribution = {
-            "positive_internal": positive_edges,
-            "negative_internal": negative_edges,
-            "cross_community": cross_edges,
-            "neutral_involved": neutral_edges,
-        }
-        
-        logger.info(f"邊分佈：POSITIVE內部={positive_edges}, NEGATIVE內部={negative_edges}, "
-                   f"跨社群(P-N)={cross_edges}, 含NEUTRAL={neutral_edges}, 總邊數={m}")
+                # 情況 2：沒有 sentiment_filter（Q₁ - 整體）
+                # 🔥 關鍵修正：確保所有節點都被涵蓋
+                nodes_in_graph = set(G_analyze.nodes())
+                
+                # 使用 sentiment 作為社群標籤（POSITIVE vs NEGATIVE vs NEUTRAL vs OTHER）
+                positive_community = {n for n in nodes_in_graph if node_sentiments.get(n) == "POSITIVE"}
+                negative_community = {n for n in nodes_in_graph if node_sentiments.get(n) == "NEGATIVE"}
+                neutral_community = {n for n in nodes_in_graph if node_sentiments.get(n) == "NEUTRAL"}
+                
+                # 將剩下的所有節點（未知、標籤遺失）歸類為「其他」
+                other_community = nodes_in_graph - positive_community - negative_community - neutral_community
+                
+                # 只有非空的社群才能放進 list
+                communities_list = []
+                if positive_community:
+                    communities_list.append(positive_community)
+                if negative_community:
+                    communities_list.append(negative_community)
+                if neutral_community:
+                    communities_list.append(neutral_community)
+                if other_community:
+                    communities_list.append(other_community)
+                
+                # 驗證所有節點都被包含
+                total_nodes_in_communities = sum(len(comm) for comm in communities_list)
+                if total_nodes_in_communities != len(nodes_in_graph):
+                    logger.warning(f"⚠️  節點數不一致：圖中有 {len(nodes_in_graph)} 個節點，但社群中只有 {total_nodes_in_communities} 個節點")
+                    # 找出遺漏的節點並加入「其他」社群
+                    covered_nodes = set()
+                    for comm in communities_list:
+                        covered_nodes.update(comm)
+                    missing_nodes = nodes_in_graph - covered_nodes
+                    if missing_nodes:
+                        if other_community:
+                            # 如果已有「其他」社群，將遺漏節點加入
+                            communities_list[-1].update(missing_nodes)
+                        else:
+                            # 如果沒有「其他」社群，創建一個
+                            communities_list.append(missing_nodes)
+                
+                if len(communities_list) < 2:
+                    logger.info("Modularity 計算：只有一個社群，無法計算分離度，Q = 0")
+                    return 0.0, 0.0, {}, {}
+            
+            # 3. 🔥 核心：使用 NetworkX 內建函數極速計算 Q 值
+            # 這比手動 Python 迴圈快 10~50 倍（使用 C 語言底層優化）
+            
+            # 調試資訊：檢查圖的結構
+            total_weight = sum(data.get('weight', 1) for _, _, data in G_analyze.edges(data=True))
+            n_nodes = G_analyze.number_of_nodes()
+            n_edges = G_analyze.number_of_edges()
+            max_possible_edges = n_nodes * (n_nodes - 1) / 2
+            edge_density = n_edges / max_possible_edges if max_possible_edges > 0 else 0.0
+            
+            logger.info(f"Modularity 計算前檢查：節點數={n_nodes}, 邊數={n_edges}, 總權重={total_weight}, 邊密度={edge_density:.6f}, 社群數={len(communities_list)}")
+            
+            # 檢查每個社群的大小和內部邊數
+            for i, comm in enumerate(communities_list):
+                comm_nodes = len(comm)
+                comm_edges = sum(1 for u, v in G_analyze.edges() if u in comm and v in comm)
+                comm_weight = sum(data.get('weight', 1) for u, v, data in G_analyze.edges(data=True) if u in comm and v in comm)
+                logger.info(f"  社群 {i}: {comm_nodes} 個節點, {comm_edges} 條內部邊, 總權重={comm_weight}")
+            
+            # 檢查圖是否過於稀疏（邊密度 < 0.001 通常表示圖過於稀疏）
+            if edge_density < 0.001 and n_nodes > 100:
+                logger.warning(f"⚠️  圖過於稀疏（邊密度={edge_density:.6f}），這可能導致 Q 值異常高")
+            
+            modularity_value = nx.community.modularity(G_analyze, communities_list, weight='weight')
+            
+            # 檢查 Q 值是否異常高（> 0.9 通常表示圖結構有問題）
+            if modularity_value > 0.9:
+                logger.warning(f"⚠️  Q 值異常高 ({modularity_value:.6f})，可能原因：")
+                logger.warning(f"   1. 圖過於稀疏（邊密度={edge_density:.6f}）")
+                logger.warning(f"   2. 大部分節點屬於同一個社群")
+                logger.warning(f"   3. 跨社群的邊很少")
+                # 計算跨社群邊的比例
+                intra_edges = 0
+                inter_edges = 0
+                intra_weight = 0
+                inter_weight = 0
+                for u, v, data in G_analyze.edges(data=True):
+                    weight = data.get('weight', 1)
+                    u_comm = None
+                    v_comm = None
+                    for i, comm in enumerate(communities_list):
+                        if u in comm:
+                            u_comm = i
+                        if v in comm:
+                            v_comm = i
+                    if u_comm == v_comm:
+                        intra_edges += 1
+                        intra_weight += weight
+                    else:
+                        inter_edges += 1
+                        inter_weight += weight
+                total_edges = n_edges
+                if total_edges > 0:
+                    logger.warning(f"   內部邊: {intra_edges} ({intra_weight} 權重), 跨社群邊: {inter_edges} ({inter_weight} 權重)")
+                    logger.warning(f"   內部邊比例: {intra_edges/total_edges*100:.2f}%, 內部權重比例: {intra_weight/total_weight*100:.2f}%")
+            
+            # 4. 整理輸出格式
+            communities_output = {}
+            if sentiment_filter:
+                # 當有 sentiment_filter 時，輸出偵測到的社群（用數字編號）
+                for i, comm in enumerate(communities_list):
+                    communities_output[f"{sentiment_filter}_Community_{i}"] = sorted(list(comm))
+            else:
+                # 當沒有 sentiment_filter 時，輸出 sentiment 社群
+                # 按照 POSITIVE、NEGATIVE、NEUTRAL、OTHER 的順序輸出
+                for comm in communities_list:
+                    # 判斷這個社群主要是哪種 sentiment
+                    comm_sentiments = [node_sentiments.get(n) for n in comm if node_sentiments.get(n)]
+                    if comm_sentiments:
+                        main_sentiment = max(set(comm_sentiments), key=comm_sentiments.count)
+                        communities_output[main_sentiment] = sorted(list(comm))
+                    else:
+                        # 如果社群中所有節點都沒有標籤，歸類為 OTHER
+                        communities_output["OTHER"] = sorted(list(comm))
 
-        # ============================================================
-        # 🔹 Modularity (Q) 計算步驟詳解
-        # ============================================================
-        # 公式：Q = (1/2m) × Σ [A_ij - (k_i × k_j)/(2m)] × δ(c_i, c_j)
-        # 
-        # 變數說明（針對共現網路）：
-        # - i, j：兩個用戶節點（在代碼中記為 u, v）
-        # - A_ij（A_uv）：邊 (i, j) 的實際權重
-        #   * 在共現圖中 = 用戶 i 和用戶 j 共同出現的影片數量
-        #   * 例如：如果用戶 A 和用戶 B 在 3 個影片下都留言，則 A_AB = 3
-        # - k_i, k_j（k_u, k_v）：節點 i 和 j 的度數（連接的邊權重總和）
-        #   * k_i = 用戶 i 與所有其他用戶共同出現的總次數
-        #   * 例如：用戶 A 與用戶 B 共同出現 3 次，與用戶 C 共同出現 2 次，則 k_A = 3 + 2 = 5
-        #   * 注意：k_i 不是用戶 i 的留言總數，而是該用戶與其他用戶共現的總次數
-        # - m：總邊權重（所有邊的權重總和）
-        #   * m = Σ A_ij（所有邊的權重相加）
-        #   * 例如：如果有 3 條邊，權重分別是 2, 3, 1，則 m = 2 + 3 + 1 = 6
-        # - 2m：總邊權重的兩倍（用於正規化）
-        #   * 注意：2m 不是節點數，而是邊權重總和的兩倍
-        # 
-        # 計算原理：
-        # 1. A_ij：邊 (i, j) 的實際權重（兩用戶共同出現的影片數量）
-        # 2. (k_i × k_j)/(2m)：在隨機圖中，邊 (i, j) 的預期權重
-        #    - 這是在隨機分配邊的情況下，兩個節點之間預期會有的權重
-        #    - k_i × k_j 表示兩個節點的「連接潛力」
-        #    - 除以 2m 進行正規化
-        # 3. A_ij - (k_i × k_j)/(2m)：實際與預期的差異
-        #    - 如果 > 0：實際互動比隨機預期多（同社群傾向）
-        #    - 如果 < 0：實際互動比隨機預期少（跨社群傾向）
-        # 4. δ(c_i, c_j)：Kronecker Delta 函數
-        #    - = 1 當 i 和 j 屬於同一社群（都是 POSITIVE 或都是 NEGATIVE）
-        #    - = 0 當 i 和 j 屬於不同社群或包含 NEUTRAL/找不到標籤
-        # 5. 只累加同社群邊的貢獻（δ = 1）
-        # 6. 最後除以 (2m) 正規化，得到 Q 值（範圍通常在 -1 到 1 之間）
-        #
-        # Q 值意義：
-        # - Q > 0：同立場用戶傾向彼此互動（分群明顯，同溫層效應）
-        # - Q ≈ 0：互動接近隨機分布
-        # - Q < 0：對立陣營反而常互嗆（POSITIVE 常與 NEGATIVE 互動）
-        # ============================================================
-        
-        if m == 0:
-            # 如果沒有邊，Modularity 為 0
-            modularity_value = 0.0
-            logger.info("Modularity 計算：沒有邊，Q = 0")
-        elif len(communities) == 1:
-            # 只有一個社群，無法計算分離度（需要至少兩個社群）
-            modularity_value = 0.0
-            logger.info("Modularity 計算：只有一個社群，無法計算分離度，Q = 0")
-        else:
-            # ========== 步驟 1：計算所有用戶節點的度數 ==========
-            # 度數 k_i = 節點 i 連接的所有邊的權重總和
-            # 共現圖中只有用戶-用戶邊，沒有影片節點
-            node_degrees = {}
-            for node in user_nodes:
-                # 計算該節點連接的所有邊的權重總和
-                degree = 0
-                for neighbor in graph.neighbors(node):
-                    edge_data = graph.get_edge_data(node, neighbor)
-                    if edge_data:
-                        degree += edge_data.get('weight', 1)
-                node_degrees[node] = degree
+            # 5. 計算矩陣密度（輔助指標）
+            n = G_analyze.number_of_nodes()
+            actual_edges = G_analyze.number_of_edges()
+            max_edges = n * (n - 1) / 2
+            density = actual_edges / max_edges if max_edges > 0 else 0.0
+
+            # 6. 統計邊的類型（為了相容舊格式回傳）
+            positive_edges = 0
+            negative_edges = 0
+            cross_edges = 0
+            neutral_edges = 0
             
-            logger.debug(f"Modularity 計算：已計算 {len(node_degrees)} 個節點的度數")
-            
-            # ========== 步驟 2：手動計算 Q 值 ==========
-            # 遍歷所有邊，累加每條邊對 Q 值的貢獻
-            q_sum = 0.0
-            edge_count = 0
-            same_community_edges = 0
-            
-            for u, v, data in graph.edges(data=True):
-                # 共現圖中只有用戶-用戶邊，沒有影片節點
-                edge_count += 1
-                weight = data.get('weight', 1)  # 邊的實際權重 A_uv
+            for u, v, data in G_analyze.edges(data=True):
+                weight = data.get('weight', 1)
                 u_sentiment = node_sentiments.get(u)
                 v_sentiment = node_sentiments.get(v)
                 
-                # ========== 步驟 2.1：計算 δ(c_u, c_v) ==========
-                # δ = 1 如果同社群（都是 POSITIVE 或都是 NEGATIVE）
-                # 注意：找不到情感標籤的用戶或 NEUTRAL 與其他社群互動時，δ = 0
-                if u_sentiment and v_sentiment and u_sentiment == v_sentiment and u_sentiment in ["POSITIVE", "NEGATIVE"]:
-                    delta = 1.0  # 同社群
-                    same_community_edges += 1
+                if u_sentiment == "POSITIVE" and v_sentiment == "POSITIVE":
+                    positive_edges += weight
+                elif u_sentiment == "NEGATIVE" and v_sentiment == "NEGATIVE":
+                    negative_edges += weight
+                elif u_sentiment == "NEUTRAL" or v_sentiment == "NEUTRAL":
+                    neutral_edges += weight
+                elif u_sentiment and v_sentiment and u_sentiment != v_sentiment:
+                    cross_edges += weight
                 else:
-                    delta = 0.0  # 不同社群或包含 NEUTRAL/找不到標籤
-                
-                # ========== 步驟 2.2：計算期望值 ==========
-                # 期望值 = (k_u × k_v) / (2m)
-                # 這是在隨機圖中，兩個節點之間預期會有的邊權重
-                k_u = node_degrees.get(u, 0)  # 節點 u 的度數
-                k_v = node_degrees.get(v, 0)  # 節點 v 的度數
-                expected = (k_u * k_v) / (2 * m) if m > 0 else 0.0
-                
-                # ========== 步驟 2.3：累加貢獻 ==========
-                # 貢獻 = (實際權重 - 預期權重) × δ
-                # 只有同社群的邊才會貢獻（δ = 1）
-                contribution = (weight - expected) * delta
-                q_sum += contribution
+                    neutral_edges += weight
             
-            # ========== 步驟 3：正規化得到最終 Q 值 ==========
-            # Q = q_sum / (2m)
-            modularity_value = q_sum / (2 * m) if m > 0 else 0.0
+            edge_stats = {
+                "positive_internal": positive_edges,
+                "negative_internal": negative_edges,
+                "cross_community": cross_edges,
+                "neutral_involved": neutral_edges,
+            }
             
-            logger.info(f"Modularity 計算完成：總邊數={edge_count}, 同社群邊數={same_community_edges}, "
-                       f"q_sum={q_sum:.6f}, m={m:.1f}, Q={modularity_value:.6f}")
+            total_edges = sum(edge_stats.values())
+            logger.info(f"邊分佈：POSITIVE內部={positive_edges}, NEGATIVE內部={negative_edges}, "
+                       f"跨社群(P-N)={cross_edges}, 含NEUTRAL={neutral_edges}, 總邊數={total_edges}")
+            logger.info(f"Modularity 計算完成：偵測到 {len(communities_list)} 個社群，Q={modularity_value:.6f}")
 
-        # 計算矩陣密度（實際邊數 / 最大可能邊數）
-        # 用於評估用戶網絡的連通程度
-        # 共現圖中只有用戶節點
-        n_user_nodes = len(user_nodes)
-        # 計算實際的邊數（所有邊都是用戶-用戶邊）
-        actual_edges = graph.number_of_edges()
-        max_possible_edges = n_user_nodes * (n_user_nodes - 1) / 2  # 完全圖的邊數
-        matrix_density = actual_edges / max_possible_edges if max_possible_edges > 0 else 0.0
+            return float(modularity_value), float(density), communities_output, edge_stats
 
-        # 輸出社群資訊
-        communities_output = {}
-        if len(positive_community) > 0:
-            communities_output["POSITIVE"] = sorted(list(positive_community))
-        if len(negative_community) > 0:
-            communities_output["NEGATIVE"] = sorted(list(negative_community))
-        if len(neutral_community) > 0:
-            communities_output["NEUTRAL"] = sorted(list(neutral_community))
-
-        return float(modularity_value), float(matrix_density), communities_output, edge_distribution
-
-    def _analyze_single_legislator(
-        self,
-        legislator_name: str,
-        legislator_videos: List[Dict[str, Any]],
-    ) -> Dict[str, Any]:
-        """
-        分析單一立委的資料
-        
-        參數：
-        - legislator_name: 立委名稱
-        - legislator_videos: 該立委的所有影片資料列表
-        
-        返回值：
-        - 包含分析結果的字典，包含：
-          - Modularity 值、節點數、邊數、社群分佈、邊分佈統計等
-        
-        功能：
-        - 建立該立委的互動圖
-        - 計算 Modularity 值
-        - 統計社群分佈和邊分佈
-        - 計算各種比例指標
-        """
-        # 建立 影片網址 -> 立委名稱 的映射（用於建圖時識別影片屬於哪位立委）
-        video_to_legislator = {video.get("影片網址", ""): legislator_name for video in legislator_videos}
-        
-        # 🔹 步驟 1：計算「沒過濾」的 Q 值（使用原始資料）
-        logger.info(f"{legislator_name}: 開始計算沒過濾的 Q 值...")
-        graph_no_filter, node_sentiments_no_filter, _ = self._build_cocomment_graph(legislator_videos, video_to_legislator)
-        
-        # 計算沒過濾的三個 Q 值：總體、正面、負面
-        modularity_no_filter = 0.0
-        modularity_positive_no_filter = 0.0
-        modularity_negative_no_filter = 0.0
-        
-        if graph_no_filter.number_of_nodes() > 0:
-            # 總體 Q 值（沒過濾）
-            modularity_no_filter, _, _, _ = self._compute_modularity_by_sentiment(
-                graph_no_filter, node_sentiments_no_filter, sentiment_filter=None
-            )
-            logger.info(f"{legislator_name}: 沒過濾的總體 Q 值 = {modularity_no_filter:.6f}")
-            
-            # 正面 Q 值（沒過濾）
-            modularity_positive_no_filter, _, _, _ = self._compute_modularity_by_sentiment(
-                graph_no_filter, node_sentiments_no_filter, sentiment_filter="POSITIVE"
-            )
-            logger.info(f"{legislator_name}: 沒過濾的正面 Q 值 = {modularity_positive_no_filter:.6f}")
-            
-            # 負面 Q 值（沒過濾）
-            modularity_negative_no_filter, _, _, _ = self._compute_modularity_by_sentiment(
-                graph_no_filter, node_sentiments_no_filter, sentiment_filter="NEGATIVE"
-            )
-            logger.info(f"{legislator_name}: 沒過濾的負面 Q 值 = {modularity_negative_no_filter:.6f}")
-        else:
-            logger.warning(f"{legislator_name}: 沒過濾的圖中沒有節點")
-        
-        # 🔹 步驟 2：檢測並過濾機器人或大量重複發言
-        # 使用平均值 + 3標準差作為閾值，移除發言次數異常的用戶
-        filtered_videos, spam_stats = self._detect_and_filter_spam(legislator_videos, video_to_legislator)
-        
-        logger.info(f"{legislator_name}: 過濾前總留言數={spam_stats['total_comments']}, "
-                   f"過濾後有效留言數={spam_stats['valid_comments']}, "
-                   f"過濾用戶數={spam_stats['filtered_users']}, "
-                   f"過濾相似留言數={spam_stats.get('filtered_similar_comments', 0)}")
-        
-        # 🔹 步驟 3：建立三種圖（二分圖、共現圖、回覆圖）
-        # 3.1 建立 User-Video 二分圖（基礎圖）
-        logger.info(f"{legislator_name}: 開始建立 User-Video 二分圖...")
-        bipartite_graph, node_sentiments, user_nodes, video_nodes = self._build_bipartite_graph(
-            filtered_videos, video_to_legislator
-        )
-        
-        # 如果圖中沒有節點，跳過分析
-        if len(user_nodes) == 0:
-            logger.warning(f"{legislator_name}: 過濾後沒有用戶節點，跳過")
-            return None
-        
-        logger.info(f"{legislator_name}: 二分圖建圖完成 - {len(user_nodes)} 個用戶節點，{len(video_nodes)} 個影片節點，{bipartite_graph.number_of_edges()} 條邊")
-        
-        # 3.2 從二分圖投影生成共現圖（主要分析用）
-        logger.info(f"{legislator_name}: 從二分圖投影生成共現圖...")
-        graph = self._build_cocomment_graph_from_bipartite(bipartite_graph, user_nodes, node_sentiments)
-        logger.info(f"{legislator_name}: 共現圖建圖完成 - {graph.number_of_nodes()} 個用戶節點，{graph.number_of_edges()} 條共現邊")
-        
-        # 3.3 建立回覆網路作為對照（驗證稀疏度）
-        logger.info(f"{legislator_name}: 建立回覆網路...")
-        graph_reply, node_sentiments_reply, user_comment_stats = self._build_reply_graph(filtered_videos, video_to_legislator)
-        logger.info(f"{legislator_name}: 回覆圖建圖完成 - {graph_reply.number_of_nodes()} 個用戶節點，{graph_reply.number_of_edges()} 條回覆邊（對照用）")
-        
-        # 計算「有過濾」的 Modularity 及相關指標（共現圖）
-        # 1. 總體 Q 值（不分支持、反對）
-        modularity_value, matrix_density, communities, edge_distribution = self._compute_modularity_by_sentiment(
-            graph, node_sentiments, sentiment_filter=None
-        )
-        logger.info(f"{legislator_name}: 共現圖 Q 值（總體） = {modularity_value:.6f}")
-        
-        # 2. 正面（反對罷免）Q 值
-        modularity_positive, _, communities_positive, edge_distribution_positive = self._compute_modularity_by_sentiment(
-            graph, node_sentiments, sentiment_filter="POSITIVE"
-        )
-        logger.info(f"{legislator_name}: 共現圖 Q 值（正面/反對罷免） = {modularity_positive:.6f}")
-        
-        # 3. 負面（支持罷免）Q 值
-        modularity_negative, _, communities_negative, edge_distribution_negative = self._compute_modularity_by_sentiment(
-            graph, node_sentiments, sentiment_filter="NEGATIVE"
-        )
-        logger.info(f"{legislator_name}: 共現圖 Q 值（負面/支持罷免） = {modularity_negative:.6f}")
-        
-        # 計算回覆圖的 Modularity（如果回覆圖有邊）
-        modularity_reply = 0.0
-        communities_reply = {}
-        edge_distribution_reply = {}
-        if graph_reply.number_of_edges() > 0:
-            modularity_reply, _, communities_reply, edge_distribution_reply = self._compute_modularity_by_sentiment(
-                graph_reply, node_sentiments_reply
-            )
-            logger.info(f"{legislator_name}: 回覆圖 Q 值 = {modularity_reply:.6f}")
-        else:
-            logger.info(f"{legislator_name}: 回覆圖沒有邊，跳過 Modularity 計算")
-
-        # 🔹 步驟 4：計算中心性指標（區分有向/無向）
-        logger.info(f"{legislator_name}: 開始計算中心性指標（區分共現圖和回覆圖）...")
-        user_centrality_values = self._calculate_user_centrality(graph, graph_reply, node_sentiments)
-        logger.info(f"{legislator_name}: 中心性指標計算完成，共 {len(user_centrality_values)} 個用戶有值")
-        
-        # 🔹 步驟 4.5：計算用戶對影片的關注度
-        logger.info(f"{legislator_name}: 開始計算用戶對影片的關注度...")
-        user_video_affinity = self._calculate_user_video_affinity(bipartite_graph, user_nodes, video_nodes)
-        logger.info(f"{legislator_name}: 用戶對影片的關注度計算完成，共 {len(user_video_affinity)} 個用戶")
-
-        # 🔹 步驟 5：計算事件前後支持度
-        logger.info(f"{legislator_name}: 開始計算事件前後支持度...")
-        event_support_stats = self._calculate_event_support(filtered_videos, video_to_legislator)
-        logger.info(f"{legislator_name}: 事件支持度計算完成，共 {len(event_support_stats)} 個事件")
-
-        # 統計各社群的節點數
-        community_sizes = {sentiment: len(nodes) for sentiment, nodes in communities.items()}
-        
-        # 計算總邊數 m（權重總和）
-        total_weight = sum(data.get('weight', 1) for _, _, data in graph.edges(data=True))
-        
-        # 計算社群佔比（節點數比例）
-        total_nodes = graph.number_of_nodes()
-        positive_ratio = (community_sizes.get("POSITIVE", 0) / total_nodes * 100) if total_nodes > 0 else 0.0
-        negative_ratio = (community_sizes.get("NEGATIVE", 0) / total_nodes * 100) if total_nodes > 0 else 0.0
-        
-        # 計算邊分佈比例（邊權重比例）
-        if total_weight > 0:
-            positive_edge_ratio = (edge_distribution.get("positive_internal", 0) / total_weight * 100)
-            negative_edge_ratio = (edge_distribution.get("negative_internal", 0) / total_weight * 100)
-            cross_edge_ratio = (edge_distribution.get("cross_community", 0) / total_weight * 100)
-        else:
-            positive_edge_ratio = 0.0
-            negative_edge_ratio = 0.0
-            cross_edge_ratio = 0.0
-        
-        # 建立情感分布字典（用於輸出）
-        sentiment_distribution = {
-            "POSITIVE": community_sizes.get("POSITIVE", 0),
-            "NEGATIVE": community_sizes.get("NEGATIVE", 0),
-            "NEUTRAL": community_sizes.get("NEUTRAL", 0),
-        }
-
-        # 計算過濾統計比例
-        total_comments = spam_stats["total_comments"]
-        valid_comments = spam_stats["valid_comments"]
-        total_users = spam_stats["total_users"]
-        filtered_users = spam_stats["filtered_users"]
-        
-        # 留言過濾率 = (總留言數 - 有效留言數) / 總留言數 * 100%
-        comment_filter_rate = ((total_comments - valid_comments) / total_comments * 100) if total_comments > 0 else 0.0
-        
-        # 機器人數量百分比 = 過濾用戶數 / 總用戶數 * 100%
-        bot_percentage = (filtered_users / total_users * 100) if total_users > 0 else 0.0
-        
-        # 有過濾 vs 沒過濾的比例 = 有效留言數 / 總留言數 * 100%
-        filtered_vs_unfiltered_ratio = (valid_comments / total_comments * 100) if total_comments > 0 else 0.0
-        
-        # 組裝分析結果字典（包含過濾統計資訊）
-        result = {
-            "legislator_name": legislator_name,
-            "num_nodes": graph.number_of_nodes(),  # 總節點數
-            "num_edges": graph.number_of_edges(),  # 總邊數（不考慮權重）
-            "total_weight_m": total_weight,  # 總邊權重
-            "modularity": modularity_value,  # Modularity 值（共現圖，總體，有過濾）
-            "modularity_positive": modularity_positive,  # Modularity 值（正面/反對罷免，有過濾）
-            "modularity_negative": modularity_negative,  # Modularity 值（負面/支持罷免，有過濾）
-            "modularity_no_filter": modularity_no_filter,  # Modularity 值（總體，沒過濾）
-            "modularity_positive_no_filter": modularity_positive_no_filter,  # Modularity 值（正面，沒過濾）
-            "modularity_negative_no_filter": modularity_negative_no_filter,  # Modularity 值（負面，沒過濾）
-            "modularity_reply": modularity_reply,  # Modularity 值（回覆圖）
-            "communities": communities,  # 共現圖的社群分佈
-            "communities_reply": communities_reply,  # 回覆圖的社群分佈
-            "edge_distribution": edge_distribution,  # 共現圖的邊分佈
-            "edge_distribution_reply": edge_distribution_reply,  # 回覆圖的邊分佈
-            # 圖的邊和節點資料（用於 Excel 輸出）
-            "cocomment_graph": graph,  # 共現圖
-            "reply_graph": graph_reply,  # 回覆圖
-            "bipartite_graph": bipartite_graph,  # 二分圖
-            "user_nodes": user_nodes,  # 用戶節點集合
-            "video_nodes": video_nodes,  # 影片節點集合
-            "matrix_density": matrix_density,  # 矩陣密度
-            "positive_nodes": community_sizes.get("POSITIVE", 0),  # POSITIVE 節點數
-            "negative_nodes": community_sizes.get("NEGATIVE", 0),  # NEGATIVE 節點數
-            "neutral_nodes": community_sizes.get("NEUTRAL", 0),  # NEUTRAL 節點數
-            "positive_ratio": positive_ratio,  # POSITIVE 節點佔比
-            "negative_ratio": negative_ratio,  # NEGATIVE 節點佔比
-            "sentiment_distribution": sentiment_distribution,  # 情感分佈字典
-            "num_videos": len(legislator_videos),  # 分析的影片數
-            "edge_distribution": edge_distribution,  # 邊分佈統計
-            "positive_edge_ratio": positive_edge_ratio,  # POSITIVE 內部邊佔比
-            "negative_edge_ratio": negative_edge_ratio,  # NEGATIVE 內部邊佔比
-            "cross_edge_ratio": cross_edge_ratio,  # 跨社群邊佔比
-            # 過濾統計資訊
-            "total_comments": spam_stats["total_comments"],  # 總留言數（過濾前）
-            "valid_comments": spam_stats["valid_comments"],  # 有效留言數（過濾後）
-            "total_replies": spam_stats["total_replies"],  # 總回覆數（過濾前）
-            "valid_replies": spam_stats["valid_replies"],  # 有效回覆數（過濾後）
-            "total_users": spam_stats["total_users"],  # 總用戶數（過濾前）
-            "valid_users": spam_stats["valid_users"],  # 有效用戶數（過濾後）
-            "filtered_users": spam_stats["filtered_users"],  # 過濾的用戶數
-            "filtered_similar_comments": spam_stats.get("filtered_similar_comments", 0),  # 過濾的相似留言數
-            "mean_comments": spam_stats["mean_comments"],  # 平均發言數
-            "std_comments": spam_stats["std_comments"],  # 標準差
-            "threshold": spam_stats["threshold"],  # 過濾閾值（平均值+3標準差）
-            # 過濾統計比例
-            "comment_filter_rate": comment_filter_rate,  # 留言過濾率（%）
-            "bot_percentage": bot_percentage,  # 機器人數量百分比（%）
-            "filtered_vs_unfiltered_ratio": filtered_vs_unfiltered_ratio,  # 有過濾 vs 沒過濾的比例（%）
-            # 完整的過濾統計資訊（用於 Excel 輸出）
-            "spam_stats": spam_stats,  # 包含 filtered_users_details 和 filtered_comments_details
-            # 中心性指標（每個用戶的中心性值，區分共現圖和回覆圖）
-            "user_centrality_values": user_centrality_values,  # {用戶名: {"pagerank_cocomment": float, "pagerank_reply": float, "eigenvector_cocomment": float, "eigenvector_reply_in": float, "eigenvector_reply_out": float}}
-            # 用戶對影片的關注度
-            "user_video_affinity": user_video_affinity,  # {用戶名: {"video_count": int, "total_comments": int, "videos": List[str], "top_video": str}}
-            # 回覆圖統計
-            "reply_graph_nodes": graph_reply.number_of_nodes(),  # 回覆圖節點數
-            "reply_graph_edges": graph_reply.number_of_edges(),  # 回覆圖邊數
-            # 二分圖統計
-            "bipartite_graph_user_nodes": len(user_nodes),  # 二分圖用戶節點數
-            "bipartite_graph_video_nodes": len(video_nodes),  # 二分圖影片節點數
-            "bipartite_graph_edges": bipartite_graph.number_of_edges(),  # 二分圖邊數
-            # 用戶留言統計（每個用戶的留言對象、次數、有效數）
-            "user_comment_stats": user_comment_stats,  # {用戶名: {"comment_targets": list, "comment_count": int, "valid_comment_count": int}}
-            # 用戶情感標籤映射（用於 Excel 輸出）
-            "node_sentiments": node_sentiments,  # {用戶名: 情感標籤}
-            # 事件前後支持度統計
-            "event_support_stats": event_support_stats,  # {事件日期: {"event_title": str, "before_support": float, "after_support": float, ...}}
-        }
-        
-        return result
-
-    def analyze_videos(
-        self,
-        targets: Optional[List[str]] = None,
-        target_type: str = "legislator",
-    ) -> List[Dict[str, Any]]:
-        """
-        分析每支影片的社群結構（影片級統計）
-        
-        參數：
-        - targets: 目標立委名稱列表
-        - target_type: 目標類型
-        
-        返回：
-        - 每支影片的分析結果列表，包含：
-          - video_url: 影片網址
-          - video_title: 影片標題
-          - legislator: 所屬立委
-          - modularity: 該影片的 Q 值
-          - num_users: 討論用戶數
-          - num_positive: 正面用戶數
-          - num_negative: 負面用戶數
-          - top_users: 該影片的意見領袖（前10名 PageRank）
-        """
-        # 1. 載入用戶情感標籤
-        self._load_user_sentiments(targets)
-        
-        # 2. 讀取影片資料
-        all_data, file_to_legislator = self._load_youtube_json_files(targets, target_type)
-        
-        logger.info(f"開始分析影片級統計，共 {len(all_data)} 支影片")
-        
-        video_results = []
-        
-        # 3. 建立影片網址到立委的映射
-        # 由於 JSON 檔案結構，每個檔案包含一個立委的所有影片
-        # 我們需要重新讀取檔案來建立正確的映射
-        video_to_legislator_map = {}
-        data_dir = self.backup_dir / target_type
-        
-        # 如果指定目標，只讀取指定檔案的資料
-        if targets:
-            for target in targets:
-                json_file = data_dir / f"{target}.json"
-                if json_file.exists():
-                    try:
-                        with open(json_file, 'r', encoding='utf-8') as f:
-                            data = json.load(f)
-                            # 處理 JSON 可能是 list 或 dict 的情況
-                            video_list = data if isinstance(data, list) else [data]
-                            for video_data in video_list:
-                                video_url = video_data.get("影片網址", "")
-                                if video_url:
-                                    video_to_legislator_map[video_url] = target
-                    except Exception as e:
-                        logger.error(f"讀取 {json_file} 失敗: {e}")
-        else:
-            # 讀取目錄下所有 JSON 檔案
-            for json_file in data_dir.glob("*.json"):
-                try:
-                    legislator_name = json_file.stem
-                    with open(json_file, 'r', encoding='utf-8') as f:
-                        data = json.load(f)
-                        video_list = data if isinstance(data, list) else [data]
-                        for video_data in video_list:
-                            video_url = video_data.get("影片網址", "")
-                            if video_url:
-                                video_to_legislator_map[video_url] = legislator_name
-                except Exception as e:
-                    logger.error(f"讀取 {json_file} 失敗: {e}")
-        
-        # 4. 遍歷每支影片
-        for idx, video_data in enumerate(all_data, 1):
-            video_url = video_data.get("影片網址", "")
-            if not video_url:
-                continue
-            
-            legislator_name = video_to_legislator_map.get(video_url, "未知")
-            
-            logger.info(f"分析影片 {idx}/{len(all_data)}: {video_url[:50]}... (立委: {legislator_name})")
-            
-            # 5. 過濾資料
-            video_to_legislator = {video_url: legislator_name}
-            filtered_videos, spam_stats = self._detect_and_filter_spam(
-                [video_data], video_to_legislator
-            )
-            
-            if not filtered_videos:
-                logger.warning(f"影片 {video_url} 過濾後無資料")
-                continue
-            
-            # 6. 建立網路圖（只使用共現圖，因為單一影片的回覆圖會非常稀疏）
-            graph, node_sentiments, _ = self._build_cocomment_graph(
-                filtered_videos, video_to_legislator
-            )
-            
-            if graph.number_of_nodes() == 0:
-                logger.warning(f"影片 {video_url} 沒有用戶節點")
-                continue
-            
-            # 7. 計算 Q 值
-            modularity, _, communities, edge_distribution = self._compute_modularity_by_sentiment(
-                graph, node_sentiments
-            )
-            
-            # 8. 計算 PageRank（找意見領袖）
-            pagerank = self._calculate_user_pagerank(graph, node_sentiments)
-            top_users = sorted(pagerank.items(), key=lambda x: x[1], reverse=True)[:10]
-            
-            # 9. 計算統計
-            num_users = graph.number_of_nodes()
-            num_positive = len(communities.get("POSITIVE", []))
-            num_negative = len(communities.get("NEGATIVE", []))
-            num_neutral = len(communities.get("NEUTRAL", []))
-            
-            positive_ratio = (num_positive / num_users * 100) if num_users > 0 else 0.0
-            negative_ratio = (num_negative / num_users * 100) if num_users > 0 else 0.0
-            
-            # 10. 收集結果
-            video_results.append({
-                "video_url": video_url,
-                "video_title": video_data.get("影片標題", "未知"),
-                "legislator": legislator_name,
-                "modularity": modularity,
-                "num_users": num_users,
-                "num_edges": graph.number_of_edges(),
-                "num_positive": num_positive,
-                "num_negative": num_negative,
-                "num_neutral": num_neutral,
-                "positive_ratio": positive_ratio,
-                "negative_ratio": negative_ratio,
-                "edge_distribution": edge_distribution,
-                "top_users": [
-                    {
-                        "user": u, 
-                        "pagerank": f"{pr:.6f}",
-                        "sentiment": node_sentiments.get(u, "未知")
-                    } 
-                    for u, pr in top_users
-                ],
-                "total_comments": spam_stats.get("total_comments", 0),
-                "valid_comments": spam_stats.get("valid_comments", 0),
-            })
-        
-        logger.info(f"影片級分析完成，共 {len(video_results)} 支影片")
-        
-        # 只返回高留言數的影片（按留言數排序，取前 20 名）
-        if video_results:
-            video_results_sorted = sorted(
-                video_results, 
-                key=lambda x: x.get("total_comments", 0), 
-                reverse=True
-            )
-            top_n = min(20, len(video_results_sorted))
-            top_videos = video_results_sorted[:top_n]
-            logger.info(f"選取前 {top_n} 支高留言數影片（留言數範圍：{top_videos[-1].get('total_comments', 0)} - {top_videos[0].get('total_comments', 0)}）")
-            return top_videos
-        
-        return video_results
+        except Exception as e:
+            logger.warning(f"Modularity 計算異常: {e}")
+            import traceback
+            logger.debug(traceback.format_exc())
+            return 0.0, 0.0, {}, {}
 
     def analyze_all_legislators_combined(
         self,
@@ -2879,8 +1605,6 @@ class YouTubeModularityAnalyzerFull:
         返回：
         - 包含全網路分析結果的字典：
           - modularity: 總 Q 值（1 個，包含所有立委 + 大罷免事件）
-          - user_pagerank: 所有用戶的 PageRank 值
-          - user_eigenvector: 所有用戶的 Eigenvector 值
           - num_nodes: 總節點數
           - num_edges: 總邊數
           - communities: 社群分佈
@@ -2965,7 +1689,21 @@ class YouTubeModularityAnalyzerFull:
             except Exception as e:
                 logger.error(f"讀取 {event_json_file} 失敗: {e}")
         
-        # 4. 過濾資料（使用與單立委分析相同的過濾邏輯）
+        # 4. 先建立未過濾的回覆圖（用於計算過濾前的 Q 值）
+        logger.info("建立未過濾的回覆圖（用於計算過濾前的 Q 值）...")
+        reply_graph_no_filter, node_sentiments_no_filter, user_comment_stats_no_filter = self._build_reply_graph(
+            all_data, video_to_legislator
+        )
+        logger.info(f"未過濾回覆圖建圖完成 - {reply_graph_no_filter.number_of_nodes()} 個用戶節點，{reply_graph_no_filter.number_of_edges()} 條回覆邊")
+        
+        # 計算未過濾的總 Q 值
+        logger.info("計算未過濾網路的總 Q 值...")
+        modularity_no_filter, matrix_density_no_filter, communities_no_filter, edge_distribution_no_filter = self._compute_modularity_by_sentiment(
+            reply_graph_no_filter, node_sentiments_no_filter
+        )
+        logger.info(f"未過濾網路總 Q 值 = {modularity_no_filter:.6f}")
+        
+        # 5. 過濾資料（使用與單立委分析相同的過濾邏輯）
         logger.info("開始過濾機器人和相似留言...")
         filtered_videos, spam_stats = self._detect_and_filter_spam(all_data, video_to_legislator)
         
@@ -2978,8 +1716,8 @@ class YouTubeModularityAnalyzerFull:
             logger.warning("過濾後沒有資料")
             return None
         
-        # 5. 建立 User-Video 二分圖（整合所有立委）
-        logger.info("建立整合所有立委的 User-Video 二分圖...")
+        # 6. 建立 User-Video 二分圖（整合所有立委，過濾後）
+        logger.info("建立整合所有立委的 User-Video 二分圖（過濾後）...")
         bipartite_graph, node_sentiments, user_nodes, video_nodes = self._build_bipartite_graph(
             filtered_videos, video_to_legislator
         )
@@ -2990,22 +1728,29 @@ class YouTubeModularityAnalyzerFull:
         
         logger.info(f"整合二分圖建圖完成 - {len(user_nodes)} 個用戶節點，{len(video_nodes)} 個影片節點，{bipartite_graph.number_of_edges()} 條邊")
         
-        # 6. 從二分圖投影生成共現圖（整合所有立委）
-        logger.info("從二分圖投影生成整合共現圖...")
-        cocomment_graph = self._build_cocomment_graph_from_bipartite(bipartite_graph, user_nodes, node_sentiments)
-        logger.info(f"整合共現圖建圖完成 - {cocomment_graph.number_of_nodes()} 個用戶節點，{cocomment_graph.number_of_edges()} 條共現邊")
+        # 6. 從二分圖投影生成共現圖（整合所有立委）- 可選，僅作為對照
+        # 🔥 效能優化：如果研究核心是回覆網路，可以註解掉這一步以節省時間和記憶體
+        # weighted_projected_graph 在大規模資料下會非常耗時且吃記憶體（會產生 1.8 億條邊）
+        # ⚠️ 強烈建議直接跳過，或者只對小圖做
+        logger.info("跳過共現圖投影（因為會產生 1.8 億條邊，導致效能低落且非本次分析重點）...")
+        # cocomment_graph = self._build_cocomment_graph_from_bipartite(bipartite_graph, user_nodes, node_sentiments)
+        # 為了讓後面程式不壞掉，手動把節點加進去，但不加邊
+        cocomment_graph = nx.Graph()
+        cocomment_graph.add_nodes_from(user_nodes)
+        logger.info(f"整合共現圖建圖完成（空圖，僅節點）- {cocomment_graph.number_of_nodes()} 個用戶節點，{cocomment_graph.number_of_edges()} 條共現邊（已跳過投影）")
         
-        # 7. 建立回覆網路（整合所有立委）
-        logger.info("建立整合回覆網路...")
+        # 7. 建立回覆網路（整合所有立委，過濾後）- 主要分析用
+        logger.info("建立整合回覆網路（過濾後）...")
         reply_graph, node_sentiments_reply, user_comment_stats = self._build_reply_graph(filtered_videos, video_to_legislator)
         logger.info(f"整合回覆圖建圖完成 - {reply_graph.number_of_nodes()} 個用戶節點，{reply_graph.number_of_edges()} 條回覆邊")
         
-        # 8. 計算總 Q 值（基於共現圖）
-        logger.info("計算整合網路的總 Q 值...")
+        # 8. 計算總 Q 值（基於回覆圖，過濾後）
+        # 🔥 關鍵修正：使用回覆圖而非共現圖，以反映真實的用戶間互動關係
+        logger.info("計算整合網路的總 Q 值（基於回覆關係，過濾後）...")
         modularity_value, matrix_density, communities, edge_distribution = self._compute_modularity_by_sentiment(
-            cocomment_graph, node_sentiments
+            reply_graph, node_sentiments_reply
         )
-        logger.info(f"整合網路總 Q 值 = {modularity_value:.6f}")
+        logger.info(f"整合網路總 Q 值（回覆圖，過濾後） = {modularity_value:.6f}")
         
         # 注意：Eigenvector 計算已移至 yt_eigenvector.py
         
@@ -3057,319 +1802,30 @@ class YouTubeModularityAnalyzerFull:
         logger.info(f"✅ 用戶屬性映射完成：{len(user_attributes)} 個用戶，{users_with_legislators} 個用戶有立委資訊")
         
         # 11. 組裝結果
+        # 🔥 關鍵修正：統計資訊基於回覆圖（主要分析用），共現圖保留作為對照
         result = {
-            "modularity": modularity_value,
-            "num_nodes": cocomment_graph.number_of_nodes(),
-            "num_edges": cocomment_graph.number_of_edges(),
-            "total_weight_m": sum(data.get('weight', 1) for _, _, data in cocomment_graph.edges(data=True)),
-            "matrix_density": matrix_density,
-            "communities": communities,
-            "edge_distribution": edge_distribution,
+            "modularity": modularity_value,  # 過濾後的 Q 值
+            "modularity_no_filter": modularity_no_filter,  # 過濾前的 Q 值
+            "num_nodes": reply_graph.number_of_nodes(),  # 基於回覆圖（過濾後）
+            "num_edges": reply_graph.number_of_edges(),  # 基於回覆圖（過濾後）
+            "total_weight_m": sum(data.get('weight', 1) for _, _, data in reply_graph.edges(data=True)),  # 基於回覆圖（過濾後）
+            "matrix_density": matrix_density,  # 過濾後的矩陣密度
+            "matrix_density_no_filter": matrix_density_no_filter,  # 過濾前的矩陣密度
+            "communities": communities,  # 過濾後的社群分佈
+            "communities_no_filter": communities_no_filter,  # 過濾前的社群分佈
+            "edge_distribution": edge_distribution,  # 過濾後的邊分佈
+            "edge_distribution_no_filter": edge_distribution_no_filter,  # 過濾前的邊分佈
             "user_attributes": user_attributes,  # {用戶名: {"legislators": List[str], "sentiment": str}}
-            "node_sentiments": node_sentiments,  # {用戶名: 情感標籤}
-            "cocomment_graph": cocomment_graph,  # 保留圖結構，供 yt_eigenvector.py 使用
-            "reply_graph": reply_graph,  # 保留圖結構，供 yt_eigenvector.py 使用
+            "node_sentiments": node_sentiments_reply,  # 使用回覆圖的情感標籤（過濾後）
+            "node_sentiments_no_filter": node_sentiments_no_filter,  # 過濾前的情感標籤
+            "cocomment_graph": cocomment_graph,  # 保留圖結構，供對照使用
+            "reply_graph": reply_graph,  # 保留圖結構，主要分析用（過濾後）
+            "reply_graph_no_filter": reply_graph_no_filter,  # 保留圖結構，用於計算過濾前的 Q 值
             "spam_stats": spam_stats,
         }
         
         logger.info("✅ 全立委總網路分析完成")
         return result
-
-    def analyze(
-        self,
-        targets: Optional[List[str]] = None,
-        target_type: str = "legislator",
-    ) -> List[Dict[str, Any]]:
-        """
-        主分析流程
-        
-        參數：
-        - targets: 目標立委名稱列表（None 則分析所有立委）
-        - target_type: 目標類型（"legislator"/"politician"/"event"）
-        
-        返回值：
-        - 每個立委的分析結果列表，每個結果包含完整的 Modularity 分析數據
-        
-        流程：
-        1. 載入用戶情感標籤（從 MongoDB 一次載入全部）
-        2. 讀取 YouTube JSON 資料（取得檔案到立委的映射）
-        3. 按立委分組資料（重新讀取檔案以建立正確映射）
-        4. 對每個立委分別建圖並計算 Modularity
-        5. 返回所有立委的分析結果
-        """
-        
-        # 步驟 1：載入用戶情感標籤（一次載入全部，提高效率）
-        self._load_user_sentiments(None)
-        
-        # 步驟 2：讀取 YouTube JSON 資料（取得檔案到立委的映射）
-        all_data, file_to_legislator = self._load_youtube_json_files(targets, target_type)
-        
-        # 步驟 3：按立委分組資料（重新讀取檔案以建立正確映射）
-        # 因為讀取時所有影片混在一起，需要重新分組
-        # 傳入已讀取的資料，如果只有一個立委可以直接使用
-        legislator_to_videos = self._group_videos_by_legislator(all_data, file_to_legislator, target_type)
-        
-        total_videos = sum(len(videos) for videos in legislator_to_videos.values())
-        logger.info(f"總共讀取 {total_videos} 個影片的資料，分屬 {len(legislator_to_videos)} 位立委")
-        
-        # 步驟 4：每個立委分別計算 Modularity（可選：並行處理）
-        # 檢查是否使用多進程並行處理（預設啟用）
-        use_parallel = getattr(self, 'use_parallel', True)
-        max_workers = getattr(self, 'max_workers', 6)
-        
-        if use_parallel and len(legislator_to_videos) > 1:
-            # 使用多進程並行處理
-            logger.info(f"使用多進程並行處理（{max_workers} 個工作進程）...")
-            results = self._analyze_parallel(legislator_to_videos, max_workers)
-        else:
-            # 順序處理（單進程）
-            logger.info("使用順序處理（單進程）...")
-            results: List[Dict[str, Any]] = []
-            for legislator_name, videos in legislator_to_videos.items():
-                logger.info(f"開始分析 {legislator_name} ({len(videos)} 個影片)...")
-                result = self._analyze_single_legislator(legislator_name, videos)
-                if result:
-                    results.append(result)
-        
-        return results
-
-    def _group_videos_by_legislator(
-        self,
-        youtube_data: List[Dict[str, Any]],
-        file_to_legislator: Dict[str, str],
-        target_type: str,
-    ) -> Dict[str, List[Dict[str, Any]]]:
-        """
-        將影片按立委分組
-        
-        參數：
-        - youtube_data: YouTube 影片資料列表（通常為空，因為會重新讀取）
-        - file_to_legislator: 檔案路徑 -> 立委名稱 的映射
-        - target_type: 目標類型（"legislator"/"politician"/"event"）
-        
-        返回值：
-        - 立委名稱 -> 該立委的影片列表 的映射
-        
-        功能：
-        - 由於讀取時所有影片混在一起，需要重新讀取每個檔案來正確分組
-        - 確保每個立委的影片資料正確對應
-        - 處理 JSON 檔案可能是 list 或 dict 的情況
-        """
-        legislator_to_videos: Dict[str, List[Dict[str, Any]]] = {}
-        
-        # 取得所有立委名稱（去重）
-        legislators = list(set(file_to_legislator.values()))
-        
-        # 如果只有一個立委，直接使用已讀取的資料
-        if len(legislators) == 1:
-            legislator_name = legislators[0]
-            legislator_to_videos[legislator_name] = youtube_data
-        else:
-            # 多個立委：重新讀取每個檔案以建立正確映射
-            logger.info(f"重新讀取檔案以建立 {len(legislators)} 位立委的正確映射...")
-            data_dir = self.backup_dir / target_type
-            
-            # 遍歷每個檔案，重新讀取並分組
-            for json_file_path, legislator_name in file_to_legislator.items():
-                json_file = Path(json_file_path)
-                # 如果路徑不存在，嘗試從檔案名稱重建路徑
-                if not json_file.exists():
-                    json_file = data_dir / f"{legislator_name}.json"
-                
-                if json_file.exists():
-                    try:
-                        with open(json_file, 'r', encoding='utf-8') as f:
-                            data = json.load(f)
-                            # 處理 JSON 可能是 list 或 dict 的情況
-                            if isinstance(data, list):
-                                legislator_to_videos[legislator_name] = data
-                            else:
-                                legislator_to_videos[legislator_name] = [data]
-                        logger.debug(f"重新讀取 {legislator_name}: {len(legislator_to_videos[legislator_name])} 個影片")
-                    except Exception as e:
-                        logger.error(f"重新讀取 {json_file} 失敗: {e}")
-                else:
-                    logger.warning(f"找不到檔案: {json_file}")
-        
-        return legislator_to_videos
-
-    def _analyze_parallel(
-        self,
-        legislator_to_videos: Dict[str, List[Dict[str, Any]]],
-        max_workers: int
-    ) -> List[Dict[str, Any]]:
-        """
-        使用多進程並行處理多個立委的分析
-        
-        參數：
-        - legislator_to_videos: 立委名稱 -> 影片列表 的映射
-        - max_workers: 最大工作進程數
-        
-        返回值：
-        - 所有立委的分析結果列表
-        
-        注意：
-        - 如果發生記憶體錯誤，會自動降低進程數並重試
-        """
-        # 注意：由於類別方法無法直接序列化，我們需要將資料和參數傳遞給工作函數
-        # 建立工作函數所需的參數
-        backup_dir_str = str(self.backup_dir)
-        mongo_uri = self.mongo_uri
-        db_name = self.db_name
-        
-        # 準備工作任務
-        tasks = []
-        for legislator_name, videos in legislator_to_videos.items():
-            tasks.append((legislator_name, videos, backup_dir_str, mongo_uri, db_name))
-        
-        # 嘗試執行並行處理，如果記憶體不足則降低進程數
-        current_workers = max_workers
-        max_retries = 3  # 最多重試 3 次
-        
-        for retry in range(max_retries):
-            try:
-                results: List[Dict[str, Any]] = []
-                memory_errors = 0
-                
-                with ProcessPoolExecutor(max_workers=current_workers) as executor:
-                    # 提交所有任務
-                    future_to_legislator = {
-                        executor.submit(_analyze_single_legislator_worker, task): task[0]
-                        for task in tasks
-                    }
-                    
-                    # 收集結果
-                    completed = 0
-                    for future in as_completed(future_to_legislator):
-                        legislator_name = future_to_legislator[future]
-                        try:
-                            result = future.result()
-                            if result:
-                                results.append(result)
-                                completed += 1
-                                logger.info(f"✅ {legislator_name} 分析完成 ({completed}/{len(tasks)})")
-                            else:
-                                logger.warning(f"⚠️ {legislator_name} 分析失敗或無資料")
-                        except MemoryError as e:
-                            memory_errors += 1
-                            logger.warning(f"⚠️ {legislator_name} 分析時記憶體不足: {e}")
-                            # 如果記憶體錯誤太多，降低進程數並重試
-                            if memory_errors >= 2 and retry < max_retries - 1:
-                                logger.warning(f"記憶體錯誤過多（{memory_errors} 個），降低進程數從 {current_workers} 到 {max(1, current_workers - 2)} 並重試...")
-                                current_workers = max(1, current_workers - 2)
-                                # 重新建立任務列表（只處理失敗的任務）
-                                completed_legislators = {r["legislator_name"] for r in results}
-                                tasks = [
-                                    (name, legislator_to_videos[name], backup_dir_str, mongo_uri, db_name)
-                                    for name in legislator_to_videos.keys()
-                                    if name not in completed_legislators
-                                ]
-                                break
-                        except Exception as e:
-                            logger.error(f"❌ {legislator_name} 分析時發生錯誤: {e}")
-                            import traceback
-                            traceback.print_exc()
-                    
-                    # 如果成功完成所有任務，返回結果
-                    if completed >= len(tasks) or memory_errors == 0:
-                        return results
-                    
-                    # 如果有記憶體錯誤且還有重試機會，降低進程數並重試
-                    if memory_errors > 0 and retry < max_retries - 1:
-                        logger.warning(f"檢測到 {memory_errors} 個記憶體錯誤，降低進程數從 {current_workers} 到 {max(1, current_workers - 2)} 並重試...")
-                        current_workers = max(1, current_workers - 2)
-                        # 重新建立任務列表（只處理失敗的任務）
-                        completed_legislators = {r["legislator_name"] for r in results}
-                        tasks = [
-                            (name, legislator_to_videos[name], backup_dir_str, mongo_uri, db_name)
-                            for name in legislator_to_videos.keys()
-                            if name not in completed_legislators
-                        ]
-                        if not tasks:
-                            return results
-                        continue
-                    else:
-                        return results
-                        
-            except MemoryError as e:
-                if retry < max_retries - 1:
-                    logger.warning(f"整體記憶體不足，降低進程數從 {current_workers} 到 {max(1, current_workers - 2)} 並重試...")
-                    current_workers = max(1, current_workers - 2)
-                    continue
-                else:
-                    logger.error(f"記憶體不足且已達最大重試次數，使用單進程順序處理...")
-                    # 最後的降級：使用單進程順序處理
-                    return self._analyze_sequential(legislator_to_videos)
-        
-        # 如果所有重試都失敗，使用單進程順序處理
-        logger.warning("並行處理失敗，改用單進程順序處理...")
-        return self._analyze_sequential(legislator_to_videos)
-    
-    def _analyze_sequential(
-        self,
-        legislator_to_videos: Dict[str, List[Dict[str, Any]]]
-    ) -> List[Dict[str, Any]]:
-        """
-        使用單進程順序處理多個立委的分析（記憶體不足時的降級方案）
-        
-        參數：
-        - legislator_to_videos: 立委名稱 -> 影片列表 的映射
-        
-        返回值：
-        - 所有立委的分析結果列表
-        """
-        results: List[Dict[str, Any]] = []
-        for legislator_name, videos in legislator_to_videos.items():
-            logger.info(f"開始分析 {legislator_name} ({len(videos)} 個影片)...")
-            result = self._analyze_single_legislator(legislator_name, videos)
-            if result:
-                results.append(result)
-                logger.info(f"✅ {legislator_name} 分析完成 ({len(results)}/{len(legislator_to_videos)})")
-            else:
-                logger.warning(f"⚠️ {legislator_name} 分析失敗或無資料")
-        
-        return results
-
-
-def _analyze_single_legislator_worker(
-    task: Tuple[str, List[Dict[str, Any]], str, str, str]
-) -> Optional[Dict[str, Any]]:
-    """
-    工作函數：在獨立進程中分析單一立委的資料
-    
-    參數：
-    - task: (legislator_name, videos, backup_dir_str, mongo_uri, db_name)
-    
-    返回值：
-    - 分析結果字典，如果失敗則返回 None
-    """
-    legislator_name, videos, backup_dir_str, mongo_uri, db_name = task
-    
-    try:
-        # 在每個進程中建立新的分析器實例
-        analyzer = YouTubeModularityAnalyzerFull(
-            backup_dir=backup_dir_str,
-            mongo_uri=mongo_uri,
-            db_name=db_name,
-            use_parallel=False,  # 工作進程不再使用並行
-            max_workers=None
-        )
-        
-        # 載入用戶情感標籤
-        analyzer._load_user_sentiments(None)
-        
-        # 執行分析
-        result = analyzer._analyze_single_legislator(legislator_name, videos)
-        
-        # 關閉 MongoDB 連線
-        analyzer.close()
-        
-        return result
-    except Exception as e:
-        logger.error(f"工作進程處理 {legislator_name} 時發生錯誤: {e}")
-        import traceback
-        traceback.print_exc()
-        return None
 
 
 def parse_args() -> argparse.Namespace:
@@ -3399,27 +1855,6 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def _calculate_avg_centrality(user_centrality_values: Dict[str, Dict[str, float]], key: str) -> str:
-    """計算平均中心性指標值"""
-    if not user_centrality_values:
-        return "0.000000"
-    values = [v.get(key, 0.0) for v in user_centrality_values.values() if v.get(key, 0.0) > 0]
-    if not values:
-        return "0.000000"
-    avg = sum(values) / len(values)
-    return f"{avg:.6f}"
-
-
-def _get_top_centrality_user(user_centrality_values: Dict[str, Dict[str, float]], key: str) -> str:
-    """取得最高中心性指標值的用戶"""
-    if not user_centrality_values:
-        return "無"
-    top_user = max(user_centrality_values.items(), key=lambda x: x[1].get(key, 0.0), default=(None, {}))
-    if top_user[0] and top_user[1].get(key, 0.0) > 0:
-        return top_user[0]
-    return "無"
-
-
 def extract_legislator_stats_from_all_network(
     all_network_result: Dict[str, Any],
     targets: Optional[List[str]] = None
@@ -3439,10 +1874,11 @@ def extract_legislator_stats_from_all_network(
     
     user_attributes = all_network_result.get("user_attributes", {})
     node_sentiments = all_network_result.get("node_sentiments", {})
-    cocomment_graph = all_network_result.get("cocomment_graph")
+    # 🔥 關鍵修正：使用回覆圖而非共現圖，以反映真實的用戶間互動關係
+    reply_graph = all_network_result.get("reply_graph")
     
-    if not cocomment_graph:
-        logger.warning("全網路結果中沒有共現圖，無法提取立委統計")
+    if not reply_graph:
+        logger.warning("全網路結果中沒有回覆圖，無法提取立委統計")
         return []
     
     # 按立委分組用戶（排除「大罷免」事件，只保留立委專屬的用戶）
@@ -3469,8 +1905,9 @@ def extract_legislator_stats_from_all_network(
         
         # 從全圖中提取子圖（只包含該立委的用戶，不包含「大罷免」事件的用戶）
         # 注意：這裡的子圖只包含該立委專屬的用戶，不包含同時參與「大罷免」的用戶
+        # 🔥 關鍵修正：使用回覆圖的子圖，以反映真實的用戶間互動關係
         try:
-            subgraph = cocomment_graph.subgraph(users).copy()
+            subgraph = reply_graph.subgraph(users).copy()
             
             # 計算該子圖的 Q 值
             subgraph_sentiments = {u: node_sentiments[u] for u in users if u in node_sentiments}
@@ -3506,16 +1943,52 @@ def extract_legislator_stats_from_all_network(
             num_neutral = len(communities.get("NEUTRAL", []))
             total_users = len(users)
             
-            # 🔥 注意：從全網路提取時，沒有沒過濾的圖，所以沒過濾的 Q 值設為 0
-            # 如果需要沒過濾的 Q 值，應該使用 analyze() 方法（為每個立委單獨計算）
+            # 計算過濾前的 Q 值（從未過濾的圖中提取）
+            reply_graph_no_filter = all_network_result.get("reply_graph_no_filter")
+            node_sentiments_no_filter = all_network_result.get("node_sentiments_no_filter", {})
+            
+            modularity_no_filter = 0.0
+            modularity_positive_no_filter = 0.0
+            modularity_negative_no_filter = 0.0
+            
+            if reply_graph_no_filter:
+                try:
+                    # 從未過濾的圖中提取子圖
+                    subgraph_no_filter = reply_graph_no_filter.subgraph(users).copy()
+                    subgraph_sentiments_no_filter = {u: node_sentiments_no_filter[u] for u in users if u in node_sentiments_no_filter}
+                    
+                    if subgraph_sentiments_no_filter:
+                        # 計算未過濾的總體 Q 值
+                        modularity_no_filter, _, _, _ = YouTubeModularityAnalyzerFull._compute_modularity_by_sentiment(
+                            subgraph_no_filter, 
+                            subgraph_sentiments_no_filter,
+                            sentiment_filter=None
+                        )
+                        
+                        # 計算未過濾的正面 Q 值
+                        modularity_positive_no_filter, _, _, _ = YouTubeModularityAnalyzerFull._compute_modularity_by_sentiment(
+                            subgraph_no_filter, 
+                            subgraph_sentiments_no_filter,
+                            sentiment_filter="POSITIVE"
+                        )
+                        
+                        # 計算未過濾的負面 Q 值
+                        modularity_negative_no_filter, _, _, _ = YouTubeModularityAnalyzerFull._compute_modularity_by_sentiment(
+                            subgraph_no_filter, 
+                            subgraph_sentiments_no_filter,
+                            sentiment_filter="NEGATIVE"
+                        )
+                except Exception as e:
+                    logger.warning(f"⚠️  計算 {legislator} 未過濾 Q 值時發生錯誤: {e}")
+            
             legislator_stats.append({
                 "legislator": legislator,
                 "modularity": modularity,  # 總體 Q 值（有過濾）
                 "modularity_positive": modularity_positive,  # 正面 Q 值（有過濾）
                 "modularity_negative": modularity_negative,  # 負面 Q 值（有過濾）
-                "modularity_no_filter": 0.0,  # 總體 Q 值（沒過濾）- 從全網路提取時無法計算
-                "modularity_positive_no_filter": 0.0,  # 正面 Q 值（沒過濾）- 從全網路提取時無法計算
-                "modularity_negative_no_filter": 0.0,  # 負面 Q 值（沒過濾）- 從全網路提取時無法計算
+                "modularity_no_filter": modularity_no_filter,  # 總體 Q 值（沒過濾）
+                "modularity_positive_no_filter": modularity_positive_no_filter,  # 正面 Q 值（沒過濾）
+                "modularity_negative_no_filter": modularity_negative_no_filter,  # 負面 Q 值（沒過濾）
                 "num_users": total_users,
                 "num_edges": subgraph.number_of_edges(),
                 "num_positive": num_positive,
@@ -3536,40 +2009,26 @@ def extract_legislator_stats_from_all_network(
     return legislator_stats
 
 
-def save_results_to_excel(
-    results: List[Dict[str, Any]], 
-    output_path: str,
-    video_results: Optional[List[Dict[str, Any]]] = None,
-    all_network_result: Optional[Dict[str, Any]] = None
+def save_results_to_excel_v2(
+    all_network_result: Dict[str, Any],
+    legislator_stats: List[Dict[str, Any]],
+    output_path: str
 ) -> None:
     """
-    將結果儲存為多分頁 Excel 檔案（完整版：全網路 + 單立委 + 高流量影片）
+    將結果儲存為 Excel（Modularity 專用結構）
     
-    參數：
-    - results: 分析結果列表，每個結果包含立委的 Modularity 分析數據
-    - output_path: 輸出 Excel 檔案路徑
-    - video_results: 高流量影片級分析結果（可選）
-    - all_network_result: 全立委總網路分析結果（可選）
+    分頁結構：
+    0. 說明
+    1. 全網路統計（1個Q值）
+    2. 各立委Q值表（31-35行，每個立委1行，含排名）
+    3. 整體Q值表（Raw/Clean x All/Positive/Negative）
+    4. 正面Q值表（Raw/Clean x All/Positive/Negative）
+    5. 負面Q值表（Raw/Clean x All/Positive/Negative）
     
-    分頁結構（符合研究需求）：
-    - 0_summary: 總覽（全部立委、全部影片、總 Q 值）
-    - 1_all_network_Q: 全網路 Q 值（1 個）
-    - 2_all_network_centrality: 所有用戶的 PageRank/Eigenvector
-    - 3_each_legislator_Q: 35 位立委各自的 Q 值 + 排名
-    - 4_each_legislator_centrality: 每位立委底下用戶的 PageRank/Eigenvector
-    - 5_top_videos_Q: 高流量影片資訊 + 影片 Q 值
-    - 6_user_attributes: 每個用戶參與哪些立委、立場 pos/neg
+    注意：Eigenvector 相關輸出已移至 yt_eigenvector.py
     """
-    if not results:
-        logger.warning("沒有結果可儲存")
-        return
-    
-    # 檢查是否可以使用 Excel 格式
     if not PANDAS_AVAILABLE:
-        logger.warning("pandas 未安裝，無法創建 Excel 檔案，改用 CSV 格式")
-        # 如果沒有 pandas，改用 CSV 格式
-        csv_path = output_path.replace('.xlsx', '.csv').replace('.xls', '.csv')
-        save_results_to_csv(results, csv_path)
+        logger.warning("pandas 未安裝，無法創建 Excel 檔案")
         return
     
     # 處理輸出路徑：如果是相對路徑，相對於 analytics 目錄
@@ -3765,48 +2224,7 @@ def save_results_to_excel(
                 df_all_q.to_excel(writer, sheet_name='1_all_network_Q', index=False)
                 logger.info("✅ Sheet 1_all_network_Q 完成")
             
-            # ========== Sheet 2_all_network_centrality: 所有用戶的 PageRank/Eigenvector ==========
-            if all_network_result:
-                logger.info("正在生成 Sheet 2_all_network_centrality: 所有用戶的中心性指標...")
-                print("📄 正在生成 Sheet 2_all_network_centrality: 所有用戶的中心性指標...")
-                all_centrality_data = []
-                user_centrality_values = all_network_result.get("user_centrality_values", {})
-                node_sentiments = all_network_result.get("node_sentiments", {})
-                
-                for user, centrality in user_centrality_values.items():
-                    all_centrality_data.append({
-                        "user_id": user,
-                        "sentiment": node_sentiments.get(user, "未知"),
-                        "pagerank_cocomment": f"{centrality.get('pagerank_cocomment', 0.0):.6f}",
-                        "pagerank_reply": f"{centrality.get('pagerank_reply', 0.0):.6f}",
-                        "eigenvector_cocomment": f"{centrality.get('eigenvector_cocomment', 0.0):.6f}",
-                        "eigenvector_reply_in": f"{centrality.get('eigenvector_reply_in', 0.0):.6f}",
-                        "eigenvector_reply_out": f"{centrality.get('eigenvector_reply_out', 0.0):.6f}",
-                    })
-                
-                # 按 PageRank 排序
-                all_centrality_data_sorted = sorted(
-                    all_centrality_data,
-                    key=lambda x: float(x["pagerank_cocomment"]),
-                    reverse=True
-                )
-                
-                if all_centrality_data_sorted:
-                    df_all_centrality = pd.DataFrame(all_centrality_data_sorted)
-                    description_row = pd.DataFrame([{
-                        "user_id": "【說明】此分頁包含所有用戶在全網路中的中心性指標，按 PageRank (Co-comment) 排序",
-                        "sentiment": "",
-                        "pagerank_cocomment": "",
-                        "pagerank_reply": "",
-                        "eigenvector_cocomment": "",
-                        "eigenvector_reply_in": "",
-                        "eigenvector_reply_out": "",
-                    }])
-                    df_all_centrality = pd.concat([description_row, df_all_centrality], ignore_index=True)
-                    df_all_centrality.to_excel(writer, sheet_name='2_all_network_centrality', index=False)
-                    logger.info(f"✅ Sheet 2_all_network_centrality 完成（{len(all_centrality_data_sorted)} 筆資料）")
-            
-            # ========== Sheet 3_each_legislator_Q: 35 位立委各自的 Q 值 + 排名 ==========
+            # ========== Sheet 2_each_legislator_Q: 各立委 Q 值 + 排名 ==========
             logger.info("正在生成 Sheet 3_each_legislator_Q: 各立委 Q 值...")
             print("📄 正在生成 Sheet 3_each_legislator_Q: 各立委 Q 值...")
             legislator_q_data = []
@@ -3855,99 +2273,7 @@ def save_results_to_excel(
                 df_legislator_q.to_excel(writer, sheet_name='3_each_legislator_Q', index=False)
                 logger.info(f"✅ Sheet 3_each_legislator_Q 完成（{len(legislator_q_data_sorted)} 筆資料）")
             
-            # ========== Sheet 4_each_legislator_centrality: 每位立委底下用戶的 PageRank/Eigenvector ==========
-            logger.info("正在生成 Sheet 4_each_legislator_centrality: 各立委用戶中心性指標...")
-            print("📄 正在生成 Sheet 4_each_legislator_centrality: 各立委用戶中心性指標...")
-            legislator_centrality_data = []
-            for result in results:
-                legislator_name = result["legislator_name"]
-                user_centrality_values = result.get("user_centrality_values", {})
-                node_sentiments = result.get("node_sentiments", {})
-                
-                for user, centrality in user_centrality_values.items():
-                    legislator_centrality_data.append({
-                        "legislator": legislator_name,
-                        "user_id": user,
-                        "sentiment": node_sentiments.get(user, "未知"),
-                        "pagerank_cocomment": f"{centrality.get('pagerank_cocomment', 0.0):.6f}",
-                        "pagerank_reply": f"{centrality.get('pagerank_reply', 0.0):.6f}",
-                        "eigenvector_cocomment": f"{centrality.get('eigenvector_cocomment', 0.0):.6f}",
-                        "eigenvector_reply_in": f"{centrality.get('eigenvector_reply_in', 0.0):.6f}",
-                        "eigenvector_reply_out": f"{centrality.get('eigenvector_reply_out', 0.0):.6f}",
-                    })
-            
-            # 按立委和 PageRank 排序
-            legislator_centrality_data_sorted = sorted(
-                legislator_centrality_data,
-                key=lambda x: (x["legislator"], float(x["pagerank_cocomment"])),
-                reverse=True
-            )
-            
-            if legislator_centrality_data_sorted:
-                df_legislator_centrality = pd.DataFrame(legislator_centrality_data_sorted)
-                description_row = pd.DataFrame([{
-                    "legislator": "【說明】此分頁包含每位立委底下所有用戶的中心性指標，按立委和 PageRank 排序",
-                    "user_id": "",
-                    "sentiment": "",
-                    "pagerank_cocomment": "",
-                    "pagerank_reply": "",
-                    "eigenvector_cocomment": "",
-                    "eigenvector_reply_in": "",
-                    "eigenvector_reply_out": "",
-                }])
-                df_legislator_centrality = pd.concat([description_row, df_legislator_centrality], ignore_index=True)
-                df_legislator_centrality.to_excel(writer, sheet_name='4_each_legislator_centrality', index=False)
-                logger.info(f"✅ Sheet 4_each_legislator_centrality 完成（{len(legislator_centrality_data_sorted)} 筆資料）")
-            
-            # ========== Sheet 5_top_videos_Q: 高流量影片資訊 + 影片 Q 值 ==========
-            if video_results:
-                logger.info("正在生成 Sheet 5_top_videos_Q: 高流量影片 Q 值...")
-                print("📄 正在生成 Sheet 5_top_videos_Q: 高流量影片 Q 值...")
-                video_q_data = []
-                for video in video_results:
-                    video_q_data.append({
-                        "影片網址": video.get("video_url", ""),
-                        "影片標題": video.get("video_title", "未知"),
-                        "所屬立委": video.get("legislator", "未知"),
-                        "Q值": f"{video.get('modularity', 0.0):.6f}",
-                        "討論用戶數": video.get("num_users", 0),
-                        "邊數": video.get("num_edges", 0),
-                        "POSITIVE用戶數": video.get("num_positive", 0),
-                        "NEGATIVE用戶數": video.get("num_negative", 0),
-                        "POSITIVE佔比": f"{video.get('positive_ratio', 0.0):.2f}%",
-                        "NEGATIVE佔比": f"{video.get('negative_ratio', 0.0):.2f}%",
-                        "總留言數": video.get("total_comments", 0),
-                        "有效留言數": video.get("valid_comments", 0),
-                    })
-                
-                # 按 Q 值排序
-                video_q_data_sorted = sorted(
-                    video_q_data,
-                    key=lambda x: float(x["Q值"]),
-                    reverse=True
-                )
-                
-                if video_q_data_sorted:
-                    df_video_q = pd.DataFrame(video_q_data_sorted)
-                    description_row = pd.DataFrame([{
-                        "影片網址": "【說明】此分頁包含高流量影片（前 20 名）的 Q 值，按 Q 值從高到低排序。Q 值越高，表示該影片底下的立場社群非常明確。",
-                        "影片標題": "",
-                        "所屬立委": "",
-                        "Q值": "",
-                        "討論用戶數": "",
-                        "邊數": "",
-                        "POSITIVE用戶數": "",
-                        "NEGATIVE用戶數": "",
-                        "POSITIVE佔比": "",
-                        "NEGATIVE佔比": "",
-                        "總留言數": "",
-                        "有效留言數": "",
-                    }])
-                    df_video_q = pd.concat([description_row, df_video_q], ignore_index=True)
-                    df_video_q.to_excel(writer, sheet_name='5_top_videos_Q', index=False)
-                    logger.info(f"✅ Sheet 5_top_videos_Q 完成（{len(video_q_data_sorted)} 筆資料）")
-            
-            # ========== Sheet 6_user_attributes: 每個用戶參與哪些立委、立場 pos/neg ==========
+            # ========== Sheet 3_user_attributes: 每個用戶參與哪些立委、立場 pos/neg ==========
             logger.info("正在生成 Sheet 6_user_attributes: 用戶屬性...")
             print("📄 正在生成 Sheet 6_user_attributes: 用戶屬性...")
             user_attributes_data = []
@@ -4030,9 +2356,6 @@ def save_results_to_excel(
                     centrality = user_centrality_values.get(user, {
                         "pagerank_cocomment": 0.0,
                         "pagerank_reply": 0.0,
-                        "eigenvector_cocomment": 0.0,
-                        "eigenvector_reply_in": 0.0,
-                        "eigenvector_reply_out": 0.0,
                     })
                     video_affinity = user_video_affinity.get(user, {
                         "video_count": 0,
@@ -4078,11 +2401,8 @@ def save_results_to_excel(
                         "total_videos": video_affinity.get("video_count", 0),
                         "co_degree": co_degree,
                         "co_weight": co_weight,
-                        "co_eigenvector": centrality.get("eigenvector_cocomment", 0.0),
                         "reply_in_degree": reply_in_degree,
                         "reply_out_degree": reply_out_degree,
-                        "eigen_in": centrality.get("eigenvector_reply_in", 0.0),
-                        "eigen_out": centrality.get("eigenvector_reply_out", 0.0),
                         "pagerank_co": centrality.get("pagerank_cocomment", 0.0),
                         "pagerank_reply": centrality.get("pagerank_reply", 0.0),
                         "bipartite_degree": bipartite_degree,
@@ -4098,11 +2418,8 @@ def save_results_to_excel(
                     "total_videos": "",
                     "co_degree": "",
                     "co_weight": "",
-                    "co_eigenvector": "",
                     "reply_in_degree": "",
                     "reply_out_degree": "",
-                    "eigen_in": "",
-                    "eigen_out": "",
                     "pagerank_co": "",
                     "pagerank_reply": "",
                     "bipartite_degree": "",
@@ -4199,7 +2516,6 @@ def save_results_to_excel(
                             "legislator": legislator_name,
                             "sentiment": node_sentiments.get(user, "未知"),
                             "weighted_degree": weighted_degree,
-                            "eigenvector": centrality.get("eigenvector_cocomment", 0.0),
                             "pagerank": centrality.get("pagerank_cocomment", 0.0),
                         })
             
@@ -4210,7 +2526,6 @@ def save_results_to_excel(
                     "legislator": "",
                     "sentiment": "",
                     "weighted_degree": "",
-                    "eigenvector": "",
                     "pagerank": "",
                 }])
                 df_co_nodes = pd.concat([description_row, df_co_nodes], ignore_index=True)
@@ -4448,117 +2763,6 @@ def save_results_to_excel(
                 df_modularity.to_excel(writer, sheet_name='5_modularity', index=False)
                 logger.info(f"✅ Sheet 5 完成（{len(modularity_data)} 筆資料）")
             
-            # ========== Sheet 6: 事件支持度分析（Sentiment by Legislator）==========
-            logger.info("正在生成 Sheet 6: 事件支持度分析...")
-            print("📄 正在生成 Sheet 6: 事件支持度分析...")
-            event_sentiment_data = []
-            for result in results:
-                legislator_name = result["legislator_name"]
-                node_sentiments = result.get("node_sentiments", {})
-                user_comment_stats = result.get("user_comment_stats", {})
-                
-                # 計算該立委的用戶和留言統計
-                pos_users = sum(1 for s in node_sentiments.values() if s == "POSITIVE")
-                neg_users = sum(1 for s in node_sentiments.values() if s == "NEGATIVE")
-                
-                # 計算留言統計（需要從原始資料計算，這裡簡化處理）
-                pos_comments = 0
-                neg_comments = 0
-                for user, stats in user_comment_stats.items():
-                    sentiment = node_sentiments.get(user, "未知")
-                    comment_count = stats.get("comment_count", 0)
-                    if sentiment == "POSITIVE":
-                        pos_comments += comment_count
-                    elif sentiment == "NEGATIVE":
-                        neg_comments += comment_count
-                
-                total_comments = pos_comments + neg_comments
-                ratio_pos = (pos_comments / total_comments * 100) if total_comments > 0 else 0.0
-                ratio_neg = (neg_comments / total_comments * 100) if total_comments > 0 else 0.0
-                
-                event_sentiment_data.append({
-                    "legislator": legislator_name,
-                    "pos_users": pos_users,
-                    "neg_users": neg_users,
-                    "pos_comments": pos_comments,
-                    "neg_comments": neg_comments,
-                    "ratio_pos": f"{ratio_pos:.2f}%",
-                    "ratio_neg": f"{ratio_neg:.2f}%",
-                })
-            
-            if event_sentiment_data:
-                df_event_sentiment = pd.DataFrame(event_sentiment_data)
-                description_row = pd.DataFrame([{
-                    "legislator": "【說明】此分頁包含每個立委的用戶和留言情感分佈統計",
-                    "pos_users": "",
-                    "neg_users": "",
-                    "pos_comments": "",
-                    "neg_comments": "",
-                    "ratio_pos": "",
-                    "ratio_neg": "",
-                }])
-                df_event_sentiment = pd.concat([description_row, df_event_sentiment], ignore_index=True)
-                df_event_sentiment.to_excel(writer, sheet_name='6_event_sentiment', index=False)
-                logger.info(f"✅ Sheet 6 完成（{len(event_sentiment_data)} 筆資料）")
-            
-            # ========== Sheet 7: 影片級統計 ==========
-            if video_results:
-                logger.info("正在生成 Sheet 7: 影片級統計...")
-                print("📄 正在生成 Sheet 7: 影片級統計...")
-            if video_results:
-                video_data = []
-                for video in video_results:
-                    edge_dist = video.get("edge_distribution", {})
-                    top_users_str = ", ".join([
-                        f"{u['user']}({u['sentiment']}, PR={u['pagerank']})" 
-                        for u in video.get("top_users", [])[:5]  # 只顯示前5名
-                    ])
-                    
-                    video_data.append({
-                        "影片網址": video["video_url"],
-                        "影片標題": video.get("video_title", "未知"),
-                        "所屬立委": video["legislator"],
-                        "Q值": f"{video['modularity']:.6f}",
-                        "討論用戶數": video["num_users"],
-                        "邊數": video["num_edges"],
-                        "POSITIVE用戶數": video["num_positive"],
-                        "NEGATIVE用戶數": video["num_negative"],
-                        "NEUTRAL用戶數": video["num_neutral"],
-                        "POSITIVE佔比": f"{video['positive_ratio']:.1f}%",
-                        "NEGATIVE佔比": f"{video['negative_ratio']:.1f}%",
-                        "POSITIVE內部邊": edge_dist.get("positive_internal", 0),
-                        "NEGATIVE內部邊": edge_dist.get("negative_internal", 0),
-                        "跨社群邊": edge_dist.get("cross_community", 0),
-                        "總留言數": video.get("total_comments", 0),
-                        "有效留言數": video.get("valid_comments", 0),
-                        "意見領袖(前5名)": top_users_str,
-                    })
-                
-                if video_data:
-                    df_video = pd.DataFrame(video_data)
-                    description_row = pd.DataFrame([{
-                        "影片網址": "【說明】此分頁包含每支影片的獨立分析，Q值表示該影片討論的立場分群程度",
-                        "影片標題": "",
-                        "所屬立委": "",
-                        "Q值": "",
-                        "討論用戶數": "",
-                        "邊數": "",
-                        "POSITIVE用戶數": "",
-                        "NEGATIVE用戶數": "",
-                        "NEUTRAL用戶數": "",
-                        "POSITIVE佔比": "",
-                        "NEGATIVE佔比": "",
-                        "POSITIVE內部邊": "",
-                        "NEGATIVE內部邊": "",
-                        "跨社群邊": "",
-                        "總留言數": "",
-                        "有效留言數": "",
-                        "意見領袖(前5名)": "",
-                    }])
-                    df_video = pd.concat([description_row, df_video], ignore_index=True)
-                    df_video.to_excel(writer, sheet_name='7_影片級統計', index=False)
-                    logger.info(f"✅ Sheet 7 完成（{len(video_data)} 筆資料）")
-            
             # ========== 保留舊的總覽分頁（向後兼容）==========
             logger.info("正在生成總覽分頁...")
             print("📄 正在生成總覽分頁...")
@@ -4595,11 +2799,8 @@ def save_results_to_excel(
                     "二分圖邊數": result.get("bipartite_graph_edges", 0),
                     # 中心性指標統計（共現圖）
                     "平均 PageRank (Co-comment)": _calculate_avg_centrality(result.get("user_centrality_values", {}), "pagerank_cocomment"),
-                    "平均 Eigenvector (Co-comment)": _calculate_avg_centrality(result.get("user_centrality_values", {}), "eigenvector_cocomment"),
                     # 中心性指標統計（回覆圖）
                     "平均 PageRank (Reply)": _calculate_avg_centrality(result.get("user_centrality_values", {}), "pagerank_reply"),
-                    "平均 Eigenvector Reply In": _calculate_avg_centrality(result.get("user_centrality_values", {}), "eigenvector_reply_in"),
-                    "平均 Eigenvector Reply Out": _calculate_avg_centrality(result.get("user_centrality_values", {}), "eigenvector_reply_out"),
                 })
             
             if overview_data:
@@ -4633,10 +2834,7 @@ def save_results_to_excel(
                     "二分圖影片節點數": "",
                     "二分圖邊數": "",
                     "平均 PageRank (Co-comment)": "",
-                    "平均 Eigenvector (Co-comment)": "",
                     "平均 PageRank (Reply)": "",
-                    "平均 Eigenvector Reply In": "",
-                    "平均 Eigenvector Reply Out": "",
                 }])
                 df_overview = pd.concat([description_row, df_overview], ignore_index=True)
                 df_overview.to_excel(writer, sheet_name='總覽', index=False)
@@ -4658,7 +2856,6 @@ def save_results_to_excel(
                 # 先收集所有用戶資料，然後按 PageRank 排序以計算排名
                 user_data_list = []
                 for user in all_users:
-                    eigenvector = user_eigenvector_values.get(user, {"eigenvector_in": 0.0, "eigenvector_out": 0.0})
                     pagerank = user_pagerank_values.get(user, 0.0)
                     comment_stats = user_comment_stats.get(user, {
                         "comment_targets": [],
@@ -4673,8 +2870,6 @@ def save_results_to_excel(
                         "情感標籤": sentiment,
                         "PageRank": pagerank,  # 先存原始值用於排序
                         "PageRank_顯示": f"{pagerank:.6f}",
-                        "Eigenvector In": f"{eigenvector.get('eigenvector_in', 0.0):.6f}",
-                        "Eigenvector Out": f"{eigenvector.get('eigenvector_out', 0.0):.6f}",
                         "留言對象列表": ", ".join(comment_stats.get("comment_targets", [])),
                         "留言對象數量": len(comment_stats.get("comment_targets", [])),
                         "留言次數（總）": comment_stats.get("comment_count", 0),
@@ -4695,15 +2890,12 @@ def save_results_to_excel(
                 df_user = pd.DataFrame(user_details_data)
                 # 創建說明行
                 description_row = pd.DataFrame([{
-                    "立委名稱": "【說明】此分頁包含所有用戶的詳細統計，每個用戶都有 PageRank、Eigenvector 等網路指標（區分共現圖和回覆圖）",
+                    "立委名稱": "【說明】此分頁包含所有用戶的詳細統計，每個用戶都有 PageRank 等網路指標",
                     "PageRank排名": "",
                     "用戶名稱": "",
                     "情感標籤": "",
                     "PageRank (Co-comment)": "",
                     "PageRank (Reply)": "",
-                    "Eigenvector (Co-comment)": "",
-                    "Eigenvector Reply In": "",
-                    "Eigenvector Reply Out": "",
                     "留言影片數": "",
                     "最常留言的影片": "",
                     "留言對象列表": "",
@@ -4713,86 +2905,15 @@ def save_results_to_excel(
                 }])
                 df_user = pd.concat([description_row, df_user], ignore_index=True)
                 df_user.to_excel(writer, sheet_name='用戶詳細統計', index=False)
-            
-            # ========== 分頁 3：事件支持度分析 ==========
-            event_support_data = []
-            for result in results:
-                legislator_name = result["legislator_name"]
-                event_support_stats = result.get("event_support_stats", {})
-                
-                for event_date_str, event_stats in event_support_stats.items():
-                    try:
-                        event_date = datetime.strptime(event_date_str, "%Y-%m-%d").date()
-                        
-                        # 計算前一個月的開始和結束日期
-                        if event_date.month == 1:
-                            before_start = event_date.replace(year=event_date.year - 1, month=12)
-                        else:
-                            before_start = event_date.replace(month=event_date.month - 1)
-                        before_end = event_date
-                        
-                        # 計算後一個月的開始和結束日期
-                        after_start = event_date
-                        if event_date.month == 12:
-                            after_end = event_date.replace(year=event_date.year + 1, month=1)
-                        else:
-                            after_end = event_date.replace(month=event_date.month + 1)
-                        
-                        before_support = event_stats.get("before_support", 0.0)
-                        after_support = event_stats.get("after_support", 0.0)
-                        support_change = after_support - before_support
-                        
-                        event_support_data.append({
-                            "立委名稱": legislator_name,
-                            "事件日期": event_date_str,
-                            "事件標題": event_stats.get("event_title", ""),
-                            "事件前開始日期": before_start.strftime("%Y-%m-%d"),
-                            "事件前結束日期": before_end.strftime("%Y-%m-%d"),
-                            "事件前 POSITIVE 數量": event_stats.get("before_positive", 0),
-                            "事件前 NEGATIVE 數量": event_stats.get("before_negative", 0),
-                            "事件前支持度": f"{before_support:.2f}%",
-                            "事件後開始日期": after_start.strftime("%Y-%m-%d"),
-                            "事件後結束日期": after_end.strftime("%Y-%m-%d"),
-                            "事件後 POSITIVE 數量": event_stats.get("after_positive", 0),
-                            "事件後 NEGATIVE 數量": event_stats.get("after_negative", 0),
-                            "事件後支持度": f"{after_support:.2f}%",
-                            "支持度變化": f"{support_change:+.2f}%",
-                        })
-                    except Exception as e:
-                        logger.warning(f"處理事件 {event_date_str} 失敗: {e}")
-                        continue
-            
-            if event_support_data:
-                # 在第一行插入說明
-                df_event = pd.DataFrame(event_support_data)
-                # 創建說明行
-                description_row = pd.DataFrame([{
-                    "立委名稱": "【說明】此分頁包含事件前後支持度分析，顯示每個事件對支持度的影響",
-                    "事件日期": "",
-                    "事件標題": "",
-                    "事件前開始日期": "",
-                    "事件前結束日期": "",
-                    "事件前 POSITIVE 數量": "",
-                    "事件前 NEGATIVE 數量": "",
-                    "事件前支持度": "",
-                    "事件後開始日期": "",
-                    "事件後結束日期": "",
-                    "事件後 POSITIVE 數量": "",
-                    "事件後 NEGATIVE 數量": "",
-                    "事件後支持度": "",
-                    "支持度變化": "",
-                }])
-                df_event = pd.concat([description_row, df_event], ignore_index=True)
-                df_event.to_excel(writer, sheet_name='事件支持度分析', index=False)
         
         # 確認檔案是否真的生成
         if output_file.exists():
             file_size = output_file.stat().st_size
             logger.info(f"✅ 結果已儲存至 Excel: {output_file.resolve()}")
-            logger.info(f"📊 共 {len(results)} 位立委，4 個分頁（名詞解釋、總覽、用戶詳細統計、事件支持度分析）")
+            logger.info(f"📊 共 {len(results)} 位立委，3 個分頁（名詞解釋、總覽、用戶詳細統計）")
             logger.info(f"📁 檔案大小: {file_size / 1024 / 1024:.2f} MB")
             print(f"\n✅ Excel 檔案已生成：{output_file.resolve()}")
-            print(f"📊 共 {len(results)} 位立委，4 個分頁（名詞解釋、總覽、用戶詳細統計、事件支持度分析）")
+            print(f"📊 共 {len(results)} 位立委，3 個分頁（名詞解釋、總覽、用戶詳細統計）")
             print(f"📁 檔案大小: {file_size / 1024 / 1024:.2f} MB")
         else:
             raise FileNotFoundError(f"Excel 檔案未生成：{output_file.resolve()}")
@@ -4883,8 +3004,6 @@ def save_user_details_to_excel(results: List[Dict[str, Any]], output_path: str) 
                     "用戶名稱": user,
                     "情感標籤": sentiment,
                     "PageRank": f"{pagerank:.6f}",
-                    "Eigenvector In": f"{eigenvector.get('eigenvector_in', 0.0):.6f}",
-                    "Eigenvector Out": f"{eigenvector.get('eigenvector_out', 0.0):.6f}",
                     "留言對象列表": ", ".join(comment_stats.get("comment_targets", [])),
                     "留言對象數量": len(comment_stats.get("comment_targets", [])),
                     "留言次數（總）": comment_stats.get("comment_count", 0),
@@ -4907,7 +3026,7 @@ def save_user_details_to_excel(results: List[Dict[str, Any]], output_path: str) 
                     {
                         "名詞": "用戶名稱",
                         "定義": "網路節點",
-                        "說明": "YouTube 用戶名，是網路圖中的節點。所有網路指標（Eigenvector、PageRank、Degree 等）都是作用在用戶上。"
+                        "說明": "YouTube 用戶名，是網路圖中的節點。所有網路指標（PageRank、Degree 等）都是作用在用戶上。"
                     },
                     {
                         "名詞": "PageRank",
@@ -4963,139 +3082,9 @@ def save_user_details_to_excel(results: List[Dict[str, Any]], output_path: str) 
         traceback.print_exc()
 
 
-def save_event_support_to_excel(results: List[Dict[str, Any]], output_path: str) -> None:
-    """
-    將事件支持度分析儲存為 Excel 檔案
-    
-    參數：
-    - results: 分析結果列表，每個結果包含立委的 Modularity 分析數據
-    - output_path: 輸出 Excel 檔案路徑
-    
-    功能：
-    - 創建事件支持度分析 Excel 檔案
-    - 包含每個事件的前後支持度比較
-    """
-    if not results:
-        logger.warning("沒有結果可儲存")
-        return
-    
-    if not PANDAS_AVAILABLE:
-        logger.warning("pandas 未安裝，無法創建 Excel 檔案")
-        return
-    
-    # 處理輸出路徑
-    if not Path(output_path).is_absolute():
-        analytics_dir = Path(__file__).parent.parent
-        output_file = analytics_dir / output_path
-    else:
-        output_file = Path(output_path)
-    
-    output_file.parent.mkdir(parents=True, exist_ok=True)
-    
-    logger.info(f"準備生成事件支持度分析 Excel 檔案：{output_file.resolve()}")
-    print(f"\n📝 準備生成事件支持度分析 Excel 檔案：{output_file.resolve()}")
-    
-    try:
-        event_support_data = []
-        
-        for result in results:
-            legislator_name = result["legislator_name"]
-            event_support_stats = result.get("event_support_stats", {})
-            
-            for event_date_str, event_stats in event_support_stats.items():
-                try:
-                    event_date = datetime.strptime(event_date_str, "%Y-%m-%d").date()
-                    
-                    # 計算前一個月的開始和結束日期
-                    if event_date.month == 1:
-                        before_start = event_date.replace(year=event_date.year - 1, month=12)
-                    else:
-                        before_start = event_date.replace(month=event_date.month - 1)
-                    before_end = event_date
-                    
-                    # 計算後一個月的開始和結束日期
-                    after_start = event_date
-                    if event_date.month == 12:
-                        after_end = event_date.replace(year=event_date.year + 1, month=1)
-                    else:
-                        after_end = event_date.replace(month=event_date.month + 1)
-                    
-                    before_support = event_stats.get("before_support", 0.0)
-                    after_support = event_stats.get("after_support", 0.0)
-                    support_change = after_support - before_support
-                    
-                    event_support_data.append({
-                        "立委名稱": legislator_name,
-                        "事件日期": event_date_str,
-                        "事件標題": event_stats.get("event_title", ""),
-                        "事件前開始日期": before_start.strftime("%Y-%m-%d"),
-                        "事件前結束日期": before_end.strftime("%Y-%m-%d"),
-                        "事件前 POSITIVE 數量": event_stats.get("before_positive", 0),
-                        "事件前 NEGATIVE 數量": event_stats.get("before_negative", 0),
-                        "事件前支持度": f"{before_support:.2f}%",
-                        "事件後開始日期": after_start.strftime("%Y-%m-%d"),
-                        "事件後結束日期": after_end.strftime("%Y-%m-%d"),
-                        "事件後 POSITIVE 數量": event_stats.get("after_positive", 0),
-                        "事件後 NEGATIVE 數量": event_stats.get("after_negative", 0),
-                        "事件後支持度": f"{after_support:.2f}%",
-                        "支持度變化": f"{support_change:+.2f}%",
-                    })
-                except Exception as e:
-                    logger.warning(f"處理事件 {event_date_str} 失敗: {e}")
-                    continue
-        
-        if event_support_data:
-            with pd.ExcelWriter(output_file, engine='openpyxl') as writer:
-                # 名詞解釋工作表
-                glossary_data = [
-                    {
-                        "名詞": "立委名稱",
-                        "定義": "分類標籤，不是網路節點",
-                        "說明": "用來標記這些事件支持度資料是從哪個立委的關鍵字影片抓來的。立委不是網路節點，因此沒有網路指標。"
-                    },
-                    {
-                        "名詞": "事件日期",
-                        "定義": "事件發生日期",
-                        "說明": "從 legislators_config.py 中的 COMMON_EVENTS 和 LEGISLATOR_EVENTS 讀取。"
-                    },
-                    {
-                        "名詞": "事件前支持度",
-                        "定義": "事件前一個月的 POSITIVE 比例",
-                        "說明": "事件前一個月（例如：06/11-07/11）的 POSITIVE 留言數 / (POSITIVE + NEGATIVE) × 100%。"
-                    },
-                    {
-                        "名詞": "事件後支持度",
-                        "定義": "事件後一個月的 POSITIVE 比例",
-                        "說明": "事件後一個月（例如：07/11-08/11）的 POSITIVE 留言數 / (POSITIVE + NEGATIVE) × 100%。"
-                    },
-                    {
-                        "名詞": "支持度變化",
-                        "定義": "事件後支持度 - 事件前支持度",
-                        "說明": "正值表示支持度上升（事件後 POSITIVE 比例增加），負值表示支持度下降（事件後 POSITIVE 比例減少）。"
-                    },
-                ]
-                df_glossary = pd.DataFrame(glossary_data)
-                df_glossary.to_excel(writer, sheet_name='名詞解釋', index=False)
-                
-                # 事件支持度分析工作表
-                df = pd.DataFrame(event_support_data)
-                df.to_excel(writer, sheet_name='事件支持度分析', index=False)
-            
-            logger.info(f"✅ 事件支持度分析已儲存至 Excel: {output_file.resolve()}")
-            print(f"✅ 事件支持度分析已儲存：{output_file.resolve()}")
-        else:
-            logger.warning("沒有事件支持度資料可儲存")
-    
-    except Exception as e:
-        logger.error(f"❌ 創建事件支持度分析 Excel 檔案失敗: {e}")
-        import traceback
-        traceback.print_exc()
-
-
 def save_results_to_excel_v2(
     all_network_result: Dict[str, Any],
     legislator_stats: List[Dict[str, Any]],
-    video_results: List[Dict[str, Any]],
     output_path: str
 ) -> None:
     """
@@ -5105,8 +3094,9 @@ def save_results_to_excel_v2(
     0. 說明
     1. 全網路統計（1個Q值）
     2. 各立委Q值表（31-35行，每個立委1行，含排名）
-    3. 高流量影片統計
-    4. 用戶參與度分析（每個用戶參與哪些立委）
+    3. 整體Q值表（Raw/Clean x All/Positive/Negative）
+    4. 正面Q值表（Raw/Clean x All/Positive/Negative）
+    5. 負面Q值表（Raw/Clean x All/Positive/Negative）
     
     注意：Eigenvector 相關輸出已移至 yt_eigenvector.py
     """
@@ -5276,7 +3266,7 @@ def save_results_to_excel_v2(
                 row["排名"] = idx
                 row["Q值（過濾後）"] = f"{row['Q值（過濾後）']:.6f}" if isinstance(row['Q值（過濾後）'], (int, float)) else str(row['Q值（過濾後）'])
                 row["Q值（過濾前）"] = f"{row['Q值（過濾前）']:.6f}" if isinstance(row['Q值（過濾前）'], (int, float)) else str(row['Q值（過濾前）'])
-            
+                
             if positive_data_sorted:
                 df_positive = pd.DataFrame(positive_data_sorted)
                 columns = ["排名", "立委", "Q值（過濾後）", "Q值（過濾前）", "用戶數", "邊數", 
@@ -5290,13 +3280,13 @@ def save_results_to_excel_v2(
                     "Q值（過濾前）": "未過濾機器人用戶的 Q 值（參考用）",
                     "用戶數": "正面（反對罷免）用戶數",
                     "邊數": "正面用戶內部的邊數",
-                    "POSITIVE用戶": "",
-                    "NEGATIVE用戶": "",
+                        "POSITIVE用戶": "",
+                        "NEGATIVE用戶": "",
                     "NEUTRAL用戶": "",
                     "POSITIVE內部邊": "",
                     "NEGATIVE內部邊": "",
                     "跨社群邊": "",
-                }])
+                    }])
                 df_positive = pd.concat([description_row, df_positive], ignore_index=True)
                 df_positive.to_excel(writer, sheet_name='4_正面Q值表', index=False)
                 logger.info(f"✅ Sheet 4 完成（{len(positive_data_sorted)} 位立委）")
@@ -5490,7 +3480,7 @@ def save_results_to_csv(results: List[Dict[str, Any]], output_path: str) -> None
         output_file = analytics_dir / output_path
     else:
         output_file = Path(output_path)
-        output_file.parent.mkdir(parents=True, exist_ok=True)  # 確保目錄存在
+    output_file.parent.mkdir(parents=True, exist_ok=True)  # 確保目錄存在
     
     with open(output_file, 'w', encoding='utf-8-sig', newline='') as f:
         writer = csv.DictWriter(f, fieldnames=fieldnames)
@@ -5586,15 +3576,9 @@ def main() -> None:
             args.targets
         )
         
-        # 分析高流量影片（可選）
-        print("\n" + "="*60)
-        print("步驟 3/3：分析高流量影片（可選）...")
-        print("="*60)
-        video_results = analyzer.analyze_videos(args.targets, args.target_type) if hasattr(analyzer, 'analyze_videos') else []
-        
-        logger.info(f"YouTube modularity (full) 計算完成，全網路 Q 值: {all_network_result.get('modularity', 0):.6f}, 統計 {len(legislator_stats)} 位立委，{len(video_results)} 支高流量影片")
+        logger.info(f"YouTube modularity (full) 計算完成，全網路 Q 值: {all_network_result.get('modularity', 0):.6f}, 統計 {len(legislator_stats)} 位立委")
         print(f"\n✅ 分析完成，全網路 Q 值: {all_network_result.get('modularity', 0):.6f}")
-        print(f"✅ 統計 {len(legislator_stats)} 位立委，{len(video_results)} 支高流量影片")
+        print(f"✅ 統計 {len(legislator_stats)} 位立委")
         
         # 儲存結果（新的輸出結構）
         print("\n" + "="*60)
@@ -5605,7 +3589,6 @@ def main() -> None:
             save_results_to_excel_v2(
                 all_network_result=all_network_result,
                 legislator_stats=legislator_stats,
-                video_results=video_results,
                 output_path=args.output
             )
         else:
@@ -5641,7 +3624,6 @@ def main() -> None:
         print(f"總用戶數: {all_network_result.get('num_nodes', 0):,}")
         print(f"總邊數: {all_network_result.get('num_edges', 0):,}")
         print(f"統計 {len(legislator_stats)} 位立委")
-        print(f"分析 {len(video_results)} 支高流量影片")
     finally:
         # 確保 MongoDB 連線正確關閉
         analyzer.close()

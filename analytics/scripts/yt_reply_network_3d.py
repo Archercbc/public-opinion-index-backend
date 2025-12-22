@@ -21,7 +21,7 @@ from collections import defaultdict
 
 import networkx as nx
 import numpy as np
-    import pandas as pd
+import pandas as pd
 import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
 import matplotlib.patheffects as path_effects
@@ -135,8 +135,8 @@ class ClusterVisualizer:
         targets = []
         for leg_name in legislators:
             if not leg_name:
-                    continue
-                
+                continue
+            
             # 優先使用資料庫中的 recall_group
             group_name = legislator_to_group.get(leg_name)
             
@@ -171,100 +171,239 @@ class ClusterVisualizer:
             logger.warning(f"情感資料載入失敗: {e}")
 
     def load_csv_data(self, legislator_name: str, group_filter: str = None) -> pd.DataFrame:
-        csv_dir = _project_root / "backend" / "analytics" / "legislator_network_yt_data"
-        # 檔名格式處理：有些檔名可能有特殊後綴，這裡嘗試最標準的格式
-        filename = f"{legislator_name}_network_{group_filter}.csv" if group_filter else f"{legislator_name}_network.csv"
+        """
+        從 CSV 檔案讀取資料（格式與 create_legislator_network.py 一致）
+        
+        預期 CSV 格式：
+        用戶, 情感標籤, 上文用戶, 留言內容, 標題, 累積發言次數, 立委
+        """
+        # 優先從 data_from_alldata_enriched 讀取（與 create_legislator_network.py 一致）
+        csv_dir = _project_root / "backend" / "analytics" / "data_from_alldata_enriched"
+        
+        # 如果找不到，嘗試從 data_from_alldata 讀取
+        if not csv_dir.exists():
+            csv_dir = _project_root / "backend" / "analytics" / "data_from_alldata"
+        
+        # 如果還是找不到，嘗試從 legislator_network_yt_data 讀取（舊格式）
+        if not csv_dir.exists():
+            csv_dir = _project_root / "backend" / "analytics" / "legislator_network_yt_data"
+            filename = f"{legislator_name}_network_{group_filter}.csv" if group_filter else f"{legislator_name}_network.csv"
+        else:
+            # 新格式：直接使用立委名稱作為檔名
+            filename = f"{legislator_name}.csv"
+        
         csv_path = csv_dir / filename
         
         if not csv_path.exists():
-            # 嘗試找看看有沒有檔案 (有時候檔名可能不完全一致)
             logger.warning(f"⚠️ 找不到檔案: {csv_path}，跳過此圖表")
             return None
         
-        df = pd.read_csv(csv_path, encoding='utf-8-sig')
+        try:
+            df = pd.read_csv(csv_path, encoding='utf-8-sig')
+        except Exception as e:
+            logger.error(f"❌ 讀取 CSV 失敗: {e}")
+            return None
         
-        df = df.rename(columns={
-            '用戶名稱': '用戶', '用戶': '用戶',
-            '立場': '情感標籤', '情感標籤': '情感標籤',
-            '總留言次數': 'total_count',
-            '對影片留言數': 'root_count',
-            '互動對象列表': 'interactions'
-        })
-        
+        # 清理資料（與 create_legislator_network.py 一致）
         df['用戶'] = df['用戶'].fillna('').astype(str).str.strip()
+        df['上文用戶'] = df['上文用戶'].fillna('').astype(str).str.strip()
         df['情感標籤'] = df['情感標籤'].fillna('').astype(str).str.strip().str.upper()
-        df['total_count'] = pd.to_numeric(df['total_count'], errors='coerce').fillna(1).astype(int)
-        df['root_count'] = pd.to_numeric(df['root_count'], errors='coerce').fillna(0).astype(int)
         
-        return df[df['用戶'] != '']
+        # 移除空白用戶
+        df = df[df['用戶'] != '']
+        
+        logger.info(f"✅ 成功讀取 CSV: {csv_path} ({len(df)} 筆資料)")
+        return df
 
     def build_graph(self, df: pd.DataFrame, legislator_name: str, max_nodes=300) -> Tuple[nx.DiGraph, Dict]:
-        # ... (維持原有的 build_graph 邏輯，完全不變) ...
-        G_temp = nx.Graph()
-        valid_users = set(df['用戶'].unique())
+        """
+        建立回覆網路（完全按照 create_legislator_network.py 的方式）
         
-        for idx, row in df.iterrows():
-            interaction_str = row.get('interactions', '')
-            if pd.notna(interaction_str) and str(interaction_str).strip():
-                try:
-                    interactions = json.loads(str(interaction_str))
-                    for target, weight in interactions.items():
-                        if target in valid_users:
-                            G_temp.add_edge(row['用戶'], target, weight=weight)
-                except: pass
-
-        scores = {}
-        degrees = dict(G_temp.degree(weight='weight'))
+        從 CSV 資料建立回覆網路：
+        - CSV 格式：用戶, 情感標籤, 上文用戶, 留言內容, 標題, 累積發言次數, 立委
+        - 使用「上文用戶」欄位建立回覆關係（user -> parent_user）
+        - 統計每個用戶的資訊（留言數、正面、負面、中性）
+        - 找出核心用戶（留言數最多的）
+        - 計算層級（Layer 0-3）
+        - 篩選重要節點
+        """
+        from collections import defaultdict
         
-        for u in valid_users:
-            if u == legislator_name: continue
-            deg_score = degrees.get(u, 0)
-            if deg_score > 0:
-                scores[u] = deg_score + 10000 
-            else:
-                row = df[df['用戶'] == u]
-                if not row.empty:
-                    scores[u] = row['total_count'].values[0]
+        # 統計每個用戶的資訊
+        user_stats = defaultdict(lambda: {
+            'comment_count': 0,
+            'positive': 0,
+            'negative': 0,
+            'neutral': 0,
+        })
         
-        sorted_users = sorted(scores.items(), key=lambda x: x[1], reverse=True)
-        top_users = [u for u, s in sorted_users[:max_nodes]]
-        if legislator_name not in top_users: top_users.append(legislator_name)
-        top_users_set = set(top_users)
-
         G = nx.DiGraph()
-        G.add_node(legislator_name, type='legislator')
-        node_sentiments = {legislator_name: 'NEUTRAL'}
         
-        target_df = df[df['用戶'].isin(top_users_set)]
-        
-        for idx, row in target_df.iterrows():
-            user = row['用戶'] 
+        # 建立回覆網路
+        for idx, row in df.iterrows():
+            user = row['用戶']
+            parent_user = row['上文用戶']
             sentiment = row['情感標籤']
             
-            if user not in node_sentiments:
-                node_sentiments[user] = self.user_sentiments.get(user, sentiment)
-
-            if user != legislator_name:
-                G.add_edge(user, legislator_name, weight=0, layout_weight=0.05, edge_type='gravity')
-
-            interaction_str = row.get('interactions', '')
-            if pd.notna(interaction_str) and str(interaction_str).strip():
-                try:
-                    interactions = json.loads(str(interaction_str))
-                    for target, weight in interactions.items():
-                        if target in top_users_set and target != user:
-                            phy_weight = weight ** 1.5 
-                            if G.has_edge(user, target):
-                                G[user][target]['weight'] += weight
-                                G[user][target]['layout_weight'] += phy_weight
-                            else:
-                                G.add_edge(user, target, weight=weight, layout_weight=phy_weight, edge_type='interaction')
-                except: pass
+            # 統計用戶資訊
+            user_stats[user]['comment_count'] += 1
+            if sentiment == 'POSITIVE':
+                user_stats[user]['positive'] += 1
+            elif sentiment == 'NEGATIVE':
+                user_stats[user]['negative'] += 1
+            else:
+                user_stats[user]['neutral'] += 1
+            
+            # 如果有回覆關係（上文用戶不為空）
+            if parent_user and parent_user != '':
+                if G.has_edge(user, parent_user):
+                    G[user][parent_user]['weight'] += 1
+                else:
+                    G.add_edge(user, parent_user, weight=1)
         
-        isolates = [n for n in nx.isolates(G.to_undirected()) if n != legislator_name]
-        G.remove_nodes_from(isolates)
+        logger.info(f"回覆網路 - 節點數: {G.number_of_nodes()}, 邊數: {G.number_of_edges()}")
         
-        return G, node_sentiments
+        # 為節點添加屬性
+        for node in G.nodes():
+            stats = user_stats[node]
+            G.nodes[node]['comment_count'] = stats['comment_count']
+            G.nodes[node]['positive'] = stats['positive']
+            G.nodes[node]['negative'] = stats['negative']
+            
+            # 計算主要情感
+            total = stats['positive'] + stats['negative']
+            if total > 0:
+                pos_ratio = stats['positive'] / total
+                G.nodes[node]['dominant_sentiment'] = 'positive' if pos_ratio > 0.5 else 'negative'
+                G.nodes[node]['pos_ratio'] = pos_ratio * 100
+            else:
+                G.nodes[node]['dominant_sentiment'] = 'neutral'
+                G.nodes[node]['pos_ratio'] = 0
+        
+        # 找出核心用戶（留言數最多的）
+        top_users = sorted(user_stats.items(), key=lambda x: x[1]['comment_count'], reverse=True)
+        core_user = top_users[0][0] if top_users else legislator_name
+        
+        # 如果核心用戶不在網路中（沒有回覆關係），添加它
+        if core_user not in G.nodes():
+            G.add_node(core_user)
+            stats = user_stats[core_user]
+            G.nodes[core_user]['comment_count'] = stats['comment_count']
+            G.nodes[core_user]['positive'] = stats['positive']
+            G.nodes[core_user]['negative'] = stats['negative']
+            total = stats['positive'] + stats['negative']
+            if total > 0:
+                pos_ratio = stats['positive'] / total
+                G.nodes[core_user]['dominant_sentiment'] = 'positive' if pos_ratio > 0.5 else 'negative'
+                G.nodes[core_user]['pos_ratio'] = pos_ratio * 100
+            else:
+                G.nodes[core_user]['dominant_sentiment'] = 'neutral'
+                G.nodes[core_user]['pos_ratio'] = 0
+        
+        # 計算層級
+        layers = {0: {core_user}}
+        
+        # Layer 1: 直接回覆核心用戶的人
+        if core_user in G.nodes():
+            layer1 = set(G.predecessors(core_user))
+            layers[1] = layer1
+            
+            # Layer 2: 回覆 Layer 1 的人
+            layer2 = set()
+            for user in layers[1]:
+                layer2.update(G.predecessors(user))
+            layers[2] = layer2 - layers[1] - layers[0]
+            
+            # Layer 3: 回覆 Layer 2 的人
+            layer3 = set()
+            for user in layers[2]:
+                layer3.update(G.predecessors(user))
+            layers[3] = layer3 - layers[2] - layers[1] - layers[0]
+        else:
+            layers[1] = set()
+            layers[2] = set()
+            layers[3] = set()
+        
+        # 為節點添加層級屬性
+        for layer_num, layer_users in layers.items():
+            for user in layer_users:
+                if user in G.nodes():
+                    G.nodes[user]['layer'] = layer_num
+        
+        # 篩選重要節點
+        MIN_EDGE_WEIGHT = 2
+        TOP_N_PER_LAYER = max_nodes // 4 if max_nodes > 0 else 25
+        
+        # 先過濾邊
+        edges_to_keep = [(u, v) for u, v, d in G.edges(data=True) if d.get('weight', 0) >= MIN_EDGE_WEIGHT]
+        G_filtered = nx.DiGraph()
+        G_filtered.add_edges_from(edges_to_keep)
+        
+        # 複製節點屬性
+        for node in G_filtered.nodes():
+            for attr, value in G.nodes[node].items():
+                G_filtered.nodes[node][attr] = value
+        
+        # 找出連通的節點
+        G_undirected = G_filtered.to_undirected()
+        if core_user in G_undirected:
+            connected_nodes = nx.node_connected_component(G_undirected, core_user)
+        else:
+            connected_nodes = set([core_user])
+        
+        # 每層選擇最活躍的用戶
+        important_nodes = set()
+        
+        for layer_num in [0, 1, 2, 3]:
+            layer_nodes = [n for n in connected_nodes if G_filtered.nodes.get(n, {}).get('layer') == layer_num]
+            
+            if layer_num == 0:
+                important_nodes.add(core_user)
+            else:
+                # 按留言數排序
+                layer_nodes_sorted = sorted(
+                    layer_nodes,
+                    key=lambda n: G_filtered.nodes.get(n, {}).get('comment_count', 0),
+                    reverse=True
+                )
+                top = layer_nodes_sorted[:TOP_N_PER_LAYER]
+                important_nodes.update(top)
+        
+        # 建立子圖
+        G_final = G_filtered.subgraph(important_nodes).copy()
+        
+        # 複製邊的權重屬性
+        for u, v in G_final.edges():
+            if 'weight' not in G_final[u][v]:
+                G_final[u][v]['weight'] = G_filtered[u][v].get('weight', 1)
+        
+        # 移除孤立節點
+        isolated = list(nx.isolates(G_final.to_undirected()))
+        for node in isolated:
+            if node != core_user:
+                G_final.remove_node(node)
+                important_nodes.discard(node)
+        
+        logger.info(f"最終圖表 - 節點數: {G_final.number_of_nodes()}, 邊數: {G_final.number_of_edges()}")
+        
+        # 建立情感標籤映射
+        node_sentiments = {}
+        for node in G_final.nodes():
+            sentiment = G_final.nodes[node].get('dominant_sentiment', 'neutral')
+            if sentiment == 'positive':
+                node_sentiments[node] = 'POSITIVE'
+            elif sentiment == 'negative':
+                node_sentiments[node] = 'NEGATIVE'
+            else:
+                node_sentiments[node] = 'NEUTRAL'
+        
+        # 為視覺化添加 layout_weight（用於布局計算）
+        for u, v in G_final.edges():
+            weight = G_final[u][v].get('weight', 1)
+            G_final[u][v]['layout_weight'] = weight ** 1.5
+            G_final[u][v]['edge_type'] = 'interaction'
+        
+        return G_final, node_sentiments
 
     def calculate_centrality(self, G: nx.DiGraph):
         if G.number_of_nodes() == 0: return {}
@@ -436,11 +575,11 @@ def main():
                         has_data = True
                     else:
                         ax2.text(0.5, 0.5, "群組內無顯著互動", ha='center', fontsize=20)
-        else:
+                else:
                     ax2.text(0.5, 0.5, f"找不到群組 CSV ({group_name})", ha='center', fontsize=20)
             else:
                 ax2.text(0.5, 0.5, "未設定對應罷免群組", ha='center', fontsize=20)
-        
+            
             # --- 存檔 ---
             if has_data:
                 legend = [
@@ -458,8 +597,8 @@ def main():
                 
                 plt.savefig(out_path, dpi=300, bbox_inches='tight')
                 logger.info(f"✅ 圖片已儲存: {out_path}")
-                plt.close(fig) # 釋放記憶體
-        else:
+                plt.close(fig)  # 釋放記憶體
+            else:
                 logger.warning(f"⚠️ {leg_name} 無有效數據繪圖，跳過")
                 plt.close(fig)
         
