@@ -15,10 +15,24 @@ import threading
 import requests
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Dict, List, Any, Optional, Tuple
+from pathlib import Path
 import pymongo
 from pymongo import MongoClient
 from json_utils import append_json_data, read_json_file
 from datetime import datetime
+import multiprocessing
+
+# ChromaDB RAG 系統（可選，需要安裝 chromadb）
+try:
+    import chromadb
+    from chromadb.utils import embedding_functions
+    CHROMADB_AVAILABLE = True
+except ImportError:
+    CHROMADB_AVAILABLE = False
+
+# 獲取專案根目錄
+BASE_DIR = Path(__file__).resolve().parent
+PROJECT_ROOT = BASE_DIR.parent  # backend -> 專案根目錄
 
 # 設置日誌
 logging.basicConfig(level=logging.INFO, format='%(asctime)s [%(levelname)s] %(message)s')
@@ -27,10 +41,16 @@ logger = logging.getLogger(__name__)
 class OllamaAnalyzer:
     """Ollama 情感分析器（本地模型）"""
     
-    def __init__(self, base_dir=".", model_name: str = "qwen2:7b-instruct-q4_K_M", max_workers: int = None):
+    def __init__(self, base_dir=".", model_name: str = "qwen2.5:14b", max_workers: int = None, use_rag: bool = True):
         self.base_dir = base_dir
         self.model_name = model_name
         self.ollama_base_url = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
+        self.use_rag = use_rag and CHROMADB_AVAILABLE
+        
+        # ChromaDB RAG 系統初始化（可選）
+        self.rag_collection = None
+        if self.use_rag:
+            self._init_rag_system()
         
         self.temp_dir = os.path.join(base_dir, "temp")
         self.final_data_dir = os.path.join(base_dir, "crawler", "processed", "final_data")
@@ -63,10 +83,11 @@ class OllamaAnalyzer:
         self._check_ollama_service()
         
         logger.info(f"🤖 Ollama 本地模型分析器初始化完成")
-        logger.info(f"  - 模型: {self.model_name}")
+        logger.info(f"  - 模型: {self.model_name} (🔥 生產環境推薦：Qwen2.5-14B)")
         logger.info(f"  - Ollama 服務: {self.ollama_base_url}")
         logger.info(f"  - 最大並行數: {self.max_workers}")
         logger.info(f"  - 批次大小: {self.batch_size}")
+        logger.info(f"  - RAG 系統: {'啟用' if self.use_rag else '關閉'}")
         logger.info(f"  - 臨時目錄: {self.temp_dir}")
         logger.info(f"  - 最終數據目錄: {self.final_data_dir}")
     
@@ -152,6 +173,163 @@ class OllamaAnalyzer:
             logger.debug(f"GPU 檢查失敗（非關鍵）: {e}")
             logger.info(f"💡 提示：Ollama 會自動使用 GPU（如果可用）")
     
+    def _init_rag_system(self):
+        """初始化 ChromaDB RAG 系統"""
+        if not CHROMADB_AVAILABLE:
+            logger.warning("⚠️ ChromaDB 未安裝，RAG 功能將被禁用。安裝方式：pip install chromadb sentence-transformers")
+            self.use_rag = False
+            return
+        
+        try:
+            # 使用本地 Embedding（不必連網）
+            emb_fn = embedding_functions.SentenceTransformerEmbeddingFunction(
+                model_name="paraphrase-multilingual-MiniLM-L12-v2"
+            )
+            # RAG 資料庫放在 backend/ 目錄下，方便與 gemini_analyzer.py 共享
+            rag_path = PROJECT_ROOT / "backend" / "rag_memory"
+            rag_path.mkdir(parents=True, exist_ok=True)
+            client = chromadb.PersistentClient(path=str(rag_path))
+            self.rag_collection = client.get_or_create_collection(
+                name="political_stance_fixes",
+                embedding_function=emb_fn
+            )
+            logger.info("✅ ChromaDB RAG 系統初始化完成")
+        except Exception as e:
+            logger.warning(f"⚠️ ChromaDB RAG 系統初始化失敗: {e}")
+            self.use_rag = False
+            self.rag_collection = None
+    
+    def get_dynamic_few_shot(self, context: str, current_message: str) -> Tuple[str, float]:
+        """
+        根據當前留言和上下文，從 RAG 抓取最相關的 2 個案例
+        
+        Returns:
+            Tuple[str, float]: (few_shot_text, max_similarity_score)
+            - few_shot_text: 格式化的案例文本
+            - max_similarity_score: 最高相似度分數（0-1），如果沒有結果則返回 0.0
+        """
+        if not self.use_rag or not self.rag_collection:
+            return "", 0.0
+        
+        try:
+            # 🔥 關鍵優化：使用 Context + Message 進行查詢，保持上下文關聯
+            if context:
+                query_text = f"{context} | {current_message}"
+            else:
+                query_text = current_message
+            
+            results = self.rag_collection.query(
+                query_texts=[query_text],
+                n_results=2,
+                include=['documents', 'metadatas', 'distances']
+            )
+            
+            few_shot_text = ""
+            max_similarity = 0.0
+            
+            if results['documents'] and len(results['documents'][0]) > 0:
+                # ChromaDB 返回的是距離（distance），需要轉換為相似度（similarity）
+                # 距離越小，相似度越高
+                # 相似度 = 1 / (1 + distance) 或使用餘弦相似度（如果使用餘弦距離）
+                # 對於餘弦距離：similarity = 1 - distance
+                # 對於歐氏距離：similarity = 1 / (1 + distance)
+                
+                distances = results.get('distances', [[]])
+                if distances and len(distances[0]) > 0:
+                    # 假設使用餘弦距離（ChromaDB 預設），轉換為相似度
+                    # similarity = 1 - distance（餘弦距離範圍通常是 0-2，但 normalized 後是 0-1）
+                    similarities = [max(0.0, min(1.0, 1.0 - dist)) for dist in distances[0]]
+                    max_similarity = max(similarities) if similarities else 0.0
+                
+                for idx, (doc, meta) in enumerate(zip(results['documents'][0], results['metadatas'][0])):
+                    # 顯示原始 context 和 message（如果有的話）
+                    display_context = meta.get('context', '')
+                    display_message = meta.get('message', doc)
+                    similarity = similarities[idx] if idx < len(similarities) else 0.0
+                    
+                    if display_context:
+                        few_shot_text += f"案例：上下文「{display_context}」+ 留言「{display_message}」→ 標籤：{meta.get('label', 'N/A')}（原因：{meta.get('reason', 'N/A')}，相似度：{similarity:.3f}）\n"
+                    else:
+                        few_shot_text += f"案例：留言「{display_message}」→ 標籤：{meta.get('label', 'N/A')}（原因：{meta.get('reason', 'N/A')}，相似度：{similarity:.3f}）\n"
+            
+            return few_shot_text, max_similarity
+        except Exception as e:
+            logger.warning(f"⚠️ RAG 查詢失敗: {e}")
+            return "", 0.0
+    
+    def save_correction(self, context: str, message: str, correct_label: str, reason: str):
+        """當發現誤判時，將案例存入 RAG 資料庫（存儲 Context + Message 以保持上下文關聯）"""
+        if not self.use_rag or not self.rag_collection:
+            return
+        
+        try:
+            # 🔥 關鍵優化：將 Context + Message 拼接存儲，保持上下文關聯
+            if context:
+                full_text = f"{context} | {message}"
+            else:
+                full_text = message
+            
+            # 使用完整文本的 hash 作為 ID，避免重複
+            msg_id = str(hash(full_text))
+            self.rag_collection.add(
+                documents=[full_text],
+                metadatas=[{"label": correct_label, "reason": reason, "context": context, "message": message}],
+                ids=[msg_id]
+            )
+            logger.debug(f"✅ 已將誤判案例存入 RAG: {full_text[:50]}...")
+        except Exception as e:
+            logger.warning(f"⚠️ RAG 儲存失敗: {e}")
+    
+    def should_auto_adopt(self, confidence: Optional[float], similarity: float, 
+                          confidence_threshold: float = 0.95, similarity_threshold: float = 0.95) -> bool:
+        """
+        判斷是否應該自動採納（存入 RAG）
+        
+        Args:
+            confidence: 模型信心度分數 (0.0-1.0)
+            similarity: RAG 相似度分數 (0.0-1.0)
+            confidence_threshold: 信心度門檻（預設 0.95）
+            similarity_threshold: 相似度門檻（預設 0.95）
+        
+        Returns:
+            bool: True 表示應該自動採納，False 表示需要人工覆核
+        """
+        if confidence is None:
+            return False
+        
+        # 高信心度 + 高相似度 → 自動採納
+        if confidence >= confidence_threshold and similarity >= similarity_threshold:
+            return True
+        
+        return False
+    
+    def should_require_manual_review(self, confidence: Optional[float], similarity: float,
+                                     low_threshold: float = 0.70, high_threshold: float = 0.85) -> bool:
+        """
+        判斷是否應該需要人工覆核
+        
+        Args:
+            confidence: 模型信心度分數 (0.0-1.0)
+            similarity: RAG 相似度分數 (0.0-1.0)
+            low_threshold: 低信心度門檻（預設 0.70）
+            high_threshold: 高信心度門檻（預設 0.85）
+        
+        Returns:
+            bool: True 表示需要人工覆核（中低信心度），False 表示可以自動處理
+        """
+        if confidence is None:
+            return True  # 沒有信心度，需要人工覆核
+        
+        # 中低信心度（0.70-0.85）→ 需要人工覆核
+        if low_threshold <= confidence < high_threshold:
+            return True
+        
+        # 低相似度 + 中等信心度 → 需要人工覆核
+        if similarity < 0.85 and low_threshold <= confidence < high_threshold:
+            return True
+        
+        return False
+    
     def get_legislator_lock(self, legislator: str) -> threading.Lock:
         """獲取立委專用的鎖，確保數據隔離"""
         if legislator not in self.legislator_locks:
@@ -175,67 +353,245 @@ class OllamaAnalyzer:
             logger.error(f"❌ MongoDB 連接失敗: {e}")
             raise
     
+    def _extract_context_and_message(self, combined_content: str, layered_comments: Dict = None) -> Tuple[str, str]:
+        """
+        從分層留言中提取 context 和 current_message
+        
+        🔥 上下文處理邏輯：
+        - 如果有分層結構（layered_comments），從中提取：前面的留言是 context，最後一則是 current_message
+        - 🔥 新增：構建完整的回覆鏈（A → B → C）作為上下文
+        - 如果沒有分層結構，但 combined_content 包含多條留言（用 \n---\n 分隔），最後一則是 current_message，前面的是 context
+        - 如果只有一條留言，context 為空，整個內容作為 current_message
+        
+        Returns:
+            (context, current_message)
+        """
+        if layered_comments:
+            # 從分層結構中提取
+            layer_order = ['主留言', '第一層回覆', '第二層回覆', '第三層回覆', '第四層回覆', '第五層回覆']
+            all_layers = []
+            for layer_key in layer_order:
+                layer_comments = layered_comments.get(layer_key, [])
+                if layer_comments:
+                    for comment in layer_comments:
+                        comment_content = comment.get('內容', '').strip()
+                        if comment_content:
+                            # 🔥 格式化留言，包含完整的回覆鏈
+                            formatted_content = self._format_comment_with_reply_chain(comment)
+                            all_layers.append(formatted_content)
+            
+            if all_layers:
+                # 最後一則是 current_message，前面的是 context
+                if len(all_layers) == 1:
+                    return "", all_layers[0]
+                else:
+                    context = "\n---\n".join(all_layers[:-1])
+                    current_message = all_layers[-1]
+                    return context, current_message
+        
+        # 沒有分層結構，檢查 combined_content 是否包含多條留言（用 \n---\n 分隔）
+        if combined_content and "---" in combined_content:
+            parts = [p.strip() for p in combined_content.split("\n---\n") if p.strip()]
+            if len(parts) > 1:
+                # 最後一則是 current_message，前面的是 context
+                context = "\n---\n".join(parts[:-1])
+                current_message = parts[-1]
+                return context, current_message
+        
+        # 只有一條留言，整個內容作為 current_message
+        return "", combined_content
+    
     def build_prompt(self, combined_content: str, user_name: str, target: str, 
                      positive_party: str = "國民黨", negative_party: str = "民進黨", 
                      mode: str = "legislators", layered_comments: Dict = None) -> str:
         """
-        構建情感分析提示詞（與 Gemini 相同格式）
+        構建優化後的提示詞（v5 產線級完全體：網路黑話解碼表 + 主動/回覆留言區分 + 立場與情緒獨立判斷 + 政黨對抗邏輯）
+        
+        Reasoning Gate（推理邏輯門）說明：
+        - 這是一個結構化的 8 步驟推理流程，採用「邏輯推理 + 案例對照」模式
+        - 目的：讓模型先進行嚴密的邏輯推導，最後再參考歷史經驗（RAG）作為糾錯本
         """
+        # 從分層留言中提取 context 和 current_message
+        context, current_message = self._extract_context_and_message(combined_content, layered_comments)
+        
+        # 🔥 v5：準備 RAG 查詢文本（f-string 中不能直接使用 \n）
+        combined_context = context if context else ""
+        
         if mode == "legislators":
-            return f"""
-你是一位專業的語意理解與輿情分析員，任務是根據政治留言的語意、情緒與立場，判斷其對於「立法委員{target}罷免案的情緒與立場判斷」，並回傳格式正確的 JSON 結果。
-支持罷免{target}是負面(NEGATIVE)
-反對罷免{target}是正面(POSITIVE)
+            # 🔥 v5 產線級完全體：網路黑話解碼表 + 主動/回覆留言區分 + 立場與情緒獨立判斷 + 政黨對抗邏輯
+            return f"""你是一位專業的語意理解與輿情分析員。任務是根據政治留言的語意、情緒與立場，判斷其對於「立法委員 {target} 罷免案」的立場與情緒，並回傳 JSON 結果。
 
 【分析任務】
-請根據下列使用者的所有留言內容，判斷：
-1. 該使用者的每一則留言，判斷整體立場（Label）：
-   - 是否支持罷免{target}（{positive_party}立委）NEGATIVE？
-   - 或是反對罷免（即支持{target}或批評{negative_party}）POSITIVE？
 
-2. 該使用者留言情緒（Emotion）：從以下八種中選擇最接近的情緒。判斷原則：假如用戶偏向支持罷免則情緒請往負面情緒為優先，反之用戶反對罷免情緒則是正面情緒為優先。
+請根據下列使用者的所有留言內容進行多維度判斷：
 
-【立場分類規則】
-- NEGATIVE：留言表達支持罷免{target}，或批評{positive_party}、{target}本人，支持{negative_party}或其立場。
-- POSITIVE：留言反對罷免{target}，或批評{negative_party}、支持{positive_party}、或{target}本人。
-- 若留言內容模糊或無法判斷，請以語氣傾向與上下文意圖推論最可能立場。
-- 反對或批評{negative_party}為POSITIVE
-- 國民黨是藍營，民進黨是綠營，依據立委所屬政黨判斷是否支持罷免
-- 如果政黨為國民黨那批評民進黨、賴清德總統、相關民進黨議員為POSITIVE，反之亦然
-- 如果政黨為民進黨那批評國民黨、陳水扁、馬英九、相關國民黨議員為POSITIVE，反之亦然
+1. 立場判斷 (Label)：
+   - NEGATIVE：支持罷免 {target}。
+   - POSITIVE：反對罷免 {target}。
 
-【強化判讀重點】
-- 若出現嘲諷、反話、雙關語、鄉民語氣，需判斷是否為反語，並根據語境還原真實立場。
-- 留言若批評對象是"{negative_party}"、"總統"、"綠營"傾向 POSITIVE，批評"{positive_party}"、"{target}"、"藍營"傾向 NEGATIVE。
-- 若內容太模糊，可根據語氣合理推測立場，但不強行猜測。
-- 強調{positive_party}與共產黨合作的為負面
-- 如果有表達對政治人物的反感，則根據反感的陣營，判別是否支持罷免
-- 忽略新聞網站來源文字
+2. 情緒判斷 (Emotion)：從指定的八種情緒中選擇。
+   ⚠️ 重要：請先獨立判斷立場，再獨立判斷情緒。兩者互不隸屬。
+   - 支持者可能因罷免進度而「joy(開心)」，反對者可能因政策被抹黑而「anger(生氣)」。
+   - 情緒應純粹基於文字中的能量和語氣。
 
-【情緒分類規則】
-請從以下八種英文小寫情緒中選擇最符合者：
-- anger: 氣、火大、無恥、去死、惱怒、抓狂、氣死人
-- disgust: 噁、垃圾、爛、快吐、髒、惡心、臭
-- fear: 怕、恐、好可怕、擔憂、不安、害怕
-- surprise: 竟然、傻眼、沒想到、驚呆、嚇到、不可思議
-- joy: 太好了、爽翻、開心、歡呼、開心到不行
-- trust: 支持、相信、挺你、信任、為你加油
-- anticipation: 期待、快點、拭目以待、等著瞧、有感覺
-- sadness: 可憐、難過、失望、痛心、心碎、悲傷
+【核心身分與政黨邏輯】
 
-【輸出格式】
-請務必以以下 JSON Schema 格式回傳，不要包含任何其他文字：
+- 目標人物：{target} (隸屬 {positive_party})
+
+- 關鍵邏輯：
+  * 批評 {negative_party} (民進黨)、綠營、總統 (賴清德) = POSITIVE (反對罷免)
+  * 支持 {positive_party} (國民黨)、{target} 本人 = POSITIVE (反對罷免)
+  * 批評 {positive_party} (國民黨)、{target} 本人 = NEGATIVE (支持罷免)
+  * 支持 {negative_party} (民進黨) 或其立場 = NEGATIVE (支持罷免)
+  * 特別注意：若留言在回覆一個「批評民進黨」的留言且表示認同，則應判斷為 POSITIVE。
+  * 強調 {positive_party} 與共產黨合作、親中者 = NEGATIVE。
+
+【網路用語解碼表 (Slang Dictionary)】
+
+- 挺藍/反罷免目標詞：青鳥、1450、側翼、綠共、垃圾部長、老柯、全黨80、搞分裂、青眠鳥、檢調無恥。
+- 挺綠/支持罷免目標詞：小草、白營、藍白拖、巧芯下去、割草、簽名、大罷免大成功。
+- 諷刺語：猥瑣慾為 (諷刺執政權力擴張)、次元切割 (嘲諷陣營甩鍋)。
+
+【黑話權重表 (Slang Weight Table)】
+
+以下黑話具有極高權重，出現即代表明確立場（JSON 格式）：
+
 {{
-  "Label": "POSITIVE" | "NEGATIVE",
-  "Emotion": "joy" | "trust" | "anticipation" | "sadness" | "surprise" | "disgust" | "fear" | "anger"
+  "極高權重_POSITIVE": {{
+    "塔綠班": "100% POSITIVE - 最強標記，看到此詞必為挺藍反罷免",
+    "冥浸洞": "100% POSITIVE - 最強標記，看到此詞必為挺藍反罷免",
+    "萬惡綠共": "100% POSITIVE - 強烈反綠營標記",
+    "青眠鳥": "POSITIVE - 罵青鳥（綠營），所以是挺藍",
+    "青鳥看不懂": "POSITIVE - 嘲諷綠營，挺藍立場",
+  }},
+  "極高權重_NEGATIVE": {{
+    "大罷免大成功": "100% NEGATIVE - 直接口號，支持罷免",
+    "巧芯下去": "NEGATIVE - 明確支持罷免目標"
+  }},
+  "中等權重_POSITIVE": {{
+    "1450": "POSITIVE - 指稱綠營網軍",
+    "側翼": "POSITIVE - 指稱綠營側翼",
+    "綠共": "POSITIVE - 批評綠營",
+    "肥貓": "POSITIVE - 通常指綠營官員"
+  }},
+  "中等權重_NEGATIVE": {{
+    "小草": "NEGATIVE - 指稱白營支持者",
+    "藍白拖": "NEGATIVE - 嘲諷藍白合作",
+    "割草": "NEGATIVE - 支持罷免行動"
+  }}
 }}
 
-【使用者留言內容】
-使用者：{user_name}
-{self._format_layered_comments(combined_content, layered_comments)}
+⚠️ 重要規則：
+1. 若留言包含「塔綠班」或「冥浸洞」，100% 判斷為 POSITIVE（反對罷免）。
+2. 若留言包含「大罷免大成功」，100% 判斷為 NEGATIVE（支持罷免）。
+3. 其他黑話需結合上下文判斷，但權重較高。
+4. 若留言包含多個黑話，以最高權重者為準。
 
-請分析並回傳 JSON 結果：
-        """
+【判讀規則強化】
+
+- 嘲諷偵測：若出現反話、雙關語，須還原其真實立場。
+- 對事不對人：若質疑「罷免行為」本身合法性 (如：浪費公帑、鬧劇、撕裂社會)，立場為 POSITIVE。
+- 忽略新聞網站來源文字。
+
+【UNKNOWN 判斷規則】
+
+以下情況應判斷為 UNKNOWN（減少模型雜訊）：
+
+1. 生活/無關內容：
+   - 悼念藝人過世（如：悼念國哥）
+   - 遊戲攻略、遊戲心得
+   - 與罷免案完全無關的生活話題
+
+2. 語意模糊且無上下文：
+   - 若留言無具體主語（如：「混吃等死」），且無上下文可判斷對象，應為 UNKNOWN
+   - 若留言過於簡短（如：「笑死」），且無回覆鏈上下文，應為 UNKNOWN
+
+3. 未提及罷免案相關內容：
+   - 留言完全未提及政治、罷免、立委、政黨等相關內容
+
+⚠️ 重要：回覆類留言若無 Parent Content（回覆鏈上下文），容易誤判為 UNKNOWN。請務必檢查 <reply_interaction_context> 是否有完整上下文。
+
+【情緒分類規則】
+
+- anger(氣)、disgust(噁心/爛)、fear(擔憂)、surprise(震驚)、joy(太好了/爽)、trust(支持/加油)、anticipation(期待/等著瞧)、sadness(失望/心碎)。
+
+【用戶行為證據清單】
+
+<user_proactive_history>
+(該用戶過去的主動留言，反映其一貫立場風格)
+{context if context else "無主動發言紀錄"}
+</user_proactive_history>
+
+<reply_interaction_context>
+(當前留言所針對的回覆對象內容，用來判斷「+1」或「反對」的對象)
+⚠️ 重要：回覆類留言必須包含完整的回覆鏈（Parent Content），否則無法準確判斷立場。
+例如：「笑死」若無上下文，會誤判為 UNKNOWN；但若上下文是「用這招逼白營？」，則可判斷為 POSITIVE（嘲諷白營）。
+{self._get_reply_context_from_layered(layered_comments) if layered_comments else "無對話背景"}
+</reply_interaction_context>
+
+<target_message>
+(當前要判斷的目標留言)
+{current_message}
+</target_message>
+
+「⚠️ 注意：請以 <target_message> 為核心判斷對象，其餘 <user_proactive_history> 與 <reply_interaction_context> 僅作為釐清語意與立場背景之用途。」
+
+【推理邏輯門 (Reasoning Gate)】
+
+請依序進行推導，並在 Reasoning 欄位記錄 15 字內結論：
+
+Step 1. 語意解碼：檢查留言是否包含【解碼表】或【黑話權重表】中的黑話？
+   - 若出現「塔綠班」或「冥浸洞」，直接判斷為 POSITIVE（100% 權重）。
+   - 若出現「大罷免大成功」，直接判斷為 NEGATIVE（100% 權重）。
+   - 其他黑話需結合上下文判斷，但權重較高。
+
+Step 2. 人格畫像：分析 <user_proactive_history>，該用戶平時反感哪個陣營？
+
+Step 3. 關係校對：分析 <reply_interaction_context>，目標留言是認同還是反駁上文？
+
+Step 4. 雙重否定與反諷檢測：還原「不是不...」或「做得真好(酸)」的真實意圖。
+
+Step 5. 獨立情緒提取：文字能量屬於哪種 Emotion？(排除立場干擾)
+
+Step 6. 最終動作檢查：留言最後是叫人「去簽名」還是「別亂搞罷免」？
+
+Step 7. 經驗校院校對：
+{self.get_dynamic_few_shot(combined_context, current_message)[0] if self.use_rag else "(無歷史經驗參考)"} (參考 RAG 歷史修正案例)
+
+Step 8. 最終判定與信心度評估。
+
+請回傳 JSON：
+{{
+  "Label": "POSITIVE" | "NEGATIVE" | "UNKNOWN",
+  "Emotion": "anger" | "disgust" | "fear" | "surprise" | "joy" | "trust" | "anticipation" | "sadness",
+  "Reasoning": "15字內核心理由",
+  "Confidence": 0.0-1.0
+}}
+
+【信心度評分標準 (Confidence Score)】
+請根據以下標準評估你的判斷信心度（0.0-1.0）：
+- 0.95-1.0：極高信心度
+  * 包含明確黑話標記（如「塔綠班」、「大罷免大成功」）
+  * 語意清晰、立場明確、無歧義
+  * 上下文完整且支持判斷
+- 0.85-0.94：高信心度
+  * 語意清晰、立場明確
+  * 有足夠上下文支持判斷
+  * 無明顯歧義或反諷
+- 0.70-0.84：中等信心度
+  * 語意基本清晰，但可能有輕微歧義
+  * 需要依賴上下文推斷
+  * 可能存在反諷或雙關語
+- 0.50-0.69：低信心度
+  * 語意模糊、立場不明確
+  * 上下文不足或矛盾
+  * 需要大量推測
+- 0.0-0.49：極低信心度
+  * 完全無法判斷
+  * 內容與政治無關
+  * 語意極度模糊
+
+重要：直接輸出 JSON，Reasoning 嚴格限制 15 字，Confidence 必須是 0.0-1.0 之間的浮點數。"""
         elif mode == "events":
             return f"""
 你是一位專業的語意理解與輿情分析員，任務是根據該{target}對於此議題、事件的語意、情緒與立場與看法，判斷其對於「{target}事件的情緒與立場判斷」，並回傳格式正確的 JSON 結果。
@@ -379,14 +735,14 @@ class OllamaAnalyzer:
         """
         從 comments_history 重建分層結構（用於分析）
         
-        🔥 優化：移除 MongoDB 查詢，只使用 reply_path 中的信息，大幅提升速度
+        🔥 優化：遞迴構建完整的回覆鏈（A → B → C），提供完整上下文
         
         Args:
             comments_history: comments_history 陣列
-            target: 目標名稱（保留參數以兼容，但不再使用）
+            target: 目標名稱（用於查詢 MongoDB）
             
         Returns:
-            Dict: 分層留言結構
+            Dict: 分層留言結構，包含完整的回覆鏈信息
         """
         layered_comments = {
             '主留言': [],
@@ -397,7 +753,6 @@ class OllamaAnalyzer:
             '第五層回覆': []
         }
         
-        # 🔥 優化：不再查詢 MongoDB，只使用 reply_path 中的信息
         # 處理每個留言
         for comment in comments_history:
             content = comment.get('content', '').strip()
@@ -419,23 +774,317 @@ class OllamaAnalyzer:
             
             layer_key = self._get_layer_key(layer)
             
-            # 🔥 簡化：只使用 reply_path 中的信息，不查詢 MongoDB
+            # 🔥 構建完整的回覆鏈（A → B → C）
             parent_comment_info = None
+            reply_chain = []  # 完整的回覆鏈
+            
             if reply_path:
-                parent_path = reply_path[0]  # 只取直接父留言
+                parent_path = reply_path[0]  # 直接父留言
+                parent_user = parent_path.get('user_name', '')
+                parent_comment_id = parent_path.get('comment_id')
+                
+                # 查詢父留言內容
+                parent_content = None
+                if parent_user and self.crawler_data_collection:
+                    parent_content = self._fetch_parent_content_from_mongodb(
+                        target=target,
+                        parent_user=parent_user,
+                        comment_id=parent_comment_id
+                    )
+                    
+                    # 🔥 遞迴構建完整的回覆鏈
+                    if parent_content:
+                        reply_chain = self._build_reply_chain(
+                            target=target,
+                            parent_user=parent_user,
+                            parent_comment_id=parent_comment_id,
+                            max_depth=5
+                        )
+                        # 將直接父留言加入鏈的開頭
+                        reply_chain.insert(0, {
+                            '用戶': parent_user,
+                            '內容': parent_content
+                        })
+                
                 parent_comment_info = {
-                    '用戶': parent_path.get('user_name', ''),
-                    '層級': parent_path.get('layer', layer - 1)
+                    '用戶': parent_user,
+                    '層級': parent_path.get('layer', layer - 1),
+                    '內容': parent_content  # 🔥 新增：父留言內容
                 }
             
             layered_comments[layer_key].append({
                 '內容': content,
                 '日期': comment.get('date', ''),
                 '父留言': parent_comment_info,
+                '回覆鏈': reply_chain,  # 🔥 新增：完整的回覆鏈
                 '層級': layer
             })
         
         return layered_comments
+    
+    def _format_comment_with_reply_chain(self, comment: Dict[str, Any]) -> str:
+        """
+        格式化留言，包含完整的回覆鏈上下文
+        
+        範例：
+        - 如果 C 回覆 B，B 回覆 A：
+          "[A: A的留言] → [B: B的留言] → C的留言"
+        
+        Args:
+            comment: 留言字典，包含 內容, 父留言, 回覆鏈
+        
+        Returns:
+            格式化後的留言字串
+        """
+        content = comment.get('內容', '')
+        reply_chain = comment.get('回覆鏈', [])
+        parent_comment = comment.get('父留言')
+        
+        # 🔥 構建完整的回覆鏈上下文
+        if reply_chain:
+            # 有完整的回覆鏈（A → B → C）
+            chain_parts = []
+            for chain_item in reply_chain:
+                chain_user = chain_item.get('用戶', '')
+                chain_content = chain_item.get('內容', '')
+                if chain_user and chain_content:
+                    chain_parts.append(f"[{chain_user}: {chain_content}]")
+            
+            # 組合完整的上下文
+            if chain_parts:
+                return " → ".join(chain_parts) + f" → {content}"
+            else:
+                # 如果回覆鏈為空，但還有直接父留言
+                if parent_comment and parent_comment.get('內容'):
+                    parent_user = parent_comment.get('用戶', '')
+                    parent_content = parent_comment.get('內容', '')
+                    return f"[{parent_user}: {parent_content}] → {content}"
+                elif parent_comment and parent_comment.get('用戶'):
+                    return f"[回覆 {parent_comment.get('用戶')}] {content}"
+                else:
+                    return content
+        elif parent_comment and parent_comment.get('內容'):
+            # 只有直接父留言，沒有完整回覆鏈
+            parent_user = parent_comment.get('用戶', '')
+            parent_content = parent_comment.get('內容', '')
+            return f"[{parent_user}: {parent_content}] → {content}"
+        elif parent_comment and parent_comment.get('用戶'):
+            # 只有父用戶名，沒有內容
+            return f"[回覆 {parent_comment.get('用戶')}] {content}"
+        else:
+            # 主留言（沒有回覆對象）
+            return content
+    
+    def _get_reply_context_from_layered(self, layered_comments: Dict) -> str:
+        """
+        從分層留言中提取回覆上下文（用於提示詞中的 reply_interaction_context）
+        
+        Args:
+            layered_comments: 分層留言字典
+        
+        Returns:
+            回覆上下文字串
+        """
+        if not layered_comments:
+            return "無對話背景"
+        
+        # 找出最後一則留言（current_message）的父留言
+        layer_order = ['主留言', '第一層回覆', '第二層回覆', '第三層回覆', '第四層回覆', '第五層回覆']
+        all_comments = []
+        
+        for layer_key in layer_order:
+            layer_comments = layered_comments.get(layer_key, [])
+            if layer_comments:
+                for comment in layer_comments:
+                    all_comments.append(comment)
+        
+        if not all_comments:
+            return "無對話背景"
+        
+        # 最後一則是 current_message，倒數第二則是其父留言
+        if len(all_comments) >= 2:
+            parent_comment = all_comments[-2]
+            parent_user = parent_comment.get('用戶', '')
+            parent_content = parent_comment.get('內容', '')
+            if parent_content:
+                return f"[{parent_user}: {parent_content}]"
+        
+        return "無對話背景"
+    
+    def _build_reply_chain(
+        self,
+        target: str,
+        parent_user: str,
+        parent_comment_id: Optional[str] = None,
+        max_depth: int = 5,
+        current_depth: int = 0
+    ) -> List[Dict[str, str]]:
+        """
+        遞迴構建完整的回覆鏈（A → B → C）
+        
+        範例：如果 C 回覆 B，B 回覆 A，則返回：
+        [
+            {"用戶": "A", "內容": "A的留言"},
+            {"用戶": "B", "內容": "B的留言"}
+        ]
+        
+        Args:
+            target: 目標立委名稱
+            parent_user: 父留言用戶名稱
+            parent_comment_id: 父留言的 comment_id
+            max_depth: 最大追蹤深度（防止無限遞迴）
+            current_depth: 當前深度
+        
+        Returns:
+            回覆鏈列表（從最早的留言到最近的留言）
+        """
+        if current_depth >= max_depth or not parent_user or not self.crawler_data_collection:
+            return []
+        
+        try:
+            # 查詢父留言的文檔
+            parent_doc = None
+            if parent_comment_id:
+                # 方法 1: 使用 comment_id 精確查詢
+                parent_doc = self.crawler_data_collection.find_one({
+                    "target": target,
+                    "comments_history.comment_id": parent_comment_id
+                })
+            
+            if not parent_doc:
+                # 方法 2: 使用 user_name 查詢
+                parent_doc = self.crawler_data_collection.find_one({
+                    "target": target,
+                    "user_name": parent_user
+                })
+            
+            if not parent_doc:
+                return []
+            
+            # 找到父留言
+            parent_comment = None
+            comments_history = parent_doc.get("comments_history", [])
+            
+            if parent_comment_id:
+                # 精確匹配 comment_id
+                for comment in comments_history:
+                    if comment.get("comment_id") == parent_comment_id:
+                        parent_comment = comment
+                        break
+            else:
+                # 使用最新的留言（備選）
+                if comments_history:
+                    parent_comment = comments_history[-1]
+            
+            if not parent_comment:
+                return []
+            
+            # 檢查父留言是否也有回覆對象（遞迴）
+            parent_reply_path = parent_comment.get("reply_path", [])
+            chain = []
+            
+            if parent_reply_path:
+                # 父留言也有回覆對象，繼續遞迴
+                grandparent_info = parent_reply_path[0]
+                grandparent_user = grandparent_info.get("user_name", "")
+                grandparent_comment_id = grandparent_info.get("comment_id")
+                
+                if grandparent_user:
+                    # 遞迴查詢祖父留言
+                    chain = self._build_reply_chain(
+                        target=target,
+                        parent_user=grandparent_user,
+                        parent_comment_id=grandparent_comment_id,
+                        max_depth=max_depth,
+                        current_depth=current_depth + 1
+                    )
+                    
+                    # 將祖父留言加入鏈
+                    grandparent_content = self._fetch_parent_content_from_mongodb(
+                        target=target,
+                        parent_user=grandparent_user,
+                        comment_id=grandparent_comment_id
+                    )
+                    
+                    if grandparent_content:
+                        chain.append({
+                            "用戶": grandparent_user,
+                            "內容": grandparent_content
+                        })
+            
+            return chain
+            
+        except Exception as e:
+            logger.debug(f"⚠️  構建回覆鏈失敗（用戶：{parent_user}, depth: {current_depth}）: {e}")
+            return []
+    
+    def _fetch_parent_content_from_mongodb(
+        self, 
+        target: str, 
+        parent_user: str, 
+        comment_id: Optional[str] = None
+    ) -> Optional[str]:
+        """
+        從 MongoDB 補抓父留言內容
+        
+        🔥 MongoDB 設計說明：
+        - reply_path 中不包含 content，只包含 user_name、layer、comment_id
+        - 必須通過 comment_id 或 user_name 查詢 MongoDB 獲取父留言內容
+        
+        Args:
+            target: 目標立委名稱
+            parent_user: 父留言用戶名稱
+            comment_id: 父留言的 comment_id（可選，如果有則精確匹配）
+        
+        Returns:
+            父留言內容，如果找不到則返回 None
+        """
+        if not parent_user or not self.crawler_data_collection:
+            return None
+        
+        try:
+            # 方法 1: 如果有 comment_id，精確匹配（推薦）
+            if comment_id:
+                # 查詢包含該 comment_id 的文檔
+                parent_doc = self.crawler_data_collection.find_one({
+                    "target": target,
+                    "comments_history.comment_id": comment_id
+                }, {
+                    "comments_history": 1
+                })
+                
+                if parent_doc:
+                    comments_history = parent_doc.get("comments_history", [])
+                    for comment in comments_history:
+                        if comment.get("comment_id") == comment_id:
+                            content = comment.get("content", "").strip()
+                            if content:
+                                return content
+            
+            # 方法 2: 如果沒有 comment_id 或找不到，使用 user_name 查詢（備選）
+            query = {
+                "target": target,
+                "user_name": parent_user,
+                "comments_history": {"$exists": True, "$ne": []}
+            }
+            
+            parent_doc = self.crawler_data_collection.find_one(query, {
+                "comments_history": 1
+            })
+            
+            if not parent_doc:
+                return None
+            
+            comments_history = parent_doc.get("comments_history", [])
+            if not comments_history:
+                return None
+            
+            # 如果有多條留言，優先返回最新的（最後一條）
+            return comments_history[-1].get("content", "").strip()
+            
+        except Exception as e:
+            logger.debug(f"⚠️  補抓父留言內容失敗（用戶：{parent_user}, comment_id: {comment_id}）: {e}")
+            return None
     
     def call_ollama(self, prompt: str, max_retries: int = 3, timeout: int = 180) -> Optional[str]:
         """
@@ -461,14 +1110,24 @@ class OllamaAnalyzer:
             try:
                 start_time = time.time()
                 url = f"{self.ollama_base_url}/api/generate"
+                
+                # 🔥 產線級優化參數（邏輯推理 + 案例對照模式）
+                cpu_count = multiprocessing.cpu_count()
+                options = {
+                    "temperature": 0,  # 絕對穩定，嚴格遵守 Reasoning Gate
+                    "top_p": 0.9,
+                    "top_k": 10,  # 🔥 讓模型更快下決定
+                    "num_predict": 150,  # 🔥 關鍵：8 步推理需要足夠 Token，模型輸出 } 後會自動停止，不會影響速度
+                    "num_ctx": 2048,  # 縮小上下文窗口，節省顯存運算
+                    "num_thread": min(cpu_count, 8),
+                }
+                
                 payload = {
                     "model": self.model_name,
                     "prompt": prompt,
                     "stream": False,
-                    "options": {
-                        "temperature": 0.1,  # 降低隨機性，提高一致性
-                        "top_p": 0.9,
-                    }
+                    "format": "json",  # 🔥 強制 JSON 輸出，Qwen 系列格式極穩
+                    "options": options
                 }
                 
                 response = requests.post(url, json=payload, timeout=timeout)
@@ -533,8 +1192,20 @@ class OllamaAnalyzer:
                 logger.warning(f"⚠️  JSON 回應為空")
                 return None
             
-            # 嘗試直接解析 JSON
+            # 嘗試直接解析 JSON（優化：與 ai_model_benchmark_test.py 一致）
             try:
+                # 嘗試找到 JSON 部分（從最後一個 { 開始，確保是完整的 JSON）
+                if "{" in response_text and "}" in response_text:
+                    json_start = response_text.rfind("{")
+                    json_end = response_text.rfind("}") + 1
+                    if json_end > json_start:
+                        response_text = response_text[json_start:json_end]
+                    else:
+                        # 如果找不到匹配的 }，嘗試從第一個 { 開始
+                        json_start = response_text.find("{")
+                        json_end = response_text.rfind("}") + 1
+                        response_text = response_text[json_start:json_end]
+                
                 parsed = json.loads(response_text)
                 # 記錄解析結果的類型（用於調試）
                 if not isinstance(parsed, (dict, list)):
@@ -668,6 +1339,7 @@ class OllamaAnalyzer:
                     "user_name": user_name,
                     "Label": None,
                     "Emotion": None,
+                    "Confidence": None,
                     "error": "Ollama API 無回應"
                 }
             
@@ -681,6 +1353,7 @@ class OllamaAnalyzer:
                     "user_name": user_name,
                     "Label": None,
                     "Emotion": None,
+                    "Confidence": None,
                     "error": "無法解析 JSON 回應"
                 }
             
@@ -695,6 +1368,7 @@ class OllamaAnalyzer:
                         "user_name": user_name,
                         "Label": None,
                         "Emotion": None,
+                        "Confidence": None,
                         "error": "JSON 回應是空列表"
                     }
             
@@ -706,12 +1380,24 @@ class OllamaAnalyzer:
                     "user_name": user_name,
                     "Label": None,
                     "Emotion": None,
+                    "Confidence": None,
                     "error": f"JSON 回應格式錯誤（期望 dict，實際 {type(result).__name__}）"
                 }
             
             # 標準化結果格式（與 Gemini 相同）
             label = result.get("Label", "")
             emotion = result.get("Emotion", "")
+            confidence = result.get("Confidence", None)
+            
+            # 驗證 Confidence 格式
+            if confidence is not None:
+                try:
+                    confidence = float(confidence)
+                    # 確保在 0.0-1.0 範圍內
+                    confidence = max(0.0, min(1.0, confidence))
+                except (ValueError, TypeError):
+                    logger.debug(f"⚠️  用戶 {user_name} 的 Confidence 格式錯誤，設為 None")
+                    confidence = None
             
             # 驗證 Label 和 Emotion 是否存在
             if not label:
@@ -725,6 +1411,7 @@ class OllamaAnalyzer:
                     "user_name": user_name,
                     "Label": None,
                     "Emotion": None,
+                    "Confidence": confidence,
                     "error": "Label 和 Emotion 都為空"
                 }
             elif not label:
@@ -732,6 +1419,7 @@ class OllamaAnalyzer:
                     "user_name": user_name,
                     "Label": None,
                     "Emotion": emotion.lower() if emotion else None,
+                    "Confidence": confidence,
                     "error": "Label 為空"
                 }
             elif not emotion:
@@ -739,6 +1427,7 @@ class OllamaAnalyzer:
                     "user_name": user_name,
                     "Label": label.upper() if label else None,
                     "Emotion": None,
+                    "Confidence": confidence,
                     "error": "Emotion 為空"
                 }
             
@@ -746,7 +1435,7 @@ class OllamaAnalyzer:
                 "user_name": user_name,
                 "Label": label.upper() if label else None,
                 "Emotion": emotion.lower() if emotion else None,
-                "error": None
+                "Confidence": confidence
             }
             
         except Exception as e:
@@ -755,6 +1444,7 @@ class OllamaAnalyzer:
                 "user_name": user_name,
                 "Label": None,
                 "Emotion": None,
+                "Confidence": None,
                 "error": str(e)
             }
     

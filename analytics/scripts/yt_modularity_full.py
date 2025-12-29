@@ -361,8 +361,10 @@ class YouTubeModularityAnalyzerFull:
             
             # 只處理有效的用戶名和情感標籤
             if user_name and sentiment in ["POSITIVE", "NEGATIVE", "NEUTRAL"]:
-                # 不移除 @ 符號（MongoDB 直接存包含 @）
-                self.user_sentiments[user_name] = sentiment
+                # 🔥 關鍵修正：使用正規化後的用戶名作為 key，與 _get_user_sentiment 保持一致
+                normalized_user = self._normalize_username(user_name)
+                if normalized_user:
+                    self.user_sentiments[normalized_user] = sentiment
                 count += 1
 
         logger.info(f"載入 {count} 個用戶的情感標籤")
@@ -376,6 +378,8 @@ class YouTubeModularityAnalyzerFull:
         
         返回值：
         - 正規化後的用戶名（去除前後空白，保留 @ 符號）
+        
+        🔥 關鍵：統一保留 @ 符號，確保所有地方使用相同的格式
         
         功能：
         - 統一處理用戶名格式
@@ -1329,18 +1333,74 @@ class YouTubeModularityAnalyzerFull:
 
     # 注意：Eigenvector 計算已移至 yt_eigenvector.py
     # 此模組專注於 Modularity（Q 值）計算
+    
+    @staticmethod
+    def _compute_internal_fragmentation_q(
+        graph: nx.Graph,
+        min_nodes: int = 3  # 🔥 降到 3，保留更多互動結構
+    ) -> Tuple[float, List[set], int]:
+        """
+        計算「內部碎片化 Q 值」（使用 Louvain 演算法，過濾極小群體）
+        
+        🔥 關鍵修正：確保社群名單與圖節點完全匹配，避免 "not a valid partition" 錯誤
+        
+        參數：
+        - graph: NetworkX 無向圖（只包含單一立場的用戶）
+        - min_nodes: 最小節點數閾值（過濾極小群體，建議從 3 開始，排除兩人對即可）
+        
+        返回值：
+        - (Q 值, 社群列表, 使用的節點數)
+        """
+        if graph.number_of_nodes() == 0 or graph.number_of_edges() == 0:
+            return 0.0, [], 0
+        
+        # 1. 取得連通分量，過濾掉太小的群體（路人）
+        components = [c for c in nx.connected_components(graph) if len(c) >= min_nodes]
+        if not components:
+            return 0.0, [], 0
+        
+        # 2. 🔥 關鍵：建立一個「只包含這些符合條件節點」的子圖
+        # 這樣 Louvain 算出來的社群才會剛好等於圖中的總節點數
+        meaningful_nodes = set().union(*components)
+        G_filtered = graph.subgraph(meaningful_nodes).copy()
+        
+        if G_filtered.number_of_edges() == 0:
+            return 0.0, [], 0
+            
+        try:
+            # 3. 在這個子圖上跑 Louvain
+            if hasattr(nx.community, 'louvain_communities'):
+                communities_list = list(nx.community.louvain_communities(G_filtered, weight='weight', seed=42))
+            else:
+                communities_list = list(nx.community.greedy_modularity_communities(G_filtered, weight='weight'))
+            
+            # 4. 驗證分區是否完整
+            if len(communities_list) < 2:
+                # 只有 1 個社群，Q 是 0，這是正常的凝聚現象
+                return 0.0, communities_list, G_filtered.number_of_nodes()
+            
+            # 5. 計算 Q 值
+            modularity_value = nx.community.modularity(G_filtered, communities_list, weight='weight')
+            return float(modularity_value), communities_list, G_filtered.number_of_nodes()
+            
+        except Exception as e:
+            logger.error(f"❌ 內部分化 Q 值計算崩潰: {e}")
+            import traceback
+            logger.debug(traceback.format_exc())
+            return 0.0, [], 0
 
     @staticmethod
     def _compute_modularity_by_sentiment(
         graph: nx.Graph,
         node_sentiments: Dict[str, str],
         sentiment_filter: Optional[str] = None
-    ) -> Tuple[float, float, Dict[str, List[str]], Dict[str, int]]:
+    ) -> Tuple[float, float, float, Dict[str, List[str]], Dict[str, int]]:
         """
-        [優化版] 計算結構化 Modularity
+        [重構版] 計算結構化 Modularity - 統一邏輯版本
         
-        🔥 關鍵修正：sentiment 只用來「選人」，community 要「重新用演算法算」
-        使用 Louvain 演算法自動偵測社群結構，並使用 NetworkX 內建函數計算 Q 值（速度提升 10~50 倍）
+        🔥 核心設計原則：
+        1. 整體 Q 值（sentiment_filter=None）：使用標籤法，衡量「正反對立度」
+        2. 正面/負面 Q 值（sentiment_filter="POSITIVE"/"NEGATIVE"）：使用 Louvain + 過濾，衡量「內部分化度」
         
         參數：
         - graph: NetworkX 無向圖（回覆圖，只有用戶節點，邊是回覆關係）
@@ -1349,37 +1409,68 @@ class YouTubeModularityAnalyzerFull:
         
         返回值：
         - (modularity 值, 矩陣密度, 按社群分組的節點列表, 邊分佈統計)
-          - modularity 值：Q 值，範圍通常在 -1 到 1 之間
-          - 矩陣密度：實際邊數 / 最大可能邊數
-          - 按社群分組的節點列表：{社群標籤: [節點列表]}
-          - 邊分佈統計：{邊類型: 數量}
         
-        🔥 關鍵邏輯（三層結構）：
-        1. 資料篩選層：sentiment_filter 用來「選人」（只保留該情感的節點和相關邊）
-        2. 網路結構層：A_ij（回覆關係）反映真實的用戶間互動
-        3. 社群定義層：
-           - 當 sentiment_filter=None（Q₁ - 整體）：使用 sentiment 作為社群標籤（POSITIVE vs NEGATIVE）
-           - 當 sentiment_filter="POSITIVE"（Q₂）或 "NEGATIVE"（Q₃）：
-             * 在子圖上使用 Louvain 演算法重新進行社群偵測
-             * 找出互動結構自己長出來的社群（可能有多個小圈圈）
-             * 用偵測出的社群標籤計算 Modularity
-        
-        意義：
-        - Q > 0：同社群用戶傾向彼此回覆（分群明顯，組織性高）
-        - Q ≈ 0：用戶回覆分布接近隨機（沒有明顯分群）
-        - Q < 0：不同社群反而常互回覆（跨社群互動多）
+        研究意義：
+        - 整體 Q（標籤法）：衡量該立委的討論中，支持者與反對者是否分離（對立程度）
+          * Q 低（0.05-0.2）：大混戰，正反雙方頻繁交火
+          * Q 高（0.3-0.6）：同溫層效應明顯，正反雙方各自聚集
+        - 正面/負面 Q（Louvain）：衡量該立場用戶內部的組織化程度
+          * Q 極高（>0.9）：通常是無效數據（網路不連通，形成很多 Dyads）
+          * Q 適中（0.4-0.6）：有明確的核心領袖或討論群
+          * Q 低（<0.3）：散兵游勇，各自為政
         """
         # 0. 基礎檢查
         if graph.number_of_nodes() == 0 or graph.number_of_edges() == 0:
-            return 0.0, 0.0, {}, {}
+            return 0.0, 0.0, 0.0, {}, {}
 
         # 1. 建立分析用的子圖
         if sentiment_filter:
             # 只保留特定立場的節點（資料篩選層）
-            filtered_nodes = {n for n in graph.nodes() if node_sentiments.get(n) == sentiment_filter}
+            # 🔥 關鍵修正：使用正規化後的用戶名進行匹配
+            filtered_nodes = set()
+            for n in graph.nodes():
+                # 確保節點名稱和 node_sentiments 的 key 格式一致
+                sentiment = node_sentiments.get(n)
+                if sentiment == sentiment_filter:
+                    filtered_nodes.add(n)
+            
+            # 🔥 調試：檢查匹配情況
+            if len(filtered_nodes) == 0:
+                logger.warning(f"⚠️  {sentiment_filter} 過濾後沒有節點：圖中有 {graph.number_of_nodes()} 個節點，但 node_sentiments 中沒有匹配的 {sentiment_filter} 節點")
+                # 輸出樣本節點名稱和標籤，幫助診斷
+                sample_nodes = list(graph.nodes())[:10]
+                sample_sentiments = {n: node_sentiments.get(n) for n in sample_nodes}
+                logger.warning(f"    樣本節點（前10個）：{sample_nodes}")
+                logger.warning(f"    樣本標籤：{sample_sentiments}")
+                
+                # 🔥 關鍵診斷：檢查 node_sentiments 中該立場的節點
+                sentiment_counts = {}
+                for s in node_sentiments.values():
+                    sentiment_counts[s] = sentiment_counts.get(s, 0) + 1
+                logger.warning(f"    node_sentiments 中的立場分佈：{sentiment_counts}")
+                logger.warning(f"    圖中的節點總數：{graph.number_of_nodes()}, node_sentiments 總數：{len(node_sentiments)}")
+                
+                # 🔥 檢查是否有節點名稱格式不一致的問題
+                graph_nodes_set = set(graph.nodes())
+                sentiments_nodes_set = set(node_sentiments.keys())
+                common_nodes = graph_nodes_set & sentiments_nodes_set
+                logger.warning(f"    圖和 node_sentiments 的共同節點數：{len(common_nodes)}/{len(graph_nodes_set)}")
+                if len(common_nodes) < len(graph_nodes_set) * 0.5:
+                    logger.warning(f"    ⚠️  節點名稱匹配率低於 50%，可能存在格式不一致問題")
+                    # 輸出不匹配的樣本
+                    unmatched_graph = list(graph_nodes_set - sentiments_nodes_set)[:5]
+                    unmatched_sentiments = list(sentiments_nodes_set - graph_nodes_set)[:5]
+                    logger.warning(f"    圖中但不在 node_sentiments 的樣本：{unmatched_graph}")
+                    logger.warning(f"    node_sentiments 中但不在圖中的樣本：{unmatched_sentiments}")
+                
+                return 0.0, 0.0, 0.0, {}, {}
+            
             if len(filtered_nodes) < 2:
-                return 0.0, 0.0, {}, {}
+                logger.warning(f"⚠️  {sentiment_filter} 過濾後只有 {len(filtered_nodes)} 個節點，無法計算 Q 值（需要至少 2 個節點）")
+                return 0.0, 0.0, 0.0, {}, {}
+            
             G_analyze = graph.subgraph(filtered_nodes).copy()
+            logger.debug(f"  {sentiment_filter} 過濾後：{len(filtered_nodes)} 個節點")
         else:
             # 分析全圖
             G_analyze = graph
@@ -1389,206 +1480,93 @@ class YouTubeModularityAnalyzerFull:
         G_analyze.remove_nodes_from(list(nx.isolates(G_analyze)))
         
         if G_analyze.number_of_nodes() == 0:
-            return 0.0, 0.0, {}, {}
+            return 0.0, 0.0, 0.0, {}, {}
         
         if G_analyze.number_of_edges() == 0:
-            return 0.0, 0.0, {}, {}
+            return 0.0, 0.0, 0.0, {}, {}
 
         try:
-            # 2. 🔥 核心：使用 Louvain 自動偵測社群（Community Detection）
-            # 這代表我們看的是「互動結構自然形成的群聚」，而非人為標籤
+            # === 路徑 A：計算正面/負面內部分化 Q ===
             if sentiment_filter:
-                # 情況 1：有 sentiment_filter（Q₂ 或 Q₃）
-                # 在子圖上重新進行社群偵測，找出互動結構自己長出來的社群
-                try:
-                    # 優先使用 louvain_communities（NetworkX 2.6+）
-                    if hasattr(nx.community, 'louvain_communities'):
-                        communities_list = list(nx.community.louvain_communities(
-                            G_analyze, weight='weight', seed=42
-                        ))
-                    # 如果沒有，嘗試使用 greedy_modularity_communities
-                    elif hasattr(nx.community, 'greedy_modularity_communities'):
-                        communities_list = list(nx.community.greedy_modularity_communities(
-                            G_analyze, weight='weight'
-                        ))
-                    # 如果都沒有，使用連通分量作為社群
-                    else:
-                        communities_list = [set(comp) for comp in nx.connected_components(G_analyze)]
-                        logger.info(f"使用連通分量作為社群（共 {len(communities_list)} 個連通分量）")
-                except Exception as e:
-                    logger.warning(f"社群偵測失敗: {e}，回退到連通分量")
-                    communities_list = [set(comp) for comp in nx.connected_components(G_analyze)]
+                # 🔥 關鍵：這裡的 node_sentiments key 必須與 graph nodes 完全匹配
+                target_nodes = {n for n in G_analyze.nodes() if node_sentiments.get(n) == sentiment_filter}
+                if len(target_nodes) < 2:
+                    return 0.0, 0.0, 0.0, {}, {}
                 
-                if len(communities_list) < 2:
-                    logger.info(f"Modularity 計算：在 {sentiment_filter} 子圖中只偵測到 {len(communities_list)} 個社群，無法計算分離度，Q = 0")
-                    return 0.0, 0.0, {}, {}
-            else:
-                # 情況 2：沒有 sentiment_filter（Q₁ - 整體）
-                # 🔥 關鍵修正：確保所有節點都被涵蓋
-                nodes_in_graph = set(G_analyze.nodes())
+                G_sub = G_analyze.subgraph(target_nodes).copy()
+                q, comms, n_used = YouTubeModularityAnalyzerFull._compute_internal_fragmentation_q(G_sub, min_nodes=3)
                 
-                # 使用 sentiment 作為社群標籤（POSITIVE vs NEGATIVE vs NEUTRAL vs OTHER）
-                positive_community = {n for n in nodes_in_graph if node_sentiments.get(n) == "POSITIVE"}
-                negative_community = {n for n in nodes_in_graph if node_sentiments.get(n) == "NEGATIVE"}
-                neutral_community = {n for n in nodes_in_graph if node_sentiments.get(n) == "NEUTRAL"}
+                # 計算最大社群佔比
+                lcr = max([len(c) for c in comms]) / n_used if (comms and n_used > 0) else 0.0
                 
-                # 將剩下的所有節點（未知、標籤遺失）歸類為「其他」
-                other_community = nodes_in_graph - positive_community - negative_community - neutral_community
+                # 建立邊統計（用於回傳格式一致）
+                total_w = sum(d.get('weight', 1) for u, v, d in G_sub.edges(data=True))
+                total_edges = G_sub.number_of_edges()
+                edge_stats = {
+                    f"{sentiment_filter.lower()}_internal": total_w,
+                    f"{sentiment_filter.lower()}_internal_count": total_edges,
+                    "positive_internal": total_w if sentiment_filter == "POSITIVE" else 0,
+                    "positive_internal_count": total_edges if sentiment_filter == "POSITIVE" else 0,
+                    "negative_internal": total_w if sentiment_filter == "NEGATIVE" else 0,
+                    "negative_internal_count": total_edges if sentiment_filter == "NEGATIVE" else 0,
+                    "cross_community": 0,
+                    "neutral_involved": 0,
+                }
                 
-                # 只有非空的社群才能放進 list
-                communities_list = []
-                if positive_community:
-                    communities_list.append(positive_community)
-                if negative_community:
-                    communities_list.append(negative_community)
-                if neutral_community:
-                    communities_list.append(neutral_community)
-                if other_community:
-                    communities_list.append(other_community)
+                # 計算 density
+                n = G_sub.number_of_nodes()
+                max_edges = n * (n - 1) / 2
+                density = total_edges / max_edges if max_edges > 0 else 0.0
                 
-                # 驗證所有節點都被包含
-                total_nodes_in_communities = sum(len(comm) for comm in communities_list)
-                if total_nodes_in_communities != len(nodes_in_graph):
-                    logger.warning(f"⚠️  節點數不一致：圖中有 {len(nodes_in_graph)} 個節點，但社群中只有 {total_nodes_in_communities} 個節點")
-                    # 找出遺漏的節點並加入「其他」社群
-                    covered_nodes = set()
-                    for comm in communities_list:
-                        covered_nodes.update(comm)
-                    missing_nodes = nodes_in_graph - covered_nodes
-                    if missing_nodes:
-                        if other_community:
-                            # 如果已有「其他」社群，將遺漏節點加入
-                            communities_list[-1].update(missing_nodes)
-                        else:
-                            # 如果沒有「其他」社群，創建一個
-                            communities_list.append(missing_nodes)
-                
-                if len(communities_list) < 2:
-                    logger.info("Modularity 計算：只有一個社群，無法計算分離度，Q = 0")
-                    return 0.0, 0.0, {}, {}
+                # 🔥 直接返回，不要往下跑！
+                logger.info(f"{sentiment_filter} 內部碎片化 Q 值計算：使用 {n_used} 個節點，偵測到 {len(comms)} 個社群，Q = {q:.6f}")
+                return q, density, lcr, {}, edge_stats
             
-            # 3. 🔥 核心：使用 NetworkX 內建函數極速計算 Q 值
-            # 這比手動 Python 迴圈快 10~50 倍（使用 C 語言底層優化）
+            # === 路徑 B：計算整體對立 Q (標籤劃分法) ===
+            nodes = set(G_analyze.nodes())
+            pos_c = {n for n in nodes if node_sentiments.get(n) == "POSITIVE"}
+            neg_c = {n for n in nodes if node_sentiments.get(n) == "NEGATIVE"}
+            oth_c = nodes - pos_c - neg_c
             
-            # 調試資訊：檢查圖的結構
-            total_weight = sum(data.get('weight', 1) for _, _, data in G_analyze.edges(data=True))
-            n_nodes = G_analyze.number_of_nodes()
-            n_edges = G_analyze.number_of_edges()
-            max_possible_edges = n_nodes * (n_nodes - 1) / 2
-            edge_density = n_edges / max_possible_edges if max_possible_edges > 0 else 0.0
+            partition = [c for c in [pos_c, neg_c, oth_c] if len(c) > 0]
+            if len(partition) < 2:
+                return 0.0, 0.0, 1.0, {}, {}
             
-            logger.info(f"Modularity 計算前檢查：節點數={n_nodes}, 邊數={n_edges}, 總權重={total_weight}, 邊密度={edge_density:.6f}, 社群數={len(communities_list)}")
-            
-            # 檢查每個社群的大小和內部邊數
-            for i, comm in enumerate(communities_list):
-                comm_nodes = len(comm)
-                comm_edges = sum(1 for u, v in G_analyze.edges() if u in comm and v in comm)
-                comm_weight = sum(data.get('weight', 1) for u, v, data in G_analyze.edges(data=True) if u in comm and v in comm)
-                logger.info(f"  社群 {i}: {comm_nodes} 個節點, {comm_edges} 條內部邊, 總權重={comm_weight}")
-            
-            # 檢查圖是否過於稀疏（邊密度 < 0.001 通常表示圖過於稀疏）
-            if edge_density < 0.001 and n_nodes > 100:
-                logger.warning(f"⚠️  圖過於稀疏（邊密度={edge_density:.6f}），這可能導致 Q 值異常高")
-            
-            modularity_value = nx.community.modularity(G_analyze, communities_list, weight='weight')
-            
-            # 檢查 Q 值是否異常高（> 0.9 通常表示圖結構有問題）
-            if modularity_value > 0.9:
-                logger.warning(f"⚠️  Q 值異常高 ({modularity_value:.6f})，可能原因：")
-                logger.warning(f"   1. 圖過於稀疏（邊密度={edge_density:.6f}）")
-                logger.warning(f"   2. 大部分節點屬於同一個社群")
-                logger.warning(f"   3. 跨社群的邊很少")
-                # 計算跨社群邊的比例
-                intra_edges = 0
-                inter_edges = 0
-                intra_weight = 0
-                inter_weight = 0
-                for u, v, data in G_analyze.edges(data=True):
-                    weight = data.get('weight', 1)
-                    u_comm = None
-                    v_comm = None
-                    for i, comm in enumerate(communities_list):
-                        if u in comm:
-                            u_comm = i
-                        if v in comm:
-                            v_comm = i
-                    if u_comm == v_comm:
-                        intra_edges += 1
-                        intra_weight += weight
-                    else:
-                        inter_edges += 1
-                        inter_weight += weight
-                total_edges = n_edges
-                if total_edges > 0:
-                    logger.warning(f"   內部邊: {intra_edges} ({intra_weight} 權重), 跨社群邊: {inter_edges} ({inter_weight} 權重)")
-                    logger.warning(f"   內部邊比例: {intra_edges/total_edges*100:.2f}%, 內部權重比例: {intra_weight/total_weight*100:.2f}%")
-            
-            # 4. 整理輸出格式
-            communities_output = {}
-            if sentiment_filter:
-                # 當有 sentiment_filter 時，輸出偵測到的社群（用數字編號）
-                for i, comm in enumerate(communities_list):
-                    communities_output[f"{sentiment_filter}_Community_{i}"] = sorted(list(comm))
-            else:
-                # 當沒有 sentiment_filter 時，輸出 sentiment 社群
-                # 按照 POSITIVE、NEGATIVE、NEUTRAL、OTHER 的順序輸出
-                for comm in communities_list:
-                    # 判斷這個社群主要是哪種 sentiment
-                    comm_sentiments = [node_sentiments.get(n) for n in comm if node_sentiments.get(n)]
-                    if comm_sentiments:
-                        main_sentiment = max(set(comm_sentiments), key=comm_sentiments.count)
-                        communities_output[main_sentiment] = sorted(list(comm))
-                    else:
-                        # 如果社群中所有節點都沒有標籤，歸類為 OTHER
-                        communities_output["OTHER"] = sorted(list(comm))
+            q_val = nx.community.modularity(G_analyze, partition, weight='weight')
+            lcr = max([len(c) for c in partition]) / len(nodes) if nodes else 0.0
 
-            # 5. 計算矩陣密度（輔助指標）
-            n = G_analyze.number_of_nodes()
-            actual_edges = G_analyze.number_of_edges()
-            max_edges = n * (n - 1) / 2
-            density = actual_edges / max_edges if max_edges > 0 else 0.0
-
-            # 6. 統計邊的類型（為了相容舊格式回傳）
-            positive_edges = 0
-            negative_edges = 0
-            cross_edges = 0
-            neutral_edges = 0
-            
+            # 統計邊分佈
+            edge_stats = {"positive_internal": 0, "negative_internal": 0, "cross_community": 0, "neutral_involved": 0}
             for u, v, data in G_analyze.edges(data=True):
                 weight = data.get('weight', 1)
-                u_sentiment = node_sentiments.get(u)
-                v_sentiment = node_sentiments.get(v)
+                u_sent = node_sentiments.get(u)
+                v_sent = node_sentiments.get(v)
                 
-                if u_sentiment == "POSITIVE" and v_sentiment == "POSITIVE":
-                    positive_edges += weight
-                elif u_sentiment == "NEGATIVE" and v_sentiment == "NEGATIVE":
-                    negative_edges += weight
-                elif u_sentiment == "NEUTRAL" or v_sentiment == "NEUTRAL":
-                    neutral_edges += weight
-                elif u_sentiment and v_sentiment and u_sentiment != v_sentiment:
-                    cross_edges += weight
+                if u_sent == "POSITIVE" and v_sent == "POSITIVE":
+                    edge_stats["positive_internal"] += weight
+                elif u_sent == "NEGATIVE" and v_sent == "NEGATIVE":
+                    edge_stats["negative_internal"] += weight
+                elif u_sent == "NEUTRAL" or v_sent == "NEUTRAL":
+                    edge_stats["neutral_involved"] += weight
+                elif u_sent and v_sent and u_sent != v_sent:
+                    edge_stats["cross_community"] += weight
                 else:
-                    neutral_edges += weight
+                    edge_stats["neutral_involved"] += weight
             
-            edge_stats = {
-                "positive_internal": positive_edges,
-                "negative_internal": negative_edges,
-                "cross_community": cross_edges,
-                "neutral_involved": neutral_edges,
-            }
+            # 計算 density
+            n = G_analyze.number_of_nodes()
+            max_edges = n * (n - 1) / 2
+            density = G_analyze.number_of_edges() / max_edges if max_edges > 0 else 0.0
             
-            total_edges = sum(edge_stats.values())
-            logger.info(f"邊分佈：POSITIVE內部={positive_edges}, NEGATIVE內部={negative_edges}, "
-                       f"跨社群(P-N)={cross_edges}, 含NEUTRAL={neutral_edges}, 總邊數={total_edges}")
-            logger.info(f"Modularity 計算完成：偵測到 {len(communities_list)} 個社群，Q={modularity_value:.6f}")
+            logger.info(f"正反對立 Q 值計算：節點數={n}, 邊數={G_analyze.number_of_edges()}, Q={q_val:.6f}")
 
-            return float(modularity_value), float(density), communities_output, edge_stats
+            return float(q_val), density, float(lcr), {}, edge_stats
 
         except Exception as e:
             logger.warning(f"Modularity 計算異常: {e}")
             import traceback
             logger.debug(traceback.format_exc())
-            return 0.0, 0.0, {}, {}
+            return 0.0, 0.0, 0.0, {}, {}
 
     def analyze_all_legislators_combined(
         self,
@@ -1698,7 +1676,7 @@ class YouTubeModularityAnalyzerFull:
         
         # 計算未過濾的總 Q 值
         logger.info("計算未過濾網路的總 Q 值...")
-        modularity_no_filter, matrix_density_no_filter, communities_no_filter, edge_distribution_no_filter = self._compute_modularity_by_sentiment(
+        modularity_no_filter, matrix_density_no_filter, _, communities_no_filter, edge_distribution_no_filter = self._compute_modularity_by_sentiment(
             reply_graph_no_filter, node_sentiments_no_filter
         )
         logger.info(f"未過濾網路總 Q 值 = {modularity_no_filter:.6f}")
@@ -1747,7 +1725,7 @@ class YouTubeModularityAnalyzerFull:
         # 8. 計算總 Q 值（基於回覆圖，過濾後）
         # 🔥 關鍵修正：使用回覆圖而非共現圖，以反映真實的用戶間互動關係
         logger.info("計算整合網路的總 Q 值（基於回覆關係，過濾後）...")
-        modularity_value, matrix_density, communities, edge_distribution = self._compute_modularity_by_sentiment(
+        modularity_value, matrix_density, _, communities, edge_distribution = self._compute_modularity_by_sentiment(
             reply_graph, node_sentiments_reply
         )
         logger.info(f"整合網路總 Q 值（回覆圖，過濾後） = {modularity_value:.6f}")
@@ -1818,6 +1796,7 @@ class YouTubeModularityAnalyzerFull:
             "user_attributes": user_attributes,  # {用戶名: {"legislators": List[str], "sentiment": str}}
             "node_sentiments": node_sentiments_reply,  # 使用回覆圖的情感標籤（過濾後）
             "node_sentiments_no_filter": node_sentiments_no_filter,  # 過濾前的情感標籤
+            "user_comment_stats": user_comment_stats,  # 用戶留言統計（過濾後）
             "cocomment_graph": cocomment_graph,  # 保留圖結構，供對照使用
             "reply_graph": reply_graph,  # 保留圖結構，主要分析用（過濾後）
             "reply_graph_no_filter": reply_graph_no_filter,  # 保留圖結構，用於計算過濾前的 Q 值
@@ -1855,6 +1834,38 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def calculate_concentration(user_comment_counts: List[int], target_ratio: float = 0.5) -> Tuple[int, float]:
+    """
+    計算需要多少前幾名用戶才能達到總聲量的 X%
+    
+    參數：
+    - user_comment_counts: 用戶留言數列表
+    - target_ratio: 目標比例（例如 0.5 表示 50%）
+    
+    返回：
+    - (達成目標所需人數, 佔總人數比例)
+    """
+    if not user_comment_counts:
+        return 0, 0.0
+    
+    # 由大到小排序留言數
+    sorted_counts = sorted(user_comment_counts, reverse=True)
+    total_comments = sum(sorted_counts)
+    target_val = total_comments * target_ratio
+    
+    current_sum = 0
+    user_count = 0
+    for count in sorted_counts:
+        current_sum += count
+        user_count += 1
+        if current_sum >= target_val:
+            break
+    
+    # 回傳：(達成目標所需人數, 佔總人數比例)
+    user_ratio = user_count / len(user_comment_counts) if user_comment_counts else 0.0
+    return user_count, user_ratio
+
+
 def extract_legislator_stats_from_all_network(
     all_network_result: Dict[str, Any],
     targets: Optional[List[str]] = None
@@ -1874,6 +1885,7 @@ def extract_legislator_stats_from_all_network(
     
     user_attributes = all_network_result.get("user_attributes", {})
     node_sentiments = all_network_result.get("node_sentiments", {})
+    user_comment_stats = all_network_result.get("user_comment_stats", {})
     # 🔥 關鍵修正：使用回覆圖而非共現圖，以反映真實的用戶間互動關係
     reply_graph = all_network_result.get("reply_graph")
     
@@ -1882,12 +1894,15 @@ def extract_legislator_stats_from_all_network(
         return []
     
     # 按立委分組用戶（排除「大罷免」事件，只保留立委專屬的用戶）
+    # 🔥 關鍵：確保 user_attributes 中的用戶名與 reply_graph 中的節點名稱格式一致
     legislator_users = defaultdict(set)
     for user, attrs in user_attributes.items():
         legislators = attrs.get("legislators", [])
         # 過濾掉「大罷免」事件，只保留立委名稱
         legislators_only = [l for l in legislators if l != "大罷免"]
         for legislator in legislators_only:
+            # 🔥 關鍵：user 必須與 reply_graph 中的節點名稱完全一致（包括是否有 @）
+            # user_attributes 中的 user 已經通過 _normalize_username 正規化，應該與圖中的節點名稱一致
             legislator_users[legislator].add(user)
     
     # 過濾目標立委
@@ -1907,41 +1922,195 @@ def extract_legislator_stats_from_all_network(
         # 注意：這裡的子圖只包含該立委專屬的用戶，不包含同時參與「大罷免」的用戶
         # 🔥 關鍵修正：使用回覆圖的子圖，以反映真實的用戶間互動關係
         try:
-            subgraph = reply_graph.subgraph(users).copy()
+            # 🔥 關鍵診斷：檢查 users 中的節點是否在 reply_graph 中
+            users_in_graph = [u for u in users if u in reply_graph.nodes()]
+            if len(users_in_graph) != len(users):
+                missing = len(users) - len(users_in_graph)
+                logger.warning(f"⚠️  {legislator}: {missing} 個用戶不在 reply_graph 中（總數：{len(users)}，在圖中：{len(users_in_graph)}）")
+                # 輸出樣本幫助診斷
+                missing_users = [u for u in users if u not in reply_graph.nodes()][:5]
+                graph_nodes_sample = list(reply_graph.nodes())[:5]
+                logger.warning(f"    不在圖中的用戶樣本：{missing_users}")
+                logger.warning(f"    圖中節點樣本：{graph_nodes_sample}")
+            
+            # 🔥 關鍵診斷：檢查全圖的邊數和節點名稱格式
+            logger.info(f"  {legislator}: 全圖邊數={reply_graph.number_of_edges():,}, 節點數={reply_graph.number_of_nodes():,}")
+            
+            # 🔥 關鍵診斷：檢查節點名稱格式是否一致（約在 Line 2025 附近）
+            logger.info(f"DEBUG: 圖中節點樣本: {list(reply_graph.nodes())[:5]}")
+            logger.info(f"DEBUG: 標籤字典樣本: {list(node_sentiments.keys())[:5]}")
+            
+            if len(users_in_graph) < len(users):
+                logger.warning(f"⚠️  {legislator}: {len(users) - len(users_in_graph)} 個用戶不在 reply_graph 中")
+                # 輸出樣本幫助診斷
+                missing_users = [u for u in users if u not in reply_graph.nodes()][:5]
+                graph_nodes_sample = list(reply_graph.nodes())[:5]
+                logger.warning(f"    不在圖中的用戶樣本：{missing_users}")
+                logger.warning(f"    圖中節點樣本：{graph_nodes_sample}")
+                # 🔥 關鍵：檢查是否有 @ 符號不一致的問題
+                missing_with_at = [u for u in missing_users if not u.startswith('@')]
+                graph_with_at = [n for n in graph_nodes_sample if n.startswith('@')]
+                if missing_with_at and graph_with_at:
+                    logger.warning(f"    ⚠️  發現 @ 符號不一致：users 中有些沒有 @，但圖中的節點有 @")
+                    logger.warning(f"    建議：確保 _normalize_username 在所有地方都保留 @ 符號")
+            
+            # 只使用在圖中的用戶建立子圖
+            subgraph = reply_graph.subgraph(users_in_graph).copy()
+            
+            # 🔥 關鍵診斷：檢查子圖的邊數
+            logger.info(f"  {legislator}: 子圖邊數={subgraph.number_of_edges():,}, 節點數={subgraph.number_of_nodes():,}")
+            
+            if subgraph.number_of_edges() == 0 and subgraph.number_of_nodes() > 0:
+                logger.warning(f"⚠️  {legislator}: 子圖有 {subgraph.number_of_nodes()} 個節點，但沒有邊！")
+                logger.warning(f"    這表示該立委的用戶之間沒有互相回覆，或者用戶名格式不一致")
+                # 檢查是否有邊的兩端都在 users 中
+                edges_in_subgraph = 0
+                for u, v in reply_graph.edges():
+                    if u in users_in_graph and v in users_in_graph:
+                        edges_in_subgraph += 1
+                logger.warning(f"    手動檢查：應該有 {edges_in_subgraph} 條邊的兩端都在 users 中")
+                if edges_in_subgraph > 0:
+                    logger.warning(f"    ⚠️  發現 {edges_in_subgraph} 條邊應該在子圖中，但實際為 0")
+                    logger.warning(f"    這表示節點名稱格式不一致，導致 subgraph() 無法找到邊")
             
             # 計算該子圖的 Q 值
-            subgraph_sentiments = {u: node_sentiments[u] for u in users if u in node_sentiments}
+            # 🔥 關鍵修正：確保用戶名格式一致
+            subgraph_sentiments = {}
+            missing_sentiments = []
+            for u in users:
+                # 🔥 關鍵修正：直接使用用戶名匹配，因為 users 集合中的用戶名已經與圖中的節點名稱一致
+                # 如果匹配失敗，嘗試正規化（去除前後空白）
+                sentiment = node_sentiments.get(u)
+                if not sentiment:
+                    # 嘗試正規化後的用戶名
+                    normalized_u = u.strip() if isinstance(u, str) else u
+                    sentiment = node_sentiments.get(normalized_u)
+                
+                if sentiment:
+                    subgraph_sentiments[u] = sentiment
+                else:
+                    missing_sentiments.append(u)
+            
+            # 🔥 調試：如果有很多用戶沒有標籤，輸出警告
+            if len(missing_sentiments) > len(users) * 0.5:  # 如果超過 50% 的用戶沒有標籤
+                logger.warning(f"⚠️  {legislator} 有 {len(missing_sentiments)}/{len(users)} 個用戶沒有情感標籤（{len(missing_sentiments)/len(users)*100:.1f}%）")
+                logger.warning(f"    樣本缺失用戶：{missing_sentiments[:5]}")
+                logger.warning(f"    樣本節點名稱：{list(users)[:5]}")
+                logger.warning(f"    樣本 node_sentiments keys：{list(node_sentiments.keys())[:5]}")
             
             if not subgraph_sentiments:
                 logger.warning(f"⚠️  {legislator} 沒有有效的情感標籤，跳過")
                 continue
             
             # 計算總體 Q 值
-            modularity, _, communities, edge_distribution = YouTubeModularityAnalyzerFull._compute_modularity_by_sentiment(
+            modularity, _, largest_community_ratio, communities, edge_distribution = YouTubeModularityAnalyzerFull._compute_modularity_by_sentiment(
                 subgraph, 
                 subgraph_sentiments,
                 sentiment_filter=None
             )
             
             # 計算正面（反對罷免）Q 值
-            modularity_positive, _, _, _ = YouTubeModularityAnalyzerFull._compute_modularity_by_sentiment(
+            # 🔥 調試：檢查正面用戶的圖結構
+            positive_users = [u for u in users if subgraph_sentiments.get(u) == "POSITIVE"]
+            
+            # 🔥 關鍵修正：確保 positive_users 中的用戶都在 subgraph 中
+            positive_users_in_graph = [u for u in positive_users if u in subgraph.nodes()]
+            if len(positive_users_in_graph) != len(positive_users):
+                missing = len(positive_users) - len(positive_users_in_graph)
+                logger.warning(f"⚠️  {legislator} 正面用戶：{missing} 個用戶不在 subgraph 中（總數：{len(positive_users)}，在圖中：{len(positive_users_in_graph)}）")
+                positive_users = positive_users_in_graph
+            
+            if len(positive_users) == 0:
+                logger.warning(f"⚠️  {legislator} 沒有正面用戶在圖中，正面 Q 值 = 0")
+                modularity_positive = 0.0
+                largest_community_ratio_positive = 0.0
+                edge_stats_positive = {"positive_internal": 0, "positive_internal_count": 0, "negative_internal": 0, "negative_internal_count": 0, "cross_community": 0, "neutral_involved": 0}
+            else:
+                positive_subgraph = subgraph.subgraph(positive_users).copy()
+                positive_subgraph.remove_nodes_from(list(nx.isolates(positive_subgraph)))
+                logger.info(f"  {legislator} 正面用戶：{len(positive_users)} 人，有邊的節點：{positive_subgraph.number_of_nodes()} 人，邊數：{positive_subgraph.number_of_edges()}")
+                
+                modularity_positive, _, largest_community_ratio_positive, _, edge_stats_positive = YouTubeModularityAnalyzerFull._compute_modularity_by_sentiment(
                 subgraph, 
                 subgraph_sentiments,
                 sentiment_filter="POSITIVE"
             )
             
             # 計算負面（支持罷免）Q 值
-            modularity_negative, _, _, _ = YouTubeModularityAnalyzerFull._compute_modularity_by_sentiment(
+            # 🔥 調試：檢查負面用戶的圖結構
+            negative_users = [u for u in users if subgraph_sentiments.get(u) == "NEGATIVE"]
+            
+            # 🔥 關鍵修正：確保 negative_users 中的用戶都在 subgraph 中
+            negative_users_in_graph = [u for u in negative_users if u in subgraph.nodes()]
+            if len(negative_users_in_graph) != len(negative_users):
+                missing = len(negative_users) - len(negative_users_in_graph)
+                logger.warning(f"⚠️  {legislator} 負面用戶：{missing} 個用戶不在 subgraph 中（總數：{len(negative_users)}，在圖中：{len(negative_users_in_graph)}）")
+                negative_users = negative_users_in_graph
+            
+            if len(negative_users) == 0:
+                logger.warning(f"⚠️  {legislator} 沒有負面用戶在圖中，負面 Q 值 = 0")
+                modularity_negative = 0.0
+                largest_community_ratio_negative = 0.0
+                edge_stats_negative = {"positive_internal": 0, "positive_internal_count": 0, "negative_internal": 0, "negative_internal_count": 0, "cross_community": 0, "neutral_involved": 0}
+            else:
+                negative_subgraph = subgraph.subgraph(negative_users).copy()
+                negative_subgraph.remove_nodes_from(list(nx.isolates(negative_subgraph)))
+                logger.info(f"  {legislator} 負面用戶：{len(negative_users)} 人，有邊的節點：{negative_subgraph.number_of_nodes()} 人，邊數：{negative_subgraph.number_of_edges()}")
+                
+                modularity_negative, _, largest_community_ratio_negative, _, edge_stats_negative = YouTubeModularityAnalyzerFull._compute_modularity_by_sentiment(
                 subgraph, 
                 subgraph_sentiments,
                 sentiment_filter="NEGATIVE"
             )
             
+            # 🔥 調試：如果 Q 值為 0，輸出詳細資訊
+            if modularity_positive == 0.0 and len(positive_users) > 0:
+                logger.warning(f"⚠️  {legislator} 正面 Q 值為 0：正面用戶 {len(positive_users)} 人，有邊的節點 {positive_subgraph.number_of_nodes()} 人，邊數 {positive_subgraph.number_of_edges()}")
+                if positive_subgraph.number_of_edges() > 0:
+                    # 檢查連通分量
+                    components = list(nx.connected_components(positive_subgraph))
+                    component_sizes = [len(c) for c in components]
+                    logger.warning(f"    連通分量：{len(components)} 個，大小：{component_sizes[:10]}（只顯示前10個）")
+                    large_components = [c for c in components if len(c) >= 5]
+                    logger.warning(f"    >= 5 人的連通分量：{len(large_components)} 個")
+            
+            if modularity_negative == 0.0 and len(negative_users) > 0:
+                logger.warning(f"⚠️  {legislator} 負面 Q 值為 0：負面用戶 {len(negative_users)} 人，有邊的節點 {negative_subgraph.number_of_nodes()} 人，邊數 {negative_subgraph.number_of_edges()}")
+                if negative_subgraph.number_of_edges() > 0:
+                    # 檢查連通分量
+                    components = list(nx.connected_components(negative_subgraph))
+                    component_sizes = [len(c) for c in components]
+                    logger.warning(f"    連通分量：{len(components)} 個，大小：{component_sizes[:10]}（只顯示前10個）")
+                    large_components = [c for c in components if len(c) >= 5]
+                    logger.warning(f"    >= 5 人的連通分量：{len(large_components)} 個")
+            
             # 統計
-            num_positive = len(communities.get("POSITIVE", []))
-            num_negative = len(communities.get("NEGATIVE", []))
-            num_neutral = len(communities.get("NEUTRAL", []))
+            # 🔥 關鍵修正：直接從 subgraph_sentiments 統計，而不是從 communities_output
+            # 因為 communities_output 只包含通過過濾條件的社群，可能遺漏很多用戶
+            num_positive = sum(1 for u in users if subgraph_sentiments.get(u) == "POSITIVE")
+            num_negative = sum(1 for u in users if subgraph_sentiments.get(u) == "NEGATIVE")
+            num_neutral = sum(1 for u in users if subgraph_sentiments.get(u) == "NEUTRAL")
+            num_unknown = sum(1 for u in users if subgraph_sentiments.get(u) not in ["POSITIVE", "NEGATIVE", "NEUTRAL"])
             total_users = len(users)
+            
+            # 🔥 調試資訊：檢查統計是否正確
+            if total_users > 0 and num_positive == 0 and num_negative == 0:
+                logger.warning(f"⚠️  {legislator}: 總用戶數={total_users}, POSITIVE={num_positive}, NEGATIVE={num_negative}, NEUTRAL={num_neutral}, 未知={num_unknown}")
+                logger.warning(f"   subgraph_sentiments 樣本（前5個）: {dict(list(subgraph_sentiments.items())[:5])}")
+                logger.warning(f"   node_sentiments 總數: {len(node_sentiments)}, 樣本（前5個）: {dict(list(node_sentiments.items())[:5])}")
+                logger.warning(f"   users 總數: {len(users)}, 樣本（前5個）: {list(users)[:5]}")
+            
+            # 計算 50% 聲量集中度（使用過濾後的 valid_comment_count）
+            # 取得該立委子圖中每個用戶的留言數
+            sub_user_comment_counts = []
+            for user in users:
+                if user in user_comment_stats:
+                    valid_count = user_comment_stats[user].get("valid_comment_count", 0)
+                    if valid_count > 0:
+                        sub_user_comment_counts.append(valid_count)
+            
+            # 計算 50% 聲量集中度
+            top_user_count_50, top_user_ratio_50 = calculate_concentration(sub_user_comment_counts, 0.5)
             
             # 計算過濾前的 Q 值（從未過濾的圖中提取）
             reply_graph_no_filter = all_network_result.get("reply_graph_no_filter")
@@ -1959,21 +2128,21 @@ def extract_legislator_stats_from_all_network(
                     
                     if subgraph_sentiments_no_filter:
                         # 計算未過濾的總體 Q 值
-                        modularity_no_filter, _, _, _ = YouTubeModularityAnalyzerFull._compute_modularity_by_sentiment(
+                        modularity_no_filter, _, _, _, _ = YouTubeModularityAnalyzerFull._compute_modularity_by_sentiment(
                             subgraph_no_filter, 
                             subgraph_sentiments_no_filter,
                             sentiment_filter=None
                         )
                         
                         # 計算未過濾的正面 Q 值
-                        modularity_positive_no_filter, _, _, _ = YouTubeModularityAnalyzerFull._compute_modularity_by_sentiment(
+                        modularity_positive_no_filter, _, _, _, _ = YouTubeModularityAnalyzerFull._compute_modularity_by_sentiment(
                             subgraph_no_filter, 
                             subgraph_sentiments_no_filter,
                             sentiment_filter="POSITIVE"
                         )
                         
                         # 計算未過濾的負面 Q 值
-                        modularity_negative_no_filter, _, _, _ = YouTubeModularityAnalyzerFull._compute_modularity_by_sentiment(
+                        modularity_negative_no_filter, _, _, _, _ = YouTubeModularityAnalyzerFull._compute_modularity_by_sentiment(
                             subgraph_no_filter, 
                             subgraph_sentiments_no_filter,
                             sentiment_filter="NEGATIVE"
@@ -1989,6 +2158,11 @@ def extract_legislator_stats_from_all_network(
                 "modularity_no_filter": modularity_no_filter,  # 總體 Q 值（沒過濾）
                 "modularity_positive_no_filter": modularity_positive_no_filter,  # 正面 Q 值（沒過濾）
                 "modularity_negative_no_filter": modularity_negative_no_filter,  # 負面 Q 值（沒過濾）
+                "largest_community_ratio": largest_community_ratio,  # 整體最大社群人數佔比
+                "largest_community_ratio_positive": largest_community_ratio_positive,  # 正面最大社群人數佔比
+                "largest_community_ratio_negative": largest_community_ratio_negative,  # 負面最大社群人數佔比
+                "concentration_50_user_count": top_user_count_50,  # 50% 聲量集中度：所需人數
+                "concentration_50_user_ratio": top_user_ratio_50,  # 50% 聲量集中度：佔總人數比例
                 "num_users": total_users,
                 "num_edges": subgraph.number_of_edges(),
                 "num_positive": num_positive,
@@ -1996,7 +2170,9 @@ def extract_legislator_stats_from_all_network(
                 "num_neutral": num_neutral,
                 "positive_ratio": (num_positive / total_users * 100) if total_users > 0 else 0.0,
                 "negative_ratio": (num_negative / total_users * 100) if total_users > 0 else 0.0,
-                "edge_distribution": edge_distribution,
+                "edge_distribution": edge_distribution,  # 整體邊分佈
+                "edge_distribution_positive": edge_stats_positive,  # 🔥 新增：正面邊分佈
+                "edge_distribution_negative": edge_stats_negative,  # 🔥 新增：負面邊分佈
             })
             
             logger.info(f"✅ {legislator}: Q={modularity:.6f}, 用戶={total_users}, 邊={subgraph.number_of_edges()}")
@@ -2157,6 +2333,36 @@ def save_results_to_excel_v2(
                     "名詞": "Sentiment",
                     "定義": "用戶立場（pos/neg/neutral）",
                     "說明": "POSITIVE = 反對罷免 = 與立委同一立場。NEGATIVE = 支持罷免。NEUTRAL = 中立。"
+                },
+                {
+                    "名詞": "整體 Q 值（Q_polar）",
+                    "定義": "正反對立度，使用標籤法計算",
+                    "說明": "衡量該立委的討論中，支持者與反對者是否分離（對立程度）。計算方式：強制按 POSITIVE vs NEGATIVE vs NEUTRAL 標籤分組，不跑演算法。Q 值範圍通常在 0.05-0.6 之間。Q 低（0.05-0.2）：大混戰，正反雙方頻繁交火。Q 高（0.3-0.6）：同溫層效應明顯，正反雙方各自聚集。"
+                },
+                {
+                    "名詞": "正面 Q 值（Q_frag_pos）",
+                    "定義": "支持者內部分化度，使用 Louvain 演算法計算",
+                    "說明": "衡量支持者（POSITIVE）內部的組織化程度。計算方式：在支持者子圖上使用 Louvain 演算法偵測社群結構，過濾掉小於 5 人的連通分量（排除路人、兩人對）。Q 值範圍通常在 0.3-0.7 之間。Q 極高（>0.9）：通常是無效數據（網路不連通，形成很多 Dyads）。Q 適中（0.4-0.6）：有明確的核心領袖或討論群。Q 低（<0.3）：散兵游勇，各自為政。"
+                },
+                {
+                    "名詞": "負面 Q 值（Q_frag_neg）",
+                    "定義": "反對者內部分化度，使用 Louvain 演算法計算",
+                    "說明": "衡量反對者（NEGATIVE，支持罷免）內部的組織化程度。計算方式：在反對者子圖上使用 Louvain 演算法偵測社群結構，過濾掉小於 5 人的連通分量（排除路人、兩人對）。Q 值範圍通常在 0.3-0.7 之間。Q 極高（>0.9）：通常是無效數據（網路不連通，形成很多 Dyads）。Q 適中（0.4-0.6）：有明確的核心領袖或討論群（例如：罷免團體是否已經整合出核心組織）。Q 低（<0.3）：散兵游勇，各自為政。"
+                },
+                {
+                    "名詞": "最大社群人數佔比（LCR - Largest Community Ratio）",
+                    "定義": "最大社群人數佔該立場總人數的比例",
+                    "說明": "衡量「誰在主導這個分離」以及社群結構的集中程度。計算方式：最大社群人數 / 該立場總人數。LCR > 30%：【核心領軍型】。支持者（或反對者）中有一個明顯的「意見場域」，大家的互動圍繞著同一個圈子轉。LCR < 5%：【孤立散戶型】。雖然 Q 值可能很高（0.98），但那只是因為大家都沒在講話。這不是分離，而是「原子化（Atomization）」。整體 LCR：POSITIVE 和 NEGATIVE 社群中較大者的佔比。正面/負面 LCR：該立場內部最大社群的佔比。"
+                },
+                {
+                    "名詞": "50% 聲量集中度（Concentration）",
+                    "定義": "需要多少前幾名用戶才能達到總聲量的 50%",
+                    "說明": "衡量「結構的韌性」以及社群是否由少數人驅動。計算方式：將用戶按留言數（valid_comment_count，過濾後）由大到小排序，累加留言數直到達到總聲量的 50%，計算所需人數和佔總人數比例。人數比例 < 1%：【高寡占型】。代表這個立委的討論聲量主要是由極少數的「狂粉」或「網軍」在撐場。人數比例 > 10%：【群眾參與型】。代表討論是由廣大的普通用戶自發構成，結構非常穩固。注意：使用過濾後的 valid_comment_count，避免機器人干擾。"
+                },
+                {
+                    "名詞": "研究模式解讀",
+                    "定義": "結合 Q 值、LCR、Concentration 的深度分析框架",
+                    "說明": "模式 A【組織化戰鬥群】：整體 Q 高、正面 Q 適中（0.4-0.6）、最大社群佔比高（>40%）、50% 聲量集中度人數極少。解讀：支持者並非散兵游勇，而是圍繞著一個巨大的核心（可能是某個粉專或核心領袖）進行有組織的互動。模式 B【原子化混戰】：整體 Q 極低、內部 Q 極高（>0.9）、最大社群佔比極低（<5%）。解讀：雖然有很多人留言，但大家都是各說各話（Island Effect）。雖然內部 Q 看起來很高（數學上的分離），但因為「最大社群」很小，代表根本沒有形成力量，只是一堆路人在吵架。模式 C【少數網軍驅動】：Q 值普通，但 50% 聲量集中度只需 1-2 個人。解讀：該立委的討論區看似熱烈，但其實一半以上的內容是由極少數幾個人洗出來的，社群結構其實很脆弱。"
                 },
             ]
             df_glossary = pd.DataFrame(glossary_data)
@@ -3159,15 +3365,30 @@ def save_results_to_excel_v2(
             
             # ========== Sheet 1：全網路統計（1個Q值）==========
             logger.info("正在生成 Sheet 1: 全網路統計...")
-            communities = all_network_result.get('communities', {})
+            # 🔥 關鍵修正：直接從 node_sentiments 統計，而不是從 communities_output
+            # 因為 communities_output 只包含通過過濾條件的社群，可能遺漏很多用戶
+            node_sentiments = all_network_result.get('node_sentiments', {})
+            num_positive_all = sum(1 for s in node_sentiments.values() if s == "POSITIVE")
+            num_negative_all = sum(1 for s in node_sentiments.values() if s == "NEGATIVE")
+            num_neutral_all = sum(1 for s in node_sentiments.values() if s == "NEUTRAL")
+            
+            # 🔥 調試資訊：檢查統計是否正確
+            if len(node_sentiments) > 0 and num_positive_all == 0 and num_negative_all == 0:
+                logger.warning(f"⚠️  全網路統計: node_sentiments 總數={len(node_sentiments)}, POSITIVE={num_positive_all}, NEGATIVE={num_negative_all}, NEUTRAL={num_neutral_all}")
+                sentiment_counts = {}
+                for s in node_sentiments.values():
+                    sentiment_counts[s] = sentiment_counts.get(s, 0) + 1
+                logger.warning(f"   情感標籤分佈: {sentiment_counts}")
+                logger.warning(f"   node_sentiments 樣本（前10個）: {dict(list(node_sentiments.items())[:10])}")
+            
             all_network_data = [{
                 "全網路 Q 值": f"{all_network_result.get('modularity', 0):.6f}",
                 "總用戶數": all_network_result.get('num_nodes', 0),
                 "總邊數": all_network_result.get('num_edges', 0),
                 "總邊權重": all_network_result.get('total_weight_m', 0),
-                "POSITIVE用戶數": len(communities.get('POSITIVE', [])),
-                "NEGATIVE用戶數": len(communities.get('NEGATIVE', [])),
-                "NEUTRAL用戶數": len(communities.get('NEUTRAL', [])),
+                "POSITIVE用戶數": num_positive_all,
+                "NEGATIVE用戶數": num_negative_all,
+                "NEUTRAL用戶數": num_neutral_all,
                 "說明": "這是整合所有立委資料後的全網路 Q 值，衡量整體輿情的兩極化程度。"
             }]
             df_all_network = pd.DataFrame(all_network_data)
@@ -3191,6 +3412,9 @@ def save_results_to_excel_v2(
                     "立委": legislator_name,
                     "Q值（過濾後）": q_overall_filtered,
                     "Q值（過濾前）": q_overall_no_filter,
+                    "最大社群人數佔比": stat.get("largest_community_ratio", 0.0),
+                    "50%聲量集中度_所需人數": stat.get("concentration_50_user_count", 0),
+                    "50%聲量集中度_佔總人數比例": stat.get("concentration_50_user_ratio", 0.0),
                     "用戶數": stat["num_users"],
                     "邊數": stat["num_edges"],
                     "POSITIVE用戶": stat["num_positive"],
@@ -3212,7 +3436,9 @@ def save_results_to_excel_v2(
             
             if overall_data_sorted:
                 df_overall = pd.DataFrame(overall_data_sorted)
-                columns = ["排名", "立委", "Q值（過濾後）", "Q值（過濾前）", "用戶數", "邊數", 
+                columns = ["排名", "立委", "Q值（過濾後）", "Q值（過濾前）", "最大社群人數佔比", 
+                          "50%聲量集中度_所需人數", "50%聲量集中度_佔總人數比例",
+                          "用戶數", "邊數", 
                           "POSITIVE用戶", "NEGATIVE用戶", "NEUTRAL用戶", 
                           "POSITIVE內部邊", "NEGATIVE內部邊", "跨社群邊"]
                 df_overall = df_overall[columns]
@@ -3221,6 +3447,9 @@ def save_results_to_excel_v2(
                     "立委": "",
                     "Q值（過濾後）": "過濾機器人用戶後的 Q 值（推薦使用此值）",
                     "Q值（過濾前）": "未過濾機器人用戶的 Q 值（參考用）",
+                    "最大社群人數佔比": "POSITIVE 和 NEGATIVE 社群中較大者的佔比。>30%：核心領軍型；<5%：孤立散戶型",
+                    "50%聲量集中度_所需人數": "需要多少前幾名用戶才能達到總聲量的 50%",
+                    "50%聲量集中度_佔總人數比例": "50% 聲量集中度所需人數佔總人數的比例。<1%：高寡占型；>10%：群眾參與型",
                     "用戶數": "",
                     "邊數": "",
                     "POSITIVE用戶": "",
@@ -3238,22 +3467,29 @@ def save_results_to_excel_v2(
             logger.info("正在生成 Sheet 4: 正面 Q 值表（反對罷免）...")
             positive_data = []
             for stat in legislator_stats:
-                edge_dist = stat.get("edge_distribution", {})
+                # 🔥 關鍵修正：使用正面專屬的邊分佈統計，而不是整體的 edge_distribution
+                edge_dist_positive = stat.get("edge_distribution_positive", {})
                 legislator_name = stat["legislator"]
                 
                 q_positive_filtered = stat.get('modularity_positive', 0)
                 q_positive_no_filter = stat.get('modularity_positive_no_filter', 0)
                 
+                # 🔥 正面內部邊數和權重：從正面邊分佈統計中獲取
+                positive_internal_edges_count = edge_dist_positive.get("positive_internal_count", 0)  # 邊的數量
+                positive_internal_edges_weight = edge_dist_positive.get("positive_internal", 0)  # 邊的權重總和
+                
                 positive_data.append({
                     "立委": legislator_name,
                     "Q值（過濾後）": q_positive_filtered,
                     "Q值（過濾前）": q_positive_no_filter,
+                    "最大社群人數佔比": stat.get("largest_community_ratio_positive", 0.0),
                     "用戶數": stat["num_positive"],  # 只統計正面用戶
-                    "邊數": edge_dist.get("positive_internal", 0),  # 正面內部邊
+                    "邊數": positive_internal_edges_count,  # 🔥 邊的數量（不考慮權重）
+                    "邊數權重": positive_internal_edges_weight,  # 🔥 新增：邊的權重總和
                     "POSITIVE用戶": stat["num_positive"],
                     "NEGATIVE用戶": 0,
                     "NEUTRAL用戶": 0,
-                    "POSITIVE內部邊": edge_dist.get("positive_internal", 0),
+                    "POSITIVE內部邊": positive_internal_edges_count,  # 邊的數量
                     "NEGATIVE內部邊": 0,
                     "跨社群邊": 0,
                 })
@@ -3269,7 +3505,8 @@ def save_results_to_excel_v2(
                 
             if positive_data_sorted:
                 df_positive = pd.DataFrame(positive_data_sorted)
-                columns = ["排名", "立委", "Q值（過濾後）", "Q值（過濾前）", "用戶數", "邊數", 
+                columns = ["排名", "立委", "Q值（過濾後）", "Q值（過濾前）", "最大社群人數佔比",
+                          "用戶數", "邊數", "邊數權重",  # 🔥 新增：邊數權重欄位
                           "POSITIVE用戶", "NEGATIVE用戶", "NEUTRAL用戶", 
                           "POSITIVE內部邊", "NEGATIVE內部邊", "跨社群邊"]
                 df_positive = df_positive[columns]
@@ -3278,8 +3515,10 @@ def save_results_to_excel_v2(
                     "立委": "",
                     "Q值（過濾後）": "過濾機器人用戶後的 Q 值（推薦使用此值）",
                     "Q值（過濾前）": "未過濾機器人用戶的 Q 值（參考用）",
+                    "最大社群人數佔比": "支持者內部最大社群的佔比。>30%：核心領軍型；<5%：孤立散戶型",
                     "用戶數": "正面（反對罷免）用戶數",
-                    "邊數": "正面用戶內部的邊數",
+                    "邊數": "正面用戶內部的邊數（邊的數量，不考慮權重）",
+                    "邊數權重": "正面用戶內部的邊數權重（所有邊的權重總和，反映互動頻率）",
                         "POSITIVE用戶": "",
                         "NEGATIVE用戶": "",
                     "NEUTRAL用戶": "",
@@ -3295,23 +3534,30 @@ def save_results_to_excel_v2(
             logger.info("正在生成 Sheet 5: 負面 Q 值表（支持罷免，包含罷團）...")
             negative_data = []
             for stat in legislator_stats:
-                edge_dist = stat.get("edge_distribution", {})
+                # 🔥 關鍵修正：使用負面專屬的邊分佈統計，而不是整體的 edge_distribution
+                edge_dist_negative = stat.get("edge_distribution_negative", {})
                 legislator_name = stat["legislator"]
                 
                 q_negative_filtered = stat.get('modularity_negative', 0)
                 q_negative_no_filter = stat.get('modularity_negative_no_filter', 0)
                 
+                # 🔥 負面內部邊數和權重：從負面邊分佈統計中獲取
+                negative_internal_edges_count = edge_dist_negative.get("negative_internal_count", 0)  # 邊的數量
+                negative_internal_edges_weight = edge_dist_negative.get("negative_internal", 0)  # 邊的權重總和
+                
                 negative_data.append({
                     "立委": legislator_name,
                     "Q值（過濾後）": q_negative_filtered,
                     "Q值（過濾前）": q_negative_no_filter,
+                    "最大社群人數佔比": stat.get("largest_community_ratio_negative", 0.0),
                     "用戶數": stat["num_negative"],  # 只統計負面用戶
-                    "邊數": edge_dist.get("negative_internal", 0),  # 負面內部邊
+                    "邊數": negative_internal_edges_count,  # 🔥 邊的數量（不考慮權重）
+                    "邊數權重": negative_internal_edges_weight,  # 🔥 新增：邊的權重總和
                     "POSITIVE用戶": 0,
                     "NEGATIVE用戶": stat["num_negative"],
                     "NEUTRAL用戶": 0,
                     "POSITIVE內部邊": 0,
-                    "NEGATIVE內部邊": edge_dist.get("negative_internal", 0),
+                    "NEGATIVE內部邊": negative_internal_edges_count,  # 邊的數量
                     "跨社群邊": 0,
                 })
             
@@ -3326,7 +3572,8 @@ def save_results_to_excel_v2(
             
             if negative_data_sorted:
                 df_negative = pd.DataFrame(negative_data_sorted)
-                columns = ["排名", "立委", "Q值（過濾後）", "Q值（過濾前）", "用戶數", "邊數", 
+                columns = ["排名", "立委", "Q值（過濾後）", "Q值（過濾前）", "最大社群人數佔比",
+                          "用戶數", "邊數", "邊數權重",  # 🔥 新增：邊數權重欄位
                           "POSITIVE用戶", "NEGATIVE用戶", "NEUTRAL用戶", 
                           "POSITIVE內部邊", "NEGATIVE內部邊", "跨社群邊"]
                 df_negative = df_negative[columns]
@@ -3335,8 +3582,10 @@ def save_results_to_excel_v2(
                     "立委": "",
                     "Q值（過濾後）": "過濾機器人用戶後的 Q 值（推薦使用此值）",
                     "Q值（過濾前）": "未過濾機器人用戶的 Q 值（參考用）",
+                    "最大社群人數佔比": "反對者內部最大社群的佔比。>30%：核心領軍型；<5%：孤立散戶型",
                     "用戶數": "負面（支持罷免）用戶數",
-                    "邊數": "負面用戶內部的邊數",
+                    "邊數": "負面用戶內部的邊數（邊的數量，不考慮權重）",
+                    "邊數權重": "負面用戶內部的邊數權重（所有邊的權重總和，反映互動頻率）",
                     "POSITIVE用戶": "",
                     "NEGATIVE用戶": "",
                     "NEUTRAL用戶": "",

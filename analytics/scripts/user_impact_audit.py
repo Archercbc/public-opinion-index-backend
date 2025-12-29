@@ -1,0 +1,1240 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+用戶影響力審核與 RAG 主動學習腳本
+
+功能：
+1. 從資料庫選出影響力最高的用戶（留言次數多、Eigenvector Centrality 高）
+2. 導出這些用戶的留言（包含上下文關係）到 JSON/CSV
+3. 人工審核後，用新版 AI 邏輯判斷，誤判的自動存入 RAG
+
+這是一個「主動學習（Active Learning）」流程，透過鎖定高影響力用戶來訓練 RAG 系統。
+
+使用方式：
+  # 步驟 1: 提取並導出（第一次執行）
+  python user_impact_audit.py --extract --top-n 100 --target 徐巧芯
+  
+  # 步驟 2: 人工完成標註後，執行 RAG 訓練
+  python user_impact_audit.py --train --audit-file human_audit_list.json --target 徐巧芯
+"""
+
+import json
+import csv
+import os
+import logging
+import argparse
+from pathlib import Path
+from typing import Dict, List, Any, Optional, Tuple
+from collections import defaultdict, Counter
+from datetime import datetime
+
+try:
+    import pandas as pd
+    PANDAS_AVAILABLE = True
+except ImportError:
+    PANDAS_AVAILABLE = False
+    logging.warning("pandas 未安裝，無法創建 Excel 檔案")
+
+try:
+    from pymongo import MongoClient
+    MONGO_AVAILABLE = True
+except ImportError:
+    MONGO_AVAILABLE = False
+    logging.warning("pymongo 未安裝，無法從 MongoDB 載入資料")
+
+# 獲取專案根目錄
+SCRIPT_DIR = Path(__file__).resolve().parent
+PROJECT_ROOT = SCRIPT_DIR.parent.parent.parent  # scripts -> analytics -> backend -> 專案根目錄
+
+# 設置日誌
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s [%(levelname)s] %(message)s',
+    handlers=[
+        logging.FileHandler('user_impact_audit.log', encoding='utf-8'),
+        logging.StreamHandler()
+    ]
+)
+logger = logging.getLogger(__name__)
+
+# 輸出目錄
+OUTPUT_DIR = PROJECT_ROOT / "backend" / "analytics" / "outputs" / "audit"
+OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+
+
+class UserImpactAuditor:
+    """用戶影響力審核器（主動學習）"""
+    
+    def __init__(self, mongo_uri: str = None, db_name: str = None):
+        """
+        初始化審核器
+        
+        Args:
+            mongo_uri: MongoDB 連接 URI（預設從環境變數讀取）
+            db_name: 資料庫名稱（預設從環境變數讀取）
+        """
+        self.mongo_uri = mongo_uri or os.getenv("MONGO_URI", "mongodb://localhost:27017/")
+        self.db_name = db_name or os.getenv("MONGO_DB_NAME", "legislator_recall")
+        
+        self.client = None
+        self.db = None
+        self.collection = None
+        
+        if MONGO_AVAILABLE:
+            try:
+                self.client = MongoClient(self.mongo_uri)
+                self.db = self.client[self.db_name]
+                self.collection = self.db["crawler_data"]
+                logger.info(f"✅ MongoDB 連接成功: {self.db_name}")
+            except Exception as e:
+                logger.error(f"❌ MongoDB 連接失敗: {e}")
+                raise
+        else:
+            raise ImportError("pymongo 未安裝，無法使用此功能")
+    
+    def get_all_legislators(self) -> List[str]:
+        """
+        自動從資料庫找出所有立委
+        
+        Returns:
+            立委名稱列表
+        """
+        try:
+            legislators = self.collection.distinct("target", {
+                "target_type": "legislator",
+                "platform": "youtube",
+                "comments_history": {"$exists": True, "$ne": []}
+            })
+            logger.info(f"✅ 找到 {len(legislators)} 個立委：{', '.join(legislators[:10])}{'...' if len(legislators) > 10 else ''}")
+            return sorted(legislators)
+        except Exception as e:
+            logger.error(f"❌ 查詢立委列表失敗: {e}")
+            return []
+    
+    def get_high_impact_users(
+        self, 
+        target: Optional[str] = None,
+        top_n: int = 100,
+        target_type: str = "legislator",
+        platform: str = "youtube"
+    ) -> List[Dict[str, Any]]:
+        """
+        從資料庫選出影響力最高的用戶（跨所有立委或指定立委）
+        
+        排序標準：
+        1. Eigenvector Centrality 高（優先）
+        2. 留言次數多（次要）
+        
+        🔥 優化：
+        - 如果不指定 target，會自動找出所有立委的高影響力用戶
+        - 優先使用 Excel 中的情感標籤（已判斷好的），方便人工快速修正
+        
+        Args:
+            target: 目標立委或事件名稱（可選，如果不指定則查詢所有立委）
+            top_n: 選取前 N 名用戶
+            target_type: 目標類型（legislator, event, politician）
+            platform: 平台名稱（預設：youtube）
+        
+        Returns:
+            高影響力用戶列表，每個用戶包含：
+            - user_name: 用戶名稱
+            - comment_count: 留言次數
+            - eigenvector: Eigenvector Centrality（如果有）
+            - current_ai_label: 當前 AI 判斷的情感標籤（優先從 Excel 載入）
+            - comments: 所有留言（包含上下文）
+        """
+        if target:
+            logger.info(f"📊 開始提取高影響力用戶（目標：{target}，前 {top_n} 名）...")
+            targets = [target]
+        else:
+            logger.info(f"📊 開始提取高影響力用戶（所有立委，前 {top_n} 名）...")
+            targets = self.get_all_legislators()
+            if not targets:
+                logger.error("❌ 找不到任何立委，請檢查資料庫")
+                return []
+            logger.info(f"   將查詢 {len(targets)} 個立委的資料")
+        
+        # 查詢條件（支援多個 target）
+        query = {
+            "target": {"$in": targets} if len(targets) > 1 else targets[0],
+            "target_type": target_type,
+            "platform": platform,
+            "comments_history": {"$exists": True, "$ne": []}
+        }
+        
+        # 🔥 優化：分兩階段處理
+        # 階段 1: 從 Eigenvector Excel 載入所有用戶的 Eigenvector 分數，選取前 100 名
+        logger.info(f"🔄 階段 1: 從 Eigenvector Excel 載入分數並選取前 {top_n} 名...")
+        
+        # 🔥 優先從 Eigenvector Excel 載入所有用戶的 Eigenvector 分數
+        eigenvector_scores = self._load_all_eigenvector_scores(target if target else None)
+        
+        if not eigenvector_scores:
+            logger.warning(f"⚠️  找不到 Eigenvector Excel，回退到統計留言次數的方式...")
+            # 如果沒有 Excel，使用 MongoDB 聚合查詢統計留言次數
+            pipeline = [
+                {"$match": query},
+                {"$unwind": "$comments_history"},
+                {"$group": {
+                    "_id": "$user_name",
+                    "comment_count": {"$sum": 1}
+                }},
+                {"$sort": {"comment_count": -1}},
+                {"$limit": top_n}
+            ]
+            
+            eigenvector_scores = {}
+            for result in self.collection.aggregate(pipeline, allowDiskUse=True):
+                user_name = result.get("_id", "").strip()
+                if user_name:
+                    # 使用留言次數作為排序依據（沒有 Eigenvector 分數）
+                    eigenvector_scores[user_name] = result.get("comment_count", 0)
+        
+        # 按 Eigenvector 分數排序，選取前 top_n 名
+        sorted_eigenvector = sorted(
+            eigenvector_scores.items(),
+            key=lambda x: x[1] if x[1] is not None else 0,
+            reverse=True
+        )
+        
+        top_eigenvector_users = sorted_eigenvector[:top_n]
+        top_user_names = {user_name for user_name, _ in top_eigenvector_users}
+        
+        logger.info(f"✅ 根據 Eigenvector 分數選取了前 {len(top_user_names)} 名用戶")
+        
+        # 階段 2: 只對 Top N 用戶收集詳細留言內容（包含回覆鏈）
+        user_stats = {}
+        for user_name, eigenvector_score in top_eigenvector_users:
+            user_stats[user_name] = {
+                "comment_count": 0,  # 後續統計
+                "comments": [],
+                "sentiment_label": None,
+                "emotion": None,
+                "eigenvector": eigenvector_score
+            }
+        
+        # 只查詢 Top N 用戶的詳細資料
+        query_top_users = {
+            **query,
+            "user_name": {"$in": list(top_user_names)}
+        }
+        
+        logger.info(f"🔄 階段 2: 收集前 {len(top_user_names)} 名用戶的詳細留言內容...")
+        cursor = self.collection.find(query_top_users, {
+            "user_name": 1,
+            "comments_history": 1,
+            "情感標籤": 1,
+            "情緒": 1,
+            "target": 1
+        }).batch_size(1000)
+        
+        processed_count = 0
+        for doc in cursor:
+            processed_count += 1
+            if processed_count % 1000 == 0:
+                logger.info(f"  已處理 {processed_count} 筆記錄...")
+            
+            user_name = doc.get("user_name", "").strip()
+            if not user_name or user_name not in top_user_names:
+                continue
+            
+            comments_history = doc.get("comments_history", [])
+            if not comments_history:
+                continue
+            
+            # 收集留言內容（包含上下文關係）
+            for comment in comments_history:
+                comment_content = comment.get("content", "").strip()
+                if comment_content:
+                    # 提取回覆關係
+                    reply_path = comment.get("reply_path", [])
+                    parent_user = None
+                    parent_content = None
+                    reply_chain = []  # 🔥 完整的回覆鏈（A → B → C）
+                    
+                    if reply_path:
+                        parent_info = reply_path[0]  # 直接父留言
+                        parent_user = parent_info.get("user_name", "")
+                        parent_comment_id = parent_info.get("comment_id")
+                        
+                        # 🔥 重要：reply_path 中不包含 content，必須從 MongoDB 查詢
+                        # 優先使用 comment_id（精確匹配），如果沒有則使用 user_name（模糊匹配）
+                        if parent_user:
+                            parent_content = self._fetch_parent_content_from_mongodb(
+                                target=doc.get("target", ""),
+                                parent_user=parent_user,
+                                comment_id=parent_comment_id
+                            )
+                            
+                            # 🔥 遞迴構建完整的回覆鏈（A → B → C）
+                            # 如果 B 也有父留言（A），繼續查詢
+                            if parent_content:
+                                reply_chain = self._build_reply_chain(
+                                    target=doc.get("target", ""),
+                                    parent_user=parent_user,
+                                    parent_comment_id=parent_comment_id,
+                                    max_depth=5  # 最多追蹤 5 層
+                                )
+                                # 將直接父留言加入鏈的開頭
+                                reply_chain.insert(0, {
+                                    "user": parent_user,
+                                    "content": parent_content
+                                })
+                    
+                    user_stats[user_name]["comments"].append({
+                        "content": comment_content,
+                        "date": comment.get("date", ""),
+                        "parent_user": parent_user,
+                        "parent_content": parent_content,
+                        "reply_chain": reply_chain,  # 🔥 完整的回覆鏈
+                        "reply_path_length": len(reply_path)  # 層級深度
+                    })
+            
+            # 記錄情感標籤和情緒（取最後一個非空值）
+            sentiment = doc.get("情感標籤", "").strip().upper()
+            if sentiment in ["POSITIVE", "NEGATIVE", "NEUTRAL"]:
+                user_stats[user_name]["sentiment_label"] = sentiment
+                user_stats[user_name]["emotion"] = doc.get("情緒", "").strip().lower()
+        
+        cursor.close()
+        logger.info(f"✅ 階段 2 完成：處理了 {processed_count} 筆記錄，收集了 {len(user_stats)} 個用戶的詳細內容")
+        
+        # 最終排序：優先按 Eigenvector，其次按留言次數（已經在階段 1 排序過，這裡只是確保）
+        sorted_users = sorted(
+            user_stats.items(),
+            key=lambda x: (
+                x[1].get("eigenvector") if x[1].get("eigenvector") is not None else 0,
+                x[1]["comment_count"]
+            ),
+            reverse=True
+        )
+        
+        # 選取前 top_n 名（應該已經是 Top N 了，但確保一下）
+        top_users = sorted_users[:top_n]
+        
+        # 構建輸出格式（v4：區分主動發言與回覆留言）
+        result = []
+        for user_name, stats in top_users:
+            comments = stats["comments"]
+            
+            # 🔥 v4 優化：區分 PROACTIVE（主動發言）和 REACTIVE（回覆留言）
+            proactive_comments = []  # 主動開起的討論（沒有 parent_content）
+            reactive_comments = []    # 針對別人的回覆（有 parent_content）
+            
+            for comment in comments:
+                if comment.get("parent_content"):
+                    # 有父留言內容 = REACTIVE（回覆型）
+                    reactive_comments.append(comment)
+                else:
+                    # 沒有父留言內容 = PROACTIVE（主動型）
+                    proactive_comments.append(comment)
+            
+            # 格式化主動留言歷史
+            proactive_history_parts = []
+            for comment in proactive_comments[:-1]:  # 除了最後一條
+                content = comment.get("content", "")
+                date = comment.get("date", "")
+                if content:
+                    proactive_history_parts.append(f'"{content}" {date}'.strip())
+            proactive_history = "\n".join(proactive_history_parts) if proactive_history_parts else ""
+            
+            # 格式化回覆互動歷史
+            reply_history_parts = []
+            for comment in reactive_comments[:-1]:  # 除了最後一條
+                parent_user = comment.get("parent_user", "")
+                parent_content = comment.get("parent_content", "")
+                content = comment.get("content", "")
+                date = comment.get("date", "")
+                if parent_content and content:
+                    reply_history_parts.append(
+                        f'[對象 {parent_user} 說：{parent_content}] -> [該用戶回：{content}] {date}'.strip()
+                    )
+            reply_history = "\n".join(reply_history_parts) if reply_history_parts else ""
+            
+            # 當前要判斷的目標留言（最後一條）
+            if comments:
+                last_comment = comments[-1]
+                current_message = last_comment.get("content", "")
+                current_message_type = "REACTIVE" if last_comment.get("parent_content") else "PROACTIVE"
+                
+                # 如果是回覆型，包含完整的對話上下文
+                if current_message_type == "REACTIVE":
+                    parent_user = last_comment.get("parent_user", "")
+                    parent_content = last_comment.get("parent_content", "")
+                    reply_chain = last_comment.get("reply_chain", [])
+                    
+                    # 構建完整的回覆鏈上下文
+                    chain_context = []
+                    for chain_item in reply_chain:
+                        chain_user = chain_item.get("user", "")
+                        chain_content = chain_item.get("content", "")
+                        if chain_user and chain_content:
+                            chain_context.append(f"[{chain_user}: {chain_content}]")
+                    
+                    if parent_content:
+                        chain_context.append(f"[{parent_user}: {parent_content}]")
+                    
+                    if chain_context:
+                        current_message_with_context = " → ".join(chain_context) + f" → {current_message}"
+                    else:
+                        current_message_with_context = f"[{parent_user}: {parent_content}] → {current_message}"
+                else:
+                    current_message_with_context = current_message
+            else:
+                current_message = ""
+                current_message_with_context = ""
+                current_message_type = "UNKNOWN"
+            
+            # 🔥 優先使用已判斷好的情感標籤（從 Excel 或 MongoDB），預填到 current_ai_label
+            pre_filled_label = stats["sentiment_label"] or "UNKNOWN"
+            
+            result.append({
+                "user_name": user_name,
+                "comment_count": stats["comment_count"],
+                "eigenvector": stats["eigenvector"],
+                "current_ai_label": pre_filled_label,  # 🔥 預填已判斷好的情感標籤，人工審核時直接修改此欄位
+                "audit_reason": "",  # 🔥 放在 current_ai_label 下方，留空供人工填寫：為什麼判斷這個（僅在修正時填寫）
+                "current_message_type": current_message_type,  # 🔥 v4：PROACTIVE 或 REACTIVE
+                "proactive_history": proactive_history,  # 🔥 v4：主動留言歷史
+                "reply_history": reply_history,  # 🔥 v4：回覆互動歷史
+                "current_message": current_message_with_context,  # 🔥 v4：當前目標留言（含上下文）
+                "current_emotion": stats["emotion"] or "",
+                "all_comments": comments  # 保留所有留言供參考
+            })
+        
+        logger.info(f"✅ 選取了前 {len(result)} 名高影響力用戶")
+        return result
+    
+    def _format_comment_with_reply_chain(self, comment: Dict[str, Any]) -> str:
+        """
+        格式化留言，包含完整的回覆鏈上下文
+        
+        範例：
+        - 如果 C 回覆 B，B 回覆 A：
+          "[A: A的留言] → [B: B的留言] → C的留言"
+        
+        Args:
+            comment: 留言字典，包含 content, parent_user, parent_content, reply_chain
+        
+        Returns:
+            格式化後的留言字串
+        """
+        content = comment.get("content", "")
+        reply_chain = comment.get("reply_chain", [])
+        parent_user = comment.get("parent_user")
+        parent_content = comment.get("parent_content")
+        
+        # 🔥 構建完整的回覆鏈上下文
+        if reply_chain:
+            # 有完整的回覆鏈（A → B → C）
+            chain_parts = []
+            for chain_item in reply_chain:
+                chain_user = chain_item.get("user", "")
+                chain_content = chain_item.get("content", "")
+                if chain_user and chain_content:
+                    chain_parts.append(f"[{chain_user}: {chain_content}]")
+            
+            # 加入直接父留言（如果有的話）
+            if parent_user and parent_content:
+                chain_parts.append(f"[{parent_user}: {parent_content}]")
+            
+            # 組合完整的上下文
+            if chain_parts:
+                return " → ".join(chain_parts) + f" → {content}"
+            else:
+                # 如果回覆鏈為空，但還有直接父留言
+                if parent_user and parent_content:
+                    return f"[{parent_user}: {parent_content}] → {content}"
+                elif parent_user:
+                    return f"[回覆 {parent_user}] {content}"
+                else:
+                    return content
+        elif parent_user and parent_content:
+            # 只有直接父留言，沒有完整回覆鏈
+            return f"[{parent_user}: {parent_content}] → {content}"
+        elif parent_user:
+            # 只有父用戶名，沒有內容
+            return f"[回覆 {parent_user}] {content}"
+        else:
+            # 主留言（沒有回覆對象）
+            return content
+    
+    def _build_reply_chain(
+        self,
+        target: str,
+        parent_user: str,
+        parent_comment_id: Optional[str] = None,
+        max_depth: int = 5,
+        current_depth: int = 0
+    ) -> List[Dict[str, str]]:
+        """
+        遞迴構建完整的回覆鏈（A → B → C）
+        
+        範例：如果 C 回覆 B，B 回覆 A，則返回：
+        [
+            {"user": "A", "content": "A的留言"},
+            {"user": "B", "content": "B的留言"}
+        ]
+        
+        Args:
+            target: 目標立委名稱
+            parent_user: 父留言用戶名稱
+            parent_comment_id: 父留言的 comment_id
+            max_depth: 最大追蹤深度（防止無限遞迴）
+            current_depth: 當前深度
+        
+        Returns:
+            回覆鏈列表（從最早的留言到最近的留言）
+        """
+        if current_depth >= max_depth or not parent_user:
+            return []
+        
+        try:
+            # 查詢父留言的文檔
+            parent_doc = None
+            if parent_comment_id:
+                # 方法 1: 使用 comment_id 精確查詢
+                parent_doc = self.collection.find_one({
+                    "target": target,
+                    "comments_history.comment_id": parent_comment_id
+                })
+            
+            if not parent_doc:
+                # 方法 2: 使用 user_name 查詢
+                parent_doc = self.collection.find_one({
+                    "target": target,
+                    "user_name": parent_user
+                })
+            
+            if not parent_doc:
+                return []
+            
+            # 找到父留言
+            parent_comment = None
+            comments_history = parent_doc.get("comments_history", [])
+            
+            if parent_comment_id:
+                # 精確匹配 comment_id
+                for comment in comments_history:
+                    if comment.get("comment_id") == parent_comment_id:
+                        parent_comment = comment
+                        break
+            else:
+                # 使用最新的留言（備選）
+                if comments_history:
+                    parent_comment = comments_history[-1]
+            
+            if not parent_comment:
+                return []
+            
+            # 檢查父留言是否也有回覆對象（遞迴）
+            parent_reply_path = parent_comment.get("reply_path", [])
+            chain = []
+            
+            if parent_reply_path:
+                # 父留言也有回覆對象，繼續遞迴
+                grandparent_info = parent_reply_path[0]
+                grandparent_user = grandparent_info.get("user_name", "")
+                grandparent_comment_id = grandparent_info.get("comment_id")
+                
+                if grandparent_user:
+                    # 遞迴查詢祖父留言
+                    chain = self._build_reply_chain(
+                        target=target,
+                        parent_user=grandparent_user,
+                        parent_comment_id=grandparent_comment_id,
+                        max_depth=max_depth,
+                        current_depth=current_depth + 1
+                    )
+                    
+                    # 將祖父留言加入鏈
+                    grandparent_content = self._fetch_parent_content_from_mongodb(
+                        target=target,
+                        parent_user=grandparent_user,
+                        comment_id=grandparent_comment_id
+                    )
+                    
+                    if grandparent_content:
+                        chain.append({
+                            "user": grandparent_user,
+                            "content": grandparent_content
+                        })
+            
+            return chain
+            
+        except Exception as e:
+            logger.debug(f"⚠️  構建回覆鏈失敗（用戶：{parent_user}, depth: {current_depth}）: {e}")
+            return []
+    
+    def _fetch_parent_content_from_mongodb(
+        self, 
+        target: str, 
+        parent_user: str, 
+        comment_id: Optional[str] = None
+    ) -> Optional[str]:
+        """
+        從 MongoDB 補抓父留言內容
+        
+        🔥 MongoDB 設計說明：
+        - reply_path 中不包含 content，只包含 user_name、layer、comment_id
+        - 必須通過 comment_id 或 user_name 查詢 MongoDB 獲取父留言內容
+        
+        Args:
+            target: 目標立委名稱
+            parent_user: 父留言用戶名稱
+            comment_id: 父留言的 comment_id（可選，如果有則精確匹配）
+        
+        Returns:
+            父留言內容，如果找不到則返回 None
+        """
+        if not parent_user:
+            return None
+        
+        try:
+            # 方法 1: 如果有 comment_id，精確匹配（推薦）
+            if comment_id:
+                # 查詢包含該 comment_id 的文檔
+                parent_doc = self.collection.find_one({
+                    "target": target,
+                    "comments_history.comment_id": comment_id
+                }, {
+                    "comments_history": 1
+                })
+                
+                if parent_doc:
+                    comments_history = parent_doc.get("comments_history", [])
+                    for comment in comments_history:
+                        if comment.get("comment_id") == comment_id:
+                            content = comment.get("content", "").strip()
+                            if content:
+                                return content
+            
+            # 方法 2: 如果沒有 comment_id 或找不到，使用 user_name 查詢（備選）
+            # 注意：這可能不夠精確，因為同一用戶可能有多條留言
+            query = {
+                "target": target,
+                "user_name": parent_user,
+                "comments_history": {"$exists": True, "$ne": []}
+            }
+            
+            parent_doc = self.collection.find_one(query, {
+                "comments_history": 1
+            })
+            
+            if not parent_doc:
+                return None
+            
+            comments_history = parent_doc.get("comments_history", [])
+            if not comments_history:
+                return None
+            
+            # 如果有多條留言，優先返回最新的（最後一條）
+            # 這是一個簡化處理，理想情況下應該有 comment_id 來精確匹配
+            return comments_history[-1].get("content", "").strip()
+            
+        except Exception as e:
+            logger.debug(f"⚠️  補抓父留言內容失敗（用戶：{parent_user}, comment_id: {comment_id}）: {e}")
+            return None
+    
+    def _load_all_eigenvector_scores(self, target: Optional[str] = None) -> Dict[str, float]:
+        """
+        從 Eigenvector Excel 載入所有用戶的 Eigenvector 分數
+        
+        Args:
+            target: 目標立委名稱（可選，如果不指定則載入所有用戶）
+        
+        Returns:
+            字典：{user_name: eigenvector_score}
+        """
+        eigenvector_scores = {}
+        
+        try:
+            # 查找 Eigenvector 結果檔案（正確路徑）
+            eigenvector_dir = PROJECT_ROOT / "backend" / "analytics" / "outputs" / "eigenvector"
+            if not eigenvector_dir.exists():
+                logger.warning(f"⚠️  Eigenvector 目錄不存在：{eigenvector_dir}")
+                return eigenvector_scores
+            
+            # 查找最新的結果檔案
+            excel_files = list(eigenvector_dir.glob("youtube_eigenvector_results*.xlsx"))
+            if not excel_files:
+                logger.warning(f"⚠️  找不到 Eigenvector 結果檔案：{eigenvector_dir}")
+                return eigenvector_scores
+            
+            latest_file = max(excel_files, key=lambda p: p.stat().st_mtime)
+            logger.info(f"📂 讀取 Eigenvector 結果檔案：{latest_file.name}")
+            
+            if PANDAS_AVAILABLE:
+                try:
+                    # 讀取 Excel 檔案
+                    # Sheet 0: 說明
+                    # Sheet 1: 全台跨立委討論的核心用戶排行榜（Top 1000）
+                    try:
+                        df = pd.read_excel(latest_file, sheet_name=1)  # Sheet 1 是數據
+                    except:
+                        df = pd.read_excel(latest_file, sheet_name=0)
+                    
+                    # 查找對應的列名（優先使用標準欄位名稱）
+                    user_col = None
+                    eigenvector_col = None
+                    
+                    if "user_id" in df.columns:
+                        user_col = "user_id"
+                    elif "用戶" in df.columns:
+                        user_col = "用戶"
+                    
+                    if "eigenvector_score" in df.columns:
+                        eigenvector_col = "eigenvector_score"
+                    elif "Eigenvector Centrality" in df.columns:
+                        eigenvector_col = "Eigenvector Centrality"
+                    
+                    # 如果標準欄位不存在，使用模糊匹配
+                    if not user_col:
+                        for col in df.columns:
+                            col_str = str(col).lower()
+                            if "用戶" in str(col) or "user" in col_str or "id" in col_str:
+                                user_col = col
+                                break
+                    
+                    if not eigenvector_col:
+                        for col in df.columns:
+                            col_str = str(col).lower()
+                            if "eigenvector" in col_str or "中心性" in str(col):
+                                eigenvector_col = col
+                                break
+                    
+                    if not user_col or not eigenvector_col:
+                        logger.warning(f"⚠️  找不到必要的欄位，可用欄位：{list(df.columns)}")
+                        return eigenvector_scores
+                    
+                    logger.info(f"📋 使用欄位：用戶={user_col}, Eigenvector={eigenvector_col}")
+                    
+                    # 載入所有用戶的 Eigenvector 分數
+                    for _, row in df.iterrows():
+                        user_name = str(row[user_col]).strip()
+                        if not user_name or user_name == "nan" or user_name.startswith("【"):
+                            continue
+                        
+                        eigenvector_score = row.get(eigenvector_col)
+                        if pd.notna(eigenvector_score):
+                            try:
+                                score_str = str(eigenvector_score).strip()
+                                if score_str:
+                                    eigenvector_scores[user_name] = float(score_str)
+                            except (ValueError, TypeError):
+                                pass
+                    
+                    logger.info(f"✅ 從 {latest_file.name} 載入了 {len(eigenvector_scores)} 個用戶的 Eigenvector 分數")
+                    
+                except Exception as e:
+                    logger.warning(f"⚠️  無法讀取 Eigenvector 檔案: {e}")
+                    import traceback
+                    logger.debug(traceback.format_exc())
+        except Exception as e:
+            logger.warning(f"⚠️  載入 Eigenvector 分數失敗: {e}")
+        
+        return eigenvector_scores
+    
+    def _load_eigenvector_scores(self, user_stats: Dict, target: Optional[str] = None):
+        """
+        從 Eigenvector 結果檔案中載入中心性分數和情感標籤
+        
+        Excel 檔案結構：
+        - Sheet 0: 說明
+        - Sheet 1: 全台跨立委討論的核心用戶排行榜（Top 1000）
+        
+        欄位包含：
+        - 用戶名稱（可能是「用戶」或「user_name」等）
+        - Eigenvector Centrality（可能是「Eigenvector Centrality」或「中心性」等）
+        - 情感標籤（可能是「情感標籤」或「sentiment」等）
+        """
+        try:
+            # 查找 Eigenvector 結果檔案（正確路徑）
+            eigenvector_dir = PROJECT_ROOT / "backend" / "analytics" / "outputs" / "eigenvector"
+            if not eigenvector_dir.exists():
+                logger.warning(f"⚠️  Eigenvector 目錄不存在：{eigenvector_dir}")
+                return
+            
+            # 查找最新的結果檔案
+            excel_files = list(eigenvector_dir.glob("youtube_eigenvector_results*.xlsx"))
+            if not excel_files:
+                logger.warning(f"⚠️  找不到 Eigenvector 結果檔案：{eigenvector_dir}")
+                return
+            
+            latest_file = max(excel_files, key=lambda p: p.stat().st_mtime)
+            logger.info(f"📂 讀取 Eigenvector 結果檔案：{latest_file.name}")
+            
+            if PANDAS_AVAILABLE:
+                try:
+                    # 讀取 Excel 檔案
+                    # Sheet 0: 說明
+                    # Sheet 1: 全台跨立委討論的核心用戶排行榜（Top 1000）
+                    # Sheet 2: 每位立委的核心用戶（Top 20）
+                    # 我們需要讀取 Sheet 1（全台核心用戶）
+                    try:
+                        df = pd.read_excel(latest_file, sheet_name=1)  # Sheet 1 是數據
+                    except:
+                        # 如果 Sheet 1 不存在，嘗試 Sheet 0（可能是舊格式）
+                        df = pd.read_excel(latest_file, sheet_name=0)
+                    
+                    logger.debug(f"Excel 欄位：{list(df.columns)}")
+                    
+                    # 查找對應的列名（優先使用標準欄位名稱，然後才用模糊匹配）
+                    user_col = None
+                    eigenvector_col = None
+                    sentiment_col = None
+                    
+                    # 優先查找標準欄位名稱（根據 yt_eigenvector.py 的輸出格式）
+                    if "user_id" in df.columns:
+                        user_col = "user_id"
+                    elif "用戶" in df.columns or "用戶名稱" in df.columns:
+                        user_col = "用戶" if "用戶" in df.columns else "用戶名稱"
+                    
+                    if "eigenvector_score" in df.columns:
+                        eigenvector_col = "eigenvector_score"
+                    elif "Eigenvector Centrality" in df.columns:
+                        eigenvector_col = "Eigenvector Centrality"
+                    
+                    if "pos_neg" in df.columns:
+                        sentiment_col = "pos_neg"
+                    elif "情感標籤" in df.columns:
+                        sentiment_col = "情感標籤"
+                    
+                    # 如果標準欄位不存在，使用模糊匹配
+                    if not user_col:
+                        for col in df.columns:
+                            col_str = str(col).lower()
+                            if "用戶" in str(col) or "user" in col_str or "名稱" in str(col) or "id" in col_str:
+                                user_col = col
+                                break
+                    
+                    if not eigenvector_col:
+                        for col in df.columns:
+                            col_str = str(col).lower()
+                            if "eigenvector" in col_str or "中心性" in str(col) or "centrality" in col_str:
+                                eigenvector_col = col
+                                break
+                    
+                    if not sentiment_col:
+                        for col in df.columns:
+                            col_str = str(col).lower()
+                            if "情感" in str(col) or "sentiment" in col_str or "pos_neg" in col_str or "標籤" in str(col):
+                                sentiment_col = col
+                                break
+                    
+                    if not user_col:
+                        logger.warning(f"⚠️  找不到用戶名稱欄位，可用欄位：{list(df.columns)}")
+                        return
+                    
+                    logger.info(f"📋 使用欄位：用戶={user_col}, Eigenvector={eigenvector_col}, 情感標籤={sentiment_col}")
+                    
+                    loaded_count = 0
+                    sentiment_loaded_count = 0
+                    
+                    for _, row in df.iterrows():
+                        user_name = str(row[user_col]).strip()
+                        if not user_name or user_name == "nan" or user_name.startswith("【"):
+                            # 跳過說明行
+                            continue
+                        
+                        # 載入 Eigenvector 分數
+                        if eigenvector_col and user_name in user_stats:
+                            eigenvector_score = row.get(eigenvector_col)
+                            if pd.notna(eigenvector_score):
+                                try:
+                                    # 處理格式化字串（如 "0.001234"）
+                                    score_str = str(eigenvector_score).strip()
+                                    if score_str:
+                                        user_stats[user_name]["eigenvector"] = float(score_str)
+                                        loaded_count += 1
+                                except (ValueError, TypeError):
+                                    pass
+                        
+                        # 🔥 載入情感標籤（優先使用 Excel 中的，因為它已經過判斷）
+                        if sentiment_col and user_name in user_stats:
+                            sentiment = str(row.get(sentiment_col, "")).strip().upper()
+                            # 處理可能的變體（如 "未知"、"POSITIVE"、"NEGATIVE"、"NEUTRAL"）
+                            if sentiment in ["POSITIVE", "NEGATIVE", "NEUTRAL"]:
+                                # Excel 中的情感標籤優先（因為已經過判斷）
+                                user_stats[user_name]["sentiment_label"] = sentiment
+                                sentiment_loaded_count += 1
+                            elif sentiment and sentiment != "未知" and sentiment != "NAN":
+                                # 嘗試轉換其他格式
+                                if "正面" in sentiment or "positive" in sentiment.lower():
+                                    user_stats[user_name]["sentiment_label"] = "POSITIVE"
+                                    sentiment_loaded_count += 1
+                                elif "負面" in sentiment or "negative" in sentiment.lower():
+                                    user_stats[user_name]["sentiment_label"] = "NEGATIVE"
+                                    sentiment_loaded_count += 1
+                    
+                    logger.info(f"✅ 從 {latest_file.name} 載入了 {loaded_count} 個 Eigenvector 分數")
+                    if sentiment_loaded_count > 0:
+                        logger.info(f"✅ 同時載入了 {sentiment_loaded_count} 個情感標籤（從 Excel）")
+                    
+                except Exception as e:
+                    logger.warning(f"⚠️  無法讀取 Eigenvector 檔案: {e}")
+                    import traceback
+                    logger.debug(traceback.format_exc())
+        except Exception as e:
+            logger.warning(f"⚠️  載入 Eigenvector 分數失敗（非關鍵）: {e}")
+    
+    def export_for_human_review(
+        self, 
+        data: List[Dict[str, Any]], 
+        target: str,
+        format: str = "json"
+    ) -> str:
+        """
+        產生檔案供人工校對
+        
+        Args:
+            data: 用戶資料列表
+            target: 目標名稱（用於檔名）
+            format: 輸出格式（json, csv, excel）
+        
+        Returns:
+            輸出檔案路徑
+        """
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        safe_target = target.replace(" ", "_").replace("/", "_")
+        
+        if format == "json":
+            file_path = OUTPUT_DIR / f"human_audit_{safe_target}_{timestamp}.json"
+            with open(file_path, 'w', encoding='utf-8') as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+            logger.info(f"✅ JSON 審核檔案已產生：{file_path}")
+        
+        elif format == "csv":
+            file_path = OUTPUT_DIR / f"human_audit_{safe_target}_{timestamp}.csv"
+            with open(file_path, 'w', newline='', encoding='utf-8-sig') as f:
+                if not data:
+                    return str(file_path)
+                
+                writer = csv.DictWriter(f, fieldnames=[
+                    "user_name", "comment_count", "eigenvector", "current_ai_label", 
+                    "audit_reason", "current_message_type", "proactive_history", 
+                    "reply_history", "current_message", "current_emotion"
+                ])
+                writer.writeheader()
+                
+                for item in data:
+                    writer.writerow({
+                        "user_name": item.get("user_name", ""),
+                        "comment_count": item.get("comment_count", 0),
+                        "eigenvector": item.get("eigenvector", ""),
+                        "current_ai_label": item.get("current_ai_label", ""),
+                        "audit_reason": item.get("audit_reason", ""),  # 🔥 緊跟在 current_ai_label 後面
+                        "current_message_type": item.get("current_message_type", ""),  # 🔥 v4：PROACTIVE 或 REACTIVE
+                        "proactive_history": item.get("proactive_history", ""),  # 🔥 v4：主動留言歷史
+                        "reply_history": item.get("reply_history", ""),  # 🔥 v4：回覆互動歷史
+                        "current_message": item.get("current_message", ""),
+                        "current_emotion": item.get("current_emotion", "")
+                    })
+            logger.info(f"✅ CSV 審核檔案已產生：{file_path}")
+        
+        elif format == "excel" and PANDAS_AVAILABLE:
+            file_path = OUTPUT_DIR / f"human_audit_{safe_target}_{timestamp}.xlsx"
+            df = pd.DataFrame(data)
+            df.to_excel(file_path, index=False, engine='openpyxl')
+            logger.info(f"✅ Excel 審核檔案已產生：{file_path}")
+        else:
+            raise ValueError(f"不支援的格式：{format}，或 pandas 未安裝")
+        
+        logger.info(f"\n📋 請打開檔案，檢查並修正以下欄位：")
+        logger.info(f"   - current_ai_label: 已預填之前判斷好的情感標籤，請確認或修正為 POSITIVE / NEGATIVE / UNKNOWN")
+        logger.info(f"   - audit_reason: 為什麼判斷這個（可選，僅在修正時填寫）")
+        logger.info(f"\n💡 提示：如果 current_ai_label 已預填且正確，可以保留不變；如果錯誤，請直接修改 current_ai_label。")
+        logger.info(f"\n完成後，執行以下命令進行 RAG 訓練：")
+        target_name = target if target != "all_legislators" else "all"
+        logger.info(f"   python user_impact_audit.py --train --audit-file {file_path.name} --target {target_name}")
+        
+        return str(file_path)
+    
+    def run_rag_training(
+        self,
+        audit_file_path: str,
+        target: Optional[str] = None,
+        positive_party: str = "國民黨",
+        negative_party: str = "民進黨"
+    ):
+        """
+        讀取人工確認後的檔案，與 AI v3 邏輯進行比對
+        若 AI 判斷錯，自動寫入 RAG
+        
+        Args:
+            audit_file_path: 人工審核檔案路徑
+            target: 目標名稱（可選，如果不指定則使用預設值）
+            positive_party: 正面政黨
+            negative_party: 負面政黨
+        """
+        logger.info(f"🧠 開始執行 AI 校對與 RAG 自動訓練...")
+        
+        # 讀取審核檔案
+        file_path = Path(audit_file_path)
+        if not file_path.is_absolute():
+            # 如果路徑已經包含 backend/analytics/outputs/audit，直接使用
+            if "backend" in str(file_path) or "outputs" in str(file_path) or "audit" in str(file_path):
+                # 嘗試從專案根目錄解析
+                file_path = PROJECT_ROOT / file_path
+            else:
+                # 否則從 OUTPUT_DIR 解析
+                file_path = OUTPUT_DIR / file_path
+        
+        if not file_path.exists():
+            raise FileNotFoundError(f"審核檔案不存在：{file_path}")
+        
+        if file_path.suffix == ".json":
+            with open(file_path, 'r', encoding='utf-8') as f:
+                audited_data = json.load(f)
+        elif file_path.suffix == ".csv":
+            audited_data = []
+            with open(file_path, 'r', encoding='utf-8-sig') as f:
+                reader = csv.DictReader(f)
+                for row in reader:
+                    audited_data.append(row)
+        elif file_path.suffix == ".xlsx" and PANDAS_AVAILABLE:
+            df = pd.read_excel(file_path)
+            audited_data = df.to_dict('records')
+        else:
+            raise ValueError(f"不支援的檔案格式：{file_path.suffix}")
+        
+        logger.info(f"📋 讀取了 {len(audited_data)} 筆審核資料")
+        
+        # 導入 ModelTester（復用 ai_model_benchmark_test.py 的邏輯）
+        import sys
+        sys.path.insert(0, str(SCRIPT_DIR))
+        from ai_model_benchmark_test import ModelTester
+        
+        # 🔥 v5：不需要指定 target，使用預設值（RAG 存儲不依賴特定立委，所有立委都能檢索）
+        tester = ModelTester(
+            target="徐巧芯",  # 預設值，僅用於提示詞模板，RAG 存儲時不包含 target 欄位
+            positive_party=positive_party,
+            negative_party=negative_party,
+            use_rag=True  # 🔥 啟用 RAG 功能
+        )
+        
+        # 統計
+        total = 0
+        errors = 0
+        added_to_rag = 0
+        skipped_unknown = 0  # 🔥 統計跳過的 UNKNOWN 數量
+        
+        # 處理每個用戶
+        for entry in audited_data:
+            # 🔥 v5：從 JSON 或 CSV 自動提取 proactive_history、reply_history、current_message
+            # 支援兩種格式：
+            # 1. JSON 格式：current_ai_label
+            # 2. CSV 格式：人工修正後情感標籤
+            ground_truth = (
+                entry.get("current_ai_label", "") or 
+                entry.get("人工修正後情感標籤", "")
+            ).strip().upper()
+            
+            if not ground_truth or ground_truth not in ["POSITIVE", "NEGATIVE", "UNKNOWN"]:
+                logger.debug(f"⚠️  跳過未標註或用戶：{entry.get('user_name', 'unknown')}")
+                continue
+            
+            # 🔥 跳過 UNKNOWN 標籤，不存入 RAG
+            if ground_truth == "UNKNOWN":
+                skipped_unknown += 1
+                logger.debug(f"⚠️  跳過 UNKNOWN 標籤：{entry.get('user_name', 'unknown')}")
+                continue
+            
+            # 提取留言內容（支援多種格式）
+            current_message = (
+                entry.get("current_message", "") or 
+                entry.get("留言內容", "")
+            ).strip()
+            
+            if not current_message:
+                logger.warning(f"⚠️  用戶 {entry.get('user_name', 'unknown')} 沒有留言內容，跳過")
+                continue
+            
+            # 🔥 v5：從 all_comments 提取 proactive_history 和 reply_history
+            all_comments = entry.get("all_comments", [])
+            proactive_history_parts = []
+            reply_history = ""
+            
+            # 找到當前留言在 all_comments 中的位置
+            current_comment = None
+            for comment in all_comments:
+                if comment.get("content", "").strip() == current_message:
+                    current_comment = comment
+                    break
+            
+            if current_comment:
+                # 提取 reply_history（當前留言的回覆鏈）
+                reply_chain = current_comment.get("reply_chain", [])
+                if reply_chain:
+                    reply_parts = []
+                    for chain_item in reply_chain:
+                        user = chain_item.get("user", "")
+                        content = chain_item.get("content", "")
+                        if content:
+                            reply_parts.append(f"[{user}: {content}]")
+                    reply_history = " → ".join(reply_parts)
+                
+                # 提取 proactive_history（所有 reply_path_length == 0 的留言，排除當前留言）
+                for comment in all_comments:
+                    if comment.get("reply_path_length", -1) == 0:
+                        content = comment.get("content", "").strip()
+                        if content and content != current_message:
+                            proactive_history_parts.append(content)
+            
+            # 如果沒有從 all_comments 提取到，嘗試從 context 欄位提取（支援 JSON 和 CSV 格式）
+            if not proactive_history_parts and not reply_history:
+                context = (
+                    entry.get("context", "") or 
+                    entry.get("上下文", "")
+                ).strip()
+                if context:
+                    # context 格式：多條留言用 \n---\n 分隔，最後一則是 current_message
+                    if "---" in context:
+                        parts = [p.strip() for p in context.split("\n---\n") if p.strip()]
+                        if len(parts) > 1:
+                            proactive_history_parts = parts[:-1]
+                            # 檢查最後一則是否包含回覆鏈
+                            last_part = parts[-1]
+                            if "→" in last_part:
+                                reply_history = last_part
+                            elif last_part != current_message:
+                                proactive_history_parts.append(last_part)
+                    else:
+                        # 只有一條留言，可能是 proactive_history
+                        if context != current_message:
+                            proactive_history_parts = [context]
+            
+            proactive_history = "\n---\n".join(proactive_history_parts) if proactive_history_parts else ""
+            
+            # 判斷 message_type
+            message_type = "REACTIVE" if reply_history else "PROACTIVE"
+            
+            total += 1
+            
+            try:
+                # 🔥 v5：直接將人工確認的標籤存入 RAG（不需要先讓 AI 判斷）
+                # 只使用人工審核原因（audit_reason），不使用 AI 判斷原因
+                audit_reason = entry.get("audit_reason", "").strip()
+                reason = f"人工審核確認標籤：{ground_truth}"
+                if audit_reason:
+                    reason += f"。原因：{audit_reason}"
+                
+                # 🔥 v5：存入 RAG（包含立委資訊）
+                tester.save_correction(
+                    proactive_history=proactive_history,
+                    reply_history=reply_history,
+                    current_message=current_message,
+                    correct_label=ground_truth,
+                    message_type=message_type,
+                    reason=reason
+                )
+                
+                logger.info(f"✅ 已存入 RAG：用戶 {entry.get('user_name', 'unknown')} | 標籤：{ground_truth} | 類型：{message_type}")
+                added_to_rag += 1
+                    
+            except Exception as e:
+                logger.error(f"❌ 處理用戶 {entry.get('user_name', 'unknown')} 時發生錯誤：{e}")
+                import traceback
+                logger.error(traceback.format_exc())
+                errors += 1
+                continue
+        
+        # 輸出統計
+        logger.info(f"\n{'='*80}")
+        logger.info(f"RAG 訓練完成統計")
+        logger.info(f"{'='*80}")
+        logger.info(f"總處理數：{total}")
+        logger.info(f"跳過 UNKNOWN：{skipped_unknown}（不存入 RAG）")
+        logger.info(f"處理失敗：{errors}")
+        logger.info(f"✅ 已將 {added_to_rag} 個人工確認案例存入 RAG")
+        logger.info(f"💡 注意：重複的留言內容會自動去重（基於內容 hash），不同留言內容都會儲存")
+        logger.info(f"{'='*80}\n")
+        
+        if added_to_rag > 0:
+            logger.info(f"🎉 RAG 系統已更新！下次 AI 判斷時會自動參考這些案例。")
+    
+    def close(self):
+        """關閉連接"""
+        if self.client:
+            self.client.close()
+            logger.info("✅ MongoDB 連接已關閉")
+
+
+def main():
+    """主函數（固定參數：專門訓練 RAG）"""
+    import sys
+    
+    # 固定參數
+    mode = "train"  # "extract" 或 "train"
+    audit_file = None  # 訓練模式時需要指定
+    
+    # 如果提供了命令列參數，使用參數（向後兼容）
+    if len(sys.argv) > 1:
+        if "--extract" in sys.argv:
+            mode = "extract"
+        elif "--train" in sys.argv:
+            mode = "train"
+            # 查找 --audit-file 參數
+            try:
+                audit_file_idx = sys.argv.index("--audit-file")
+                if audit_file_idx + 1 < len(sys.argv):
+                    audit_file = sys.argv[audit_file_idx + 1]
+            except ValueError:
+                pass
+    
+    auditor = UserImpactAuditor()
+    
+    try:
+        if mode == "extract":
+            # 步驟 1: 提取並導出（固定參數）
+            target = None  # 查詢所有立委
+            top_n = 100
+            target_type = "legislator"
+            platform = "youtube"
+            format_type = "json"
+            
+            users_data = auditor.get_high_impact_users(
+                target=target,
+                top_n=top_n,
+                target_type=target_type,
+                platform=platform
+            )
+            
+            if not users_data:
+                logger.warning("⚠️  沒有找到任何用戶資料")
+                return
+            
+            file_target = target or "all_legislators"
+            
+            file_path = auditor.export_for_human_review(
+                data=users_data,
+                target=file_target,
+                format=format_type
+            )
+            
+            logger.info(f"\n✅ 提取完成！檔案已保存至：{file_path}")
+        
+        elif mode == "train":
+            # 步驟 2: RAG 訓練（固定參數）
+            if not audit_file:
+                logger.error("❌ 訓練模式需要指定審核檔案路徑")
+                logger.info("💡 使用方式：python user_impact_audit.py --train --audit-file <檔案路徑>")
+                return
+            
+            positive_party = "國民黨"
+            negative_party = "民進黨"
+            
+            auditor.run_rag_training(
+                audit_file_path=audit_file,
+                target=None,
+                positive_party=positive_party,
+                negative_party=negative_party
+            )
+    
+    finally:
+        auditor.close()
+
+
+if __name__ == "__main__":
+    main()
+
