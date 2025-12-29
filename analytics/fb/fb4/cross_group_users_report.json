@@ -1,0 +1,226 @@
+{
+  "summary": {
+    "total_unique_users": 5891,
+    "cross_group_users_count": 594,
+    "cross_group_percentage": "10.08%"
+  },
+  "top_20_most_frequent_users": [
+    {
+      "user": "YuChing Wu",
+      "legislator_count": 8,
+      "legislators": [
+        "黃健豪",
+        "林德福",
+        "魯明哲",
+        "丁學忠",
+        "游顥",
+        "涂權吉",
+        "邱若華",
+        "楊瓊瓔"
+      ]
+    },
+    {
+      "user": "洪克明",
+      "legislator_count": 6,
+      "legislators": [
+        "黃健豪",
+        "林德福",
+        "魯明哲",
+        "葉元之",
+        "張智倫",
+        "洪孟楷"
+      ]
+    },
+    {
+      "user": "Tông Nghiêm Trần",
+      "legislator_count": 5,
+      "legislators": [
+        "黃健豪",
+        "顏寬恒",
+        "王鴻薇",
+        "徐巧芯",
+        "羅明才"
+      ]
+    },
+    {
+      "user": "Chen David Chen",
+      "legislator_count": 5,
+      "legislators": [
+        "林德福",
+        "王鴻薇",
+        "徐巧芯",
+        "葉元之",
+        "涂權吉"
+      ]
+    },
+    {
+      "user": "侯國樑",
+      "legislator_count": 5,
+      "legislators": [
+        "林德福",
+        "徐巧芯",
+        "游顥",
+        "涂權吉",
+        "楊瓊瓔"
+      ]
+    },
+    {
+      "user": "Thank Wen",
+      "legislator_count": 4,
+      "legislators": [
+        "黃健豪",
+        "張智倫",
+        "羅智強",
+        "楊瓊瓔"
+      ]
+    },
+    {
+      "user": "楊桂鳳",
+      "legislator_count": 4,
+      "legislators": [
+        "黃健豪",
+        "徐巧芯",
+        "丁學忠",
+        "涂權吉"
+      ]
+    },
+    {
+      "user": "林婉華",
+      "legislator_count": 4,
+      "legislators": [
+        "黃健豪",
+        "王鴻薇",
+        "徐巧芯",
+        "廖偉翔"
+      ]
+    },
+    {
+      "user": "陳勝吉",
+      "legislator_count": 4,
+      "legislators": [
+        "黃健豪",
+        "顏寬恒",
+        "徐巧芯",
+        "張智倫"
+      ]
+    },
+    {
+      "user": "陳金安",
+      "legislator_count": 4,
+      "legislators": [
+        "黃健豪",
+        "林德福",
+        "魯明哲",
+        "涂權吉"
+      ]
+    },
+    {
+      "user": "Michelle Hong",
+      "legislator_count": 4,
+      "legislators": [
+        "黃健豪",
+        "丁學忠",
+        "游顥",
+        "謝衣鳳"
+      ]
+    },
+    {
+      "user": "Eric Lin",
+      "legislator_count": 4,
+      "legislators": [
+        "顏寬恒",
+        "王鴻薇",
+        "魯明哲",
+        "涂權吉"
+      ]
+    },
+    {
+      "user": "馬嘉瑜",
+      "legislator_count": 4,
+      "legislators": [
+        "顏寬恒",
+        "林德福",
+        "徐巧芯",
+        "張智倫"
+      ]
+    },
+    {
+      "user": "Robert Wang",
+      "legislator_count": 4,
+      "legislators": [
+        "顏寬恒",
+        "牛煦庭",
+        "羅明才",
+        "張智倫"
+      ]
+    },
+    {
+      "user": "黃啟明",
+      "legislator_count": 4,
+      "legislators": [
+        "顏寬恒",
+        "王鴻薇",
+        "羅明才",
+        "林思銘"
+      ]
+    },
+    {
+      "user": "陳秀鳳",
+      "legislator_count": 4,
+      "legislators": [
+        "顏寬恒",
+        "徐巧芯",
+        "羅明才",
+        "張智倫"
+      ]
+    },
+    {
+      "user": "Ting Fan",
+      "legislator_count": 4,
+      "legislators": [
+        "傅崐萁",
+        "徐巧芯",
+        "張智倫",
+        "涂權吉"
+      ]
+    },
+    {
+      "user": "Neil Lee",
+      "legislator_count": 4,
+      "legislators": [
+        "林德福",
+        "葉元之",
+        "涂權吉",
+        "江啟臣"
+      ]
+    },
+    {
+      "user": "黃江文",
+      "legislator_count": 4,
+      "legislators": [
+        "林德福",
+        "徐巧芯",
+        "洪孟楷",
+        "江啟臣"
+      ]
+    },
+    {
+      "user": "Stan Ḻiao",
+      "legislator_count": 4,
+      "legislators": [
+        "林德福",
+        "王鴻薇",
+        "徐巧芯",
+        "葉元之"
+      ]
+    }
+  ],
+  "distribution": {
+    "8": 1,
+    "6": 1,
+    "5": 3,
+    "4": 21,
+    "3": 89,
+    "2": 479
+  }
+}

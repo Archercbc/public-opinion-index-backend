@@ -73,3 +73,7 @@ api.json
 # Log files
 *.log
 
+# Windows reserved device names (cannot be used as filenames)
+nul
+NUL
+
