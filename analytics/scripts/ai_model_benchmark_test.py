@@ -27,6 +27,8 @@ from dataclasses import dataclass
 from pathlib import Path
 import traceback
 import os
+from concurrent.futures import ThreadPoolExecutor, as_completed
+import multiprocessing
 
 # 獲取專案根目錄（腳本在 backend/analytics/scripts/，向上三層到專案根目錄）
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -144,7 +146,7 @@ class ModelTester:
             self.rag_collection = None
             self.rag_total_count = 0
 
-    def get_dynamic_few_shot(self, context: str, current_message: str, max_rag_items: Optional[int] = None) -> Tuple[str, float]:
+    def get_dynamic_few_shot(self, context: str, current_message: str, max_rag_items: Optional[int] = None, similarity_threshold: float = 0.70) -> Tuple[str, float]:
         """
         根據當前留言和上下文，從 RAG 抓取最相關的案例
         
@@ -153,6 +155,7 @@ class ModelTester:
             current_message: 當前留言
             max_rag_items: 最大 RAG 項目數（用於測試，None 表示不限制）
                          注意：這只是標記，實際查詢仍從整個集合查詢，但會記錄使用的 RAG 數量
+            similarity_threshold: 相似度閾值（預設 0.70），只有高於此閾值的案例才會被使用
         
         Returns:
             Tuple[str, float]: (few_shot_text, max_similarity_score)
@@ -177,12 +180,13 @@ class ModelTester:
             
             results = self.rag_collection.query(
                 query_texts=[query_text],
-                n_results=2,  # 始終返回最相似的 2 個案例
+                n_results=5,  # 🔥 增加查詢數量，然後過濾低相似度的
                 include=['documents', 'metadatas', 'distances']
             )
             
             few_shot_text = ""
             max_similarity = 0.0
+            used_count = 0
             
             if results['documents'] and len(results['documents'][0]) > 0:
                 # 計算相似度
@@ -190,17 +194,37 @@ class ModelTester:
                 if distances and len(distances[0]) > 0:
                     similarities = [max(0.0, min(1.0, 1.0 - dist)) for dist in distances[0]]
                     max_similarity = max(similarities) if similarities else 0.0
-                
-                for idx, (doc, meta) in enumerate(zip(results['documents'][0], results['metadatas'][0])):
-                    # 顯示原始 context 和 message（如果有的話）
-                    display_context = meta.get('context', '')
-                    display_message = meta.get('message', doc)
-                    similarity = similarities[idx] if idx < len(similarities) else 0.0
                     
-                    if display_context:
-                        few_shot_text += f"案例：上下文「{display_context}」+ 留言「{display_message}」→ 標籤：{meta.get('label', 'N/A')}（原因：{meta.get('reason', 'N/A')}，相似度：{similarity:.3f}）\n"
-                    else:
-                        few_shot_text += f"案例：留言「{display_message}」→ 標籤：{meta.get('label', 'N/A')}（原因：{meta.get('reason', 'N/A')}，相似度：{similarity:.3f}）\n"
+                    # 🔥 只使用高相似度的案例（過濾低相似度和錯誤案例）
+                    for idx, (doc, meta, similarity) in enumerate(zip(
+                        results['documents'][0],
+                        results['metadatas'][0],
+                        similarities
+                    )):
+                        # 只使用相似度 >= threshold 的案例，且最多使用 2 個
+                        if similarity >= similarity_threshold and used_count < 2:
+                            # 顯示原始 context 和 message（如果有的話）
+                            display_context = meta.get('context', '')
+                            display_message = meta.get('message', doc)
+                            
+                            # 🔥 檢查標籤是否有效（過濾可能的錯誤案例）
+                            label = meta.get('label', '')
+                            if label not in ['POSITIVE', 'NEGATIVE']:
+                                logger.debug(f"⚠️ 跳過無效標籤的 RAG 案例：{label}")
+                                continue
+                            
+                            if display_context:
+                                few_shot_text += f"案例：上下文「{display_context}」+ 留言「{display_message}」→ 標籤：{label}（原因：{meta.get('reason', 'N/A')}，相似度：{similarity:.3f}）\n"
+                            else:
+                                few_shot_text += f"案例：留言「{display_message}」→ 標籤：{label}（原因：{meta.get('reason', 'N/A')}，相似度：{similarity:.3f}）\n"
+                            
+                            used_count += 1
+                        elif similarity < similarity_threshold:
+                            logger.debug(f"⚠️ 跳過低相似度 RAG 案例：相似度 {similarity:.3f} < 閾值 {similarity_threshold}")
+            
+            # 如果沒有找到高相似度的案例，記錄警告
+            if used_count == 0 and max_similarity > 0:
+                logger.debug(f"⚠️ RAG 查詢最高相似度 {max_similarity:.3f} 低於閾值 {similarity_threshold}，未使用任何案例")
             
             return few_shot_text, max_similarity
         except Exception as e:
@@ -513,7 +537,6 @@ Step 8. 最終判定與信心度評估。
             url = f"{self.ollama_base_url}/api/generate"
             
             # 針對 Qwen 系列優化參數（DeepSeek-R1 不適合生產環境，已移除）
-            import multiprocessing
             cpu_count = multiprocessing.cpu_count()
             is_deepseek_r1 = "deepseek-r1" in model_name.lower()
             
@@ -1037,6 +1060,93 @@ Step 8. 最終判定與信心度評估。
         ]
         return test_cases
     
+    def load_test_cases_from_training_data(self, training_data_dir: Optional[str] = None, max_cases: Optional[int] = 500) -> List[TestCase]:
+        """
+        從 training_data 目錄載入測試案例
+        
+        Args:
+            training_data_dir: training_data 目錄路徑，預設為 backend/analytics/outputs/training_data
+            max_cases: 最多載入的案例數，預設為 500（避免測試時間過長），None 表示載入全部
+        
+        Returns:
+            測試案例列表
+        """
+        if training_data_dir is None:
+            training_data_dir = str(PROJECT_ROOT / "backend" / "analytics" / "outputs" / "training_data")
+        
+        training_data_path = Path(training_data_dir)
+        if not training_data_path.exists():
+            logger.warning(f"⚠️  training_data 目錄不存在: {training_data_dir}")
+            return []
+        
+        test_cases = []
+        csv_files = list(training_data_path.glob("*.csv"))
+        
+        if not csv_files:
+            logger.warning(f"⚠️  training_data 目錄中沒有找到 CSV 檔案: {training_data_dir}")
+            return []
+        
+        logger.info(f"📂 從 {len(csv_files)} 個 CSV 檔案載入測試資料...")
+        
+        for csv_file in csv_files:
+            try:
+                file_case_count = 0
+                with open(csv_file, 'r', encoding='utf-8-sig') as f:
+                    reader = csv.DictReader(f)
+                    for idx, row in enumerate(reader):
+                        if max_cases and len(test_cases) >= max_cases:
+                            break
+                        
+                        # 標準化欄位映射（參考 user_impact_audit.py）
+                        current_message = (
+                            row.get("當前留言", "") or 
+                            row.get("留言內容", "") or
+                            row.get("current_message", "")
+                        ).strip()
+                        
+                        reply_history = (
+                            row.get("回覆互動背景", "") or 
+                            row.get("上下文", "") or
+                            row.get("reply_history", "") or
+                            row.get("context", "")
+                        ).strip()
+                        
+                        correct_label = (
+                            row.get("正確標籤", "") or 
+                            row.get("人工修正後情感標籤", "") or
+                            row.get("correct_label", "") or
+                            row.get("ground_truth", "")
+                        ).strip().upper()
+                        
+                        # 只處理有正確標籤且為 POSITIVE 或 NEGATIVE 的資料
+                        if not current_message or correct_label not in ["POSITIVE", "NEGATIVE"]:
+                            continue
+                        
+                        # 轉換為 TestCase
+                        test_case = TestCase(
+                            stage=1000 + len(test_cases),  # 使用大數字避免與硬編碼測試案例衝突
+                            stage_name=f"training_data_{csv_file.stem}_{idx}",
+                            proactive_history="",  # 每條留言獨立，不包含歷史
+                            reply_history=reply_history,
+                            current_message=current_message,
+                            expected_label=correct_label,
+                            expected_emotion="",
+                            description=f"從 {csv_file.name} 載入的訓練資料"
+                        )
+                        test_cases.append(test_case)
+                        file_case_count += 1
+                
+                logger.info(f"  ✅ {csv_file.name}: 載入 {file_case_count} 個案例")
+            except Exception as e:
+                logger.error(f"❌ 載入 {csv_file.name} 失敗: {e}")
+                continue
+            
+            if max_cases and len(test_cases) >= max_cases:
+                break
+        
+        logger.info(f"📊 總共從 training_data 載入 {len(test_cases)} 個測試案例")
+        return test_cases
+    
     def run_benchmark(self, output_dir: Optional[str] = None, show_prompt: bool = False) -> str:
         """
         執行完整的基準測試（使用研究級版本，包含 Reasoning Gate）
@@ -1062,22 +1172,33 @@ Step 8. 最終判定與信心度評估。
         # 設置 show_prompt 標記
         self._show_prompt = show_prompt
         
-        # 執行測試
+        # 🔥 優化：使用多執行緒並行處理測試案例（與正式版本一致）
         all_results: List[ModelResponse] = []
+        max_workers = min(16, len(test_cases) * len(self.models))  # 最多16個執行緒
         
+        logger.info(f"🚀 使用 {max_workers} 個執行緒並行處理測試案例（與正式版本一致）")
+        
+        # 準備所有測試任務
+        test_tasks = []
         for test_case in test_cases:
-            logger.info(f"\n{'='*80}")
-            logger.info(f"測試階段 {test_case.stage}: {test_case.stage_name}")
-            logger.info(f"描述: {test_case.description}")
-            logger.info(f"主動留言歷史: {test_case.proactive_history if test_case.proactive_history else '(無)'}")
-            logger.info(f"回覆互動背景: {test_case.reply_history if test_case.reply_history else '(無)'}")
-            logger.info(f"當前留言: {test_case.current_message}")
-            logger.info(f"預期結果: {test_case.expected_label}")
-            logger.info(f"{'='*80}\n")
-            
             for model_display_name, model_config in self.models.items():
+                test_tasks.append((test_case, model_display_name, model_config))
+        
+        # 多執行緒並行處理
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            futures = {}
+            for test_case, model_display_name, model_config in test_tasks:
+                future = executor.submit(self.test_model, model_config, test_case)
+                futures[future] = (test_case, model_display_name)
+            
+            # 收集結果
+            completed = 0
+            for future in as_completed(futures):
+                test_case, model_display_name = futures[future]
+                completed += 1
+                
                 try:
-                    result = self.test_model(model_config, test_case)
+                    result = future.result()
                     all_results.append(result)
                     
                     # 輸出結果
@@ -1105,20 +1226,17 @@ Step 8. 最終判定與信心度評估。
                         
                         status = "✅" if label_correct else "⚠️"
                         
-                        logger.info(f"{status} {model_display_name}:")
+                        logger.info(f"[{completed}/{len(test_tasks)}] {status} {model_display_name} - 階段 {test_case.stage}: {test_case.stage_name}")
                         logger.info(f"  回應時間: {result.response_time:.2f} 秒")
                         logger.info(f"  預測標籤: {predicted_label} ({'正確' if label_correct else '錯誤'})")
                         if predicted_emotion:
                             logger.info(f"  預測情緒: {predicted_emotion}" + (f" ({'正確' if emotion_correct else '錯誤'})" if test_case.expected_emotion else ""))
                         logger.info(f"  推理過程: {reasoning[:100]}..." if len(reasoning) > 100 else f"  推理過程: {reasoning}")
                     else:
-                        logger.error(f"❌ {model_display_name}: 測試失敗 - {result.error}")
-                    
-                    # 稍微延遲，避免過載（但減少延遲時間以加快測試）
-                    time.sleep(0.5)
+                        logger.error(f"[{completed}/{len(test_tasks)}] ❌ {model_display_name} - 階段 {test_case.stage}: 測試失敗 - {result.error}")
                 
                 except Exception as e:
-                    logger.error(f"❌ {model_display_name} 測試時發生錯誤: {e}")
+                    logger.error(f"❌ {model_display_name} - 階段 {test_case.stage} 測試時發生錯誤: {e}")
                     logger.error(traceback.format_exc())
                     all_results.append(ModelResponse(
                         model_name=model_display_name,
@@ -1293,30 +1411,31 @@ Step 8. 最終判定與信心度評估。
                         error_cases.append(result)
             
             if error_cases:
-                logger.info(f"發現 {len(error_cases)} 個誤判案例，自動存入 RAG 資料庫：")
-                for result in error_cases:
-                    predicted_label = result.response_json.get("Label", "UNKNOWN")
-                    logger.info(f"❌ 誤判案例：{result.test_case.current_message[:50]}...")
-                    logger.info(f"   預測：{predicted_label} | 預期：{result.test_case.expected_label}")
-                    
-                    # 🔥 v4：自動存入 RAG 資料庫（使用三維度輸入）
-                    reason = f"手動糾錯：此語境應判斷為 {result.test_case.expected_label}"
-                    message_type = "REACTIVE" if result.test_case.reply_history else "PROACTIVE"
-                    self.save_correction(
-                        proactive_history=result.test_case.proactive_history,
-                        reply_history=result.test_case.reply_history,
-                        current_message=result.test_case.current_message,
-                        correct_label=result.test_case.expected_label,
-                        message_type=message_type,
-                        reason=reason
-                    )
-                logger.info(f"\n✅ 已將 {len(error_cases)} 個誤判案例存入 RAG，下次測試時將自動參考這些經驗。")
+                logger.info(f"發現 {len(error_cases)} 個誤判案例")
+                logger.info("⚠️ 注意：測試案例不會自動存入 RAG，避免污染 RAG 資料庫")
+                logger.info("💡 如需訓練 RAG，請使用 user_impact_audit.py 腳本，使用人工審核後的資料")
+                # 🔥 不再自動存入 RAG，避免污染
+                # for result in error_cases:
+                #     predicted_label = result.response_json.get("Label", "UNKNOWN")
+                #     logger.info(f"❌ 誤判案例：{result.test_case.current_message[:50]}...")
+                #     logger.info(f"   預測：{predicted_label} | 預期：{result.test_case.expected_label}")
+                #     
+                #     reason = f"手動糾錯：此語境應判斷為 {result.test_case.expected_label}"
+                #     message_type = "REACTIVE" if result.test_case.reply_history else "PROACTIVE"
+                #     self.save_correction(
+                #         proactive_history=result.test_case.proactive_history,
+                #         reply_history=result.test_case.reply_history,
+                #         current_message=result.test_case.current_message,
+                #         correct_label=result.test_case.expected_label,
+                #         message_type=message_type,
+                #         reason=reason
+                #     )
             else:
-                logger.info("✅ 所有測試案例均正確，無需存入 RAG。")
+                logger.info("✅ 所有測試案例均正確")
 
     def run_advanced_rag_comparison(self, output_dir: Optional[str] = None) -> str:
         """
-        執行進階 RAG 比對測試：比對不用 RAG vs RAG 300筆 vs RAG 500筆
+        執行進階 RAG 比對測試：比對不用 RAG vs RAG 300筆 vs RAG 500筆 vs RAG 1000筆 vs RAG 2000筆
         
         Args:
             output_dir: 輸出目錄
@@ -1326,7 +1445,7 @@ Step 8. 最終判定與信心度評估。
         """
         logger.info("="*80)
         logger.info("開始進階 RAG 比對測試")
-        logger.info("比對三種情況：1. 不用 RAG  2. RAG 300筆  3. RAG 500筆")
+        logger.info("比對五種情況：1. 不用 RAG  2. RAG 300筆  3. RAG 500筆  4. RAG 1000筆  5. RAG 2000筆")
         logger.info("="*80)
         
         # 固定參數
@@ -1336,20 +1455,33 @@ Step 8. 最終判定與信心度評估。
         default_output_dir = str(PROJECT_ROOT / "backend" / "analytics" / "outputs" / "ai_benchmark")
         output_dir = output_dir or default_output_dir
         
-        # 創建測試案例（所有測試使用相同的案例）
-        test_cases = self.create_test_cases()
-        logger.info(f"創建了 {len(test_cases)} 個測試案例（所有測試使用相同案例）")
+        # 🔥 創建測試案例：合併硬編碼測試案例和 training_data 的資料
+        hardcoded_test_cases = self.create_test_cases()
+        logger.info(f"📝 硬編碼測試案例: {len(hardcoded_test_cases)} 個")
         
-        # 三種測試配置
+        # 🔥 限制從 training_data 載入的案例數量，避免測試時間過長
+        # 預設載入 500 個案例（加上硬編碼的約 50 個，總共約 550 個）
+        # 這樣每個配置約 550 次測試，5 個配置總共約 2750 次測試
+        # 使用 32-64 個執行緒並行處理，預計總時間約 1-2 小時
+        training_test_cases = self.load_test_cases_from_training_data(max_cases=500)
+        logger.info(f"📚 training_data 測試案例: {len(training_test_cases)} 個（限制最多 500 個以避免測試時間過長）")
+        
+        test_cases = hardcoded_test_cases + training_test_cases
+        logger.info(f"✅ 總測試案例數: {len(test_cases)} 個（所有測試使用相同案例）")
+        logger.info(f"⏱️  預計測試時間: 約 {len(test_cases) * 5 / 32 * 60 / 60:.1f} - {len(test_cases) * 5 / 16 * 60 / 60:.1f} 小時（取決於並行度和模型回應時間）")
+        
+        # 五種測試配置
         test_configs = [
             {"name": "不用RAG", "use_rag": False, "max_rag_items": None},
             {"name": "RAG_300筆", "use_rag": True, "max_rag_items": 300},
-            {"name": "RAG_500筆", "use_rag": True, "max_rag_items": 500}
+            {"name": "RAG_500筆", "use_rag": True, "max_rag_items": 500},
+            {"name": "RAG_1000筆", "use_rag": True, "max_rag_items": 1000},
+            {"name": "RAG_2000筆", "use_rag": True, "max_rag_items": 2000}
         ]
         
         all_comparison_results = []
         
-        # 執行三種測試
+        # 執行五種測試配置
         for config in test_configs:
             logger.info(f"\n{'='*80}")
             logger.info(f"執行測試：{config['name']}")
@@ -1373,22 +1505,47 @@ Step 8. 最終判定與信心度評估。
                     rag_count_info += f" [測試限制: {config['max_rag_items']} 筆]"
             logger.info(f"RAG 狀態: {'啟用' if config['use_rag'] else '關閉'}{rag_count_info}")
             
-            # 執行測試
+            # 🔥 優化：使用多執行緒並行處理測試案例（與正式版本一致）
             results = []
-            for idx, test_case in enumerate(test_cases, 1):
-                logger.info(f"測試案例 {idx}/{len(test_cases)}: {test_case.stage_name}")
+            # 🔥 增加並行度：對於大量測試案例，使用更多執行緒（但限制在合理範圍內）
+            # 計算合理的並行度：至少 32，最多 64，避免過度並行導致 Ollama 服務器負載過高
+            base_workers = min(64, max(32, len(test_cases) // 50))  # 每 50 個測試案例使用 1 個執行緒，最多 64
+            max_workers = min(base_workers, len(test_cases) * len(tester.models))
+            
+            logger.info(f"🚀 使用 {max_workers} 個執行緒並行處理測試案例（測試案例數: {len(test_cases)}）")
+            
+            # 準備所有測試任務
+            test_tasks = []
+            for test_case in test_cases:
                 for model_display_name, model_config in tester.models.items():
+                    test_tasks.append((test_case, model_display_name, model_config))
+            
+            # 多執行緒並行處理
+            with ThreadPoolExecutor(max_workers=max_workers) as executor:
+                futures = {}
+                for test_case, model_display_name, model_config in test_tasks:
+                    future = executor.submit(tester.test_model, model_config, test_case)
+                    futures[future] = (test_case, model_display_name)
+                
+                # 收集結果
+                completed = 0
+                for future in as_completed(futures):
+                    test_case, model_display_name = futures[future]
+                    completed += 1
+                    
                     try:
-                        result = tester.test_model(model_config, test_case)
+                        result = future.result()
                         results.append({
                             "config": config["name"],
                             "test_case": test_case,
                             "result": result,
                             "rag_count": tester.rag_total_count if hasattr(tester, 'rag_total_count') else 0
                         })
-                        time.sleep(0.5)  # 稍微延遲
+                        
+                        if completed % 10 == 0:
+                            logger.info(f"  進度: {completed}/{len(test_tasks)}")
                     except Exception as e:
-                        logger.error(f"❌ 測試失敗: {e}")
+                        logger.error(f"❌ 測試失敗 ({model_display_name} - {test_case.stage_name}): {e}")
             
             all_comparison_results.extend(results)
         

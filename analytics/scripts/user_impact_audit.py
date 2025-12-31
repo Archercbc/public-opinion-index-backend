@@ -11,18 +11,14 @@
 這是一個「主動學習（Active Learning）」流程，透過鎖定高影響力用戶來訓練 RAG 系統。
 
 使用方式：
-  # 步驟 1: 提取並導出（第一次執行）
-  python user_impact_audit.py --extract --top-n 100 --target 徐巧芯
-  
-  # 步驟 2: 人工完成標註後，執行 RAG 訓練
-  python user_impact_audit.py --train --audit-file human_audit_list.json --target 徐巧芯
+  # 執行 RAG 訓練（固定參數：掃描 backend/analytics/outputs/training_data 目錄下所有 CSV）
+  python user_impact_audit.py
 """
 
 import json
 import csv
 import os
 import logging
-import argparse
 from pathlib import Path
 from typing import Dict, List, Any, Optional, Tuple
 from collections import defaultdict, Counter
@@ -945,10 +941,85 @@ class UserImpactAuditor:
         logger.info(f"   - audit_reason: 為什麼判斷這個（可選，僅在修正時填寫）")
         logger.info(f"\n💡 提示：如果 current_ai_label 已預填且正確，可以保留不變；如果錯誤，請直接修改 current_ai_label。")
         logger.info(f"\n完成後，執行以下命令進行 RAG 訓練：")
-        target_name = target if target != "all_legislators" else "all"
-        logger.info(f"   python user_impact_audit.py --train --audit-file {file_path.name} --target {target_name}")
+        logger.info(f"   python user_impact_audit.py")
         
         return str(file_path)
+    
+    def _normalize_csv_row(self, row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """
+        統一不同格式的 CSV 欄位映射
+        
+        支援兩種格式：
+        1. rag_training_data.csv: 用戶名稱,主動留言歷史,回覆互動背景,當前留言,正確標籤,留言類型,原因,...
+        2. sentiment_rerun_*.csv: 用戶名稱,留言內容,上下文,原始情感標籤,判斷後情感標籤,人工修正後情感標籤,AI判斷原因,...
+        
+        Args:
+            row: CSV 原始行資料
+            
+        Returns:
+            標準化的資料字典，如果無法映射則返回 None
+        """
+        normalized = {}
+        
+        # 用戶名稱
+        normalized["user_name"] = (
+            row.get("用戶名稱", "") or 
+            row.get("user_name", "")
+        ).strip()
+        
+        # 當前留言（支援多種欄位名稱）
+        normalized["current_message"] = (
+            row.get("當前留言", "") or 
+            row.get("留言內容", "") or
+            row.get("current_message", "")
+        ).strip()
+        
+        # 回覆互動背景/上下文
+        normalized["reply_history"] = (
+            row.get("回覆互動背景", "") or 
+            row.get("上下文", "") or
+            row.get("reply_history", "") or
+            row.get("context", "")
+        ).strip()
+        
+        # 主動留言歷史（應該為空，但還是提取）
+        normalized["proactive_history"] = (
+            row.get("主動留言歷史", "") or 
+            row.get("proactive_history", "")
+        ).strip()
+        # 🔥 每條留言獨立，proactive_history 應該為空
+        normalized["proactive_history"] = ""
+        
+        # 正確標籤（支援多種欄位名稱）
+        normalized["correct_label"] = (
+            row.get("正確標籤", "") or 
+            row.get("人工修正後情感標籤", "") or
+            row.get("correct_label", "") or
+            row.get("ground_truth", "")
+        ).strip().upper()
+        
+        # 留言類型（如果沒有，根據 reply_history 自動判斷）
+        normalized["message_type"] = (
+            row.get("留言類型", "") or 
+            row.get("message_type", "")
+        ).strip()
+        if not normalized["message_type"]:
+            # 根據 reply_history 自動判斷
+            normalized["message_type"] = "REACTIVE" if normalized["reply_history"] else "PROACTIVE"
+        
+        # 原因（支援多種欄位名稱）
+        normalized["audit_reason"] = (
+            row.get("原因", "") or 
+            row.get("AI判斷原因", "") or
+            row.get("audit_reason", "") or
+            row.get("reason", "")
+        ).strip()
+        
+        # 如果沒有必要欄位，返回 None
+        if not normalized["current_message"] or not normalized["correct_label"]:
+            return None
+        
+        return normalized
     
     def run_rag_training(
         self,
@@ -961,44 +1032,78 @@ class UserImpactAuditor:
         讀取人工確認後的檔案，與 AI v3 邏輯進行比對
         若 AI 判斷錯，自動寫入 RAG
         
+        支援兩種模式：
+        1. 單一檔案：指定 CSV/JSON/XLSX 檔案路徑
+        2. 目錄掃描：指定目錄路徑，自動掃描所有 CSV 檔案
+        
         Args:
-            audit_file_path: 人工審核檔案路徑
+            audit_file_path: 人工審核檔案路徑或目錄路徑
             target: 目標名稱（可選，如果不指定則使用預設值）
             positive_party: 正面政黨
             negative_party: 負面政黨
         """
         logger.info(f"🧠 開始執行 AI 校對與 RAG 自動訓練...")
         
-        # 讀取審核檔案
-        file_path = Path(audit_file_path)
-        if not file_path.is_absolute():
-            # 如果路徑已經包含 backend/analytics/outputs/audit，直接使用
-            if "backend" in str(file_path) or "outputs" in str(file_path) or "audit" in str(file_path):
+        # 解析路徑
+        input_path = Path(audit_file_path)
+        if not input_path.is_absolute():
+            # 如果路徑已經包含 backend/analytics/outputs，直接使用
+            if "backend" in str(input_path) or "outputs" in str(input_path):
                 # 嘗試從專案根目錄解析
-                file_path = PROJECT_ROOT / file_path
+                input_path = PROJECT_ROOT / input_path
             else:
                 # 否則從 OUTPUT_DIR 解析
-                file_path = OUTPUT_DIR / file_path
+                input_path = OUTPUT_DIR / input_path
         
-        if not file_path.exists():
-            raise FileNotFoundError(f"審核檔案不存在：{file_path}")
+        if not input_path.exists():
+            raise FileNotFoundError(f"路徑不存在：{input_path}")
         
-        if file_path.suffix == ".json":
-            with open(file_path, 'r', encoding='utf-8') as f:
-                audited_data = json.load(f)
-        elif file_path.suffix == ".csv":
-            audited_data = []
-            with open(file_path, 'r', encoding='utf-8-sig') as f:
-                reader = csv.DictReader(f)
-                for row in reader:
-                    audited_data.append(row)
-        elif file_path.suffix == ".xlsx" and PANDAS_AVAILABLE:
-            df = pd.read_excel(file_path)
-            audited_data = df.to_dict('records')
+        # 🔥 判斷是目錄還是檔案
+        csv_files = []
+        if input_path.is_dir():
+            # 掃描目錄下所有 CSV 檔案
+            logger.info(f"📁 掃描目錄：{input_path}")
+            csv_files = list(input_path.glob("*.csv"))
+            if not csv_files:
+                raise FileNotFoundError(f"目錄中沒有找到 CSV 檔案：{input_path}")
+            logger.info(f"✅ 找到 {len(csv_files)} 個 CSV 檔案")
+        elif input_path.is_file():
+            # 單一檔案
+            if input_path.suffix == ".csv":
+                csv_files = [input_path]
+            else:
+                # JSON 或 XLSX 檔案，直接處理
+                csv_files = []
+        
+        # 讀取所有 CSV 檔案
+        all_audited_data = []
+        
+        if csv_files:
+            # 處理所有 CSV 檔案
+            for csv_file in csv_files:
+                logger.info(f"📖 讀取檔案：{csv_file.name}")
+                with open(csv_file, 'r', encoding='utf-8-sig') as f:
+                    reader = csv.DictReader(f)
+                    file_data = []
+                    for row in reader:
+                        # 🔥 統一欄位映射（處理不同格式的 CSV）
+                        normalized_row = self._normalize_csv_row(row)
+                        if normalized_row:
+                            file_data.append(normalized_row)
+                    logger.info(f"  ✅ 從 {csv_file.name} 讀取了 {len(file_data)} 筆資料")
+                    all_audited_data.extend(file_data)
         else:
-            raise ValueError(f"不支援的檔案格式：{file_path.suffix}")
+            # 處理 JSON 或 XLSX 檔案
+            if input_path.suffix == ".json":
+                with open(input_path, 'r', encoding='utf-8') as f:
+                    all_audited_data = json.load(f)
+            elif input_path.suffix == ".xlsx" and PANDAS_AVAILABLE:
+                df = pd.read_excel(input_path)
+                all_audited_data = df.to_dict('records')
+            else:
+                raise ValueError(f"不支援的檔案格式：{input_path.suffix}")
         
-        logger.info(f"📋 讀取了 {len(audited_data)} 筆審核資料")
+        logger.info(f"📋 總共讀取了 {len(all_audited_data)} 筆審核資料")
         
         # 導入 ModelTester（復用 ai_model_benchmark_test.py 的邏輯）
         import sys
@@ -1020,16 +1125,74 @@ class UserImpactAuditor:
         skipped_unknown = 0  # 🔥 統計跳過的 UNKNOWN 數量
         
         # 處理每個用戶
-        for entry in audited_data:
-            # 🔥 v5：從 JSON 或 CSV 自動提取 proactive_history、reply_history、current_message
-            # 支援兩種格式：
-            # 1. JSON 格式：current_ai_label
-            # 2. CSV 格式：人工修正後情感標籤
-            ground_truth = (
-                entry.get("current_ai_label", "") or 
-                entry.get("人工修正後情感標籤", "")
-            ).strip().upper()
+        for entry in all_audited_data:
+            # 🔥 從標準化的資料中提取欄位
+            # 如果已經是標準化格式（來自 CSV），直接使用
+            # 如果是 JSON 格式，需要額外處理
+            if "correct_label" in entry:
+                # 已經是標準化格式（來自 CSV）
+                ground_truth = entry.get("correct_label", "").strip().upper()
+                current_message = entry.get("current_message", "").strip()
+                reply_history = entry.get("reply_history", "").strip()
+                proactive_history = entry.get("proactive_history", "").strip()
+                message_type = entry.get("message_type", "").strip()
+                audit_reason = entry.get("audit_reason", "").strip()
+            else:
+                # JSON 格式（舊格式）
+                ground_truth = (
+                    entry.get("current_ai_label", "") or 
+                    entry.get("人工修正後情感標籤", "")
+                ).strip().upper()
+                current_message = (
+                    entry.get("current_message", "") or 
+                    entry.get("留言內容", "")
+                ).strip()
+                
+                # 🔥 v5：從 all_comments 提取 proactive_history 和 reply_history
+                all_comments = entry.get("all_comments", [])
+                reply_history = ""
+                
+                # 找到當前留言在 all_comments 中的位置
+                current_comment = None
+                for comment in all_comments:
+                    if comment.get("content", "").strip() == current_message:
+                        current_comment = comment
+                        break
+                
+                if current_comment:
+                    # 提取 reply_history（當前留言的回覆鏈）
+                    reply_chain = current_comment.get("reply_chain", [])
+                    if reply_chain:
+                        reply_parts = []
+                        for chain_item in reply_chain:
+                            user = chain_item.get("user", "")
+                            content = chain_item.get("content", "")
+                            if content:
+                                reply_parts.append(f"[{user}: {content}]")
+                        reply_history = " → ".join(reply_parts)
+                
+                # 🔥 每條留言獨立存入，不包含用戶之前的留言歷史
+                # 不從 context 提取 proactive_history，因為每條留言都是獨立的
+                # 只提取回覆鏈（reply_history），如果有
+                if not reply_history:
+                    context = (
+                        entry.get("context", "") or 
+                        entry.get("上下文", "")
+                    ).strip()
+                    if context:
+                        # 只檢查是否包含回覆鏈（格式：A → B → C）
+                        if "→" in context:
+                            # 提取回覆鏈部分
+                            reply_history = context
+                
+                # 🔥 每條留言獨立存入，proactive_history 為空
+                proactive_history = ""
+                
+                # 判斷 message_type
+                message_type = "REACTIVE" if reply_history else "PROACTIVE"
+                audit_reason = entry.get("audit_reason", "").strip()
             
+            # 驗證必要欄位
             if not ground_truth or ground_truth not in ["POSITIVE", "NEGATIVE", "UNKNOWN"]:
                 logger.debug(f"⚠️  跳過未標註或用戶：{entry.get('user_name', 'unknown')}")
                 continue
@@ -1040,81 +1203,15 @@ class UserImpactAuditor:
                 logger.debug(f"⚠️  跳過 UNKNOWN 標籤：{entry.get('user_name', 'unknown')}")
                 continue
             
-            # 提取留言內容（支援多種格式）
-            current_message = (
-                entry.get("current_message", "") or 
-                entry.get("留言內容", "")
-            ).strip()
-            
             if not current_message:
                 logger.warning(f"⚠️  用戶 {entry.get('user_name', 'unknown')} 沒有留言內容，跳過")
                 continue
-            
-            # 🔥 v5：從 all_comments 提取 proactive_history 和 reply_history
-            all_comments = entry.get("all_comments", [])
-            proactive_history_parts = []
-            reply_history = ""
-            
-            # 找到當前留言在 all_comments 中的位置
-            current_comment = None
-            for comment in all_comments:
-                if comment.get("content", "").strip() == current_message:
-                    current_comment = comment
-                    break
-            
-            if current_comment:
-                # 提取 reply_history（當前留言的回覆鏈）
-                reply_chain = current_comment.get("reply_chain", [])
-                if reply_chain:
-                    reply_parts = []
-                    for chain_item in reply_chain:
-                        user = chain_item.get("user", "")
-                        content = chain_item.get("content", "")
-                        if content:
-                            reply_parts.append(f"[{user}: {content}]")
-                    reply_history = " → ".join(reply_parts)
-                
-                # 提取 proactive_history（所有 reply_path_length == 0 的留言，排除當前留言）
-                for comment in all_comments:
-                    if comment.get("reply_path_length", -1) == 0:
-                        content = comment.get("content", "").strip()
-                        if content and content != current_message:
-                            proactive_history_parts.append(content)
-            
-            # 如果沒有從 all_comments 提取到，嘗試從 context 欄位提取（支援 JSON 和 CSV 格式）
-            if not proactive_history_parts and not reply_history:
-                context = (
-                    entry.get("context", "") or 
-                    entry.get("上下文", "")
-                ).strip()
-                if context:
-                    # context 格式：多條留言用 \n---\n 分隔，最後一則是 current_message
-                    if "---" in context:
-                        parts = [p.strip() for p in context.split("\n---\n") if p.strip()]
-                        if len(parts) > 1:
-                            proactive_history_parts = parts[:-1]
-                            # 檢查最後一則是否包含回覆鏈
-                            last_part = parts[-1]
-                            if "→" in last_part:
-                                reply_history = last_part
-                            elif last_part != current_message:
-                                proactive_history_parts.append(last_part)
-                    else:
-                        # 只有一條留言，可能是 proactive_history
-                        if context != current_message:
-                            proactive_history_parts = [context]
-            
-            proactive_history = "\n---\n".join(proactive_history_parts) if proactive_history_parts else ""
-            
-            # 判斷 message_type
-            message_type = "REACTIVE" if reply_history else "PROACTIVE"
             
             total += 1
             
             try:
                 # 🔥 v5：直接將人工確認的標籤存入 RAG（不需要先讓 AI 判斷）
                 # 只使用人工審核原因（audit_reason），不使用 AI 判斷原因
-                audit_reason = entry.get("audit_reason", "").strip()
                 reason = f"人工審核確認標籤：{ground_truth}"
                 if audit_reason:
                     reason += f"。原因：{audit_reason}"
@@ -1162,74 +1259,21 @@ class UserImpactAuditor:
 
 def main():
     """主函數（固定參數：專門訓練 RAG）"""
-    import sys
-    
-    # 固定參數
-    mode = "train"  # "extract" 或 "train"
-    audit_file = None  # 訓練模式時需要指定
-    
-    # 如果提供了命令列參數，使用參數（向後兼容）
-    if len(sys.argv) > 1:
-        if "--extract" in sys.argv:
-            mode = "extract"
-        elif "--train" in sys.argv:
-            mode = "train"
-            # 查找 --audit-file 參數
-            try:
-                audit_file_idx = sys.argv.index("--audit-file")
-                if audit_file_idx + 1 < len(sys.argv):
-                    audit_file = sys.argv[audit_file_idx + 1]
-            except ValueError:
-                pass
+    # 🔥 固定參數：掃描整個 training_data 目錄
+    audit_file = "backend/analytics/outputs/training_data"
+    positive_party = "國民黨"
+    negative_party = "民進黨"
     
     auditor = UserImpactAuditor()
     
     try:
-        if mode == "extract":
-            # 步驟 1: 提取並導出（固定參數）
-            target = None  # 查詢所有立委
-            top_n = 100
-            target_type = "legislator"
-            platform = "youtube"
-            format_type = "json"
-            
-            users_data = auditor.get_high_impact_users(
-                target=target,
-                top_n=top_n,
-                target_type=target_type,
-                platform=platform
-            )
-            
-            if not users_data:
-                logger.warning("⚠️  沒有找到任何用戶資料")
-                return
-            
-            file_target = target or "all_legislators"
-            
-            file_path = auditor.export_for_human_review(
-                data=users_data,
-                target=file_target,
-                format=format_type
-            )
-            
-            logger.info(f"\n✅ 提取完成！檔案已保存至：{file_path}")
-        
-        elif mode == "train":
-            # 步驟 2: RAG 訓練（固定參數）
-            if not audit_file:
-                logger.error("❌ 訓練模式需要指定審核檔案路徑")
-                logger.info("💡 使用方式：python user_impact_audit.py --train --audit-file <檔案路徑>")
-                return
-            
-            positive_party = "國民黨"
-            negative_party = "民進黨"
-            
-            auditor.run_rag_training(
-                audit_file_path=audit_file,
-                target=None,
-                positive_party=positive_party,
-                negative_party=negative_party
-            )
+        # RAG 訓練（固定參數）
+        auditor.run_rag_training(
+            audit_file_path=audit_file,
+            target=None,
+            positive_party=positive_party,
+            negative_party=negative_party
+        )
     
     finally:
         auditor.close()
