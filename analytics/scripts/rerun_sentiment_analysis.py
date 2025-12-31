@@ -252,26 +252,53 @@ class SentimentRerunAnalyzer:
                 }
             
             # 🔥 獲取 RAG 相似度（用於自動採納判斷）
-            # 提取上下文和當前留言
+            # 提取上下文和當前留言（每條留言獨立，只包含回覆鏈）
             current_message = combined_content
+            current_comment = None
+            
             if comment.get("comments_history"):
                 comments_history = comment.get("comments_history", [])
                 if isinstance(comments_history, list) and len(comments_history) > 0:
-                    last_comment = comments_history[-1]
-                    if isinstance(last_comment, dict):
-                        current_message = last_comment.get("content", "")
+                    current_comment = comments_history[-1]
+                    if isinstance(current_comment, dict):
+                        current_message = current_comment.get("content", "")
             
-            # 構建上下文
+            # 🔥 構建上下文：只提取回覆鏈（reply_history），不包含用戶之前的留言歷史
+            # 每條留言獨立存入，proactive_history 為空
             context_parts = []
-            if comment.get("comments_history"):
-                comments_history = comment.get("comments_history", [])
-                if isinstance(comments_history, list) and len(comments_history) > 1:
-                    for cmt in comments_history[:-1]:
-                        if isinstance(cmt, dict):
-                            content = cmt.get("content", "")
-                            if content:
-                                context_parts.append(content)
-            context = "\n".join(context_parts) if context_parts else ""
+            
+            if current_comment and isinstance(current_comment, dict):
+                # 優先使用 reply_chain
+                reply_chain = current_comment.get("reply_chain", [])
+                if reply_chain and isinstance(reply_chain, list):
+                    # 使用完整的回覆鏈
+                    for chain_item in reply_chain:
+                        if isinstance(chain_item, dict):
+                            chain_user = chain_item.get("user", "")
+                            chain_content = chain_item.get("content", "")
+                            if chain_user and chain_content:
+                                context_parts.append(f"[{chain_user}: {chain_content}]")
+                else:
+                    # 只有直接父留言
+                    parent_user = current_comment.get("parent_user")
+                    parent_content = current_comment.get("parent_content")
+                    if parent_user and parent_content:
+                        context_parts.append(f"[{parent_user}: {parent_content}]")
+            
+            # 如果沒有從 comments_history 找到，嘗試從 layered_comments 提取
+            if not context_parts and comment.get("layered_comments"):
+                layered_comments = comment.get("layered_comments")
+                if isinstance(layered_comments, list):
+                    # layered_comments 通常包含回覆鏈結構
+                    for layer in layered_comments:
+                        if isinstance(layer, dict):
+                            parent_user = layer.get("parent_user")
+                            parent_content = layer.get("parent_content")
+                            if parent_user and parent_content:
+                                context_parts.append(f"[{parent_user}: {parent_content}]")
+            
+            # 構建回覆鏈上下文（用 " → " 連接）
+            context = " → ".join(context_parts) if context_parts else ""
             
             # 獲取相似度
             _, similarity = self.analyzer.get_dynamic_few_shot(context, current_message)
@@ -376,32 +403,63 @@ class SentimentRerunAnalyzer:
                 confidence = result.get("confidence", None)
                 similarity = result.get("similarity", 0.0)
                 
-                # 🔥 提取留言內容和上下文
+                # 🔥 提取留言內容和上下文（每條留言獨立，只包含回覆鏈）
                 user_name = comment.get("user_name", "")
                 
                 # 留言內容：從 combined_content 或 comments_history 提取
                 message_content = comment.get("combined_content", "")
+                current_comment = None
+                
                 if not message_content and comment.get("comments_history"):
                     comments_history = comment.get("comments_history", [])
                     if isinstance(comments_history, list) and len(comments_history) > 0:
                         # 取最後一條留言作為當前留言
-                        last_comment = comments_history[-1]
-                        if isinstance(last_comment, dict):
-                            message_content = last_comment.get("content", "")
+                        current_comment = comments_history[-1]
+                        if isinstance(current_comment, dict):
+                            message_content = current_comment.get("content", "")
                 
-                # 上下文：除了最後一條留言外的其他留言
+                # 🔥 上下文：只提取回覆鏈（reply_history），不包含用戶之前的留言歷史
+                # 每條留言獨立存入，proactive_history 為空
                 context_parts = []
-                if comment.get("comments_history"):
-                    comments_history = comment.get("comments_history", [])
-                    if isinstance(comments_history, list) and len(comments_history) > 1:
-                        # 除了最後一條，其他都是上下文
-                        for cmt in comments_history[:-1]:
-                            if isinstance(cmt, dict):
-                                content = cmt.get("content", "")
-                                if content:
-                                    context_parts.append(content)
                 
-                context = "\n---\n".join(context_parts) if context_parts else ""
+                # 從當前留言提取回覆鏈
+                if current_comment is None and comment.get("comments_history"):
+                    comments_history = comment.get("comments_history", [])
+                    if isinstance(comments_history, list) and len(comments_history) > 0:
+                        current_comment = comments_history[-1]
+                
+                if current_comment and isinstance(current_comment, dict):
+                    # 優先使用 reply_chain
+                    reply_chain = current_comment.get("reply_chain", [])
+                    if reply_chain and isinstance(reply_chain, list):
+                        # 使用完整的回覆鏈
+                        for chain_item in reply_chain:
+                            if isinstance(chain_item, dict):
+                                chain_user = chain_item.get("user", "")
+                                chain_content = chain_item.get("content", "")
+                                if chain_user and chain_content:
+                                    context_parts.append(f"[{chain_user}: {chain_content}]")
+                    else:
+                        # 只有直接父留言
+                        parent_user = current_comment.get("parent_user")
+                        parent_content = current_comment.get("parent_content")
+                        if parent_user and parent_content:
+                            context_parts.append(f"[{parent_user}: {parent_content}]")
+                
+                # 如果沒有從 comments_history 找到，嘗試從 layered_comments 提取
+                if not context_parts and comment.get("layered_comments"):
+                    layered_comments = comment.get("layered_comments")
+                    if isinstance(layered_comments, list):
+                        # layered_comments 通常包含回覆鏈結構
+                        for layer in layered_comments:
+                            if isinstance(layer, dict):
+                                parent_user = layer.get("parent_user")
+                                parent_content = layer.get("parent_content")
+                                if parent_user and parent_content:
+                                    context_parts.append(f"[{parent_user}: {parent_content}]")
+                
+                # 構建回覆鏈上下文（用 " → " 連接）
+                context = " → ".join(context_parts) if context_parts else ""
                 
                 # 格式化信心度和相似度
                 confidence_str = f"{confidence:.3f}" if confidence is not None else "N/A"
