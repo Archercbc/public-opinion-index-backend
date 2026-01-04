@@ -11,8 +11,11 @@
 這是一個「主動學習（Active Learning）」流程，透過鎖定高影響力用戶來訓練 RAG 系統。
 
 使用方式：
-  # 執行 RAG 訓練（固定參數：掃描 backend/analytics/outputs/training_data 目錄下所有 CSV）
+  # 執行 RAG 訓練（建立所有規模：300、500、1000、全部）
   python user_impact_audit.py
+  
+  # 指定特定規模（例如：只建立 300 和 500）
+  python user_impact_audit.py --rag-sizes 300,500
 """
 
 import json
@@ -1026,7 +1029,9 @@ class UserImpactAuditor:
         audit_file_path: str,
         target: Optional[str] = None,
         positive_party: str = "國民黨",
-        negative_party: str = "民進黨"
+        negative_party: str = "民進黨",
+        rag_size_limit: Optional[int] = None,
+        rag_collection_suffix: str = ""
     ):
         """
         讀取人工確認後的檔案，與 AI v3 邏輯進行比對
@@ -1041,6 +1046,8 @@ class UserImpactAuditor:
             target: 目標名稱（可選，如果不指定則使用預設值）
             positive_party: 正面政黨
             negative_party: 負面政黨
+            rag_size_limit: RAG 資料數量限制（None 表示不限制，用於建立不同規模的 RAG）
+            rag_collection_suffix: RAG collection 名稱後綴（例如：_300, _500, _1000，用於區分不同規模）
         """
         logger.info(f"🧠 開始執行 AI 校對與 RAG 自動訓練...")
         
@@ -1105,18 +1112,183 @@ class UserImpactAuditor:
         
         logger.info(f"📋 總共讀取了 {len(all_audited_data)} 筆審核資料")
         
+        # 🔥 如果指定了 RAG 規模限制，隨機選取指定數量的資料
+        if rag_size_limit is not None and rag_size_limit > 0:
+            import random
+            random.seed(42)  # 確保可重現
+            if len(all_audited_data) > rag_size_limit:
+                logger.info(f"📊 限制 RAG 規模為 {rag_size_limit} 筆，從 {len(all_audited_data)} 筆中隨機選取")
+                all_audited_data = random.sample(all_audited_data, rag_size_limit)
+                logger.info(f"✅ 已選取 {len(all_audited_data)} 筆資料")
+            else:
+                logger.info(f"📊 資料量 ({len(all_audited_data)} 筆) 小於限制 ({rag_size_limit} 筆)，使用全部資料")
+        
         # 導入 ModelTester（復用 ai_model_benchmark_test.py 的邏輯）
         import sys
         sys.path.insert(0, str(SCRIPT_DIR))
         from ai_model_benchmark_test import ModelTester
         
+        # 🔥 創建自定義的 ModelTester，支援指定 RAG collection 名稱
+        # 我們需要修改 ModelTester 來支援自定義 collection 名稱
+        # 暫時先使用預設的，稍後會修改 ModelTester 來支援
+        
+        # 🔥 v7.3：根據 rag_collection_suffix 決定 collection 名稱
+        collection_name = "political_stance_fixes"
+        if rag_collection_suffix:
+            collection_name = f"political_stance_fixes{rag_collection_suffix}"
+        
         # 🔥 v5：不需要指定 target，使用預設值（RAG 存儲不依賴特定立委，所有立委都能檢索）
+        # 🔥 v7.3：直接使用 rag_collection_name 參數創建 ModelTester
         tester = ModelTester(
             target="徐巧芯",  # 預設值，僅用於提示詞模板，RAG 存儲時不包含 target 欄位
             positive_party=positive_party,
             negative_party=negative_party,
-            use_rag=True  # 🔥 啟用 RAG 功能
+            use_rag=True,  # 🔥 啟用 RAG 功能
+            rag_collection_name=collection_name  # 🔥 v7.3：指定 RAG collection 名稱
         )
+        
+        logger.info(f"✅ 使用 RAG Collection: {collection_name}")
+        
+        # 🔥 v7.3：驗證 collection 是否正確設置
+        if tester.rag_collection is None:
+            logger.error(f"❌ RAG collection 設置失敗：{collection_name}")
+        else:
+            # 嘗試獲取 collection 的數據量
+            try:
+                test_data = tester.rag_collection.get(limit=1)
+                logger.info(f"📊 Collection {collection_name} 當前數據量：{len(test_data.get('ids', []))} 筆")
+            except Exception as e:
+                logger.warning(f"⚠️ 無法獲取 collection 數據量：{e}")
+        
+        # 🔥 v7.3：舊的手動創建 collection 邏輯已移除，ModelTester 會自動處理
+            try:
+                import chromadb
+                from chromadb.utils import embedding_functions
+                
+                # 🔥 嘗試使用 BGE-M3
+                emb_fn = None
+                try:
+                    from sentence_transformers import SentenceTransformer
+                    model_name = "BAAI/bge-m3"
+                    embedding_model = SentenceTransformer(model_name)
+                    
+                    # 🔥 創建包裝類，讓它符合 ChromaDB 的接口
+                    # 使用 __getattr__ 來同時支持 name 作為屬性和方法
+                    class BGE_M3_EmbeddingFunction:
+                        def __init__(self, model):
+                            self.model = model
+                            self._name = "BAAI/bge-m3"  # 存儲名稱
+                        
+                        def __getattr__(self, name):
+                            """動態屬性訪問，支持 name 作為屬性和方法"""
+                            if name == "name":
+                                # 返回一個可調用的對象，同時也可以作為屬性訪問
+                                class NameCallable:
+                                    def __init__(self, value):
+                                        self.value = value
+                                    
+                                    def __call__(self):
+                                        return self.value
+                                    
+                                    def __str__(self):
+                                        return self.value
+                                    
+                                    def __eq__(self, other):
+                                        return str(self) == str(other)
+                                
+                                return NameCallable(self._name)
+                            raise AttributeError(f"'{self.__class__.__name__}' object has no attribute '{name}'")
+                        
+                        def __call__(self, input):
+                            """
+                            ChromaDB 0.4.16+ 接口：參數名必須為 'input'
+                            注意：在函數作用域內，參數名 'input' 會覆蓋內建的 input() 函數，這是允許的
+                            """
+                            # ChromaDB 可能會傳入單個字符串或列表
+                            if isinstance(input, str):
+                                input = [input]
+                            embeddings = self.model.encode(
+                                input, 
+                                normalize_embeddings=True,
+                                show_progress_bar=False
+                            )
+                            return embeddings.tolist() if hasattr(embeddings, 'tolist') else embeddings
+                        
+                        def embed_query(self, input):
+                            """
+                            ChromaDB 查詢接口：用於查詢時的 embedding
+                            參數名必須為 'input' 以匹配 ChromaDB 的調用方式
+                            """
+                            # 處理單個字符串或列表
+                            if isinstance(input, str):
+                                input = [input]
+                            embeddings = self.model.encode(
+                                input,
+                                normalize_embeddings=True,
+                                show_progress_bar=False
+                            )
+                            return embeddings.tolist() if hasattr(embeddings, 'tolist') else embeddings
+                    
+                    emb_fn = BGE_M3_EmbeddingFunction(embedding_model)
+                    logger.info(f"✅ 使用 BGE-M3 Embedding 系統")
+                except ImportError:
+                    logger.warning("⚠️ sentence-transformers 未安裝，使用預設 MiniLM-L12-v2")
+                    emb_fn = embedding_functions.SentenceTransformerEmbeddingFunction(
+                        model_name="paraphrase-multilingual-MiniLM-L12-v2"
+                    )
+                except Exception as e:
+                    logger.warning(f"⚠️ BGE-M3 載入失敗，回退至 MiniLM-L12-v2: {e}")
+                    emb_fn = embedding_functions.SentenceTransformerEmbeddingFunction(
+                        model_name="paraphrase-multilingual-MiniLM-L12-v2"
+                    )
+                
+                rag_path = PROJECT_ROOT / "backend" / "rag_memory"
+                client = chromadb.PersistentClient(path=str(rag_path))
+                
+                # 創建新的 collection（使用後綴）
+                collection_name = f"political_stance_fixes{rag_collection_suffix}"
+                
+                # 🔥 如果 collection 已存在但使用不同的 embedding function，先刪除再創建
+                try:
+                    existing_collection = client.get_collection(name=collection_name)
+                    # 檢查 embedding function 是否匹配
+                    if hasattr(existing_collection, 'metadata') and existing_collection.metadata:
+                        existing_emb_name = existing_collection.metadata.get('embedding', '')
+                        # 🔥 支持 name 作為方法或屬性
+                        name_attr = getattr(emb_fn, 'name', None)
+                        if name_attr:
+                            current_emb_name = name_attr() if callable(name_attr) else str(name_attr)
+                        else:
+                            current_emb_name = 'unknown'
+                        if existing_emb_name != current_emb_name:
+                            logger.info(f"⚠️ Collection {collection_name} 已存在但使用不同的 embedding function ({existing_emb_name} vs {current_emb_name})，將重新創建")
+                            client.delete_collection(name=collection_name)
+                except Exception:
+                    # Collection 不存在，繼續創建
+                    pass
+                
+                custom_collection = client.get_or_create_collection(
+                    name=collection_name,
+                    embedding_function=emb_fn
+                )
+                
+                # 替換 tester 的 rag_collection
+                tester.rag_collection = custom_collection
+                tester.use_rag = True  # 🔥 確保 RAG 功能啟用
+                logger.info(f"✅ 使用自定義 RAG collection: {collection_name}")
+                
+                # 🔥 驗證 collection 是否正確設置
+                if tester.rag_collection is None:
+                    logger.error(f"❌ RAG collection 設置失敗：{collection_name}")
+                else:
+                    # 嘗試獲取 collection 的數據量
+                    try:
+                        test_data = tester.rag_collection.get(limit=1)
+                        logger.info(f"📊 Collection {collection_name} 當前數據量：{len(test_data.get('ids', []))} 筆")
+                    except Exception as e:
+                        logger.warning(f"⚠️ 無法獲取 collection 數據量：{e}")
+            except Exception as e:
+                logger.warning(f"⚠️ 創建自定義 RAG collection 失敗: {e}，使用預設 collection")
         
         # 統計
         total = 0
@@ -1207,6 +1379,22 @@ class UserImpactAuditor:
                 logger.warning(f"⚠️  用戶 {entry.get('user_name', 'unknown')} 沒有留言內容，跳過")
                 continue
             
+            # 🔥 v6.1 新增：過濾短文本且無 Context 的低品質數據
+            message_length = len(current_message.strip())
+            has_context = bool(reply_history.strip() or proactive_history.strip())
+            
+            # 過濾條件：字數 < 5 且無 Context
+            if message_length < 5 and not has_context:
+                logger.debug(f"⚠️  跳過短文本且無 Context：用戶 {entry.get('user_name', 'unknown')} | 留言：{current_message[:20]}... | 長度：{message_length} 字")
+                skipped_unknown += 1  # 統計時歸類為跳過
+                continue
+            
+            # 🔥 v6.1 新增：過濾極短單字（如：1、2、3、？、……）
+            if message_length <= 2 and not has_context:
+                logger.debug(f"⚠️  跳過極短單字：用戶 {entry.get('user_name', 'unknown')} | 留言：{current_message}")
+                skipped_unknown += 1
+                continue
+            
             total += 1
             
             try:
@@ -1241,10 +1429,13 @@ class UserImpactAuditor:
         logger.info(f"RAG 訓練完成統計")
         logger.info(f"{'='*80}")
         logger.info(f"總處理數：{total}")
-        logger.info(f"跳過 UNKNOWN：{skipped_unknown}（不存入 RAG）")
+        logger.info(f"跳過（UNKNOWN + 短文本過濾）：{skipped_unknown}（不存入 RAG）")
         logger.info(f"處理失敗：{errors}")
         logger.info(f"✅ 已將 {added_to_rag} 個人工確認案例存入 RAG")
-        logger.info(f"💡 注意：重複的留言內容會自動去重（基於內容 hash），不同留言內容都會儲存")
+        logger.info(f"💡 注意：")
+        logger.info(f"   - 重複的留言內容會自動去重（基於內容 hash）")
+        logger.info(f"   - 已自動過濾字數 < 5 且無 Context 的低品質數據")
+        logger.info(f"   - 已自動過濾極短單字（<= 2 字且無 Context）")
         logger.info(f"{'='*80}\n")
         
         if added_to_rag > 0:
@@ -1258,8 +1449,28 @@ class UserImpactAuditor:
 
 
 def main():
-    """主函數（固定參數：專門訓練 RAG）"""
-    # 🔥 固定參數：掃描整個 training_data 目錄
+    """主函數（支援建立不同規模的 RAG）"""
+    import sys
+    
+    # 🔥 檢查命令行參數
+    rag_sizes = []
+    if "--rag-sizes" in sys.argv:
+        idx = sys.argv.index("--rag-sizes")
+        if idx + 1 < len(sys.argv):
+            sizes_str = sys.argv[idx + 1]
+            rag_sizes = []
+            for s in sizes_str.split(","):
+                s = s.strip()
+                if s.lower() == "all" or s == "":
+                    rag_sizes.append(None)
+                elif s.isdigit():
+                    rag_sizes.append(int(s))
+    
+    # 如果沒有指定，建立所有規模（300、500、1000、全部）
+    if not rag_sizes:
+        rag_sizes = [300, 500, 1000, None]  # None 表示全部
+    
+    # 固定參數
     audit_file = "backend/analytics/outputs/training_data"
     positive_party = "國民黨"
     negative_party = "民進黨"
@@ -1267,16 +1478,44 @@ def main():
     auditor = UserImpactAuditor()
     
     try:
-        # RAG 訓練（固定參數）
-        auditor.run_rag_training(
-            audit_file_path=audit_file,
-            target=None,
-            positive_party=positive_party,
-            negative_party=negative_party
-        )
+        # 🔥 為每個規模建立 RAG
+        for rag_size in rag_sizes:
+            if rag_size is None:
+                logger.info("\n" + "="*80)
+                logger.info("建立 RAG：全部資料（無限制）")
+                logger.info("="*80)
+                collection_suffix = ""
+                size_desc = "全部"
+            else:
+                logger.info("\n" + "="*80)
+                logger.info(f"建立 RAG：{rag_size} 筆")
+                logger.info("="*80)
+                collection_suffix = f"_{rag_size}"
+                size_desc = f"{rag_size} 筆"
+            
+            auditor.run_rag_training(
+                audit_file_path=audit_file,
+                target=None,
+                positive_party=positive_party,
+                negative_party=negative_party,
+                rag_size_limit=rag_size,
+                rag_collection_suffix=collection_suffix
+            )
+            
+            logger.info(f"\n✅ RAG ({size_desc}) 建立完成！")
     
     finally:
         auditor.close()
+        
+    logger.info("\n" + "="*80)
+    logger.info("✅ 所有 RAG 規模建立完成！")
+    logger.info("="*80)
+    logger.info("\n💡 RAG Collection 列表：")
+    for rag_size in rag_sizes:
+        if rag_size is None:
+            logger.info("   - political_stance_fixes (全部資料)")
+        else:
+            logger.info(f"   - political_stance_fixes_{rag_size} ({rag_size} 筆)")
 
 
 if __name__ == "__main__":

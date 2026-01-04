@@ -174,34 +174,138 @@ class OllamaAnalyzer:
             logger.info(f"💡 提示：Ollama 會自動使用 GPU（如果可用）")
     
     def _init_rag_system(self):
-        """初始化 ChromaDB RAG 系統"""
+        """初始化 ChromaDB RAG 系統（升級至 BGE-M3）"""
         if not CHROMADB_AVAILABLE:
             logger.warning("⚠️ ChromaDB 未安裝，RAG 功能將被禁用。安裝方式：pip install chromadb sentence-transformers")
             self.use_rag = False
             return
         
         try:
-            # 使用本地 Embedding（不必連網）
-            emb_fn = embedding_functions.SentenceTransformerEmbeddingFunction(
-                model_name="paraphrase-multilingual-MiniLM-L12-v2"
-            )
+            # 🔥 升級至 BGE-M3 Embedding（支援 Dense + Sparse + Multi-vector）
+            try:
+                from sentence_transformers import SentenceTransformer
+                model_name = "BAAI/bge-m3"
+                self.embedding_model = SentenceTransformer(model_name)
+                
+                # 🔥 創建包裝類，讓它符合 ChromaDB 的接口
+                # 使用 __getattr__ 來同時支持 name 作為屬性和方法
+                class BGE_M3_EmbeddingFunction:
+                    def __init__(self, model):
+                        self.model = model
+                        self._name = "BAAI/bge-m3"  # 存儲名稱
+                    
+                    def __getattr__(self, name):
+                        """動態屬性訪問，支持 name 作為屬性和方法"""
+                        if name == "name":
+                            # 返回一個可調用的對象，同時也可以作為屬性訪問
+                            class NameCallable:
+                                def __init__(self, value):
+                                    self.value = value
+                                
+                                def __call__(self):
+                                    return self.value
+                                
+                                def __str__(self):
+                                    return self.value
+                                
+                                def __eq__(self, other):
+                                    return str(self) == str(other)
+                            
+                            return NameCallable(self._name)
+                        raise AttributeError(f"'{self.__class__.__name__}' object has no attribute '{name}'")
+                    
+                    def __call__(self, input):
+                        """
+                        ChromaDB 0.4.16+ 接口：參數名必須為 'input'
+                        注意：在函數作用域內，參數名 'input' 會覆蓋內建的 input() 函數，這是允許的
+                        """
+                        # ChromaDB 可能會傳入單個字符串或列表
+                        if isinstance(input, str):
+                            input = [input]
+                        # 使用 dense 向量（normalize_embeddings=True 提升檢索效果）
+                        embeddings = self.model.encode(
+                            input, 
+                            normalize_embeddings=True,
+                            show_progress_bar=False
+                        )
+                        return embeddings.tolist() if hasattr(embeddings, 'tolist') else embeddings
+                    
+                    def embed_query(self, input):
+                        """
+                        ChromaDB 查詢接口：用於查詢時的 embedding
+                        參數名必須為 'input' 以匹配 ChromaDB 的調用方式
+                        """
+                        # 處理單個字符串或列表
+                        if isinstance(input, str):
+                            input = [input]
+                        # 使用 dense 向量（normalize_embeddings=True 提升檢索效果）
+                        embeddings = self.model.encode(
+                            input,
+                            normalize_embeddings=True,
+                            show_progress_bar=False
+                        )
+                        return embeddings.tolist() if hasattr(embeddings, 'tolist') else embeddings
+                
+                emb_fn = BGE_M3_EmbeddingFunction(self.embedding_model)
+                logger.info(f"✅ 已升級至 BGE-M3 Embedding 系統")
+            except ImportError:
+                logger.warning("⚠️ sentence-transformers 未安裝，使用預設 MiniLM-L12-v2")
+                logger.warning("💡 升級建議：pip install -U sentence-transformers")
+                emb_fn = embedding_functions.SentenceTransformerEmbeddingFunction(
+                    model_name="paraphrase-multilingual-MiniLM-L12-v2"
+                )
+            except Exception as e:
+                logger.warning(f"⚠️ BGE-M3 載入失敗，回退至 MiniLM-L12-v2: {e}")
+                emb_fn = embedding_functions.SentenceTransformerEmbeddingFunction(
+                    model_name="paraphrase-multilingual-MiniLM-L12-v2"
+                )
+            
             # RAG 資料庫放在 backend/ 目錄下，方便與 gemini_analyzer.py 共享
             rag_path = PROJECT_ROOT / "backend" / "rag_memory"
             rag_path.mkdir(parents=True, exist_ok=True)
             client = chromadb.PersistentClient(path=str(rag_path))
+            
+            # 🔥 使用 BGE-M3 時，建議使用新 collection 名稱避免污染舊數據
+            collection_name = "political_stance_fixes_bge_m3"
+            
+            # 🔥 如果 collection 已存在但使用不同的 embedding function，先刪除再創建
+            try:
+                existing_collection = client.get_collection(name=collection_name)
+                # 檢查 embedding function 是否匹配（通過 metadata 或直接比較）
+                # 如果名稱不匹配，刪除舊 collection
+                if hasattr(existing_collection, 'metadata') and existing_collection.metadata:
+                    existing_emb_name = existing_collection.metadata.get('embedding', '')
+                    # 🔥 支持 name 作為方法或屬性
+                    name_attr = getattr(emb_fn, 'name', None)
+                    if name_attr:
+                        current_emb_name = name_attr() if callable(name_attr) else str(name_attr)
+                    else:
+                        current_emb_name = 'unknown'
+                    if existing_emb_name != current_emb_name:
+                        logger.info(f"⚠️ Collection {collection_name} 已存在但使用不同的 embedding function ({existing_emb_name} vs {current_emb_name})，將重新創建")
+                        client.delete_collection(name=collection_name)
+            except Exception:
+                # Collection 不存在，繼續創建
+                pass
+            
             self.rag_collection = client.get_or_create_collection(
-                name="political_stance_fixes",
+                name=collection_name,
                 embedding_function=emb_fn
             )
-            logger.info("✅ ChromaDB RAG 系統初始化完成")
+            logger.info(f"✅ ChromaDB RAG 系統初始化完成（Collection: {collection_name}）")
         except Exception as e:
             logger.warning(f"⚠️ ChromaDB RAG 系統初始化失敗: {e}")
             self.use_rag = False
             self.rag_collection = None
     
-    def get_dynamic_few_shot(self, context: str, current_message: str) -> Tuple[str, float]:
+    def get_dynamic_few_shot(self, context: str, current_message: str, similarity_threshold: float = 0.7) -> Tuple[str, float]:
         """
-        根據當前留言和上下文，從 RAG 抓取最相關的 2 個案例
+        根據當前留言和上下文，從 RAG 抓取最相關的案例（v6.1：加入相似度閾值過濾）
+        
+        Args:
+            context: 上下文
+            current_message: 當前留言
+            similarity_threshold: 相似度閾值（低於此值不進入 Prompt，避免誤導模型）
         
         Returns:
             Tuple[str, float]: (few_shot_text, max_similarity_score)
@@ -220,7 +324,7 @@ class OllamaAnalyzer:
             
             results = self.rag_collection.query(
                 query_texts=[query_text],
-                n_results=2,
+                n_results=5,  # 🔥 增加查詢數量，然後過濾低相似度的
                 include=['documents', 'metadatas', 'distances']
             )
             
@@ -228,66 +332,264 @@ class OllamaAnalyzer:
             max_similarity = 0.0
             
             if results['documents'] and len(results['documents'][0]) > 0:
-                # ChromaDB 返回的是距離（distance），需要轉換為相似度（similarity）
-                # 距離越小，相似度越高
-                # 相似度 = 1 / (1 + distance) 或使用餘弦相似度（如果使用餘弦距離）
-                # 對於餘弦距離：similarity = 1 - distance
-                # 對於歐氏距離：similarity = 1 / (1 + distance)
-                
                 distances = results.get('distances', [[]])
                 if distances and len(distances[0]) > 0:
-                    # 假設使用餘弦距離（ChromaDB 預設），轉換為相似度
-                    # similarity = 1 - distance（餘弦距離範圍通常是 0-2，但 normalized 後是 0-1）
+                    # 轉換為相似度
                     similarities = [max(0.0, min(1.0, 1.0 - dist)) for dist in distances[0]]
                     max_similarity = max(similarities) if similarities else 0.0
-                
-                for idx, (doc, meta) in enumerate(zip(results['documents'][0], results['metadatas'][0])):
-                    # 顯示原始 context 和 message（如果有的話）
-                    display_context = meta.get('context', '')
-                    display_message = meta.get('message', doc)
-                    similarity = similarities[idx] if idx < len(similarities) else 0.0
                     
-                    if display_context:
-                        few_shot_text += f"案例：上下文「{display_context}」+ 留言「{display_message}」→ 標籤：{meta.get('label', 'N/A')}（原因：{meta.get('reason', 'N/A')}，相似度：{similarity:.3f}）\n"
-                    else:
-                        few_shot_text += f"案例：留言「{display_message}」→ 標籤：{meta.get('label', 'N/A')}（原因：{meta.get('reason', 'N/A')}，相似度：{similarity:.3f}）\n"
+                    # 🔥 v6.1 新增：過濾低相似度案例，避免誤導模型
+                    valid_cases = []
+                    for idx, (doc, meta) in enumerate(zip(results['documents'][0], results['metadatas'][0])):
+                        similarity = similarities[idx] if idx < len(similarities) else 0.0
+                        
+                        # 只使用相似度 >= threshold 的案例
+                        if similarity >= similarity_threshold:
+                            # 檢查是否有 Context（優先使用有 Context 的案例）
+                            has_context = bool(meta.get('context', '') or meta.get('reply_history', ''))
+                            valid_cases.append({
+                                'doc': doc,
+                                'meta': meta,
+                                'similarity': similarity,
+                                'has_context': has_context
+                            })
+                    
+                    # 按相似度排序，優先使用有 Context 的案例
+                    valid_cases.sort(key=lambda x: (x['has_context'], x['similarity']), reverse=True)
+                    
+                    # 只取前 2 個高品質案例
+                    for case in valid_cases[:2]:
+                        display_context = case['meta'].get('context', '') or case['meta'].get('reply_history', '')
+                        display_message = case['meta'].get('message', case['doc'])
+                        similarity = case['similarity']
+                        
+                        if display_context:
+                            few_shot_text += f"案例：上下文「{display_context}」+ 留言「{display_message}」→ 標籤：{case['meta'].get('label', 'N/A')}（原因：{case['meta'].get('reason', 'N/A')}，相似度：{similarity:.3f}）\n"
+                        else:
+                            few_shot_text += f"案例：留言「{display_message}」→ 標籤：{case['meta'].get('label', 'N/A')}（原因：{case['meta'].get('reason', 'N/A')}，相似度：{similarity:.3f}）\n"
             
             return few_shot_text, max_similarity
         except Exception as e:
             logger.warning(f"⚠️ RAG 查詢失敗: {e}")
             return "", 0.0
     
-    def save_correction(self, context: str, message: str, correct_label: str, reason: str):
-        """當發現誤判時，將案例存入 RAG 資料庫（存儲 Context + Message 以保持上下文關聯）"""
+    def save_correction(self, context: str, message: str, correct_label: str, reason: str, 
+                       user_id: Optional[str] = None, confidence: Optional[float] = None):
+        """
+        當發現誤判時，將案例存入 RAG 資料庫（存儲 Context + Message 以保持上下文關聯）
+        
+        Args:
+            context: 上下文
+            message: 留言內容
+            correct_label: 正確標籤
+            reason: 判斷原因
+            user_id: 用戶 ID（可選，用於多樣性檢查）
+            confidence: 信心度（可選，用於記錄）
+        """
         if not self.use_rag or not self.rag_collection:
             return
         
+        # 🔥 資料品質檢查
+        message_length = len(message.strip()) if message else 0
+        
+        # 短句檢查：如果字數 < 5 且信心度不足，記錄警告但不阻止（因為這是人工確認的）
+        if message_length < 5 and (confidence is None or confidence < 0.98):
+            logger.debug(f"⚠️ 短句警告：留言長度 {message_length} 字，信心度 {confidence}")
+        
         try:
+            # 🔥 v6.1 優化：提取「對象」信息，優化 RAG 存儲格式
+            # 分析留言中的對象（國民黨/民進黨人物）
+            target_entity = self._extract_target_entity(message, context)
+            
             # 🔥 關鍵優化：將 Context + Message 拼接存儲，保持上下文關聯
+            # 如果檢測到對象，加入對象標記
             if context:
-                full_text = f"{context} | {message}"
+                if target_entity:
+                    full_text = f"[對象:{target_entity}] {context} | {message}"
+                else:
+                    full_text = f"{context} | {message}"
             else:
-                full_text = message
+                if target_entity:
+                    full_text = f"[對象:{target_entity}] {message}"
+                else:
+                    full_text = message
+            
+            # 🔥 歧義衝突檢查（在存入前再次確認）
+            if self._check_ambiguity_conflict(full_text, correct_label):
+                logger.warning(f"⚠️ 存入 RAG 前檢測到歧義衝突，但這是人工確認的案例，仍會存入")
+            
+            # 構建 Metadata（擴展版，包含更多資訊）
+            metadata = {
+                "label": correct_label,
+                "reason": reason,
+                "context": context,
+                "message": message,
+                "message_length": message_length,
+                "context_available": bool(context),
+                "target_entity": target_entity  # 🔥 v6.1 新增：對象信息
+            }
+            
+            # 可選欄位
+            if user_id:
+                metadata["user_id"] = user_id
+            if confidence is not None:
+                metadata["confidence"] = confidence
             
             # 使用完整文本的 hash 作為 ID，避免重複
             msg_id = str(hash(full_text))
             self.rag_collection.add(
                 documents=[full_text],
-                metadatas=[{"label": correct_label, "reason": reason, "context": context, "message": message}],
+                metadatas=[metadata],
                 ids=[msg_id]
             )
-            logger.debug(f"✅ 已將誤判案例存入 RAG: {full_text[:50]}...")
+            logger.debug(f"✅ 已將案例存入 RAG: {full_text[:50]}... (標籤: {correct_label}, 長度: {message_length} 字)")
         except Exception as e:
             logger.warning(f"⚠️ RAG 儲存失敗: {e}")
     
+    def _extract_target_entity(self, message: str, context: str = "") -> str:
+        """
+        提取留言中的目標對象（國民黨/民進黨人物）
+        
+        Args:
+            message: 留言內容
+            context: 上下文
+        
+        Returns:
+            對象標記（如：國民黨/趙少康、民進黨/賴清德），如果無法識別則返回空字串
+        """
+        # 藍營人物（國民黨）
+        blue_entities = ["趙少康", "韓國瑜", "傅崐萁", "羅智強", "徐巧芯", "朱立倫", "馬英九", "江啟臣", "蔣萬安", "國民黨", "藍營"]
+        # 綠營人物（民進黨）
+        green_entities = ["賴清德", "柯建銘", "王義川", "沈伯洋", "黃捷", "林智堅", "陳時中", "蘇貞昌", "民進黨", "綠營", "青鳥", "1450"]
+        
+        combined_text = f"{context} {message}".lower()
+        
+        # 檢查藍營人物
+        for entity in blue_entities:
+            if entity.lower() in combined_text:
+                return f"國民黨/{entity}"
+        
+        # 檢查綠營人物
+        for entity in green_entities:
+            if entity.lower() in combined_text:
+                return f"民進黨/{entity}"
+        
+        return ""
+    
+    def _check_ambiguity_conflict(self, query_text: str, current_label: str) -> bool:
+        """
+        檢查是否存在歧義衝突（相似案例標籤不一致）
+        
+        Args:
+            query_text: 查詢文本（context | message）
+            current_label: 當前判斷的標籤
+        
+        Returns:
+            bool: True 表示存在歧義衝突，False 表示無衝突
+        """
+        if not self.use_rag or not self.rag_collection:
+            return False
+        
+        try:
+            # 檢索相似度最高的前 5 名
+            results = self.rag_collection.query(
+                query_texts=[query_text],
+                n_results=5,
+                include=['metadatas', 'distances']
+            )
+            
+            if not results['metadatas'] or len(results['metadatas'][0]) == 0:
+                return False
+            
+            # 統計標籤分布
+            labels = []
+            distances = results.get('distances', [[]])
+            if distances and len(distances[0]) > 0:
+                # 只考慮高相似度的案例（相似度 >= 0.70）
+                for idx, meta in enumerate(results['metadatas'][0]):
+                    similarity = 1.0 - distances[0][idx] if idx < len(distances[0]) else 0.0
+                    if similarity >= 0.70:
+                        label = meta.get('label', '')
+                        if label in ['POSITIVE', 'NEGATIVE']:
+                            labels.append(label)
+            
+            if len(labels) == 0:
+                return False
+            
+            # 如果標籤不統一（存在衝突）
+            unique_labels = set(labels)
+            if len(unique_labels) > 1:
+                logger.debug(f"⚠️ 檢測到歧義衝突：查詢文本相似案例標籤不一致 {unique_labels}")
+                return True
+            
+            # 如果當前標籤與檢索結果不一致，也視為衝突
+            if current_label and current_label in ['POSITIVE', 'NEGATIVE']:
+                if current_label not in unique_labels:
+                    logger.debug(f"⚠️ 檢測到標籤不一致：當前標籤 {current_label} 與相似案例標籤 {unique_labels} 不一致")
+                    return True
+            
+            return False
+        except Exception as e:
+            logger.warning(f"⚠️ 歧義衝突檢查失敗: {e}")
+            return False  # 檢查失敗時，保守處理，不自動採用
+    
+    def _count_similar_user_messages(self, query_text: str, user_id: Optional[str] = None, 
+                                     similarity_threshold: float = 0.95) -> int:
+        """
+        統計同一用戶的相似留言數量（用於多樣性檢查）
+        
+        Args:
+            query_text: 查詢文本
+            user_id: 用戶 ID（可選）
+            similarity_threshold: 相似度閾值
+        
+        Returns:
+            int: 相似留言數量
+        """
+        if not self.use_rag or not self.rag_collection or not user_id:
+            return 0
+        
+        try:
+            # 檢索相似案例
+            results = self.rag_collection.query(
+                query_texts=[query_text],
+                n_results=10,  # 查詢更多結果以統計
+                include=['metadatas', 'distances']
+            )
+            
+            if not results['metadatas'] or len(results['metadatas'][0]) == 0:
+                return 0
+            
+            # 統計同一用戶的高相似度案例
+            count = 0
+            distances = results.get('distances', [[]])
+            if distances and len(distances[0]) > 0:
+                for idx, meta in enumerate(results['metadatas'][0]):
+                    similarity = 1.0 - distances[0][idx] if idx < len(distances[0]) else 0.0
+                    if similarity >= similarity_threshold:
+                        meta_user_id = meta.get('user_id', '')
+                        if meta_user_id == user_id:
+                            count += 1
+            
+            return count
+        except Exception as e:
+            logger.debug(f"⚠️ 多樣性檢查失敗: {e}")
+            return 0
+    
     def should_auto_adopt(self, confidence: Optional[float], similarity: float, 
+                          message: str = "", context: str = "", 
+                          current_label: str = "", user_id: Optional[str] = None,
                           confidence_threshold: float = 0.95, similarity_threshold: float = 0.95) -> bool:
         """
-        判斷是否應該自動採納（存入 RAG）
+        判斷是否應該自動採納（存入 RAG）- 增強版，包含語意歧義處理
         
         Args:
             confidence: 模型信心度分數 (0.0-1.0)
             similarity: RAG 相似度分數 (0.0-1.0)
+            message: 當前留言內容（用於字數檢查）
+            context: 上下文（用於歧義檢查）
+            current_label: 當前判斷的標籤（用於衝突檢查）
+            user_id: 用戶 ID（用於多樣性檢查）
             confidence_threshold: 信心度門檻（預設 0.95）
             similarity_threshold: 相似度門檻（預設 0.95）
         
@@ -297,11 +599,37 @@ class OllamaAnalyzer:
         if confidence is None:
             return False
         
-        # 高信心度 + 高相似度 → 自動採納
-        if confidence >= confidence_threshold and similarity >= similarity_threshold:
-            return True
+        # 1. 基礎條件檢查：高信心度 + 高相似度
+        if confidence < confidence_threshold or similarity < similarity_threshold:
+            return False
         
-        return False
+        # 2. 字數過濾：短句需要更高門檻
+        message_length = len(message.strip()) if message else 0
+        if message_length < 5:
+            # 短句（< 5 字）需要極高信心度（>= 0.98）
+            if confidence < 0.98:
+                logger.debug(f"⚠️ 短句字數不足（{message_length} 字），信心度 {confidence:.3f} < 0.98，禁止自動採用")
+                return False
+        
+        # 3. 歧義衝突檢查
+        if message or context:
+            query_text = f"{context} | {message}" if context else message
+            if self._check_ambiguity_conflict(query_text, current_label):
+                logger.debug(f"⚠️ 檢測到歧義衝突，禁止自動採用")
+                return False
+        
+        # 4. 多樣性檢查：同一用戶相似留言數限制
+        if user_id and message:
+            query_text = f"{context} | {message}" if context else message
+            similar_count = self._count_similar_user_messages(
+                query_text, user_id, similarity_threshold=0.95
+            )
+            if similar_count >= 5:
+                logger.debug(f"⚠️ 用戶 {user_id} 已有 {similar_count} 筆極度相似的留言，達到多樣性上限，禁止自動採用")
+                return False
+        
+        # 通過所有檢查，可以自動採用
+        return True
     
     def should_require_manual_review(self, confidence: Optional[float], similarity: float,
                                      low_threshold: float = 0.70, high_threshold: float = 0.85) -> bool:
