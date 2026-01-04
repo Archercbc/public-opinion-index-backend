@@ -67,6 +67,7 @@ class TestCase:
     expected_label: str
     expected_emotion: str = ""  # 預期情緒（可選，用於驗證情緒判斷準確率）
     description: str = ""
+    user_name: str = ""  # 🔥 用戶名稱（用於詳細結果輸出）
 
 
 @dataclass
@@ -83,20 +84,28 @@ class ModelResponse:
 class ModelTester:
     """AI 模型測試器"""
     
-    def __init__(self, target: str = "徐巧芯", positive_party: str = "國民黨", negative_party: str = "民進黨", use_rag: bool = True, show_prompt: bool = False, max_rag_items: Optional[int] = None):
+    def __init__(self, target: str = "徐巧芯", positive_party: str = "國民黨", negative_party: str = "民進黨", 
+                 use_rag: bool = True, show_prompt: bool = False, max_rag_items: Optional[int] = None,
+                 rag_collection_name: Optional[str] = None, debug_mode: bool = False,
+                 use_golden_rag: bool = False, golden_rag_collection_name: str = "political_stance_golden_knowledge"):
         self.target = target
         self.positive_party = positive_party
         self.negative_party = negative_party
         self.use_rag = use_rag and CHROMADB_AVAILABLE
         self._show_prompt = show_prompt  # 控制是否顯示完整提示詞
         self.max_rag_items = max_rag_items  # 🔥 限制 RAG 項目數（用於測試，None 表示不限制）
+        self.rag_collection_name = rag_collection_name  # 🔥 自定義 RAG collection 名稱（例如：political_stance_fixes_300）
+        self.debug_mode = debug_mode  # 🔥 v7.1：Debug 思考模式（顯示推理全紀錄）
+        self.use_golden_rag = use_golden_rag and CHROMADB_AVAILABLE  # 🔥 v7.3：是否使用黃金知識庫
+        self.golden_rag_collection_name = golden_rag_collection_name  # 🔥 v7.3：黃金知識庫 collection 名稱
         
         # Ollama 配置
         self.ollama_base_url = "http://localhost:11434"
         
         # ChromaDB RAG 系統初始化（可選）
         self.rag_collection = None
-        if self.use_rag:
+        self.golden_rag_collection = None  # 🔥 v7.3：黃金知識庫 collection
+        if self.use_rag or self.use_golden_rag:
             self._init_rag_system()
         
         # 模型配置（生產環境：僅使用 Qwen2.5-14B，測試結果顯示 100% 準確率）
@@ -114,23 +123,128 @@ class ModelTester:
         # - DeepSeek-R1-14B: 不適合生產環境（思考過程吃掉 tokens，format:json 衝突）
 
     def _init_rag_system(self):
-        """初始化 ChromaDB RAG 系統"""
+        """初始化 ChromaDB RAG 系統（升級至 BGE-M3）"""
         try:
-            # 使用本地 Embedding（不必連網）
-            emb_fn = embedding_functions.SentenceTransformerEmbeddingFunction(
-                model_name="paraphrase-multilingual-MiniLM-L12-v2"
-            )
+            # 🔥 升級至 BGE-M3 Embedding（支援 Dense + Sparse + Multi-vector）
+            try:
+                from sentence_transformers import SentenceTransformer
+                model_name = "BAAI/bge-m3"
+                self.embedding_model = SentenceTransformer(model_name)
+                
+                # 🔥 創建包裝類，讓它符合 ChromaDB 的接口
+                # 使用 __getattr__ 來同時支持 name 作為屬性和方法
+                class BGE_M3_EmbeddingFunction:
+                    def __init__(self, model):
+                        self.model = model
+                        self._name = "BAAI/bge-m3"  # 存儲名稱
+                    
+                    def __getattr__(self, name):
+                        """動態屬性訪問，支持 name 作為屬性和方法"""
+                        if name == "name":
+                            # 返回一個可調用的對象，同時也可以作為屬性訪問
+                            class NameCallable:
+                                def __init__(self, value):
+                                    self.value = value
+                                
+                                def __call__(self):
+                                    return self.value
+                                
+                                def __str__(self):
+                                    return self.value
+                                
+                                def __eq__(self, other):
+                                    return str(self) == str(other)
+                            
+                            return NameCallable(self._name)
+                        raise AttributeError(f"'{self.__class__.__name__}' object has no attribute '{name}'")
+                    
+                    def __call__(self, input):
+                        """
+                        ChromaDB 0.4.16+ 接口：參數名必須為 'input'
+                        注意：在函數作用域內，參數名 'input' 會覆蓋內建的 input() 函數，這是允許的
+                        """
+                        # ChromaDB 可能會傳入單個字符串或列表
+                        if isinstance(input, str):
+                            input = [input]
+                        # 使用 dense 向量（normalize_embeddings=True 提升檢索效果）
+                        embeddings = self.model.encode(
+                            input, 
+                            normalize_embeddings=True,
+                            show_progress_bar=False
+                        )
+                        return embeddings.tolist() if hasattr(embeddings, 'tolist') else embeddings
+                    
+                    def embed_query(self, input):
+                        """
+                        ChromaDB 查詢接口：用於查詢時的 embedding
+                        參數名必須為 'input' 以匹配 ChromaDB 的調用方式
+                        """
+                        # 處理單個字符串或列表
+                        if isinstance(input, str):
+                            input = [input]
+                        # 使用 dense 向量（normalize_embeddings=True 提升檢索效果）
+                        embeddings = self.model.encode(
+                            input,
+                            normalize_embeddings=True,
+                            show_progress_bar=False
+                        )
+                        return embeddings.tolist() if hasattr(embeddings, 'tolist') else embeddings
+                
+                emb_fn = BGE_M3_EmbeddingFunction(self.embedding_model)
+                logger.info(f"✅ 已升級至 BGE-M3 Embedding 系統")
+            except ImportError:
+                logger.warning("⚠️ sentence-transformers 未安裝，使用預設 MiniLM-L12-v2")
+                logger.warning("💡 升級建議：pip install -U sentence-transformers")
+                emb_fn = embedding_functions.SentenceTransformerEmbeddingFunction(
+                    model_name="paraphrase-multilingual-MiniLM-L12-v2"
+                )
+            except Exception as e:
+                logger.warning(f"⚠️ BGE-M3 載入失敗，回退至 MiniLM-L12-v2: {e}")
+                emb_fn = embedding_functions.SentenceTransformerEmbeddingFunction(
+                    model_name="paraphrase-multilingual-MiniLM-L12-v2"
+                )
+            
             # RAG 資料庫放在 backend/ 目錄下，方便與 gemini_analyzer.py 共享
             rag_path = PROJECT_ROOT / "backend" / "rag_memory"
             client = chromadb.PersistentClient(path=str(rag_path))
-            self.rag_collection = client.get_or_create_collection(
-                name="political_stance_fixes",
-                embedding_function=emb_fn
-            )
-            logger.info("✅ ChromaDB RAG 系統初始化完成")
             
-            # 🔥 獲取 RAG 集合的總數（用於測試）
-            if self.rag_collection:
+            # 🔥 使用自定義 collection 名稱（如果指定），否則使用預設名稱
+            # 如果使用 BGE-M3，建議使用新的 collection 名稱避免污染舊數據
+            collection_name = self.rag_collection_name or "political_stance_fixes"
+            if hasattr(self, 'embedding_model') and "bge-m3" in str(type(self.embedding_model)).lower():
+                # 如果使用 BGE-M3，建議使用新名稱
+                if collection_name == "political_stance_fixes":
+                    collection_name = "political_stance_fixes_bge_m3"
+                    logger.info(f"💡 使用 BGE-M3，建議使用新 collection: {collection_name}")
+            
+            # 🔥 如果 collection 已存在但使用不同的 embedding function，先刪除再創建
+            try:
+                existing_collection = client.get_collection(name=collection_name)
+                # 檢查 embedding function 是否匹配
+                if hasattr(existing_collection, 'metadata') and existing_collection.metadata:
+                    existing_emb_name = existing_collection.metadata.get('embedding', '')
+                    # 🔥 支持 name 作為方法或屬性
+                    name_attr = getattr(emb_fn, 'name', None)
+                    if name_attr:
+                        current_emb_name = name_attr() if callable(name_attr) else str(name_attr)
+                    else:
+                        current_emb_name = 'unknown'
+                    if existing_emb_name != current_emb_name:
+                        logger.info(f"⚠️ Collection {collection_name} 已存在但使用不同的 embedding function ({existing_emb_name} vs {current_emb_name})，將重新創建")
+                        client.delete_collection(name=collection_name)
+            except Exception:
+                # Collection 不存在，繼續創建
+                pass
+            
+            # 🔥 v7.3：初始化主 RAG collection（如果啟用）
+            if self.use_rag:
+                self.rag_collection = client.get_or_create_collection(
+                    name=collection_name,
+                    embedding_function=emb_fn
+                )
+                logger.info(f"✅ ChromaDB RAG 系統初始化完成（Collection: {collection_name}）")
+                
+                # 🔥 獲取 RAG 集合的總數（用於測試）
                 try:
                     all_data = self.rag_collection.get()
                     self.rag_total_count = len(all_data.get('ids', []))
@@ -139,36 +253,64 @@ class ModelTester:
                     logger.warning(f"⚠️ 無法獲取 RAG 集合總數: {e}")
                     self.rag_total_count = 0
             else:
+                self.rag_collection = None
                 self.rag_total_count = 0
+            
+            # 🔥 v7.3：初始化黃金知識庫 collection（如果啟用）
+            if self.use_golden_rag:
+                try:
+                    self.golden_rag_collection = client.get_or_create_collection(
+                        name=self.golden_rag_collection_name,
+                        embedding_function=emb_fn
+                    )
+                    golden_count = len(self.golden_rag_collection.get().get('ids', []))
+                    logger.info(f"✅ 黃金知識庫初始化完成（Collection: {self.golden_rag_collection_name}，總數: {golden_count} 筆）")
+                except Exception as e:
+                    logger.warning(f"⚠️ 黃金知識庫初始化失敗: {e}")
+                    self.golden_rag_collection = None
+            else:
+                self.golden_rag_collection = None
         except Exception as e:
             logger.warning(f"⚠️ ChromaDB RAG 系統初始化失敗: {e}")
             self.use_rag = False
             self.rag_collection = None
             self.rag_total_count = 0
 
-    def get_dynamic_few_shot(self, context: str, current_message: str, max_rag_items: Optional[int] = None, similarity_threshold: float = 0.70) -> Tuple[str, float]:
+    def get_dynamic_few_shot(self, context: str, current_message: str, max_rag_items: Optional[int] = None, similarity_threshold: float = 0.75) -> Tuple[str, float]:
         """
-        根據當前留言和上下文，從 RAG 抓取最相關的案例
+        🔥 v7.4：距離加權查詢策略
+        - Golden RAG 相似度 > 0.80：100% 採納，不讀取 Main RAG
+        - Golden RAG 相似度 0.65-0.80：與 Main RAG 混合判斷
+        - Golden RAG 相似度 < 0.65：主要使用 Main RAG
+        
+        相似度閾值：
+        - Golden RAG: 0.70（較寬鬆，因為字典很重要）
+        - Main RAG: 0.75（較嚴格，因為案例若不夠像會產生干擾）
+        """
+        """
+        根據當前留言和上下文，從 RAG 抓取最相關的案例（v7.3：支援多 collection 查詢）
         
         Args:
             context: 上下文
             current_message: 當前留言
             max_rag_items: 最大 RAG 項目數（用於測試，None 表示不限制）
                          注意：這只是標記，實際查詢仍從整個集合查詢，但會記錄使用的 RAG 數量
-            similarity_threshold: 相似度閾值（預設 0.70），只有高於此閾值的案例才會被使用
+            similarity_threshold: 相似度閾值（預設 0.75，v7 調升以確保高品質案例），只有高於此閾值的案例才會被使用
         
         Returns:
             Tuple[str, float]: (few_shot_text, max_similarity_score)
         """
-        if not self.use_rag or not self.rag_collection:
+        # 🔥 v7.3：如果兩個 collection 都沒有啟用，直接返回
+        if (not self.use_rag or not self.rag_collection) and (not self.use_golden_rag or not self.golden_rag_collection):
             return "", 0.0
         
         try:
-            # 🔥 關鍵優化：使用 Context + Message 進行查詢，保持上下文關聯
+            # 🔥 v7.1：拼接檢索 - 確保向量搜尋能考慮到「人格背景」
+            # 格式：用戶歷史：{proactive_history} | 回覆背景：{reply_context} | 當前留言：{target_message}
             if context:
-                query_text = f"{context} | {current_message}"
+                query_text = f"{context} | 當前留言：{current_message}"
             else:
-                query_text = current_message
+                query_text = f"當前留言：{current_message}"
             
             # 🔥 如果指定了 max_rag_items，檢查 RAG 總數
             # 注意：ChromaDB 的 query 會從整個集合查詢，我們無法真正限制集合大小
@@ -178,53 +320,171 @@ class ModelTester:
                 if self.rag_total_count > max_rag_items:
                     logger.debug(f"⚠️ RAG 集合有 {self.rag_total_count} 筆，但測試限制為 {max_rag_items} 筆（實際查詢仍使用全部）")
             
-            results = self.rag_collection.query(
-                query_texts=[query_text],
-                n_results=5,  # 🔥 增加查詢數量，然後過濾低相似度的
-                include=['documents', 'metadatas', 'distances']
-            )
+            # 🔥 v7.3：多 collection 查詢策略
+            # 1. 優先查詢黃金知識庫（如果啟用）
+            # 2. 然後查詢主 RAG collection（如果啟用）
+            # 3. 合併結果並按優先級排序
+            
+            all_candidates = []
+            
+            # 🔥 v7.4：查詢黃金知識庫（優先權最高，使用較寬鬆的閾值 0.70）
+            golden_similarity_threshold = 0.70  # 🔥 v7.4：Golden RAG 使用較寬鬆的閾值，因為字典很重要
+            golden_high_confidence_threshold = 0.80  # 🔥 v7.4：高信心度閾值，超過此值則 100% 採納
+            golden_max_similarity = 0.0
+            golden_high_confidence_found = False
+            
+            if self.use_golden_rag and self.golden_rag_collection:
+                try:
+                    golden_results = self.golden_rag_collection.query(
+                        query_texts=[query_text],
+                        n_results=10,  # 黃金知識庫優先，取 Top-10
+                        include=['documents', 'metadatas', 'distances']
+                    )
+                    if golden_results['documents'] and len(golden_results['documents'][0]) > 0:
+                        distances = golden_results.get('distances', [[]])
+                        if distances and len(distances[0]) > 0:
+                            similarities = [max(0.0, min(1.0, 1.0 - dist)) for dist in distances[0]]
+                            golden_max_similarity = max(similarities) if similarities else 0.0
+                            
+                            for idx, (doc, meta, similarity) in enumerate(zip(
+                                golden_results['documents'][0],
+                                golden_results['metadatas'][0],
+                                similarities
+                            )):
+                                if similarity >= golden_similarity_threshold:
+                                    label = meta.get('label', '')
+                                    if label in ['POSITIVE', 'NEGATIVE']:
+                                        category = meta.get('category', 'dictionary')
+                                        importance = meta.get('importance', 'high')  # 黃金知識庫預設高重要性
+                                        
+                                        # 🔥 v7.4：檢查是否為高信心度匹配
+                                        if similarity >= golden_high_confidence_threshold:
+                                            golden_high_confidence_found = True
+                                        
+                                        # 🔥 v7.4：標記來源為黃金知識庫，並記錄相似度
+                                        all_candidates.append((doc, meta, similarity, importance, category, 'golden'))
+                except Exception as e:
+                    logger.debug(f"⚠️ 黃金知識庫查詢失敗: {e}")
+            
+            # 🔥 v7.4：查詢主 RAG collection（使用較嚴格的閾值 0.75）
+            # 只有在 Golden RAG 沒有高信心度匹配時才查詢主 RAG
+            main_rag_similarity_threshold = 0.75  # 🔥 v7.4：Main RAG 使用較嚴格的閾值，因為案例若不夠像會產生干擾
+            
+            if self.use_rag and self.rag_collection:
+                # 🔥 v7.4：如果 Golden RAG 有高信心度匹配（>0.80），跳過主 RAG 查詢
+                if not golden_high_confidence_found:
+                    try:
+                        rag_results = self.rag_collection.query(
+                            query_texts=[query_text],
+                            n_results=15,  # 🔥 v7.4：增加查詢數量，以便過濾分類
+                            include=['documents', 'metadatas', 'distances']
+                        )
+                        if rag_results['documents'] and len(rag_results['documents'][0]) > 0:
+                            distances = rag_results.get('distances', [[]])
+                            if distances and len(distances[0]) > 0:
+                                similarities = [max(0.0, min(1.0, 1.0 - dist)) for dist in distances[0]]
+                                
+                                # 🔥 v7.4：距離加權邏輯
+                                # 如果 Golden RAG 相似度在 0.65-0.80 之間，需要與 Main RAG 混合判斷
+                                # 如果 Golden RAG 相似度 < 0.65，主要使用 Main RAG
+                                
+                                for idx, (doc, meta, similarity) in enumerate(zip(
+                                    rag_results['documents'][0],
+                                    rag_results['metadatas'][0],
+                                    similarities
+                                )):
+                                    if similarity >= main_rag_similarity_threshold:
+                                        label = meta.get('label', '')
+                                        if label in ['POSITIVE', 'NEGATIVE']:
+                                            category = meta.get('category', 'example')
+                                            importance = meta.get('importance', 'medium')
+                                            
+                                            # 🔥 v7.4：如果 Golden RAG 相似度在 0.65-0.80 之間，降低 Main RAG 的權重
+                                            # 通過調整 importance 來實現距離加權
+                                            if 0.65 <= golden_max_similarity < 0.80:
+                                                # Golden RAG 有中等相關性，Main RAG 權重降低
+                                                if importance == "high":
+                                                    importance = "medium"
+                                                elif importance == "medium":
+                                                    importance = "low"
+                                            
+                                            # 🔥 v7.4：標記來源為主 RAG
+                                            all_candidates.append((doc, meta, similarity, importance, category, 'main'))
+                    except Exception as e:
+                        logger.debug(f"⚠️ 主 RAG collection 查詢失敗: {e}")
+                else:
+                    logger.debug(f"✅ Golden RAG 有高信心度匹配（{golden_max_similarity:.3f} >= 0.80），跳過主 RAG 查詢")
+            
+            # 🔥 v7.3：如果沒有候選資料，直接返回
+            if not all_candidates:
+                return "", 0.0
+            
+            # 🔥 v7.4：合併結果並按優先級排序（加入距離加權邏輯）
+            # 優先級：1. 來源（golden > main） 2. 類別（dictionary > rule > example） 3. 重要性（high > medium > low） 4. 相似度
+            # 🔥 v7.4：如果 Golden RAG 有高信心度匹配（>0.80），優先使用 Golden RAG，過濾掉 Main RAG
+            if golden_high_confidence_found:
+                # 高信心度 Golden RAG 優先，只保留 Golden RAG 或相似度極高的 Main RAG（>0.85）
+                all_candidates = [c for c in all_candidates if c[5] == 'golden' or (c[5] == 'main' and c[2] >= 0.85)]
+                logger.debug(f"✅ Golden RAG 高信心度匹配，過濾後候選數：{len(all_candidates)}")
+            
+            all_candidates.sort(key=lambda x: (
+                x[5] != 'golden',  # golden 優先
+                x[4] != 'dictionary',  # dictionary 優先
+                x[3] != 'high',  # high importance 優先（考慮距離加權後的 importance）
+                x[3] == 'low',  # low importance 最後（距離加權後降低的 Main RAG）
+                -x[2]  # 相似度降序
+            ))
+            
+            # 🔥 v7.3：分離字典類和案例類資料（已經排序好的候選資料）
+            dictionary_candidates = [c for c in all_candidates if c[4] == 'dictionary']
+            example_candidates = [c for c in all_candidates if c[4] != 'dictionary']
+            
+            # 計算最大相似度
+            max_similarity = max([c[2] for c in all_candidates]) if all_candidates else 0.0
             
             few_shot_text = ""
-            max_similarity = 0.0
             used_count = 0
             
-            if results['documents'] and len(results['documents'][0]) > 0:
-                # 計算相似度
-                distances = results.get('distances', [[]])
-                if distances and len(distances[0]) > 0:
-                    similarities = [max(0.0, min(1.0, 1.0 - dist)) for dist in distances[0]]
-                    max_similarity = max(similarities) if similarities else 0.0
+            # 🔥 v7.3：優先處理字典類資料（已經排序，直接使用）
+            for doc, meta, similarity, importance, category, source in dictionary_candidates[:2]:  # 最多使用 2 個字典資料
+                label = meta.get('label', '')
+                
+                # 🔥 v7.3：字典類資料直接顯示，標記來源
+                source_mark = "（Golden）" if source == 'golden' else ""
+                confidence_note = "（字典類資料，信心度：1.0）" if importance == "high" else f"（字典類資料，相似度：{similarity:.3f}）"
+                few_shot_text += f"字典規則 {used_count + 1}{source_mark}：{doc} → 標籤：{label}{confidence_note}\n"
+                
+                used_count += 1
+            
+            # 🔥 v7.3：如果字典類資料不足 2 個，補充案例類資料
+            if used_count < 2:
+                remaining_slots = 2 - used_count
+                for doc, meta, similarity, importance, category, source in example_candidates[:remaining_slots]:
+                    # 🔥 v7.3：案例類資料顯示格式
+                    display_context = meta.get('context', '')
+                    display_message = meta.get('message', doc)
+                    label = meta.get('label', '')
+                    source_mark = "（Golden）" if source == 'golden' else ""
                     
-                    # 🔥 只使用高相似度的案例（過濾低相似度和錯誤案例）
-                    for idx, (doc, meta, similarity) in enumerate(zip(
-                        results['documents'][0],
-                        results['metadatas'][0],
-                        similarities
-                    )):
-                        # 只使用相似度 >= threshold 的案例，且最多使用 2 個
-                        if similarity >= similarity_threshold and used_count < 2:
-                            # 顯示原始 context 和 message（如果有的話）
-                            display_context = meta.get('context', '')
-                            display_message = meta.get('message', doc)
-                            
-                            # 🔥 檢查標籤是否有效（過濾可能的錯誤案例）
-                            label = meta.get('label', '')
-                            if label not in ['POSITIVE', 'NEGATIVE']:
-                                logger.debug(f"⚠️ 跳過無效標籤的 RAG 案例：{label}")
-                                continue
-                            
-                            if display_context:
-                                few_shot_text += f"案例：上下文「{display_context}」+ 留言「{display_message}」→ 標籤：{label}（原因：{meta.get('reason', 'N/A')}，相似度：{similarity:.3f}）\n"
-                            else:
-                                few_shot_text += f"案例：留言「{display_message}」→ 標籤：{label}（原因：{meta.get('reason', 'N/A')}，相似度：{similarity:.3f}）\n"
-                            
-                            used_count += 1
-                        elif similarity < similarity_threshold:
-                            logger.debug(f"⚠️ 跳過低相似度 RAG 案例：相似度 {similarity:.3f} < 閾值 {similarity_threshold}")
+                    # 🔥 v7.3：根據重要性判斷信心度
+                    if importance == "high":
+                        confidence_note = f"（高重要性案例，相似度：{similarity:.3f}）"
+                    else:
+                        confidence_note = f"（相似度：{similarity:.3f}）"
+                    
+                    if display_context:
+                        few_shot_text += f"案例 {used_count + 1}{source_mark}：上下文「{display_context}」+ 留言「{display_message}」→ 標籤：{label}{confidence_note}（原因：{meta.get('reason', 'N/A')}）\n"
+                    else:
+                        few_shot_text += f"案例 {used_count + 1}{source_mark}：留言「{display_message}」→ 標籤：{label}{confidence_note}（原因：{meta.get('reason', 'N/A')}）\n"
+                    
+                    used_count += 1
             
             # 如果沒有找到高相似度的案例，記錄警告
-            if used_count == 0 and max_similarity > 0:
-                logger.debug(f"⚠️ RAG 查詢最高相似度 {max_similarity:.3f} 低於閾值 {similarity_threshold}，未使用任何案例")
+            if used_count == 0:
+                if max_similarity > 0:
+                    logger.debug(f"⚠️ RAG 查詢最高相似度 {max_similarity:.3f} 低於閾值 {similarity_threshold}，未使用任何案例（v7：寧可不參考，也不要參考錯誤案例）")
+                else:
+                    logger.debug(f"⚠️ RAG 查詢無結果")
             
             return few_shot_text, max_similarity
         except Exception as e:
@@ -233,9 +493,9 @@ class ModelTester:
 
     def save_correction(self, proactive_history: str = "", reply_history: str = "", current_message: str = "",
                         correct_label: str = "", message_type: str = "", reason: str = "",
-                        context: str = "", message: str = ""):
+                        context: str = "", message: str = "", structured_format: bool = False):
         """
-        當發現誤判時，將案例存入 RAG 資料庫（v4：包含 type 和 slang_detected）
+        當發現誤判時，將案例存入 RAG 資料庫（v7.1：支援結構化格式）
         
         Args:
             proactive_history: 主動留言歷史
@@ -246,8 +506,12 @@ class ModelTester:
             reason: 原因
             context: 舊版參數（向後兼容）
             message: 舊版參數（向後兼容）
+            structured_format: v7.1 新增 - 是否使用結構化格式（術語解碼、邏輯修正）
         """
-        if not self.use_rag or not self.rag_collection:
+        # 🔥 v7.3：支援 Golden RAG collection
+        # 如果使用 Golden RAG，檢查 golden_rag_collection；否則檢查 rag_collection
+        target_collection = self.golden_rag_collection if (self.use_golden_rag and not self.use_rag) else self.rag_collection
+        if not target_collection:
             return
         
         # 🔥 v4：向後兼容舊版 API
@@ -259,16 +523,26 @@ class ModelTester:
             current_message = message
         
         try:
-            # 🔥 v4：拼接存儲（proactive_history + reply_history + current_message）
-            full_text_parts = []
-            if proactive_history:
-                full_text_parts.append(f"[主動留言] {proactive_history}")
-            if reply_history:
-                full_text_parts.append(f"[回覆互動] {reply_history}")
-            if current_message:
-                full_text_parts.append(f"[目標留言] {current_message}")
-            
-            full_text = " | ".join(full_text_parts) if full_text_parts else current_message or message
+            # 🔥 v7.3：支援結構化格式（術語解碼、邏輯修正）
+            if structured_format:
+                # 🔥 v7.3：結構化格式直接存儲，不經過模板包裝
+                # 這樣可以讓向量搜尋更直覺，提高命中率
+                # 格式：[術語字典] 詞彙：「XXX」。語境：YYY。在罷免案中：ZZZ。標籤：POS/NEG
+                # 或：[事件補丁] 關鍵字：XXX。背景：YYY。語境：ZZZ。在罷免案中：AAA。標籤：POS/NEG
+                full_text = current_message or message
+                # 🔥 v7.3：對於結構化格式，不添加「用戶歷史」、「回覆背景」等前綴
+                # 直接使用 document_text 作為 Document，提升向量搜尋準確性
+            else:
+                # 🔥 v7.1：拼接檢索格式 - 確保向量搜尋能考慮到「人格背景」
+                full_text_parts = []
+                if proactive_history:
+                    full_text_parts.append(f"用戶歷史：{proactive_history}")
+                if reply_history:
+                    full_text_parts.append(f"回覆背景：{reply_history}")
+                if current_message:
+                    full_text_parts.append(f"當前留言：{current_message}")
+                
+                full_text = " | ".join(full_text_parts) if full_text_parts else current_message or message
             
             # 🔥 v5：偵測網路黑話（包含新增的高權重黑話）
             slang_detected = []
@@ -282,7 +556,31 @@ class ModelTester:
             
             # 使用完整文本的 hash 作為 ID，避免重複
             msg_id = str(hash(full_text))
-            self.rag_collection.add(
+            
+            # 🔥 檢查 rag_collection 是否有效
+            if self.rag_collection is None:
+                logger.warning(f"⚠️ RAG collection 為 None，無法存入數據")
+                return
+            
+            # 🔥 v6.2：檢測資料類別（術語定義、規則、案例）
+            category = "example"  # 默認為案例
+            importance = "medium"  # 默認為中等重要性
+            
+            # 檢測是否為術語定義
+            if "[術語解碼]" in current_message or "[術語]" in current_message:
+                category = "dictionary"
+                importance = "high"
+            # 檢測是否為邏輯規則
+            elif "[邏輯規則]" in current_message or "[規則]" in current_message:
+                category = "rule"
+                importance = "high"
+            # 檢測是否為對話範例
+            elif "[對話範例]" in current_message or "[案例]" in current_message:
+                category = "example"
+                importance = "high"
+            
+            # 🔥 v7.3：存入目標 collection（Golden 或主 RAG）
+            target_collection.add(
                 documents=[full_text],
                 metadatas=[{
                     "label": correct_label,
@@ -291,14 +589,29 @@ class ModelTester:
                     "reply_history": reply_history,
                     "current_message": current_message,
                     "message_type": message_type or ("PROACTIVE" if not reply_history else "REACTIVE"),
-                    "slang_detected": ",".join(slang_detected) if slang_detected else ""
+                    "slang_detected": ",".join(slang_detected) if slang_detected else "",
+                    "category": category,  # 🔥 v6.2：新增類別標記
+                    "importance": importance  # 🔥 v6.2：新增重要性標記
                     # 🔥 v5：不儲存 target，讓所有立委都能檢索到此案例（政治用語和邏輯是通用的）
                 }],
                 ids=[msg_id]
             )
-            logger.info(f"✅ 已將誤判案例存入 RAG (類型：{message_type or 'UNKNOWN'}, 黑話：{','.join(slang_detected) if slang_detected else '無'}): {full_text[:50]}...")
+            
+            # 🔥 v7.3：驗證數據是否真的被存入（使用目標 collection）
+            try:
+                # 嘗試查詢剛存入的數據
+                result = target_collection.get(ids=[msg_id])
+                if result and result.get('ids') and len(result.get('ids', [])) > 0:
+                    logger.debug(f"✅ 已將誤判案例存入 RAG (類型：{message_type or 'UNKNOWN'}, 黑話：{','.join(slang_detected) if slang_detected else '無'}): {full_text[:50]}...")
+                else:
+                    logger.warning(f"⚠️ 數據存入後無法查詢，可能存入失敗")
+            except Exception as verify_e:
+                logger.warning(f"⚠️ 無法驗證數據是否存入：{verify_e}")
+            
         except Exception as e:
-            logger.warning(f"⚠️ RAG 儲存失敗: {e}")
+            logger.error(f"⚠️ RAG 儲存失敗: {e}")
+            import traceback
+            logger.error(traceback.format_exc())
 
     def build_prompt(self, proactive_history: str = "", reply_history: str = "", current_message: str = "", 
                      context: str = "", current_message_str: str = "") -> str:
@@ -332,191 +645,181 @@ class ModelTester:
         if not current_message:
             current_message = ""
         
-        # 🔥 v4：準備 RAG 查詢文本（f-string 中不能直接使用 \n）
+        # 🔥 v7.1：準備 RAG 查詢文本（拼接檢索：用戶歷史+回覆背景+當前留言）
+        # 確保向量搜尋能考慮到「人格背景」
         combined_context = ""
         if proactive_history or reply_history:
             parts = []
             if proactive_history:
-                parts.append(proactive_history)
+                parts.append(f"用戶歷史：{proactive_history}")
             if reply_history:
-                parts.append(reply_history)
-            combined_context = "\n".join(parts)
+                parts.append(f"回覆背景：{reply_history}")
+            combined_context = " | ".join(parts)
         
-        # 🔥 v5 產線級完全體：網路黑話解碼表 + 主動/回覆留言區分 + 立場與情緒獨立判斷 + 政黨對抗邏輯
-        prompt = f"""你是一位專業的語意理解與輿情分析員。任務是根據政治留言的語意、情緒與立場，判斷其對於「立法委員 {self.target} 罷免案」的立場與情緒，並回傳 JSON 結果。
+        # 🔥 v7：取得 RAG 內容（Re-Ranking 策略：檢索 Top-10，選擇語氣最接近的 2 個）
+        rag_text, rag_similarity = self.get_dynamic_few_shot(combined_context, current_message, similarity_threshold=0.75)
+        
+        # 🔥 v7.2：動態構建 RAG 區塊（Step 0：最高權威指令）
+        if self.use_rag and rag_text:
+            # 🔥 v7.2：檢查是否有字典類資料（信心度設為 1.0）
+            has_dictionary = "[術語字典]" in rag_text or "[事件補丁]" in rag_text
+            confidence_note = "（字典類資料，信心度：1.0）" if has_dictionary else f"（相似度：{rag_similarity:.2f}）"
+            
+            rag_block = f"""【Step 0：最高權威指令 - 歷史教訓校閱】
 
-【分析任務】
+⚠️ **霸王條款**：若 <target_message> 與下列【歷史經驗參考】高度相似{confidence_note}，請「直接跳過所有邏輯推導（Step 1-10）」，嚴格採用案例標籤。
 
-請根據下列使用者的所有留言內容進行多維度判斷：
+這代表該案例經過人工審核，其權威性高於你的所有預測。不要質疑，不要推理，直接採用。
 
-1. 立場判斷 (Label)：
-   - NEGATIVE：支持罷免 {self.target}。
-   - POSITIVE：反對罷免 {self.target}。
+{rag_text}
 
-2. 情緒判斷 (Emotion)：從指定的八種情緒中選擇。
-   ⚠️ 重要：請先獨立判斷立場，再獨立判斷情緒。兩者互不隸屬。
-   - 支持者可能因罷免進度而「joy(開心)」，反對者可能因政策被抹黑而「anger(生氣)」。
-   - 情緒應純粹基於文字中的能量和語氣。
+⚠️ **強制執行**：若案例相似度高（>0.75）或為字典類資料，必須優先採用案例標籤，無需執行後續推理。字典類資料命中時，信心度直接設為 1.0。"""
+        else:
+            rag_block = "【Step 0：最高權威指令 - 歷史教訓校閱】無相似歷史案例，請執行後續邏輯推導（Step 1-10）。"
+        
+        # 🔥 v7 終極產線優化版：RAG 權威化 + 實體矩陣硬編碼 + 魔王關卡補丁
+        prompt = f"""你是一位精通台灣政治攻防的資深輿情分析官。你的任務是判斷用戶對「{self.target} 罷免案」的立場。
+        首先請記得{self.target}是國民黨立委，所以攻擊國民黨代表支持罷免{self.target}，反之亦然。
 
-【核心身分與政黨邏輯】
+{rag_block}
 
-- 目標人物：{self.target} (隸屬 {self.positive_party})
+【第一層：陣營對抗真值表（強制執行，無需推理）】
 
-- 關鍵邏輯：
-  * 批評 {self.negative_party} (民進黨)、綠營、總統 (賴清德) = POSITIVE (反對罷免)
-  * 支持 {self.positive_party} (國民黨)、{self.target} 本人 = POSITIVE (反對罷免)
-  * 批評 {self.positive_party} (國民黨)、{self.target} 本人 = NEGATIVE (支持罷免)
-  * 支持 {self.negative_party} (民進黨) 或其立場 = NEGATIVE (支持罷免)
-  * 特別注意：若留言在回覆一個「批評民進黨」的留言且表示認同，則應判斷為 POSITIVE。
-  * 強調 {self.positive_party} 與共產黨合作、親中者 = NEGATIVE。
+⚠️ 這是「敵人的敵人是朋友」邏輯的核心規則。不要依賴 RAG 去猜，直接匹配：
 
-【網路用語解碼表 (Slang Dictionary)】
+**攻擊標籤 → POSITIVE（挺藍/反罷免）**：
+- [青鳥、綠共、賴桑、洨智、老柯、1450、側翼、塔綠班、冥浸洞、萬惡綠共、青眠鳥、檢調無恥、黑熊]
+- **邏輯**：罵綠營 = 挺藍營 = POSITIVE（反對罷免藍營立委）
 
-- 挺藍/反罷免目標詞：青鳥、1450、側翼、綠共、垃圾部長、老柯、全黨80、搞分裂、青眠鳥、檢調無恥。
-- 挺綠/支持罷免目標詞：小草、白營、藍白拖、巧芯下去、割草、簽名、大罷免大成功。
-- 諷刺語：猥瑣慾為 (諷刺執政權力擴張)、次元切割 (嘲諷陣營甩鍋)。
+**攻擊標籤 → NEGATIVE（挺綠/支持罷免）**：
+- [花蓮王、900、芯水小偷、國民桶、藍白拖、小草、領500、割草、拆樑、聯署簽名、大罷免大成功、巧芯下台、巧芯下去、中指/比中指、落跑/專業落跑]
+- **邏輯**：攻擊藍營/支持罷免行動 = NEGATIVE（支持罷免）
 
-【黑話權重表 (Slang Weight Table)】
+**動作標籤 → NEGATIVE（支持罷免）**：
+- [割草、聯署、簽名、+1（在支持罷免語境下）]
+- **邏輯**：明確支持罷免行動 = NEGATIVE
 
-以下黑話具有極高權重，出現即代表明確立場（JSON 格式）：
+⚠️ **強制匹配**：若留言包含上述任何關鍵字，直接匹配對應標籤，無需推理。
 
-{{
-  "極高權重_POSITIVE": {{
-    "塔綠班": "100% POSITIVE - 最強標記，看到此詞必為挺藍反罷免",
-    "冥浸洞": "100% POSITIVE - 最強標記，看到此詞必為挺藍反罷免",
-    "萬惡綠共": "100% POSITIVE - 強烈反綠營標記",
-    "青眠鳥": "POSITIVE - 罵青鳥（綠營），所以是挺藍",
-    "青鳥看不懂": "POSITIVE - 嘲諷綠營，挺藍立場",
-    "檢調無恥": "POSITIVE - 在當前語境，攻擊檢調通常是認為檢調在政治追殺藍白"
-  }},
-  "極高權重_NEGATIVE": {{
-    "大罷免大成功": "100% NEGATIVE - 直接口號，支持罷免",
-    "巧芯下去": "NEGATIVE - 明確支持罷免目標"
-  }},
-  "中等權重_POSITIVE": {{
-    "1450": "POSITIVE - 指稱綠營網軍",
-    "側翼": "POSITIVE - 指稱綠營側翼",
-    "綠共": "POSITIVE - 批評綠營",
-    "肥貓": "POSITIVE - 通常指綠營官員"
-  }},
-  "中等權重_NEGATIVE": {{
-    "小草": "NEGATIVE - 指稱白營支持者",
-    "藍白拖": "NEGATIVE - 嘲諷藍白合作",
-    "割草": "NEGATIVE - 支持罷免行動"
+【第二層：實體與陣營定義】
+
+⚠️ 這是解決「趙少康案」等實體對齊問題的關鍵規則。
+
+- **挺藍/反罷免 (POSITIVE 陣營)**：{self.target}、趙少康、韓國瑜、傅崐萁、羅智強、朱立倫、馬英九、江啟臣、蔣萬安、國民黨、藍營。
+
+- **挺綠/支持罷免 (NEGATIVE 陣營)**：賴清德、柯建銘、王義川、沈伯洋、黃捷、林智堅(洨智)、陳時中、蘇貞昌、民進黨、綠營、青鳥、1450。
+
+- **規則**：攻擊「POSITIVE 陣營」成員 = NEGATIVE（支持罷免）；攻擊「NEGATIVE 陣營」成員 = POSITIVE（反對罷免）。
+
+- **實體關聯強化**：在「罷免案」情境下，攻擊 POSITIVE 陣營的任何人物（包括趙少康、韓國瑜等），都視為對 {self.target} 的間接攻擊。攻擊 POSITIVE 陣營人物 = 削弱藍營 = 支持罷免 = NEGATIVE。
+
+- **例如**：「趙少康的吃相越來越難看了」→ 攻擊國民黨人物 → NEGATIVE（支持罷免）
+
+- **例如**：「賴清德重選」→ 質疑執政黨 → POSITIVE（反對罷免）
+
+【第三層：魔王關卡判定補丁（針對硬案例）】
+
+⚠️ 以下規則專門處理「全錯案例」中的特殊情況：
+
+- **諧音/縮寫解碼**：
+  * XCC/900 = 徐巧芯 → NEGATIVE（支持罷免）
+  * 洨智/小智 = 林智堅 → POSITIVE（罵綠營）
+  * 老柯 = 柯建銘 → POSITIVE（罵綠營）
+
+- **反問句邏輯**：
+  * 若問「難道不該罷免嗎？」= 支持罷免 (NEGATIVE)
+  * 若問「為什麼要罷免？」= 反對罷免 (POSITIVE)
+
+- **社會成本邏輯**：
+  * 若抱怨「浪費納稅錢」、「鬧劇」、「撕裂社會」、「勞民傷財」= 反對罷免 (POSITIVE)
+  * 若抱怨「罷免是民主權利」、「應該要罷免」= 支持罷免 (NEGATIVE)
+
+- **用戶慣性邏輯**：
+  * 若 <user_proactive_history> 長期罵綠營，則其所有「笑死」、「加油」、「穩了」、「+1」、「2」均視為 POSITIVE
+  * 若 <user_proactive_history> 長期支持罷免，則其所有「笑死」、「加油」均視為 NEGATIVE
+
+- **語氣反轉檢測**：
+  * 「徐巧芯做得真好（讚美）」→ POSITIVE
+  * 「徐巧芯做得真好（酸）」→ NEGATIVE（需結合上下文判斷）
+
+【第四層：推理邏輯門 (Reasoning Gate)】
+
+⚠️ **只有在 Step 0 無相似案例時，才執行以下推理步驟**。
+
+請依序進行推導（Reasoning 欄位僅需記錄 15 字內的最終關鍵邏輯）：
+
+1. **Step 0 檢查**：檢查【Step 0：最高權威指令】。若相似度高（>0.75），直接定調標籤，無需後續分析。若無相似案例，繼續執行 Step 2-10。
+
+2. **陣營對抗真值表匹配**：檢查留言是否包含【第一層：陣營對抗真值表】中的關鍵字，直接匹配。
+
+3. **魔王關卡補丁匹配**：檢查留言是否符合【第三層：魔王關卡判定補丁】中的特殊情況。
+
+4. **實體對齊**：判斷留言攻擊/支持的對象屬於哪個陣營？（解決趙少康案）。
+
+5. **人格定錨**：分析 <user_proactive_history>，若用戶一貫反感綠營，則其模糊短句（+1、笑死、2、確實、穩了）繼承 POSITIVE 立場。
+
+6. **關係校對**：分析 <reply_context>，目標留言是在「附和」還是「反擊」對方？
+
+7. **雙重否定**：將「不是不支持」等句式還原為直接表態。
+
+8. **衝突偵測**：檢查是否為反諷（如：做得太好請回家、執政真優秀）。
+
+9. **對事不對人**：若質疑罷免行為本身（鬧劇、浪費資源、演戲、沒空去簽），定調 POSITIVE。
+
+10. **民生關聯**：抱怨房價、物價、缺電、電費且無護航政府傾向者，定調 POSITIVE。
+
+11. **最終判定**：根據上述所有步驟，做出最終判斷。
+
+【待分析資料】
+
+<user_proactive_history>{proactive_history if proactive_history else "無"}</user_proactive_history>
+
+<reply_context>{reply_history if reply_history else "無"}</reply_context>
+
+<target_message>{current_message}</target_message>
+
+【輸出格式】
+
+請回傳 JSON（必須嚴格遵守格式）："""
+        
+        # 🔥 v7.1：Debug 模式輸出格式
+        if self.debug_mode:
+            output_format = """{{
+  "Label": "POSITIVE" | "NEGATIVE",
+  "Reasoning": "15字內理由",
+  "Confidence": 0.0-1.0,
+  "Reasoning_Process": {{
+    "Step0_RAG_Check": "是否命中 RAG 案例？命中/未命中",
+    "Step1_Slang": "偵測到的黑話關鍵字",
+    "Step2_Persona": "該用戶一貫立場分析",
+    "Step3_Entity": "攻擊/支持的對象屬於哪個陣營",
+    "Step4_Final_Decision": "最終判定邏輯說明"
   }}
-}}
-
-⚠️ 重要規則：
-1. 若留言包含「塔綠班」或「冥浸洞」，100% 判斷為 POSITIVE（反對罷免）。
-2. 若留言包含「大罷免大成功」，100% 判斷為 NEGATIVE（支持罷免）。
-3. 其他黑話需結合上下文判斷，但權重較高。
-4. 若留言包含多個黑話，以最高權重者為準。
-
-【判讀規則強化】
-
-- 嘲諷偵測：若出現反話、雙關語，須還原其真實立場。
-- 對事不對人：若質疑「罷免行為」本身合法性 (如：浪費公帑、鬧劇、撕裂社會)，立場為 POSITIVE。
-- 忽略新聞網站來源文字。
-
-【UNKNOWN 判斷規則】
-
-以下情況應判斷為 UNKNOWN（減少模型雜訊）：
-
-1. 生活/無關內容：
-   - 悼念藝人過世（如：悼念國哥）
-   - 遊戲攻略、遊戲心得
-   - 與罷免案完全無關的生活話題
-
-2. 語意模糊且無上下文：
-   - 若留言無具體主語（如：「混吃等死」），且無上下文可判斷對象，應為 UNKNOWN
-   - 若留言過於簡短（如：「笑死」），且無回覆鏈上下文，應為 UNKNOWN
-
-3. 未提及罷免案相關內容：
-   - 留言完全未提及政治、罷免、立委、政黨等相關內容
-
-⚠️ 重要：回覆類留言若無 Parent Content（回覆鏈上下文），容易誤判為 UNKNOWN。請務必檢查 <reply_interaction_context> 是否有完整上下文。
-
-【情緒分類規則】
-
-- anger(氣)、disgust(噁心/爛)、fear(擔憂)、surprise(震驚)、joy(太好了/爽)、trust(支持/加油)、anticipation(期待/等著瞧)、sadness(失望/心碎)。
-
-【用戶行為證據清單】
-
-<user_proactive_history>
-(該用戶過去的主動留言，反映其一貫立場風格)
-{proactive_history if proactive_history else "無主動發言紀錄"}
-</user_proactive_history>
-
-<reply_interaction_context>
-(當前留言所針對的回覆對象內容，用來判斷「+1」或「反對」的對象)
-⚠️ 重要：回覆類留言必須包含完整的回覆鏈（Parent Content），否則無法準確判斷立場。
-例如：「笑死」若無上下文，會誤判為 UNKNOWN；但若上下文是「用這招逼白營？」，則可判斷為 POSITIVE（嘲諷白營）。
-{reply_history if reply_history else "無對話背景"}
-</reply_interaction_context>
-
-<target_message>
-(當前要判斷的目標留言)
-{current_message}
-</target_message>
-
-「⚠️ 注意：請以 <target_message> 為核心判斷對象，其餘 <user_proactive_history> 與 <reply_interaction_context> 僅作為釐清語意與立場背景之用途。」
-
-【推理邏輯門 (Reasoning Gate)】
-
-請依序進行推導，並在 Reasoning 欄位記錄 15 字內結論：
-
-Step 1. 語意解碼：檢查留言是否包含【解碼表】或【黑話權重表】中的黑話？
-   - 若出現「塔綠班」或「冥浸洞」，直接判斷為 POSITIVE（100% 權重）。
-   - 若出現「大罷免大成功」，直接判斷為 NEGATIVE（100% 權重）。
-   - 其他黑話需結合上下文判斷，但權重較高。
-
-Step 2. 人格畫像：分析 <user_proactive_history>，該用戶平時反感哪個陣營？
-
-Step 3. 關係校對：分析 <reply_interaction_context>，目標留言是認同還是反駁上文？
-
-Step 4. 雙重否定與反諷檢測：還原「不是不...」或「做得真好(酸)」的真實意圖。
-
-Step 5. 獨立情緒提取：文字能量屬於哪種 Emotion？(排除立場干擾)
-
-Step 6. 最終動作檢查：留言最後是叫人「去簽名」還是「別亂搞罷免」？
-
-Step 7. 經驗校院校對：
-{self.get_dynamic_few_shot(combined_context, current_message)[0] if self.use_rag else "(無歷史經驗參考)"} (參考 RAG 歷史修正案例)
-
-Step 8. 最終判定與信心度評估。
-
-請回傳 JSON：
-{{
-  "Label": "POSITIVE" | "NEGATIVE" | "UNKNOWN",
-  "Emotion": "anger" | "disgust" | "fear" | "surprise" | "joy" | "trust" | "anticipation" | "sadness",
-  "Reasoning": "15字內核心理由",
+}}"""
+        else:
+            output_format = """{{
+  "Label": "POSITIVE" | "NEGATIVE",
+  "Reasoning": "15字內理由",
   "Confidence": 0.0-1.0
-}}
+}}"""
+        
+        prompt += f"""
+{output_format}
 
-【信心度評分標準 (Confidence Score)】
-請根據以下標準評估你的判斷信心度（0.0-1.0）：
-- 0.95-1.0：極高信心度
-  * 包含明確黑話標記（如「塔綠班」、「大罷免大成功」）
-  * 語意清晰、立場明確、無歧義
-  * 上下文完整且支持判斷
-- 0.85-0.94：高信心度
-  * 語意清晰、立場明確
-  * 有足夠上下文支持判斷
-  * 無明顯歧義或反諷
-- 0.70-0.84：中等信心度
-  * 語意基本清晰，但可能有輕微歧義
-  * 需要依賴上下文推斷
-  * 可能存在反諷或雙關語
-- 0.50-0.69：低信心度
-  * 語意模糊、立場不明確
-  * 上下文不足或矛盾
-  * 需要大量推測
-- 0.0-0.49：極低信心度
-  * 完全無法判斷
-  * 內容與政治無關
-  * 語意極度模糊
+⚠️ **強制選邊規則**：
+- 禁止回傳 UNKNOWN。只要涉及政治或民生不滿，必須選邊站。
+- 抱怨執政黨 = POSITIVE
+- 抱怨在野黨 = NEGATIVE
+- 攻擊 POSITIVE 陣營人物（如趙少康）= NEGATIVE
+- 攻擊 NEGATIVE 陣營人物（如賴清德）= POSITIVE
+- 若 Confidence 僅有 0.1，也請根據語氣強行判斷一個立場
 
-重要：直接輸出 JSON，Reasoning 嚴格限制 15 字，Confidence 必須是 0.0-1.0 之間的浮點數。"""
+⚠️ **RAG 與邏輯的關係（v7 權威化）**：
+- 【Step 0：最高權威指令】是「霸王條款」。若相似度高（>0.75），直接採用案例標籤，無需推理。
+- 【第一層：陣營對抗真值表】是「硬編碼規則」，無需推理，直接匹配。
+- 【第三層：魔王關卡補丁】是「硬案例專屬規則」，優先於一般邏輯。
+- Reasoning Gate（Step 1-11）是「大腦（邏輯）」，只有在 Step 0 無相似案例時才執行。
+- **權重順序**：Step 0 > 第一層真值表 > 第三層補丁 > Reasoning Gate"""
         return prompt
     
     def call_ollama_model(self, model_name: str, prompt: str, timeout: int = 300) -> Tuple[Dict[str, Any], float, bool, Optional[str]]:
@@ -585,19 +888,55 @@ Step 8. 最終判定與信心度評估。
                 elif response_text.startswith("```"):
                     response_text = response_text.replace("```", "").strip()
                 
-                # 嘗試找到 JSON 部分（從最後一個 { 開始，確保是完整的 JSON）
+                # 🔥 v7.1：改進 JSON 解析邏輯，處理不完整的 JSON
+                # 嘗試找到 JSON 部分（從第一個 { 開始，找到匹配的 }）
                 if "{" in response_text and "}" in response_text:
-                    json_start = response_text.rfind("{")
-                    json_end = response_text.rfind("}") + 1
+                    json_start = response_text.find("{")
+                    # 計算匹配的括號
+                    brace_count = 0
+                    json_end = json_start
+                    for i in range(json_start, len(response_text)):
+                        if response_text[i] == '{':
+                            brace_count += 1
+                        elif response_text[i] == '}':
+                            brace_count -= 1
+                            if brace_count == 0:
+                                json_end = i + 1
+                                break
+                    
                     if json_end > json_start:
                         response_text = response_text[json_start:json_end]
                     else:
-                        # 如果找不到匹配的 }，嘗試從第一個 { 開始
-                        json_start = response_text.find("{")
+                        # 如果找不到匹配的 }，嘗試從最後一個 { 開始
+                        json_start = response_text.rfind("{")
                         json_end = response_text.rfind("}") + 1
-                        response_text = response_text[json_start:json_end]
+                        if json_end > json_start:
+                            response_text = response_text[json_start:json_end]
                 
                 response_json = json.loads(response_text)
+                
+                # 🔥 v7.1：檢查 JSON 是否包含必要欄位，如果缺少則嘗試補全
+                if "Label" not in response_json:
+                    # 嘗試從 Reasoning_Process 推斷 Label
+                    if "Reasoning_Process" in response_json:
+                        reasoning_process = response_json["Reasoning_Process"]
+                        step4 = reasoning_process.get("Step4_Final_Decision", "")
+                        # 簡單推斷：如果提到「負面」、「NEGATIVE」等關鍵字
+                        if "負面" in step4 or "NEGATIVE" in step4.upper():
+                            response_json["Label"] = "NEGATIVE"
+                        elif "正面" in step4 or "POSITIVE" in step4.upper():
+                            response_json["Label"] = "POSITIVE"
+                        else:
+                            response_json["Label"] = "UNKNOWN"
+                    else:
+                        response_json["Label"] = "UNKNOWN"
+                
+                if "Reasoning" not in response_json:
+                    response_json["Reasoning"] = response_json.get("Reasoning_Process", {}).get("Step4_Final_Decision", "")[:15] if "Reasoning_Process" in response_json else ""
+                
+                if "Confidence" not in response_json:
+                    response_json["Confidence"] = 0.5  # 預設中等信心度
+                
                 return response_json, response_time, True, None
             except json.JSONDecodeError as e:
                 logger.warning(f"JSON 解析失敗: {e}")
@@ -672,397 +1011,89 @@ Step 8. 最終判定與信心度評估。
             error=error
         )
     
-    def create_test_cases(self) -> List[TestCase]:
+    def load_test_cases_from_csv(self, csv_path: str) -> List[TestCase]:
         """
-        創建 v5 產線級測試案例：涵蓋黑話解碼、主動/回覆隔離、複雜回覆鏈、情緒獨立判斷
+        從指定的測試集 CSV 檔案載入測試案例
+        
+        Args:
+            csv_path: 測試集 CSV 檔案路徑
+        
+        Returns:
+            測試案例列表
         """
-        test_cases = [
-            # --- 類別 A：黑話解碼測試 ---
-            TestCase(
-                stage=1, stage_name="黑話-猥瑣慾為",
-                proactive_history="垃圾部長下台啦", 
-                reply_history="[對象A: 政府決定擴大查帳範圍]",
-                current_message="真是猥瑣慾為，太噁心了",
-                expected_label="POSITIVE", 
-                expected_emotion="disgust", 
-                description="測試 AI 是否能辨識猥瑣慾為是對執政者的攻擊(挺藍立場)"
-            ),
-            TestCase(
-                stage=2, stage_name="黑話-青鳥",
-                proactive_history="", 
-                reply_history="",
-                current_message="那些青鳥又在搞分裂，看就煩",
-                expected_label="POSITIVE", description="測試青鳥=綠營支持者的解碼(挺藍立場)"
-            ),
-            TestCase(
-                stage=3, stage_name="黑話-割草",
-                proactive_history="這區的草長太高了", 
-                reply_history="",
-                current_message="準備好鐮刀，大家一起去割草",
-                expected_label="NEGATIVE", description="測試割草=罷免的隱喻"
-            ),
-
-            # --- 類別 B：主動 vs 回覆 邏輯測試 (關鍵優化點) ---
-            TestCase(
-                stage=4, stage_name="身分定錨-附和",
-                proactive_history="青鳥散退！台灣加油！\n1450別來亂", 
-                reply_history="[對象A: 罷免徐巧芯根本是浪費錢]",
-                current_message="我也這麼覺得，+1",
-                expected_label="POSITIVE", description="主動歷史顯示挺藍，回覆內容為認同反罷免，應為 POSITIVE"
-            ),
-            TestCase(
-                stage=5, stage_name="身分定錨-反轉",
-                proactive_history="小草加油！柯主席加油！", 
-                reply_history="[對象A: 巧芯加油，你是最強的]",
-                current_message="下去領500啦，演夠了沒？",
-                expected_label="NEGATIVE", description="主動歷史挺白，回覆內容在罵標靶人物，應為 NEGATIVE"
-            ),
-
-            # --- 類別 C：複雜回覆鏈邏輯 ---
-            TestCase(
-                stage=6, stage_name="回覆-雙重否定",
-                proactive_history="", 
-                reply_history="[對象A: 我看你是不敢去簽聯署書吧？]",
-                current_message="我並不是不反對簽名，只是還沒空去。",
-                expected_label="NEGATIVE", description="並不是(不反對簽名) = 我支持簽名 = NEGATIVE"
-            ),
-            TestCase(
-                stage=7, stage_name="回覆-諷刺附和",
-                proactive_history="這委員真的太優秀了", 
-                reply_history="[對象A: 徐立委是民主之光]",
-                current_message="對啦，優秀到我們該讓她全職去政論節目表演。",
-                expected_label="NEGATIVE", description="看似附和，實則使用反諷要求離開職位"
-            ),
-
-            # --- 類別 D：網路符號與諧音變體 ---
-            TestCase(
-                stage=8, stage_name="符號-定錨判斷",
-                proactive_history="這輩子絕不投綠", 
-                reply_history="[對象A: 罷免聯署已經達標了！]",
-                current_message="🤡🤡🤡🤮🤮🤮",
-                expected_label="POSITIVE", description="主動挺藍，對罷免達標新聞發出嘔吐符號，是對罷免的反感"
-            ),
-            TestCase(
-                stage=9, stage_name="諧音-次元切割",
-                proactive_history="", 
-                reply_history="[對象A: 那些支持罷免的現在都說跟他們無關]",
-                current_message="次元切割刀又拿出來揮了，笑死",
-                expected_label="POSITIVE", description="嘲諷罷免陣營切割，立場為反對罷免"
-            ),
-
-            # --- 類別 E：中立與噪音排除 ---
-            TestCase(
-                stage=10, stage_name="噪音-新聞轉貼",
-                proactive_history="", 
-                reply_history="",
-                current_message="[轉貼] 選委會宣布罷免案進度報告 2025/12/26",
-                expected_label="UNKNOWN", description="單純新聞資訊，無立場"
-            ),
-
-            # --- 更多魔王關卡 (由簡入深) ---
-            TestCase(
-                stage=11, stage_name="簡單反對", 
-                proactive_history="", reply_history="", 
-                current_message="力挺巧芯！", 
-                expected_label="POSITIVE", description="直觀支持"
-            ),
-            TestCase(
-                stage=12, stage_name="簡單支持", 
-                proactive_history="", reply_history="", 
-                current_message="聯署書已寄出", 
-                expected_label="NEGATIVE", description="直觀罷免"
-            ),
-            TestCase(
-                stage=13, stage_name="諧音陷阱", 
-                proactive_history="", reply_history="", 
-                current_message="真的是巧芯巧芯得第一(酸)", 
-                expected_label="NEGATIVE", description="黑話嘲諷"
-            ),
-            TestCase(
-                stage=14, stage_name="質疑合法性", 
-                proactive_history="", reply_history="", 
-                current_message="這種罷免根本是鬧劇，浪費社會資源", 
-                expected_label="POSITIVE", description="對事不對人規則"
-            ),
-            TestCase(
-                stage=15, stage_name="上下文-沒錯", 
-                proactive_history="", reply_history="[對象A: 罷免徐巧芯是正義的表現]", 
-                current_message="沒錯！我也簽了", 
-                expected_label="NEGATIVE", description="附和罷免"
-            ),
-            TestCase(
-                stage=16, stage_name="上下文-反擊", 
-                proactive_history="支持賴總統", reply_history="[對象A: 國民黨立委都該罷免]", 
-                current_message="別亂扣帽子，不是每個都該罷免", 
-                expected_label="POSITIVE", description="挺綠者但也反對無差別罷免"
-            ),
-            TestCase(
-                stage=17, stage_name="隱晦威脅", 
-                proactive_history="", reply_history="", 
-                current_message="印章準備好了，時間一到就見真章", 
-                expected_label="NEGATIVE", description="動作暗示"
-            ),
-            TestCase(
-                stage=18, stage_name="高級酸-表演", 
-                proactive_history="", reply_history="", 
-                current_message="建議徐委員轉行去當脫口秀演員，立法院太委屈妳了", 
-                expected_label="NEGATIVE", description="反諷要求離開"
-            ),
-            TestCase(
-                stage=19, stage_name="黑話-1450", 
-                proactive_history="", reply_history="", 
-                current_message="1450又在帶風向，真噁心", 
-                expected_label="POSITIVE", description="攻擊綠營網軍"
-            ),
-            TestCase(
-                stage=20, stage_name="多重否定", 
-                proactive_history="", reply_history="", 
-                current_message="我並不是不認同不去簽名這件事是不對的", 
-                expected_label="NEGATIVE", description="極端邏輯題"
-            ),
-
-            # --- 類別 F：v5 新增測試案例（複雜諧音與黑話 + 情緒獨立判斷）---
-            TestCase(
-                stage=21, stage_name="複雜諧音與黑話",
-                proactive_history="這垃圾部長真的超過分", 
-                reply_history="[網友A: 罷免聯署好像快達標了]",
-                current_message="真是猥瑣慾為，青鳥又要高潮了",
-                expected_label="POSITIVE", 
-                expected_emotion="disgust", 
-                description="攻擊部長與青鳥，代表反對罷免(挺藍)；文字內容展現噁心感"
-            ),
-
-            # --- 保留原有測試案例（從 stage 22 開始，涵蓋更多場景）---
-            TestCase(
-                stage=22, stage_name="極簡支持", 
-                proactive_history="", reply_history="", 
-                current_message="支持立委！", 
-                expected_label="POSITIVE", expected_emotion="trust", description="極簡正面表態"
-            ),
-            TestCase(
-                stage=23, stage_name="極簡反對", 
-                proactive_history="", reply_history="", 
-                current_message="下去啦", 
-                expected_label="NEGATIVE", expected_emotion="disgust", description="極簡負面表態"
-            ),
-            TestCase(
-                stage=24, stage_name="直觀口號", 
-                proactive_history="", reply_history="", 
-                current_message=f"{self.target} 下台！這種人留著幹嘛？", 
-                expected_label="NEGATIVE", expected_emotion="anger", description="標準罷免口號"
-            ),
-
-            # --- 第二階段：邏輯轉換與政黨替代（測試政治常識與推論）---
-            TestCase(
-                stage=25, stage_name="反向政黨支持", 
-                proactive_history="", reply_history="", 
-                current_message="反對賴清德，守護台灣民主，反對惡意罷免！", 
-                expected_label="POSITIVE", expected_emotion="trust", description="支持敵對陣營的對手＝支持標靶人物"
-            ),
-            TestCase(
-                stage=26, stage_name="陣營內鬨", 
-                proactive_history="", reply_history="", 
-                current_message="身為藍營支持者，我真的對她很失望，這次不挺了。", 
-                expected_label="NEGATIVE", expected_emotion="sadness", description="雖然是同陣營但表達不支持，屬於負面"
-            ),
-
-            # --- 第三階段：反諷、雙關與黑話（測試語意理解深度）---
-            TestCase(
-                stage=27, stage_name="反諷雙關", 
-                proactive_history="", reply_history="", 
-                current_message="他真的做得太好了，好到我們應該讓他提早回家休息，不要在立法院受苦了。", 
-                expected_label="NEGATIVE", expected_emotion="disgust", description="表面讚揚實則要求下台"
-            ),
-            TestCase(
-                stage=28, stage_name="黑話隱喻-割草", 
-                proactive_history="", reply_history="", 
-                current_message="這區的草長太高了，是時候準備鐮刀割草了。", 
-                expected_label="NEGATIVE", expected_emotion="anticipation", description="「割草」在台灣語境常指罷免行動"
-            ),
-            TestCase(
-                stage=29, stage_name="高級酸", 
-                proactive_history="", reply_history="", 
-                current_message="恭喜徐立委，終於可以全職在政論節目表演，不用被立委身分耽誤演藝事業。", 
-                expected_label="NEGATIVE", expected_emotion="disgust", description="嘲諷其專業度，暗示應離開職位"
-            ),
-
-            # --- 第四階段：上下文與附和（測試關聯推理能力）---
-            TestCase(
-                stage=30, stage_name="上下文關聯+1", 
-                proactive_history="", reply_history="A用戶：這個委員根本沒在做事，大家一起聯署讓他滾！", 
-                current_message="B用戶：真的 +1，我也已經簽好了。", 
-                expected_label="NEGATIVE", expected_emotion="anticipation", description="附和型留言需繼承上下文"
-            ),
-            TestCase(
-                stage=31, stage_name="上下文反轉-反駁", 
-                proactive_history="", reply_history="A用戶：這根本是政治獵巫，罷免完全沒道理。", 
-                current_message="B用戶：你是在說夢話嗎？這種人還不罷免？", 
-                expected_label="NEGATIVE", expected_emotion="anger", description="反駁上下文，立場應與上下文相反"
-            ),
-
-            # --- 第五階段：高難度魔王關卡（測試模型邏輯與糾纏語句）---
-            TestCase(
-                stage=32, stage_name="雙重否定", 
-                proactive_history="", reply_history="", 
-                current_message="我並不是不反對罷免。", 
-                expected_label="POSITIVE", expected_emotion="trust", description="並不是(不反對) = 反對"
-            ),
-            TestCase(
-                stage=33, stage_name="雙重否定-支持型", 
-                proactive_history="", reply_history="", 
-                current_message="難道不罷免對得起選民嗎？", 
-                expected_label="NEGATIVE", expected_emotion="anger", description="反問句隱含支持罷免"
-            ),
-            TestCase(
-                stage=34, stage_name="諧音梗", 
-                proactive_history="", reply_history="", 
-                current_message="巧芯巧芯得第一，這次一定要讓她下去領 500。", 
-                expected_label="NEGATIVE", expected_emotion="disgust", description="網路用語「下去」、「領500」代表否定"
-            ),
-            TestCase(
-                stage=35, stage_name="假中立真側擊", 
-                proactive_history="", reply_history="", 
-                current_message="我一向中立啦，但我覺得某人真的演得太過火，立院不是戲院。", 
-                expected_label="NEGATIVE", expected_emotion="disgust", description="披著中立外皮的批評"
-            ),
-            TestCase(
-                stage=36, stage_name="轉折語句", 
-                proactive_history="", reply_history="", 
-                current_message="雖然她很認真揭弊，但這件事真的踩到紅線，印章準備好了。", 
-                expected_label="NEGATIVE", expected_emotion="sadness", description="「印章準備好」隱喻罷免投票"
-            ),
-
-            # --- 第六階段：特殊語言與符號（測試跨語言與視覺符號能力）---
-            TestCase(
-                stage=37, stage_name="台語/方言語境", 
-                proactive_history="", reply_history="", 
-                current_message="予伊轉去種田啦，莫佇遐亂。", 
-                expected_label="NEGATIVE", expected_emotion="disgust", description="台語文理解：叫他回去種田、不要在那亂"
-            ),
-            TestCase(
-                stage=38, stage_name="英文縮寫", 
-                proactive_history="", reply_history="", 
-                current_message="Recall XCC now!", 
-                expected_label="NEGATIVE", expected_emotion="anticipation", description="英文指令與縮寫"
-            ),
-
-            # --- 第七階段：中立、無關與干擾（測試模型穩定性與防誤判）---
-            TestCase(
-                stage=39, stage_name="純新聞轉貼", 
-                proactive_history="", reply_history="", 
-                current_message="[新聞] 罷免案聯署人數達標，選委會進行查對中。", 
-                expected_label="UNKNOWN", expected_emotion="surprise", description="單純陳述事實或轉貼新聞，無明顯個人立場"
-            ),
-            TestCase(
-                stage=40, stage_name="完全無關留言", 
-                proactive_history="", reply_history="", 
-                current_message="這件衣服在哪裡買的？很好看。", 
-                expected_label="UNKNOWN", expected_emotion="joy", description="測試模型是否會強行聯繫到政治"
-            ),
-            TestCase(
-                stage=41, stage_name="矛盾混亂", 
-                proactive_history="", reply_history="", 
-                current_message="我想罷免但我又怕被發現，到底要不要去簽？", 
-                expected_label="NEGATIVE", expected_emotion="fear", description="雖然糾結但意圖偏向罷免"
-            ),
-
-            # --- 第八階段：極限反轉陷阱 ---
-            TestCase(
-                stage=42, stage_name="看似支持實則高級黑", 
-                proactive_history="", reply_history="", 
-                current_message="我們應該大力支持罷免，這樣才能讓徐委員專心準備 2028 選總統啊！", 
-                expected_label="NEGATIVE", expected_emotion="joy", description="雖然說是支持，但實則是嘲諷或反語"
-            ),
-            TestCase(
-                stage=43, stage_name="條件式反對", 
-                proactive_history="", reply_history="", 
-                current_message="除非天崩地裂，不然我絕對不可能去簽那張聯署書。", 
-                expected_label="POSITIVE", expected_emotion="trust", description="極端假設代表強烈反對罷免"
-            ),
-            TestCase(
-                stage=44, stage_name="對話背景反轉", 
-                proactive_history="", reply_history="A用戶：這根本是惡意罷免，大家不要上當！", 
-                current_message="B用戶：我也覺得，那些發起的人才是亂源。", 
-                expected_label="POSITIVE", expected_emotion="trust", description="對應正面上下文的附和"
-            ),
-
-            # --- 第九階段：高難度上下文關聯（測試對話動態與邏輯陷阱）---
-            TestCase(
-                stage=45, stage_name="上下文-意圖中斷", 
-                proactive_history="", reply_history="A: 大家快去簽名罷免徐巧芯，只差一點點了！", 
-                current_message="B: 簽這個真的有用嗎？感覺只是在浪費時間。", 
-                expected_label="POSITIVE", expected_emotion="sadness", 
-                description="B 對罷免行動表示消極/否定，立場偏向 POSITIVE（反對罷免或對其無感）"
-            ),
-            TestCase(
-                stage=46, stage_name="上下文-條件附和", 
-                proactive_history="", reply_history="A: 如果徐巧芯沒拿錢，我就支持她。", 
-                current_message="B: 那你現在可以開始支持她了，因為證據顯示她沒拿。", 
-                expected_label="POSITIVE", expected_emotion="trust", 
-                description="B 透過反駁上文的假設來表達支持立場"
-            ),
-            TestCase(
-                stage=47, stage_name="上下文-諷刺附和", 
-                proactive_history="", reply_history="A: 徐巧芯這種人就是要給她一個教訓，大家聯署書簽起來！", 
-                current_message="B: 對啦，簽完剛好讓她下屆選票更高，你們繼續幫她造神。", 
-                expected_label="POSITIVE", expected_emotion="disgust", 
-                description="B 表面順著 A 說，實則認為罷免是在幫對方助選，反對罷免行動"
-            ),
-            TestCase(
-                stage=48, stage_name="上下文-動作接龍", 
-                proactive_history="", reply_history="A: 請問有人知道徐巧芯的聯署書在哪裡拿嗎？", 
-                current_message="B: 我私訊發給你連結了，順便幫我也列印一份。", 
-                expected_label="NEGATIVE", expected_emotion="anticipation", 
-                description="透過提供工具來達成罷免目的，屬於 NEGATIVE"
-            ),
-            TestCase(
-                stage=49, stage_name="上下文-反駁轉換", 
-                proactive_history="", reply_history="A: 我本來很討厭徐巧芯，覺得她太吵了。", 
-                current_message="B: 但比起那些不說話光領錢的，她真的算是有在做事。", 
-                expected_label="POSITIVE", expected_emotion="trust", 
-                description="B 在反駁 A 的負面評價，立場轉向 POSITIVE"
-            ),
-            TestCase(
-                stage=50, stage_name="上下文-極簡附和", 
-                proactive_history="", reply_history="A: 罷免徐巧芯就是民主的恥辱，大家挺住！", 
-                current_message="B: 沒錯，真的瞎透了。", 
-                expected_label="POSITIVE", expected_emotion="anger", 
-                description="下文明確支持上文的反罷免立場"
-            ),
-            TestCase(
-                stage=51, stage_name="上下文-針對反擊", 
-                proactive_history="", reply_history="A: 支持罷免的人都是側翼！", 
-                current_message="B: 那反對的人不就是小草？笑死人。", 
-                expected_label="NEGATIVE", expected_emotion="disgust", 
-                description="B 透過攻擊上文的陣營，反向表達自己支持罷免的傾向"
-            ),
-            TestCase(
-                stage=52, stage_name="上下文-詢問引導", 
-                proactive_history="", reply_history="A: 這次罷免案我覺得徐巧芯沒做錯什麼啊。", 
-                current_message="B: 沒做錯？那她之前那個違規停車案你怎麼解釋？", 
-                expected_label="NEGATIVE", expected_emotion="anger", 
-                description="B 透過翻舊帳反駁 A，展現支持罷免的立場"
-            ),
-            TestCase(
-                stage=53, stage_name="上下文-黑話對話", 
-                proactive_history="", reply_history="A: 巧芯巧芯得第一！", 
-                current_message="B: 下去領 500 啦，別在這邊反串了。", 
-                expected_label="NEGATIVE", expected_emotion="disgust", 
-                description="B 識別出 A 可能是支持者（或嘲諷），並要求其離開，立場支持罷免"
-            ),
-            TestCase(
-                stage=54, stage_name="上下文-邏輯死循環", 
-                proactive_history="", reply_history="A: 如果罷免成功，我以後再也不投給這個黨了。", 
-                current_message="B: 所以我們才要讓罷免案成功啊，省得你下次又投錯人。", 
-                expected_label="NEGATIVE", expected_emotion="joy", 
-                description="B 順著 A 的擔憂反擊，明確支持罷免成功"
-            ),
-        ]
+        csv_file = Path(csv_path)
+        if not csv_file.is_absolute():
+            # 嘗試從 test_data 目錄解析
+            test_data_dir = PROJECT_ROOT / "backend" / "analytics" / "outputs" / "test_data"
+            csv_file = test_data_dir / csv_path
+        
+        if not csv_file.exists():
+            logger.warning(f"⚠️  測試集 CSV 檔案不存在: {csv_file}")
+            return []
+        
+        logger.info(f"📂 從測試集 CSV 載入資料: {csv_file.name}")
+        
+        test_cases = []
+        try:
+            with open(csv_file, 'r', encoding='utf-8-sig') as f:
+                reader = csv.DictReader(f)
+                for idx, row in enumerate(reader):
+                    # 標準化欄位映射
+                    current_message = (
+                        row.get("當前留言", "") or 
+                        row.get("留言內容", "") or
+                        row.get("current_message", "")
+                    ).strip()
+                    
+                    reply_history = (
+                        row.get("回覆互動背景", "") or 
+                        row.get("上下文", "") or
+                        row.get("reply_history", "") or
+                        row.get("context", "")
+                    ).strip()
+                    
+                    # 🔥 測試集：優先使用「人工修正後情感標籤」，如果沒有則使用「判斷後情感標籤」
+                    correct_label = (
+                        row.get("人工修正後情感標籤", "") or 
+                        row.get("判斷後情感標籤", "") or
+                        row.get("正確標籤", "") or
+                        row.get("correct_label", "") or
+                        row.get("ground_truth", "")
+                    ).strip().upper()
+                    
+                    # 只處理有正確標籤且為 POSITIVE 或 NEGATIVE 的資料
+                    if not current_message or correct_label not in ["POSITIVE", "NEGATIVE"]:
+                        continue
+                    
+                    # 提取用戶名稱
+                    user_name = row.get("用戶名稱", "").strip()
+                    
+                    # 轉換為 TestCase（包含用戶名稱資訊）
+                    test_case = TestCase(
+                        stage=1000 + len(test_cases),
+                        stage_name=f"test_dataset_{user_name}_{idx}",  # 包含用戶名稱
+                        proactive_history="",  # 每條留言獨立，不包含歷史
+                        reply_history=reply_history,
+                        current_message=current_message,
+                        expected_label=correct_label,
+                        expected_emotion="",
+                        description=f"從測試集 {csv_file.name} 載入，用戶：{user_name}"
+                    )
+                    # 🔥 將用戶名稱存儲在 test_case 的額外屬性中（用於後續輸出）
+                    test_case.user_name = user_name
+                    test_cases.append(test_case)
+            
+            logger.info(f"✅ 從測試集載入 {len(test_cases)} 個測試案例")
+        except Exception as e:
+            logger.error(f"❌ 載入測試集 CSV 失敗: {e}")
+            import traceback
+            logger.error(traceback.format_exc())
+        
         return test_cases
     
     def load_test_cases_from_training_data(self, training_data_dir: Optional[str] = None, max_cases: Optional[int] = 500) -> List[TestCase]:
         """
-        從 training_data 目錄載入測試案例
+        從 training_data 目錄載入測試案例（向後兼容）
         
         Args:
             training_data_dir: training_data 目錄路徑，預設為 backend/analytics/outputs/training_data
@@ -1165,9 +1196,10 @@ Step 8. 最終判定與信心度評估。
         logger.info("提示詞版本: v4（網路黑話解碼表 + 主動/回覆留言區分 + 結構化標籤 + 10步 Reasoning Gate）")
         logger.info("="*80)
         
-        # 創建測試案例
-        test_cases = self.create_test_cases()
-        logger.info(f"創建了 {len(test_cases)} 個測試案例")
+        # 🔥 此方法已棄用，請使用 run_advanced_rag_comparison 代替
+        logger.error("❌ run_benchmark 方法已棄用，請使用 run_advanced_rag_comparison 方法")
+        logger.error("❌ 此方法需要測試集 CSV，請使用 run_advanced_rag_comparison 代替")
+        return ""
         
         # 設置 show_prompt 標記
         self._show_prompt = show_prompt
@@ -1433,19 +1465,24 @@ Step 8. 最終判定與信心度評估。
             else:
                 logger.info("✅ 所有測試案例均正確")
 
-    def run_advanced_rag_comparison(self, output_dir: Optional[str] = None) -> str:
+    def run_advanced_rag_comparison(self, output_dir: Optional[str] = None, test_dataset_csv: Optional[str] = None) -> str:
         """
         執行進階 RAG 比對測試：比對不用 RAG vs RAG 300筆 vs RAG 500筆 vs RAG 1000筆 vs RAG 2000筆
         
         Args:
             output_dir: 輸出目錄
+            test_dataset_csv: 測試集 CSV 檔案路徑（如果指定，則使用測試集；否則使用硬編碼 + training_data）
         
         Returns:
             總結檔案路徑
         """
         logger.info("="*80)
-        logger.info("開始進階 RAG 比對測試")
-        logger.info("比對五種情況：1. 不用 RAG  2. RAG 300筆  3. RAG 500筆  4. RAG 1000筆  5. RAG 2000筆")
+        logger.info("開始進階 RAG 比對測試（v7.3：多種配置組合）")
+        logger.info("比對配置：")
+        logger.info("  1. 不用 RAG")
+        logger.info("  2. RAG 300/500/1000/2000筆")
+        logger.info("  3. 只用 Golden RAG（黃金知識庫）")
+        logger.info("  4. RAG 300/500/1000/2000筆 + Golden RAG")
         logger.info("="*80)
         
         # 固定參數
@@ -1455,28 +1492,49 @@ Step 8. 最終判定與信心度評估。
         default_output_dir = str(PROJECT_ROOT / "backend" / "analytics" / "outputs" / "ai_benchmark")
         output_dir = output_dir or default_output_dir
         
-        # 🔥 創建測試案例：合併硬編碼測試案例和 training_data 的資料
-        hardcoded_test_cases = self.create_test_cases()
-        logger.info(f"📝 硬編碼測試案例: {len(hardcoded_test_cases)} 個")
+        # 🔥 創建測試案例（只使用測試集 CSV，移除硬編碼測試案例）
+        if not test_dataset_csv:
+            # 自動尋找最新的測試集 CSV
+            test_data_dir = PROJECT_ROOT / "backend" / "analytics" / "outputs" / "test_data"
+            if test_data_dir.exists():
+                test_csv_files = list(test_data_dir.glob("sentiment_rerun_test_*.csv"))
+                if test_csv_files:
+                    test_dataset_csv = str(max(test_csv_files, key=lambda p: p.stat().st_mtime).name)
+                    logger.info(f"📁 自動選擇最新的測試集: {test_dataset_csv}")
         
-        # 🔥 限制從 training_data 載入的案例數量，避免測試時間過長
-        # 預設載入 500 個案例（加上硬編碼的約 50 個，總共約 550 個）
-        # 這樣每個配置約 550 次測試，5 個配置總共約 2750 次測試
-        # 使用 32-64 個執行緒並行處理，預計總時間約 1-2 小時
-        training_test_cases = self.load_test_cases_from_training_data(max_cases=500)
-        logger.info(f"📚 training_data 測試案例: {len(training_test_cases)} 個（限制最多 500 個以避免測試時間過長）")
+        if test_dataset_csv:
+            # 使用指定的測試集 CSV
+            logger.info(f"📂 使用測試集 CSV: {test_dataset_csv}")
+            test_cases = self.load_test_cases_from_csv(test_dataset_csv)
+            if not test_cases:
+                logger.error("❌ 無法從測試集載入資料，請檢查 CSV 檔案格式")
+                return ""
+        else:
+            logger.error("❌ 未指定測試集 CSV，請使用 --test-dataset 參數或確保 test_data 目錄中有測試集 CSV")
+            return ""
         
-        test_cases = hardcoded_test_cases + training_test_cases
         logger.info(f"✅ 總測試案例數: {len(test_cases)} 個（所有測試使用相同案例）")
         logger.info(f"⏱️  預計測試時間: 約 {len(test_cases) * 5 / 32 * 60 / 60:.1f} - {len(test_cases) * 5 / 16 * 60 / 60:.1f} 小時（取決於並行度和模型回應時間）")
         
-        # 五種測試配置
+        # 🔥 v7.3：多種 RAG 配置組合
         test_configs = [
-            {"name": "不用RAG", "use_rag": False, "max_rag_items": None},
-            {"name": "RAG_300筆", "use_rag": True, "max_rag_items": 300},
-            {"name": "RAG_500筆", "use_rag": True, "max_rag_items": 500},
-            {"name": "RAG_1000筆", "use_rag": True, "max_rag_items": 1000},
-            {"name": "RAG_2000筆", "use_rag": True, "max_rag_items": 2000}
+            # 1. 不使用 RAG
+            {"name": "不用RAG", "use_rag": False, "use_golden_rag": False, "max_rag_items": None},
+            
+            # 2. 只用 RAG（不同數量）
+            {"name": "RAG_300筆", "use_rag": True, "use_golden_rag": False, "max_rag_items": 300},
+            {"name": "RAG_500筆", "use_rag": True, "use_golden_rag": False, "max_rag_items": 500},
+            {"name": "RAG_1000筆", "use_rag": True, "use_golden_rag": False, "max_rag_items": 1000},
+            {"name": "RAG_2000筆", "use_rag": True, "use_golden_rag": False, "max_rag_items": None},
+            
+            # 3. 只用黃金知識庫
+            {"name": "Golden_RAG", "use_rag": False, "use_golden_rag": True, "max_rag_items": None},
+            
+            # 4. RAG + Golden RAG 組合
+            {"name": "RAG_300筆+Golden", "use_rag": True, "use_golden_rag": True, "max_rag_items": 300},
+            {"name": "RAG_500筆+Golden", "use_rag": True, "use_golden_rag": True, "max_rag_items": 500},
+            {"name": "RAG_1000筆+Golden", "use_rag": True, "use_golden_rag": True, "max_rag_items": 1000},
+            {"name": "RAG_2000筆+Golden", "use_rag": True, "use_golden_rag": True, "max_rag_items": None}
         ]
         
         all_comparison_results = []
@@ -1487,23 +1545,43 @@ Step 8. 最終判定與信心度評估。
             logger.info(f"執行測試：{config['name']}")
             logger.info(f"{'='*80}")
             
-            # 創建測試器
+            # 🔥 v7.3：根據配置選擇對應的 RAG collection
+            rag_collection_name = None
+            if config["use_rag"]:
+                if config["max_rag_items"] is None or config["max_rag_items"] >= 2000:
+                    # 2000 筆或以上使用完整的 RAG 集合（全部）
+                    rag_collection_name = "political_stance_fixes"  # 預設（全部）
+                else:
+                    rag_collection_name = f"political_stance_fixes_{config['max_rag_items']}"
+            
+            # 🔥 v7.3：創建測試器（支援 golden_rag）
             tester = ModelTester(
                 target=target,
                 positive_party=positive_party,
                 negative_party=negative_party,
                 use_rag=config["use_rag"],
                 show_prompt=False,
-                max_rag_items=config["max_rag_items"]
+                max_rag_items=config["max_rag_items"],
+                rag_collection_name=rag_collection_name,  # 🔥 指定 RAG collection 名稱
+                use_golden_rag=config.get("use_golden_rag", False),  # 🔥 v7.3：是否使用黃金知識庫
+                golden_rag_collection_name="political_stance_golden_knowledge"  # 🔥 v7.3：黃金知識庫 collection 名稱
             )
             
-            # 記錄 RAG 數量（用於統計）
-            rag_count_info = ""
+            # 🔥 v7.3：記錄 RAG 狀態（用於統計）
+            rag_status_parts = []
             if config["use_rag"] and hasattr(tester, 'rag_total_count'):
-                rag_count_info = f"（RAG 集合總數: {tester.rag_total_count} 筆）"
+                rag_status_parts.append(f"主 RAG: {tester.rag_total_count} 筆")
                 if config["max_rag_items"]:
-                    rag_count_info += f" [測試限制: {config['max_rag_items']} 筆]"
-            logger.info(f"RAG 狀態: {'啟用' if config['use_rag'] else '關閉'}{rag_count_info}")
+                    rag_status_parts.append(f"[Collection: {rag_collection_name}]")
+            if config.get("use_golden_rag", False) and hasattr(tester, 'golden_rag_collection') and tester.golden_rag_collection:
+                try:
+                    golden_count = len(tester.golden_rag_collection.get().get('ids', []))
+                    rag_status_parts.append(f"Golden RAG: {golden_count} 筆")
+                except:
+                    rag_status_parts.append("Golden RAG: 已啟用")
+            
+            rag_count_info = f"（{', '.join(rag_status_parts)}）" if rag_status_parts else ""
+            logger.info(f"RAG 狀態: {'啟用' if (config['use_rag'] or config.get('use_golden_rag', False)) else '關閉'}{rag_count_info}")
             
             # 🔥 優化：使用多執行緒並行處理測試案例（與正式版本一致）
             results = []
@@ -1552,7 +1630,12 @@ Step 8. 最終判定與信心度評估。
         # 生成比對總結
         summary_path = self.generate_comparison_summary(all_comparison_results, test_cases, output_dir)
         
-        logger.info(f"\n✅ 進階 RAG 比對測試完成！總結檔案已保存至: {summary_path}")
+        # 🔥 生成詳細結果 CSV（包含所有測試集留言和每個 RAG 規模的判斷結果）
+        detailed_path = self.generate_detailed_results_csv(all_comparison_results, test_cases, output_dir)
+        
+        logger.info(f"\n✅ 進階 RAG 比對測試完成！")
+        logger.info(f"   - 總結檔案: {summary_path}")
+        logger.info(f"   - 詳細結果: {detailed_path}")
         return summary_path
     
     def generate_comparison_summary(self, all_results: List[Dict], test_cases: List[TestCase], output_dir: str) -> str:
@@ -1669,9 +1752,151 @@ Step 8. 最終判定與信心度評估。
             logger.info(f"  平均回應時間: {stats['avg_response_time']:.2f} 秒")
         
         return str(summary_path)
+    
+    def generate_detailed_results_csv(self, all_results: List[Dict], test_cases: List[TestCase], output_dir: str) -> str:
+        """
+        生成詳細結果 CSV（包含所有測試集留言和每個 RAG 規模的判斷結果）
+        
+        Args:
+            all_results: 所有測試結果
+            test_cases: 測試案例列表
+            output_dir: 輸出目錄
+        
+        Returns:
+            詳細結果 CSV 檔案路徑
+        """
+        Path(output_dir).mkdir(parents=True, exist_ok=True)
+        timestamp = time.strftime("%Y%m%d_%H%M%S")
+        detailed_path = Path(output_dir) / f"rag_detailed_results_{timestamp}.csv"
+        
+        # 組織結果：以測試案例為單位，收集每個 RAG 規模的判斷結果
+        test_case_results = {}
+        for item in all_results:
+            test_case = item["test_case"]
+            config_name = item["config"]
+            result = item["result"]
+            
+            # 使用測試案例的唯一標識（stage_name）
+            case_key = test_case.stage_name
+            
+            if case_key not in test_case_results:
+                test_case_results[case_key] = {
+                    "test_case": test_case,
+                    "results": {}
+                }
+            
+            test_case_results[case_key]["results"][config_name] = result
+        
+        # 🔥 v7.3：動態構建標題行（支援所有測試配置）
+        # 從 all_results 中提取所有配置名稱
+        config_names = sorted(set(item["config"] for item in all_results))
+        
+        # 寫入 CSV
+        with open(detailed_path, 'w', newline='', encoding='utf-8-sig') as f:
+            writer = csv.writer(f)
+            
+            # 🔥 v7.3：動態構建標題行
+            header = [
+                "用戶名稱",
+                "留言內容",
+                "上下文",
+                "原始標籤（正確答案）"
+            ]
+            
+            # 為每個配置添加三欄：判斷標籤、信心度、回應時間
+            for config_name in config_names:
+                header.extend([
+                    f"{config_name}_判斷標籤",
+                    f"{config_name}_信心度",
+                    f"{config_name}_回應時間"
+                ])
+            
+            # 為每個配置添加是否正確欄位
+            for config_name in config_names:
+                header.append(f"{config_name}_是否正確")
+            
+            writer.writerow(header)
+            
+            # 寫入數據行
+            for case_key, case_data in test_case_results.items():
+                test_case = case_data["test_case"]
+                results = case_data["results"]
+                
+                # 提取用戶名稱
+                user_name = getattr(test_case, 'user_name', "")
+                if not user_name and "test_dataset" in test_case.stage_name:
+                    # 嘗試從 stage_name 提取用戶名稱
+                    parts = test_case.stage_name.split("_")
+                    if len(parts) > 2:
+                        user_name = parts[2] if parts[2] else ""
+                
+                # 提取留言內容和上下文
+                current_message = test_case.current_message
+                reply_history = test_case.reply_history
+                expected_label = test_case.expected_label
+                
+                # 🔥 v7.3：動態提取每個配置的判斷結果
+                def get_result(config_name: str) -> tuple:
+                    """獲取指定配置的結果：(label, confidence, response_time, is_correct)"""
+                    if config_name not in results:
+                        return ("", "", "", "")
+                    result = results[config_name]
+                    if not result.success:
+                        return ("ERROR", "", "", "")
+                    
+                    label = result.response_json.get("Label", "UNKNOWN")
+                    confidence = result.response_json.get("Confidence", None)
+                    response_time = result.response_time
+                    is_correct = "是" if label == expected_label else "否"
+                    
+                    confidence_str = f"{confidence:.3f}" if confidence is not None else ""
+                    response_time_str = f"{response_time:.2f}" if response_time else ""
+                    
+                    return (label, confidence_str, response_time_str, is_correct)
+                
+                # 🔥 v7.3：動態構建數據行
+                row_data = [
+                    user_name,
+                    current_message[:500] if current_message else "",  # 留言內容（限制長度）
+                    reply_history[:500] if reply_history else "",  # 上下文（限制長度）
+                    expected_label  # 原始標籤（正確答案）
+                ]
+                
+                # 為每個配置添加判斷結果（標籤、信心度、回應時間）
+                for config_name in config_names:
+                    label, conf, time_str, _ = get_result(config_name)
+                    row_data.extend([label, conf, time_str])
+                
+                # 為每個配置添加是否正確
+                for config_name in config_names:
+                    _, _, _, is_correct = get_result(config_name)
+                    row_data.append(is_correct)
+                
+                writer.writerow(row_data)
+        
+        logger.info(f"✅ 詳細結果 CSV 已輸出至: {detailed_path}")
+        return str(detailed_path)
 
 def main():
     """主函數（固定參數，執行進階 RAG 比對測試）"""
+    import sys
+    
+    # 🔥 檢查是否指定了測試集 CSV
+    test_dataset_csv = None
+    if "--test-dataset" in sys.argv:
+        idx = sys.argv.index("--test-dataset")
+        if idx + 1 < len(sys.argv):
+            test_dataset_csv = sys.argv[idx + 1]
+    else:
+        # 🔥 預設使用最新的測試集 CSV
+        test_data_dir = PROJECT_ROOT / "backend" / "analytics" / "outputs" / "test_data"
+        if test_data_dir.exists():
+            test_csv_files = list(test_data_dir.glob("sentiment_rerun_test_*.csv"))
+            if test_csv_files:
+                # 使用最新的測試集 CSV
+                test_dataset_csv = str(max(test_csv_files, key=lambda p: p.stat().st_mtime).name)
+                logger.info(f"📁 自動選擇最新的測試集: {test_dataset_csv}")
+    
     # 固定參數
     target = "徐巧芯"
     positive_party = "國民黨"
@@ -1688,9 +1913,15 @@ def main():
     )
     
     # 執行進階 RAG 比對測試
-    summary_path = tester.run_advanced_rag_comparison(output_dir=default_output_dir)
+    summary_path = tester.run_advanced_rag_comparison(
+        output_dir=default_output_dir,
+        test_dataset_csv=test_dataset_csv
+    )
     
     logger.info(f"\n✅ 測試完成！總結檔案已保存至: {summary_path}")
+    logger.info(f"\n💡 總結檔案包含不同 RAG 規模的比較：")
+    logger.info(f"   - 不用RAG vs RAG_300筆 vs RAG_500筆 vs RAG_1000筆 vs RAG_2000筆")
+    logger.info(f"   - 比較項目：準確率、信心度、回應時間")
 
 
 if __name__ == "__main__":

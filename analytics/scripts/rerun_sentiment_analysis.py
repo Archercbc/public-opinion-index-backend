@@ -309,7 +309,9 @@ class SentimentRerunAnalyzer:
                 "new_emotion": result.get("Emotion"),
                 "new_reasoning": result.get("Reasoning", ""),
                 "confidence": result.get("Confidence", None),
-                "similarity": similarity
+                "similarity": similarity,
+                "context": context,
+                "current_message": current_message  # 🔥 新增：當前留言內容和上下文
             }
             
         except Exception as e:
@@ -501,17 +503,136 @@ class SentimentRerunAnalyzer:
         emotion_match = (old_emotion == new_emotion) if old_emotion and new_emotion else False
         return label_match and emotion_match
     
-    def run(self, auto_adopt_threshold: float = 0.95, similarity_threshold: float = 0.95):
+    def export_test_dataset_csv(self, test_comments: List[Dict[str, Any]], suffix: str = "test") -> str:
         """
-        執行重新判斷流程（整合自動採納機制）
+        輸出測試集 CSV（格式與訓練集相同，但只有人工標籤）
+        
+        Args:
+            test_comments: 測試集留言列表（包含 comment 和 result）
+            suffix: 檔案名稱後綴
+        
+        Returns:
+            CSV 檔案路徑
+        """
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        filename = f"sentiment_rerun_{suffix}_{timestamp}.csv"
+        filepath = OUTPUT_DIR / filename
+        
+        with open(filepath, 'w', newline='', encoding='utf-8-sig') as f:
+            writer = csv.writer(f)
+            
+            # 寫入標題行（與訓練集格式相同）
+            writer.writerow([
+                "用戶名稱",
+                "留言內容",
+                "上下文",
+                "原始情感標籤",
+                "判斷後情感標籤",
+                "人工修正後情感標籤",
+                "AI判斷原因",
+                "信心度",
+                "相似度",
+                "已自動存入RAG"
+            ])
+            
+            # 寫入數據行（只包含人工標籤，不包含 AI 判斷）
+            for item in test_comments:
+                comment = item["comment"]
+                result = item.get("result", {})
+                
+                # 支援多種可能的欄位結構
+                old_sentiment = comment.get("ai_sentiment", {})
+                if isinstance(old_sentiment, dict):
+                    old_label = (old_sentiment.get("Label", "") or 
+                               comment.get("Label", "") or 
+                               comment.get("情感標籤", ""))
+                else:
+                    old_label = comment.get("Label", "") or comment.get("情感標籤", "")
+                
+                # 🔥 測試集：只使用人工標籤（原始標籤），不包含 AI 判斷
+                manual_label = old_label  # 人工標籤（原始標籤）
+                
+                # 提取留言內容和上下文
+                user_name = comment.get("user_name", "")
+                message_content = comment.get("combined_content", "")
+                current_comment = None
+                
+                if not message_content and comment.get("comments_history"):
+                    comments_history = comment.get("comments_history", [])
+                    if isinstance(comments_history, list) and len(comments_history) > 0:
+                        current_comment = comments_history[-1]
+                        if isinstance(current_comment, dict):
+                            message_content = current_comment.get("content", "")
+                
+                # 構建上下文
+                context_parts = []
+                if current_comment is None and comment.get("comments_history"):
+                    comments_history = comment.get("comments_history", [])
+                    if isinstance(comments_history, list) and len(comments_history) > 0:
+                        current_comment = comments_history[-1]
+                
+                if current_comment and isinstance(current_comment, dict):
+                    reply_chain = current_comment.get("reply_chain", [])
+                    if reply_chain and isinstance(reply_chain, list):
+                        for chain_item in reply_chain:
+                            if isinstance(chain_item, dict):
+                                chain_user = chain_item.get("user", "")
+                                chain_content = chain_item.get("content", "")
+                                if chain_user and chain_content:
+                                    context_parts.append(f"[{chain_user}: {chain_content}]")
+                    else:
+                        parent_user = current_comment.get("parent_user")
+                        parent_content = current_comment.get("parent_content")
+                        if parent_user and parent_content:
+                            context_parts.append(f"[{parent_user}: {parent_content}]")
+                
+                if not context_parts and comment.get("layered_comments"):
+                    layered_comments = comment.get("layered_comments")
+                    if isinstance(layered_comments, list):
+                        for layer in layered_comments:
+                            if isinstance(layer, dict):
+                                parent_user = layer.get("parent_user")
+                                parent_content = layer.get("parent_content")
+                                if parent_user and parent_content:
+                                    context_parts.append(f"[{parent_user}: {parent_content}]")
+                
+                context = " → ".join(context_parts) if context_parts else ""
+                
+                # 測試集：不包含 AI 判斷結果，只保留人工標籤
+                writer.writerow([
+                    user_name,
+                    message_content[:1000] if message_content else "",
+                    context[:1000] if context else "",
+                    old_label,  # 原始情感標籤
+                    manual_label,  # 判斷後情感標籤（使用人工標籤）
+                    manual_label,  # 人工修正後情感標籤（使用人工標籤）
+                    "",  # AI判斷原因（測試集不包含）
+                    "",  # 信心度（測試集不包含）
+                    "",  # 相似度（測試集不包含）
+                    "否"  # 已自動存入RAG（測試集不存入）
+                ])
+        
+        logger.info(f"✅ 測試集已輸出至: {filepath} (共 {len(test_comments)} 筆)")
+        return str(filepath)
+    
+    def run(self, auto_adopt_threshold: float = 0.95, similarity_threshold: float = 0.95, 
+            test_dataset_size: int = 300, test_only: bool = False):
+        """
+        執行重新判斷流程（整合自動採納機制 + 測試集輸出）
         
         Args:
             auto_adopt_threshold: 自動採納的信心度門檻（預設：0.95）
             similarity_threshold: 自動採納的相似度門檻（預設：0.95）
+            test_dataset_size: 測試集大小（預設：300 筆）
+            test_only: 是否只輸出測試集（True：只輸出測試集，False：輸出訓練集和測試集）
         """
         logger.info("="*80)
-        logger.info("開始重新判斷情感標籤（使用 v5 提示詞 + 自動採納機制）")
-        logger.info(f"自動採納門檻：信心度 >= {auto_adopt_threshold}, 相似度 >= {similarity_threshold}")
+        if test_only:
+            logger.info("開始提取測試集（只輸出測試集 CSV）")
+        else:
+            logger.info("開始重新判斷情感標籤（使用 v5 提示詞 + 自動採納機制 + 測試集輸出）")
+            logger.info(f"自動採納門檻：信心度 >= {auto_adopt_threshold}, 相似度 >= {similarity_threshold}")
+        logger.info(f"測試集大小：{test_dataset_size} 筆")
         logger.info("="*80)
         
         # 1. 讀取已判斷的留言
@@ -521,16 +642,45 @@ class SentimentRerunAnalyzer:
             logger.warning("⚠️ 沒有找到已判斷的留言")
             return
         
-        # 2. 重新判斷並分類
-        logger.info(f"\n開始重新判斷 {len(comments)} 筆留言...")
+        # 🔥 2. 隨機選取測試集（在重新判斷前選取，確保測試集不進入 RAG）
+        import random
+        random.seed(42)  # 確保可重現
+        shuffled_comments = comments.copy()
+        random.shuffle(shuffled_comments)
+        
+        test_dataset = shuffled_comments[:min(test_dataset_size, len(shuffled_comments))]
+        training_comments = shuffled_comments[min(test_dataset_size, len(shuffled_comments)):]
+        
+        logger.info(f"\n📊 資料分離：")
+        logger.info(f"   - 測試集：{len(test_dataset)} 筆（不進入 RAG，只用於測試）")
+        if not test_only:
+            logger.info(f"   - 訓練集：{len(training_comments)} 筆（可進入 RAG）")
+        
+        # 🔥 如果只輸出測試集，跳過訓練集處理
+        if test_only:
+            # 準備測試集資料（不重新判斷，只使用原始標籤）
+            test_dataset_results = []
+            for comment in test_dataset:
+                test_dataset_results.append({
+                    "comment": comment,
+                    "result": {}  # 測試集不包含 AI 判斷結果
+                })
+            
+            # 輸出測試集 CSV
+            test_csv_path = self.export_test_dataset_csv(test_dataset_results, suffix="test")
+            logger.info(f"\n✅ 測試集（{len(test_dataset_results)} 筆，只有人工標籤）已輸出至: {test_csv_path}")
+            return
+        
+        # 3. 重新判斷訓練集並分類
+        logger.info(f"\n開始重新判斷訓練集 {len(training_comments)} 筆留言...")
         high_confidence_results = []  # 🔥 高信心度（自動加入 RAG）
         low_confidence_results = []  # 🔥 低信心度（需要人工審核）
         auto_adopted_count = 0
         processed = 0
         
-        for i, comment in enumerate(comments, 1):
+        for i, comment in enumerate(training_comments, 1):
             if i % 100 == 0:
-                logger.info(f"已處理 {i}/{len(comments)} 筆...")
+                logger.info(f"已處理 {i}/{len(training_comments)} 筆...")
             
             # 重新判斷
             result = self.rerun_analysis(comment)
@@ -543,49 +693,39 @@ class SentimentRerunAnalyzer:
             similarity = result.get("similarity", 0.0)
             new_label = result.get("new_label", "")
             
-            # 🔥 判斷是否應該自動採納
+            # 🔥 提取上下文和當前留言（用於歧義檢查）
+            current_message = result.get("current_message", "")
+            context = result.get("context", "")
+            user_name = comment.get("user_name", "")
+            
+            # 🔥 判斷是否應該自動採納（增強版：包含語意歧義處理）
             should_auto_adopt = self.analyzer.should_auto_adopt(
                 confidence=confidence,
                 similarity=similarity,
+                message=current_message,
+                context=context,
+                current_label=new_label,
+                user_id=user_name,
                 confidence_threshold=auto_adopt_threshold,
                 similarity_threshold=similarity_threshold
             )
             
             # 🔥 跳過 UNKNOWN 標籤（不存入 RAG）
             if new_label == "UNKNOWN":
-                logger.debug(f"⚠️  跳過 UNKNOWN 標籤：{comment.get('user_name', 'unknown')}")
+                logger.debug(f"⚠️  跳過 UNKNOWN 標籤：{user_name}")
                 continue
             
             if should_auto_adopt and new_label in ["POSITIVE", "NEGATIVE"]:
                 # 高信心度 → 自動存入 RAG
                 try:
-                    # 提取上下文和當前留言
-                    current_message = comment.get("combined_content", "")
-                    context = ""
-                    
-                    if comment.get("comments_history"):
-                        comments_history = comment.get("comments_history", [])
-                        if isinstance(comments_history, list) and len(comments_history) > 0:
-                            last_comment = comments_history[-1]
-                            if isinstance(last_comment, dict):
-                                current_message = last_comment.get("content", "")
-                            
-                            # 構建上下文
-                            context_parts = []
-                            if len(comments_history) > 1:
-                                for cmt in comments_history[:-1]:
-                                    if isinstance(cmt, dict):
-                                        content = cmt.get("content", "")
-                                        if content:
-                                            context_parts.append(content)
-                            context = "\n".join(context_parts) if context_parts else ""
-                    
-                    # 存入 RAG
+                    # 存入 RAG（增強版：包含 user_id 和 confidence）
                     self.analyzer.save_correction(
                         context=context,
                         message=current_message,
                         correct_label=new_label,
-                        reason=result.get("new_reasoning", "")
+                        reason=result.get("new_reasoning", ""),
+                        user_id=user_name,
+                        confidence=confidence
                     )
                     
                     auto_adopted_count += 1
@@ -617,11 +757,20 @@ class SentimentRerunAnalyzer:
             if i % 10 == 0:
                 time.sleep(0.5)
         
-        # 3. 輸出兩個 CSV
-        logger.info(f"\n處理完成！共處理 {processed} 筆")
+        # 🔥 4. 準備測試集資料（不重新判斷，只使用原始標籤）
+        test_dataset_results = []
+        for comment in test_dataset:
+            test_dataset_results.append({
+                "comment": comment,
+                "result": {}  # 測試集不包含 AI 判斷結果
+            })
+        
+        # 5. 輸出 CSV
+        logger.info(f"\n處理完成！共處理 {processed} 筆訓練集")
         logger.info(f"   - 自動存入 RAG：{auto_adopted_count} 筆（高信心度）")
         logger.info(f"   - 需要人工審核：{len(low_confidence_results)} 筆（低信心度）")
         
+        # 輸出訓練集 CSV
         if high_confidence_results:
             high_csv_path = self.export_to_csv(high_confidence_results, suffix="high_confidence", include_all=True)
             logger.info(f"\n✅ 高信心度案例（已自動存入 RAG）已輸出至: {high_csv_path}")
@@ -629,16 +778,28 @@ class SentimentRerunAnalyzer:
         if low_confidence_results:
             low_csv_path = self.export_to_csv(low_confidence_results, suffix="low_confidence", include_all=True)
             logger.info(f"✅ 低信心度案例（需要人工審核）已輸出至: {low_csv_path}")
-            logger.info("\n💡 建議：")
-            logger.info("   1. 檢查低信心度 CSV，人工確認並修正「人工修正後情感標籤」欄位")
-            logger.info("   2. 使用 user_impact_audit.py --train 將確認後的案例存入 RAG")
+        
+        # 🔥 輸出測試集 CSV（格式相同，但只有人工標籤）
+        if test_dataset_results:
+            test_csv_path = self.export_test_dataset_csv(test_dataset_results, suffix="test")
+            logger.info(f"✅ 測試集（{len(test_dataset_results)} 筆，只有人工標籤）已輸出至: {test_csv_path}")
+        
+        logger.info("\n💡 建議：")
+        logger.info("   1. 檢查低信心度 CSV，人工確認並修正「人工修正後情感標籤」欄位")
+        logger.info("   2. 確認測試集 CSV 的「人工修正後情感標籤」欄位是否正確")
+        logger.info("   3. 使用 user_impact_audit.py 將確認後的訓練案例存入 RAG")
         
         if not high_confidence_results and not low_confidence_results:
-            logger.info("⚠️ 沒有成功處理任何案例")
+            logger.info("⚠️ 沒有成功處理任何訓練案例")
 
 
 def main():
     """主函數（固定參數：專門重跑分析）"""
+    import sys
+    
+    # 🔥 檢查是否只輸出測試集
+    test_only = "--test-only" in sys.argv or "-t" in sys.argv
+    
     # 固定參數
     per_legislator = 10
     model_name = "qwen2.5:14b"
@@ -646,6 +807,7 @@ def main():
     include_all = True
     auto_adopt_threshold = 0.95
     similarity_threshold = 0.95
+    test_dataset_size = 300  # 🔥 測試集大小
     
     analyzer = SentimentRerunAnalyzer(
         per_legislator=per_legislator,
@@ -656,7 +818,9 @@ def main():
     
     analyzer.run(
         auto_adopt_threshold=auto_adopt_threshold,
-        similarity_threshold=similarity_threshold
+        similarity_threshold=similarity_threshold,
+        test_dataset_size=test_dataset_size,
+        test_only=test_only
     )
 
 
