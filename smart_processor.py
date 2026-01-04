@@ -58,7 +58,7 @@ class SmartDataProcessor:
         try:
             # 強制使用本地MongoDB，不使用Atlas
             mongo_uri = 'mongodb://localhost:27017/'
-            db_name = 'legislator_recall'
+            db_name = 'test_recall'
             
             logger.info(f"🔗 SmartProcessor連接本地MongoDB: {mongo_uri}")
             
