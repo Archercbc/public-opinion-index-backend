@@ -1,0 +1,6 @@
+pymongo
+selenium
+webdriver-manager
+ollama
+pandas
+matplotlib
