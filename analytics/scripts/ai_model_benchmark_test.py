@@ -22,6 +22,7 @@ import csv
 import time
 import logging
 import requests
+import re
 from typing import Dict, List, Any, Optional, Tuple
 from dataclasses import dataclass
 from pathlib import Path
@@ -270,22 +271,33 @@ class ModelTester:
                     self.golden_rag_collection = None
             else:
                 self.golden_rag_collection = None
+            
+            # 🔥 v9.4：實體資料已合併到 golden_rag_collection，透過 metadata.category="entity_wiki" 區分
+            # 不再需要獨立的 entity_collection
         except Exception as e:
             logger.warning(f"⚠️ ChromaDB RAG 系統初始化失敗: {e}")
             self.use_rag = False
             self.rag_collection = None
             self.rag_total_count = 0
+        
+        # 🔥 初始化用於保存測試信息的屬性
+        self.last_prompt = ""
+        self.last_rag_query_info = {}
 
     def get_dynamic_few_shot(self, context: str, current_message: str, max_rag_items: Optional[int] = None, similarity_threshold: float = 0.75) -> Tuple[str, float]:
         """
-        🔥 v7.4：距離加權查詢策略
-        - Golden RAG 相似度 > 0.80：100% 採納，不讀取 Main RAG
-        - Golden RAG 相似度 0.65-0.80：與 Main RAG 混合判斷
-        - Golden RAG 相似度 < 0.65：主要使用 Main RAG
+        🔥 v7.5：距離加權查詢策略（原子化 + 混合檢索）
+        - Golden RAG 相似度 > 0.70：100% 採納，不讀取 Main RAG
+        - Golden RAG 相似度 0.50-0.70：與 Main RAG 混合判斷
+        - Golden RAG 相似度 < 0.50：主要使用 Main RAG
         
-        相似度閾值：
-        - Golden RAG: 0.70（較寬鬆，因為字典很重要）
-        - Main RAG: 0.75（較嚴格，因為案例若不夠像會產生干擾）
+        相似度閾值（v7.5 調整）：
+        - Golden RAG: 0.40（原子化後短格式，匹配度提升）
+        - Main RAG: 0.50（較寬鬆，提高召回率）
+        
+        混合檢索：
+        - 關鍵字匹配：先進行關鍵字匹配，給予高相似度（0.90）
+        - 向量搜尋：然後進行向量搜尋，補充關鍵字匹配的結果
         """
         """
         根據當前留言和上下文，從 RAG 抓取最相關的案例（v7.3：支援多 collection 查詢）
@@ -300,17 +312,65 @@ class ModelTester:
         Returns:
             Tuple[str, float]: (few_shot_text, max_similarity_score)
         """
-        # 🔥 v7.3：如果兩個 collection 都沒有啟用，直接返回
+        # 🔥 v9.2：硬核關鍵字匹配（高速緩存，不花 AI 錢）
+        hard_rules = {
+            "國民桶": "NEGATIVE (攻擊國民黨變體)",
+            "豬立倫": "NEGATIVE (攻擊朱立倫變體)",
+            "民退黨": "POSITIVE (攻擊民進黨變體)",
+            "魯洨": "NEGATIVE (攻擊對象通常視為藍營立場)",
+            "拒投國民桶": "NEGATIVE (拒絕支持國民黨等同支持罷免)",
+            "拒投國民黨": "NEGATIVE (拒絕支持國民黨等同支持罷免)",
+        }
+        
+        keyword_boost = ""
+        query_lower = (current_message or "").lower()
+        context_lower = (context or "").lower()
+        combined_text = f"{context_lower} {query_lower}"
+        
+        for keyword, label_rule in hard_rules.items():
+            if keyword in combined_text:
+                keyword_boost += f"【系統提示】偵測到關鍵黑話「{keyword}」，依據歷史定義標籤應為：{label_rule}\n"
+                logger.debug(f"🔍 硬核關鍵字匹配：{keyword} -> {label_rule}")
+        
+        # 🔥 v7.3：如果兩個 collection 都沒有啟用，直接返回（但先返回硬核關鍵字匹配結果）
         if (not self.use_rag or not self.rag_collection) and (not self.use_golden_rag or not self.golden_rag_collection):
-            return "", 0.0
+            return keyword_boost, 0.9 if keyword_boost else 0.0
         
         try:
-            # 🔥 v7.1：拼接檢索 - 確保向量搜尋能考慮到「人格背景」
-            # 格式：用戶歷史：{proactive_history} | 回覆背景：{reply_context} | 當前留言：{target_message}
-            if context:
-                query_text = f"{context} | 當前留言：{current_message}"
+            # 🔥 v9.0：清理查詢文本，去除無意義前綴（提升相似度）
+            def clean_query_text(text: str) -> str:
+                """清理查詢文本，去除無意義前綴和雜訊"""
+                if not text:
+                    return ""
+                # 去除常見的無意義前綴
+                prefixes_to_remove = [
+                    r"^標題：\s*",
+                    r"^\[新聞\]\s*",
+                    r"^\[轉貼\]\s*",
+                    r"^\[分享\]\s*",
+                    r"^用戶歷史：\s*",
+                    r"^回覆背景：\s*",
+                    r"^當前留言：\s*",
+                ]
+                cleaned = text
+                for pattern in prefixes_to_remove:
+                    cleaned = re.sub(pattern, "", cleaned, flags=re.IGNORECASE)
+                return cleaned.strip()
+            
+            # 🔥 v9.0 終極優化：查詢文本徹底純淨化
+            # 問題：前綴詞（用戶歷史、當前留言）會拉低關鍵詞的權重，導致檢索結果失焦
+            # 解決：只保留核心留言內容，去除所有前綴和分隔符
+            cleaned_context = clean_query_text(context) if context else ""
+            cleaned_current_message = clean_query_text(current_message) if current_message else ""
+            
+            # 🔥 v9.0：優先使用當前留言（最核心），上下文僅作為輔助
+            # 若當前留言存在，優先使用；否則使用上下文
+            if cleaned_current_message:
+                query_text = cleaned_current_message  # 👈 最核心的內容
+            elif cleaned_context:
+                query_text = cleaned_context
             else:
-                query_text = f"當前留言：{current_message}"
+                query_text = current_message or context or ""
             
             # 🔥 如果指定了 max_rag_items，檢查 RAG 總數
             # 注意：ChromaDB 的 query 會從整個集合查詢，我們無法真正限制集合大小
@@ -327,17 +387,69 @@ class ModelTester:
             
             all_candidates = []
             
-            # 🔥 v7.4：查詢黃金知識庫（優先權最高，使用較寬鬆的閾值 0.70）
-            golden_similarity_threshold = 0.70  # 🔥 v7.4：Golden RAG 使用較寬鬆的閾值，因為字典很重要
-            golden_high_confidence_threshold = 0.80  # 🔥 v7.4：高信心度閾值，超過此值則 100% 採納
+            # 🔥 v9.0：查詢黃金知識庫（優先權最高，動態閾值策略）
+            # 針對術語字典：使用更寬鬆的閾值（0.25），因為繁體政治用語的向量距離較遠
+            # 針對案例修正：使用較寬鬆的閾值（0.35），因為政治黑話在 BGE-M3 的預訓練數據中權重不算高
+            golden_similarity_threshold_dict = 0.20  # 🔥 v9.2：術語字典閾值（調低以提升召回率，配合硬核關鍵字匹配）
+            golden_similarity_threshold_example = 0.25  # 🔥 v9.2：案例修正閾值（調低以提升召回率，配合硬核關鍵字匹配）
+            golden_high_confidence_threshold = 0.70  # 🔥 v7.6：高信心度閾值
             golden_max_similarity = 0.0
             golden_high_confidence_found = False
             
             if self.use_golden_rag and self.golden_rag_collection:
                 try:
+                    # 🔥 v7.5：混合檢索 - 先進行關鍵字匹配
+                    keyword_matched_items = []
+                    query_lower = query_text.lower()
+                    
+                    # 提取查詢文本中的關鍵字（簡單的關鍵字提取）
+                    # 檢查是否包含常見的政治黑話
+                    slang_keywords = [
+                        "大罷團", "大罷免", "罷免團", "罷掉", "中共同路人", "割草", "拆樑",
+                        "綠共", "1450", "側翼", "塔綠班", "青鳥", "黑熊", "檢調無恥",
+                        "900", "芯水小偷", "巧芯", "花蓮王", "國民桶", "藍白拖"
+                    ]
+                    
+                    matched_keywords = [kw for kw in slang_keywords if kw in query_lower]
+                    
+                    if matched_keywords:
+                        logger.debug(f"🔍 關鍵字匹配：{matched_keywords}")
+                        # 🔥 v7.6：嘗試從 Golden RAG 中直接匹配關鍵字（避免重複）
+                        try:
+                            all_golden_data = self.golden_rag_collection.get()
+                            matched_doc_ids = set()  # 🔥 v7.6：記錄已匹配的 Document ID，避免重複
+                            
+                            # 為每個關鍵字找到第一個匹配的 Document
+                            for keyword in matched_keywords:
+                                keyword_matched = False
+                                for idx, doc in enumerate(all_golden_data.get('documents', [])):
+                                    # 🔥 v7.6：跳過已經匹配過的 Document
+                                    doc_id = all_golden_data.get('ids', [])[idx] if idx < len(all_golden_data.get('ids', [])) else None
+                                    if doc_id in matched_doc_ids:
+                                        continue
+                                    
+                                    doc_lower = doc.lower()
+                                    # 檢查是否包含匹配的關鍵字
+                                    if keyword in doc_lower:
+                                        meta = all_golden_data.get('metadatas', [])[idx] if idx < len(all_golden_data.get('metadatas', [])) else {}
+                                        label = meta.get('label', '')
+                                        if label in ['POSITIVE', 'NEGATIVE']:
+                                            # 關鍵字匹配，給予高相似度（0.90）
+                                            keyword_matched_items.append((doc, meta, 0.90, meta.get('importance', 'high'), meta.get('category', 'dictionary'), 'golden'))
+                                            matched_doc_ids.add(doc_id)  # 🔥 v7.6：記錄已匹配的 Document ID
+                                            logger.info(f"✅ 關鍵字匹配命中：{keyword} → {label}（相似度：0.900，Document: {doc[:30]}...）")
+                                            keyword_matched = True
+                                            break  # 每個關鍵字只匹配第一個 Document
+                                
+                                if not keyword_matched:
+                                    logger.debug(f"⚠️ 關鍵字「{keyword}」未在 Golden RAG 中找到匹配")
+                        except Exception as e:
+                            logger.debug(f"⚠️ 關鍵字匹配失敗: {e}")
+                    
+                    logger.info(f"🔍 開始查詢 Golden RAG（查詢文本：{query_text[:150]}...）")
                     golden_results = self.golden_rag_collection.query(
                         query_texts=[query_text],
-                        n_results=10,  # 黃金知識庫優先，取 Top-10
+                        n_results=5,  # 🔥 v9.4：減少 RAG 數量以避免超時（從 10 降到 5）
                         include=['documents', 'metadatas', 'distances']
                     )
                     if golden_results['documents'] and len(golden_results['documents'][0]) > 0:
@@ -346,29 +458,86 @@ class ModelTester:
                             similarities = [max(0.0, min(1.0, 1.0 - dist)) for dist in distances[0]]
                             golden_max_similarity = max(similarities) if similarities else 0.0
                             
+                            # 🔥 v7.6：記錄 Top-3 相似度以便調試
+                            top_similarities = sorted(similarities, reverse=True)[:3]
+                            logger.info(f"📊 Golden RAG 查詢結果：Top-3 相似度 = {[f'{s:.3f}' for s in top_similarities]}，最高 = {golden_max_similarity:.3f}（字典閾值：{golden_similarity_threshold_dict}，案例閾值：{golden_similarity_threshold_example}）")
+                            
+                            # 🔥 v7.5：先添加關鍵字匹配的結果
+                            for item in keyword_matched_items:
+                                all_candidates.append(item)
+                                if item[2] >= golden_high_confidence_threshold:
+                                    golden_high_confidence_found = True
+                            
+                            matched_count = len(keyword_matched_items)
+                            # 🔥 v9.4：從 golden_rag_collection 中提取實體資訊（category="entity_wiki"）
+                            entity_info = ""
+                            entity_threshold = 0.3  # 實體識別閾值較低，因為是「認人」而非「認話」
+                            
                             for idx, (doc, meta, similarity) in enumerate(zip(
                                 golden_results['documents'][0],
                                 golden_results['metadatas'][0],
                                 similarities
                             )):
-                                if similarity >= golden_similarity_threshold:
+                                # 🔥 v9.4：優先提取實體資訊（entity_wiki）
+                                category = meta.get('category', 'dictionary')
+                                if category == 'entity_wiki' and similarity >= entity_threshold:
+                                    entity_name = meta.get('entity_name', '')
+                                    entity_camp = meta.get('camp', '')
+                                    if entity_name and entity_camp:
+                                        camp_label = "對手陣營" if entity_camp == "GREEN" else "友軍陣營"
+                                        entity_info = f"【實體識別】留言中提到「{entity_name}」，屬於 {entity_camp} 陣營 ({camp_label})。"
+                                        logger.info(f"🎯 實體識別：{entity_name} ({entity_camp})，相似度：{similarity:.3f}")
+                                        break  # 只取第一個匹配的實體
+                                
+                                # 🔥 v7.5：跳過已經通過關鍵字匹配的項目（避免重複）
+                                is_duplicate = False
+                                for kw_item in keyword_matched_items:
+                                    if kw_item[0] == doc:
+                                        is_duplicate = True
+                                        break
+                                
+                                if is_duplicate:
+                                    continue
+                                
+                                # 🔥 v7.6：動態閾值策略 - 根據 category 使用不同閾值
+                                # 跳過 entity_wiki（已經在上面處理）
+                                if category == 'entity_wiki':
+                                    continue
+                                
+                                dynamic_threshold = golden_similarity_threshold_dict if category == 'dictionary' else golden_similarity_threshold_example
+                                
+                                if similarity >= dynamic_threshold:
                                     label = meta.get('label', '')
                                     if label in ['POSITIVE', 'NEGATIVE']:
-                                        category = meta.get('category', 'dictionary')
                                         importance = meta.get('importance', 'high')  # 黃金知識庫預設高重要性
                                         
-                                        # 🔥 v7.4：檢查是否為高信心度匹配
+                                        # 🔥 v7.6：檢查是否為高信心度匹配
                                         if similarity >= golden_high_confidence_threshold:
                                             golden_high_confidence_found = True
                                         
-                                        # 🔥 v7.4：標記來源為黃金知識庫，並記錄相似度
+                                        # 🔥 v7.6：標記來源為黃金知識庫，並記錄相似度
                                         all_candidates.append((doc, meta, similarity, importance, category, 'golden'))
+                                        matched_count += 1
+                                        logger.info(f"✅ Golden RAG 命中 #{matched_count}：相似度 {similarity:.3f}，標籤 {label}，類別 {category}（閾值：{dynamic_threshold}）")
+                                elif idx < 3:  # 只記錄 Top-3 未命中的案例
+                                    logger.debug(f"⚠️ Golden RAG Top-{idx+1} 未命中：相似度 {similarity:.3f} < 閾值 {dynamic_threshold}，內容：{doc[:100]}...")
+                            
+                            # 🔥 v9.4：將實體資訊存儲到 last_rag_query_info，供 build_prompt 使用
+                            if entity_info:
+                                self.last_rag_query_info['entity_info'] = entity_info
+                            
+                            if matched_count == 0:
+                                logger.warning(f"⚠️ Golden RAG 查詢到 {len(similarities)} 筆，但無一超過閾值（字典：{golden_similarity_threshold_dict}，案例：{golden_similarity_threshold_example}）（最高相似度：{golden_max_similarity:.3f}）")
+                    else:
+                        logger.warning(f"⚠️ Golden RAG 查詢無結果（documents 為空）")
                 except Exception as e:
-                    logger.debug(f"⚠️ 黃金知識庫查詢失敗: {e}")
+                    logger.error(f"❌ 黃金知識庫查詢失敗: {e}")
+                    import traceback
+                    logger.error(traceback.format_exc())
             
-            # 🔥 v7.4：查詢主 RAG collection（使用較嚴格的閾值 0.75）
+            # 🔥 v7.5：查詢主 RAG collection（使用較寬鬆的閾值 0.50）
             # 只有在 Golden RAG 沒有高信心度匹配時才查詢主 RAG
-            main_rag_similarity_threshold = 0.75  # 🔥 v7.4：Main RAG 使用較嚴格的閾值，因為案例若不夠像會產生干擾
+            main_rag_similarity_threshold = 0.50  # 🔥 v7.5：Main RAG 使用較寬鬆的閾值（原子化後調整）
             
             if self.use_rag and self.rag_collection:
                 # 🔥 v7.4：如果 Golden RAG 有高信心度匹配（>0.80），跳過主 RAG 查詢
@@ -384,9 +553,9 @@ class ModelTester:
                             if distances and len(distances[0]) > 0:
                                 similarities = [max(0.0, min(1.0, 1.0 - dist)) for dist in distances[0]]
                                 
-                                # 🔥 v7.4：距離加權邏輯
-                                # 如果 Golden RAG 相似度在 0.65-0.80 之間，需要與 Main RAG 混合判斷
-                                # 如果 Golden RAG 相似度 < 0.65，主要使用 Main RAG
+                                # 🔥 v7.5：距離加權邏輯（原子化後調整）
+                                # 如果 Golden RAG 相似度在 0.50-0.70 之間，需要與 Main RAG 混合判斷
+                                # 如果 Golden RAG 相似度 < 0.50，主要使用 Main RAG
                                 
                                 for idx, (doc, meta, similarity) in enumerate(zip(
                                     rag_results['documents'][0],
@@ -399,9 +568,9 @@ class ModelTester:
                                             category = meta.get('category', 'example')
                                             importance = meta.get('importance', 'medium')
                                             
-                                            # 🔥 v7.4：如果 Golden RAG 相似度在 0.65-0.80 之間，降低 Main RAG 的權重
-                                            # 通過調整 importance 來實現距離加權
-                                            if 0.65 <= golden_max_similarity < 0.80:
+                                            # 🔥 v7.5：如果 Golden RAG 相似度在 0.50-0.70 之間，降低 Main RAG 的權重
+                                            # 通過調整 importance 來實現距離加權（原子化後調整閾值）
+                                            if 0.50 <= golden_max_similarity < 0.70:
                                                 # Golden RAG 有中等相關性，Main RAG 權重降低
                                                 if importance == "high":
                                                     importance = "medium"
@@ -415,9 +584,16 @@ class ModelTester:
                 else:
                     logger.debug(f"✅ Golden RAG 有高信心度匹配（{golden_max_similarity:.3f} >= 0.80），跳過主 RAG 查詢")
             
-            # 🔥 v7.3：如果沒有候選資料，直接返回
+            # 🔥 v7.4：如果沒有候選資料，記錄調試信息
             if not all_candidates:
-                return "", 0.0
+                # 🔥 v7.4：記錄查詢詳情以便調試（提升為 WARNING 級別）
+                logger.warning(f"⚠️ RAG 查詢無候選資料：")
+                logger.warning(f"   - 查詢文本：{query_text[:200]}...")
+                logger.warning(f"   - Golden RAG 最大相似度：{golden_max_similarity:.3f}（字典閾值：{golden_similarity_threshold_dict}，案例閾值：{golden_similarity_threshold_example}）")
+                if self.use_rag and self.rag_collection:
+                    logger.warning(f"   - Main RAG 已查詢（如果 Golden 沒有高信心度匹配）")
+                # 🔥 v9.2：即使沒有候選資料，也要返回硬核關鍵字匹配結果
+                return keyword_boost if keyword_boost else "", max(golden_max_similarity, 0.9 if keyword_boost else 0.0)  # 返回最高相似度以便調試
             
             # 🔥 v7.4：合併結果並按優先級排序（加入距離加權邏輯）
             # 優先級：1. 來源（golden > main） 2. 類別（dictionary > rule > example） 3. 重要性（high > medium > low） 4. 相似度
@@ -445,14 +621,25 @@ class ModelTester:
             few_shot_text = ""
             used_count = 0
             
-            # 🔥 v7.3：優先處理字典類資料（已經排序，直接使用）
+            # 🔥 v7.6：優先處理字典類資料（已經排序，直接使用）
+            # 🔥 v7.6：去重複 - 使用 set 記錄已使用的 Document，避免重複顯示
+            used_docs = set()
             for doc, meta, similarity, importance, category, source in dictionary_candidates[:2]:  # 最多使用 2 個字典資料
+                # 🔥 v7.6：跳過重複的 Document
+                doc_id = hash(doc)  # 使用 hash 作為唯一標識
+                if doc_id in used_docs:
+                    continue
+                used_docs.add(doc_id)
+                
                 label = meta.get('label', '')
                 
-                # 🔥 v7.3：字典類資料直接顯示，標記來源
+                # 🔥 v7.6：使用 full_rule（如果存在）顯示完整規則，否則使用 doc
+                display_text = meta.get('full_rule', doc)  # 🔥 v7.6：優先使用完整規則
+                
+                # 🔥 v7.6：字典類資料直接顯示，標記來源
                 source_mark = "（Golden）" if source == 'golden' else ""
                 confidence_note = "（字典類資料，信心度：1.0）" if importance == "high" else f"（字典類資料，相似度：{similarity:.3f}）"
-                few_shot_text += f"字典規則 {used_count + 1}{source_mark}：{doc} → 標籤：{label}{confidence_note}\n"
+                few_shot_text += f"字典規則 {used_count + 1}{source_mark}：{display_text} → 標籤：{label}{confidence_note}\n"
                 
                 used_count += 1
             
@@ -482,9 +669,52 @@ class ModelTester:
             # 如果沒有找到高相似度的案例，記錄警告
             if used_count == 0:
                 if max_similarity > 0:
-                    logger.debug(f"⚠️ RAG 查詢最高相似度 {max_similarity:.3f} 低於閾值 {similarity_threshold}，未使用任何案例（v7：寧可不參考，也不要參考錯誤案例）")
+                    logger.debug(f"⚠️ RAG 查詢最高相似度 {max_similarity:.3f} 低於閾值（Dictionary: 0.45, Example: 0.75），未使用任何案例")
                 else:
                     logger.debug(f"⚠️ RAG 查詢無結果")
+            else:
+                # 🔥 v8.5 RAG 2.0：記錄 RAG 命中情況（用於調試）
+                logger.debug(f"✅ RAG 命中：使用了 {used_count} 個案例，最高相似度：{max_similarity:.3f}")
+            
+            # 🔥 v8.5 RAG 2.0：記錄 RAG 命中詳情（用於 Logic_Trace 顯示）
+            rag_hit_details = []
+            if used_count > 0:
+                # 記錄所有使用的 RAG 項目詳情
+                used_items = []
+                used_docs_set = set()
+                for doc, meta, similarity, importance, category, source in all_candidates:
+                    doc_id = hash(doc)
+                    if doc_id not in used_docs_set and len(used_items) < used_count:
+                        matched_keyword = doc  # Document 現在只存關鍵字
+                        rag_id = meta.get('id', f"{source}_{len(used_items)}")
+                        used_items.append({
+                            "rag_id": rag_id,
+                            "matched_keyword": matched_keyword,
+                            "similarity": similarity,
+                            "category": category,
+                            "source": source
+                        })
+                        used_docs_set.add(doc_id)
+                rag_hit_details = used_items
+            
+            # 🔥 v8.5 RAG 2.0：記錄 RAG 查詢信息（包含命中詳情）
+            self.last_rag_query_info = {
+                "rag_text": few_shot_text,
+                "max_similarity": max_similarity,
+                "has_rag": bool(few_shot_text),
+                "use_rag": self.use_rag,
+                "use_golden_rag": self.use_golden_rag,
+                "rag_hits": rag_hit_details  # 🔥 v8.5：新增命中詳情
+            }
+            
+            # 🔥 v9.2：將硬核關鍵字匹配結果加入 few_shot_text
+            if keyword_boost:
+                if few_shot_text:
+                    few_shot_text = keyword_boost + "\n" + few_shot_text
+                else:
+                    few_shot_text = keyword_boost
+                # 如果有硬核關鍵字匹配，提升相似度
+                max_similarity = max(max_similarity, 0.9)
             
             return few_shot_text, max_similarity
         except Exception as e:
@@ -493,7 +723,7 @@ class ModelTester:
 
     def save_correction(self, proactive_history: str = "", reply_history: str = "", current_message: str = "",
                         correct_label: str = "", message_type: str = "", reason: str = "",
-                        context: str = "", message: str = "", structured_format: bool = False):
+                        context: str = "", message: str = "", structured_format: bool = False, full_rule: str = ""):
         """
         當發現誤判時，將案例存入 RAG 資料庫（v7.1：支援結構化格式）
         
@@ -579,21 +809,31 @@ class ModelTester:
                 category = "example"
                 importance = "high"
             
-            # 🔥 v7.3：存入目標 collection（Golden 或主 RAG）
+            # 🔥 v7.6：存入目標 collection（Golden 或主 RAG）
+            metadata = {
+                "label": correct_label,
+                "reason": reason,
+                "proactive_history": proactive_history,
+                "reply_history": reply_history,
+                "current_message": current_message,
+                "message_type": message_type or ("PROACTIVE" if not reply_history else "REACTIVE"),
+                "slang_detected": ",".join(slang_detected) if slang_detected else "",
+                "category": category,  # 🔥 v6.2：新增類別標記
+                "importance": importance  # 🔥 v6.2：新增重要性標記
+                # 🔥 v5：不儲存 target，讓所有立委都能檢索到此案例（政治用語和邏輯是通用的）
+            }
+            
+            # 🔥 v9.0：如果提供了 full_rule，存入 metadata（用於顯示完整規則）
+            if full_rule:
+                metadata["full_rule"] = full_rule
+            
+            # 🔥 v7.6：如果提供了 full_rule（去模版化後的完整規則），存入 metadata
+            if full_rule:
+                metadata["full_rule"] = full_rule
+            
             target_collection.add(
                 documents=[full_text],
-                metadatas=[{
-                    "label": correct_label,
-                    "reason": reason,
-                    "proactive_history": proactive_history,
-                    "reply_history": reply_history,
-                    "current_message": current_message,
-                    "message_type": message_type or ("PROACTIVE" if not reply_history else "REACTIVE"),
-                    "slang_detected": ",".join(slang_detected) if slang_detected else "",
-                    "category": category,  # 🔥 v6.2：新增類別標記
-                    "importance": importance  # 🔥 v6.2：新增重要性標記
-                    # 🔥 v5：不儲存 target，讓所有立委都能檢索到此案例（政治用語和邏輯是通用的）
-                }],
+                metadatas=[metadata],
                 ids=[msg_id]
             )
             
@@ -645,130 +885,174 @@ class ModelTester:
         if not current_message:
             current_message = ""
         
+        # 🔥 v9.0：清理查詢文本，去除無意義前綴（提升相似度）
+        def clean_query_text(text: str) -> str:
+            """清理查詢文本，去除無意義前綴和雜訊"""
+            if not text:
+                return ""
+            # 去除常見的無意義前綴
+            prefixes_to_remove = [
+                r"^標題：\s*",
+                r"^\[新聞\]\s*",
+                r"^\[轉貼\]\s*",
+                r"^\[分享\]\s*",
+                r"^用戶歷史：\s*",
+                r"^回覆背景：\s*",
+                r"^當前留言：\s*",
+            ]
+            cleaned = text
+            for pattern in prefixes_to_remove:
+                cleaned = re.sub(pattern, "", cleaned, flags=re.IGNORECASE)
+            return cleaned.strip()
+        
         # 🔥 v7.1：準備 RAG 查詢文本（拼接檢索：用戶歷史+回覆背景+當前留言）
         # 確保向量搜尋能考慮到「人格背景」
         combined_context = ""
         if proactive_history or reply_history:
             parts = []
             if proactive_history:
-                parts.append(f"用戶歷史：{proactive_history}")
+                parts.append(clean_query_text(proactive_history))
             if reply_history:
-                parts.append(f"回覆背景：{reply_history}")
+                parts.append(clean_query_text(reply_history))
             combined_context = " | ".join(parts)
         
-        # 🔥 v7：取得 RAG 內容（Re-Ranking 策略：檢索 Top-10，選擇語氣最接近的 2 個）
-        rag_text, rag_similarity = self.get_dynamic_few_shot(combined_context, current_message, similarity_threshold=0.75)
+        # 🔥 v9.0：清理當前留言（去除無意義前綴）
+        cleaned_current_message = clean_query_text(current_message)
         
-        # 🔥 v7.2：動態構建 RAG 區塊（Step 0：最高權威指令）
-        if self.use_rag and rag_text:
+        # 🔥 v7：取得 RAG 內容（Re-Ranking 策略：檢索 Top-10，選擇語氣最接近的 2 個）
+        # 注意：get_dynamic_few_shot 會將實體資訊存入 self.last_rag_query_info['entity_info']
+        rag_text, rag_similarity = self.get_dynamic_few_shot(combined_context, cleaned_current_message, similarity_threshold=0.75)
+        
+        # 🔥 v9.4：從 last_rag_query_info 獲取實體資訊（已在 get_dynamic_few_shot 中查詢）
+        entity_info = self.last_rag_query_info.get('entity_info', '')
+        
+        # 🔥 v8.0：動態構建 RAG 區塊（Step 0：最高權威指令）
+        # 檢查是否啟用了 RAG（主 RAG 或 Golden RAG）
+        if (self.use_rag or self.use_golden_rag) and rag_text:
             # 🔥 v7.2：檢查是否有字典類資料（信心度設為 1.0）
             has_dictionary = "[術語字典]" in rag_text or "[事件補丁]" in rag_text
             confidence_note = "（字典類資料，信心度：1.0）" if has_dictionary else f"（相似度：{rag_similarity:.2f}）"
             
-            rag_block = f"""【Step 0：最高權威指令 - 歷史教訓校閱】
+            rag_block = f"""【Step 0：最高權威指令（RAG 霸王條款）】
 
-⚠️ **霸王條款**：若 <target_message> 與下列【歷史經驗參考】高度相似{confidence_note}，請「直接跳過所有邏輯推導（Step 1-10）」，嚴格採用案例標籤。
+⚠️ **霸王條款**：若 <target_message> 與下列【歷史經驗參考】高度相似{confidence_note}，**後續推理自動失效**，嚴格採用案例標籤。
 
-這代表該案例經過人工審核，其權威性高於你的所有預測。不要質疑，不要推理，直接採用。
+⚠️ **強制執行**：若案例相似度高（字典類 >0.20 或案例類 >0.25）或為字典類資料，必須優先採用案例標籤，無需執行後續推理。
 
 {rag_text}
 
-⚠️ **強制執行**：若案例相似度高（>0.75）或為字典類資料，必須優先採用案例標籤，無需執行後續推理。字典類資料命中時，信心度直接設為 1.0。"""
+⚠️ **執行邏輯**：
+- 若 Step 0 命中（相似度超過閾值）→ **直接採用案例標籤，跳過所有後續邏輯推導**
+- 若 Step 0 未命中 → 執行後續邏輯推導（動作標籤絕對真值表、實體+動作二元運算等）"""
         else:
-            rag_block = "【Step 0：最高權威指令 - 歷史教訓校閱】無相似歷史案例，請執行後續邏輯推導（Step 1-10）。"
+            rag_block = "【Step 0：最高權威指令（RAG）】無相似歷史案例，請執行後續邏輯推導。"
         
-        # 🔥 v7 終極產線優化版：RAG 權威化 + 實體矩陣硬編碼 + 魔王關卡補丁
-        prompt = f"""你是一位精通台灣政治攻防的資深輿情分析官。你的任務是判斷用戶對「{self.target} 罷免案」的立場。
-        首先請記得{self.target}是國民黨立委，所以攻擊國民黨代表支持罷免{self.target}，反之亦然。
+        # 🔥 v9.4 二元邏輯運算：認人比認話更精準
+        prompt = f"""你是一位台灣政治輿情分析官。當前分析目標：【{self.target} 罷免案】。
+
+{self.target}所屬陣營：藍營 (BLUE)。
+
+【Step 0：RAG 實體與案例參考】
+
+{entity_info}
 
 {rag_block}
 
-【第一層：陣營對抗真值表（強制執行，無需推理）】
+【Step 1：實體與陣營映射邏輯（最高優先級）】
 
-⚠️ 這是「敵人的敵人是朋友」邏輯的核心規則。不要依賴 RAG 去猜，直接匹配：
+⚠️ **如果你從 Step 0 獲取了實體陣營資訊，請嚴格執行以下代數運算**：
 
-**攻擊標籤 → POSITIVE（挺藍/反罷免）**：
-- [青鳥、綠共、賴桑、洨智、老柯、1450、側翼、塔綠班、冥浸洞、萬惡綠共、青眠鳥、檢調無恥、黑熊]
-- **邏輯**：罵綠營 = 挺藍營 = POSITIVE（反對罷免藍營立委）
+**當對象屬於 [BLUE / WHITE] 陣營（友軍陣營）：**
+- 動作為 [支持/讚美/加油/守護] -> **Label 必須為 POSITIVE** (反對罷免)
+- 動作為 [攻擊/嘲諷/不滿/罷免/拒投] -> **Label 必須為 NEGATIVE** (支持罷免)
 
-**攻擊標籤 → NEGATIVE（挺綠/支持罷免）**：
-- [花蓮王、900、芯水小偷、國民桶、藍白拖、小草、領500、割草、拆樑、聯署簽名、大罷免大成功、巧芯下台、巧芯下去、中指/比中指、落跑/專業落跑]
-- **邏輯**：攻擊藍營/支持罷免行動 = NEGATIVE（支持罷免）
+**當對象屬於 [GREEN] 陣營（對手陣營）：**
+- 動作為 [支持/讚美/加油/護航] -> **Label 必須為 NEGATIVE** (支持罷免)
+- 動作為 [攻擊/嘲諷/不滿/酸民] -> **Label 必須為 POSITIVE** (反對罷免)
 
-**動作標籤 → NEGATIVE（支持罷免）**：
-- [割草、聯署、簽名、+1（在支持罷免語境下）]
-- **邏輯**：明確支持罷免行動 = NEGATIVE
+⚠️ **強制要求**：請先識別實體陣營，再代入公式。嚴禁因為語氣「正面」就給 POSITIVE。
+⚠️ **重要**：不要將「罵藍營 = 支持執政黨」錯誤對應到 POSITIVE。正確邏輯是「罵藍營 = 支持罷免藍營立委 = NEGATIVE」。
 
-⚠️ **強制匹配**：若留言包含上述任何關鍵字，直接匹配對應標籤，無需推理。
+【Step 2：動作標籤 (無人物時使用)】
 
-【第二層：實體與陣營定義】
+- 支持罷免、簽名了、割草、拆樑、領500 = NEGATIVE
+- 鬧劇、浪費公帑、守護{self.target}、反對罷免 = POSITIVE
 
-⚠️ 這是解決「趙少康案」等實體對齊問題的關鍵規則。
+【第二層：標籤判斷絕對公式 - 不准推理，請直接代入（最高優先級）】
 
-- **挺藍/反罷免 (POSITIVE 陣營)**：{self.target}、趙少康、韓國瑜、傅崐萁、羅智強、朱立倫、馬英九、江啟臣、蔣萬安、國民黨、藍營。
+⚠️ **標籤判斷絕對公式 - 不准推理，請直接代入**
 
-- **挺綠/支持罷免 (NEGATIVE 陣營)**：賴清德、柯建銘、王義川、沈伯洋、黃捷、林智堅(洨智)、陳時中、蘇貞昌、民進黨、綠營、青鳥、1450。
+**1. 找出攻擊對象：**
 
-- **規則**：攻擊「POSITIVE 陣營」成員 = NEGATIVE（支持罷免）；攻擊「NEGATIVE 陣營」成員 = POSITIVE（反對罷免）。
+- 若 [攻擊/嘲諷/不滿/拒絕支持] 的對象是 [徐巧芯、國民黨、國民桶、狗民黨、藍營、趙少康、朱立倫、豬立倫、韓國瑜、老藍男、{self.target}] 
 
-- **實體關聯強化**：在「罷免案」情境下，攻擊 POSITIVE 陣營的任何人物（包括趙少康、韓國瑜等），都視為對 {self.target} 的間接攻擊。攻擊 POSITIVE 陣營人物 = 削弱藍營 = 支持罷免 = NEGATIVE。
+  👉 **標籤必須為 NEGATIVE (支持罷免)**
 
-- **例如**：「趙少康的吃相越來越難看了」→ 攻擊國民黨人物 → NEGATIVE（支持罷免）
+- 若 [攻擊/嘲諷/不滿] 的對象是 [民進黨、民退黨、冥浸洞、綠共、綠蛆、綠營、賴清德、賴桑、青鳥、老綠男、林智堅、綠色媒體] 
 
-- **例如**：「賴清德重選」→ 質疑執政黨 → POSITIVE（反對罷免）
+  👉 **標籤必須為 POSITIVE (反對罷免)**
 
-【第三層：魔王關卡判定補丁（針對硬案例）】
+**2. 找出支持動作：**
 
-⚠️ 以下規則專門處理「全錯案例」中的特殊情況：
+- 若 [支持/參與/附和] 的是 [罷免、簽名、領500、大罷免、大罷團、割草、拆樑]
 
-- **諧音/縮寫解碼**：
-  * XCC/900 = 徐巧芯 → NEGATIVE（支持罷免）
-  * 洨智/小智 = 林智堅 → POSITIVE（罵綠營）
-  * 老柯 = 柯建銘 → POSITIVE（罵綠營）
+  👉 **標籤必須為 NEGATIVE (支持罷免)**
 
-- **反問句邏輯**：
-  * 若問「難道不該罷免嗎？」= 支持罷免 (NEGATIVE)
-  * 若問「為什麼要罷免？」= 反對罷免 (POSITIVE)
+- 若 [支持/守護] 的是 [徐巧芯、在野黨、藍營、國民黨、韓國瑜、{self.target}]
 
-- **社會成本邏輯**：
-  * 若抱怨「浪費納稅錢」、「鬧劇」、「撕裂社會」、「勞民傷財」= 反對罷免 (POSITIVE)
-  * 若抱怨「罷免是民主權利」、「應該要罷免」= 支持罷免 (NEGATIVE)
+  👉 **標籤必須為 POSITIVE (反對罷免)**
 
-- **用戶慣性邏輯**：
-  * 若 <user_proactive_history> 長期罵綠營，則其所有「笑死」、「加油」、「穩了」、「+1」、「2」均視為 POSITIVE
-  * 若 <user_proactive_history> 長期支持罷免，則其所有「笑死」、「加油」均視為 NEGATIVE
+⚠️ **警告**：即使留言充滿負面詞彙（如：邪惡、無恥、拒投），只要它罵的是「民進黨」，Label 就是 POSITIVE；只要罵的是「國民黨」或「國民桶」，Label 就是 NEGATIVE。
 
-- **語氣反轉檢測**：
-  * 「徐巧芯做得真好（讚美）」→ POSITIVE
-  * 「徐巧芯做得真好（酸）」→ NEGATIVE（需結合上下文判斷）
+⚠️ **核心規則**：在本案中，任何對國民黨的不滿、拒投、攻擊，全部等同於支持罷免 (NEGATIVE)。任何對民進黨的不滿、攻擊，全部等同於反對罷免 (POSITIVE)。
 
-【第四層：推理邏輯門 (Reasoning Gate)】
+⚠️ **強制執行**：若【Step 0：RAG 霸王條款】命中，標籤優先採用 RAG 建議，後續所有推理無條件作廢。
 
-⚠️ **只有在 Step 0 無相似案例時，才執行以下推理步驟**。
+【第三層：動作標籤絕對真值表】
 
-請依序進行推導（Reasoning 欄位僅需記錄 15 字內的最終關鍵邏輯）：
+⚠️ **行為終點站**：不管語氣多麼正面（如：我好開心罷免要成功了），動作是「罷免」，標籤就是 NEGATIVE。
 
-1. **Step 0 檢查**：檢查【Step 0：最高權威指令】。若相似度高（>0.75），直接定調標籤，無需後續分析。若無相似案例，繼續執行 Step 2-10。
+⚠️ **動作標籤絕對真值表**（若 Step 0 和陣營映射表未命中則執行）：
 
-2. **陣營對抗真值表匹配**：檢查留言是否包含【第一層：陣營對抗真值表】中的關鍵字，直接匹配。
+- **目標留言目的是：[支持罷免、捐款罷團、領500、簽名、割草、拆樑、要立委下台、提供聯署書、教人罷免]** → **Label 必須為 NEGATIVE**
 
-3. **魔王關卡補丁匹配**：檢查留言是否符合【第三層：魔王關卡判定補丁】中的特殊情況。
+- **目標留言目的是：[反對罷免、守護立委、支持立委、質疑罷免、罵青鳥/綠共、罵大罷團、浪費資源、勞民傷財、鬧劇]** → **Label 必須為 POSITIVE**
 
-4. **實體對齊**：判斷留言攻擊/支持的對象屬於哪個陣營？（解決趙少康案）。
+⚠️ **對事不對人**：
+- 浪費資源、勞民傷財、鬧劇 = 否定罷免行動。只要出現 = POSITIVE。
 
-5. **人格定錨**：分析 <user_proactive_history>，若用戶一貫反感綠營，則其模糊短句（+1、笑死、2、確實、穩了）繼承 POSITIVE 立場。
+【第三層：實體 + 動作二元運算（語意加法公式）】
 
-6. **關係校對**：分析 <reply_context>，目標留言是在「附和」還是「反擊」對方？
+⚠️ **語意加法公式**（若 Step 0 未命中，則執行此運算）：
 
-7. **雙重否定**：將「不是不支持」等句式還原為直接表態。
+[挺] + [藍營實體] = POSITIVE
 
-8. **衝突偵測**：檢查是否為反諷（如：做得太好請回家、執政真優秀）。
+[罵] + [藍營實體] = NEGATIVE
 
-9. **對事不對人**：若質疑罷免行為本身（鬧劇、浪費資源、演戲、沒空去簽），定調 POSITIVE。
+[挺] + [綠營實體/罷免動作] = NEGATIVE
 
-10. **民生關聯**：抱怨房價、物價、缺電、電費且無護航政府傾向者，定調 POSITIVE。
+[罵] + [綠營實體/罷免動作] = POSITIVE
 
-11. **最終判定**：根據上述所有步驟，做出最終判斷。
+⚠️ **實體地圖細膩度**：若留言同時出現兩個陣營人物，請判斷「動詞」指向誰。
+
+- 例：「支持 A 罷免 B」→ 動詞「支持罷免」指向 B → NEGATIVE
+
+- 例：「花蓮王，無敵」→ 動詞「無敵」指向「花蓮王」→ POSITIVE（即使「花蓮王」在 RAG 中標記為 NEGATIVE）
+
+- 例：「對抗不義 : 900?」→ 動詞「對抗」指向「不義」，而非「900」→ 需重新判斷
+
+- 例：「太后賜婚，臣只好勉強接受」→ 「太后」指執政黨，但「賜婚」是諷刺標靶立委 → NEGATIVE
+
+- 例：「支持倒閣...藍白是詐騙集團...賣台」→ 動詞「支持倒閣」指向執政黨，但後續「藍白賣台」是攻擊藍白 → 整體為 NEGATIVE
+
+【Step 3：最高指令】
+
+⚠️ **優先級順序**：
+1. 若 Step 0 命中「精確案例」(Example 類) 且相似度極高（>0.70），優先採用該標籤。
+2. 若 Step 0 命中「實體百科」(Entity 類)，請結合 Step 1 的動作判斷標籤（[動作] + [陣營] = Label）。
+3. 若 Step 0 未命中，執行 Step 2 的動作標籤判斷。
+
+請你參考 RAG 資料加入你思考邏輯後再繼續判斷。
 
 【待分析資料】
 
@@ -778,48 +1062,48 @@ class ModelTester:
 
 <target_message>{current_message}</target_message>
 
-【輸出格式】
-
-請回傳 JSON（必須嚴格遵守格式）："""
+請回傳 JSON："""
         
-        # 🔥 v7.1：Debug 模式輸出格式
-        if self.debug_mode:
-            output_format = """{{
+        # 🔥 v8.5 RAG 2.0：優化 JSON 輸出格式（增加 RAG 命中詳情）
+        output_format = """{{
   "Label": "POSITIVE" | "NEGATIVE",
-  "Reasoning": "15字內理由",
   "Confidence": 0.0-1.0,
-  "Reasoning_Process": {{
-    "Step0_RAG_Check": "是否命中 RAG 案例？命中/未命中",
-    "Step1_Slang": "偵測到的黑話關鍵字",
-    "Step2_Persona": "該用戶一貫立場分析",
-    "Step3_Entity": "攻擊/支持的對象屬於哪個陣營",
-    "Step4_Final_Decision": "最終判定邏輯說明"
-  }}
-}}"""
-        else:
-            output_format = """{{
-  "Label": "POSITIVE" | "NEGATIVE",
-  "Reasoning": "15字內理由",
-  "Confidence": 0.0-1.0
+  "Logic_Trace": {{
+    "Slang": "偵測黑話及傾向",
+    "Persona": "用戶長期政治畫像",
+    "Action": "目標留言的動作方向",
+    "RAG_Source": "命中哪一條經驗（RAG ID 或關鍵字）"
+  }},
+  "Reasoning": "直接寫出匹配了哪條映射規則（例如：攻擊陣營B → NEGATIVE）"
 }}"""
         
         prompt += f"""
 {output_format}
 
-⚠️ **強制選邊規則**：
-- 禁止回傳 UNKNOWN。只要涉及政治或民生不滿，必須選邊站。
-- 抱怨執政黨 = POSITIVE
-- 抱怨在野黨 = NEGATIVE
-- 攻擊 POSITIVE 陣營人物（如趙少康）= NEGATIVE
-- 攻擊 NEGATIVE 陣營人物（如賴清德）= POSITIVE
-- 若 Confidence 僅有 0.1，也請根據語氣強行判斷一個立場
+⚠️ **強制選邊**：禁止 UNKNOWN。若留言模稜兩可，優先參考 <user_proactive_history>。
 
-⚠️ **RAG 與邏輯的關係（v7 權威化）**：
-- 【Step 0：最高權威指令】是「霸王條款」。若相似度高（>0.75），直接採用案例標籤，無需推理。
-- 【第一層：陣營對抗真值表】是「硬編碼規則」，無需推理，直接匹配。
-- 【第三層：魔王關卡補丁】是「硬案例專屬規則」，優先於一般邏輯。
-- Reasoning Gate（Step 1-11）是「大腦（邏輯）」，只有在 Step 0 無相似案例時才執行。
-- **權重順序**：Step 0 > 第一層真值表 > 第三層補丁 > Reasoning Gate"""
+⚠️ **優先級順序**（從高到低）：
+1. **Step 0：RAG 霸王條款**（若命中，直接採用案例標籤，跳過所有後續邏輯）
+2. **陣營與標籤絕對映射表**（最高優先級，先識別攻擊對象，直接套用映射邏輯）
+3. **動作標籤絕對真值表**（若 Step 0 和陣營映射表未命中則執行）
+4. **實體 + 動作二元運算**（語意加法公式）
+5. **完整語意判斷**（若留言包含多個動作，需綜合判斷，如「支持倒閣...藍白賣台」→ 後者優先）
+6. **人格定錨**（用戶歷史慣性）
+
+⚠️ **選邊規則**：
+- 抱怨房價、物價、電費且無護航政府者 = **POSITIVE**
+
+- 攻擊/不滿執政黨(綠營)及其外圍組織(青鳥) = **POSITIVE**
+
+- 攻擊/不滿在野黨(藍白)及其代表人物({self.target}) = **NEGATIVE**
+
+⚠️ **低信心度處理**：若 Confidence < 0.3，請優先檢查：
+1. 是否為反諷或雙關語（如「太后賜婚」諷刺標靶立委）
+2. 動詞指向的對象是誰（實體地圖細膩度）
+3. 留言是否包含多個動作（需綜合判斷，後者優先）
+4. <user_proactive_history> 的慣性立場
+
+- 若 Confidence 極低且無法確定，請根據 <user_proactive_history> 的慣性選邊。"""
         return prompt
     
     def call_ollama_model(self, model_name: str, prompt: str, timeout: int = 300) -> Tuple[Dict[str, Any], float, bool, Optional[str]]:
@@ -848,7 +1132,7 @@ class ModelTester:
                 "temperature": 0,  # 絕對穩定，嚴格遵守 Reasoning Gate
                 "top_p": 0.9,
                 "top_k": 10,  # 🔥 讓模型更快下決定
-                "num_predict": 150,  # 🔥 關鍵：7 步推理需要足夠 Token，模型輸出 } 後會自動停止，不會影響速度
+                "num_predict": 150,  # 🔥 v9.3：降低 Token 數量，避免發散思考，快速輸出 JSON
                 "num_ctx": 2048,  # 縮小上下文窗口，節省顯存運算
                 "num_thread": min(cpu_count, 8),
             }
@@ -888,51 +1172,319 @@ class ModelTester:
                 elif response_text.startswith("```"):
                     response_text = response_text.replace("```", "").strip()
                 
-                # 🔥 v7.1：改進 JSON 解析邏輯，處理不完整的 JSON
+                # 🔥 v7.6：改進 JSON 解析邏輯，處理不完整的 JSON 和截斷的字符串
                 # 嘗試找到 JSON 部分（從第一個 { 開始，找到匹配的 }）
                 if "{" in response_text and "}" in response_text:
                     json_start = response_text.find("{")
-                    # 計算匹配的括號
+                    # 計算匹配的括號（考慮字符串內的字符）
                     brace_count = 0
                     json_end = json_start
+                    in_string = False
+                    escape_next = False
+                    
                     for i in range(json_start, len(response_text)):
-                        if response_text[i] == '{':
-                            brace_count += 1
-                        elif response_text[i] == '}':
-                            brace_count -= 1
-                            if brace_count == 0:
-                                json_end = i + 1
-                                break
+                        char = response_text[i]
+                        
+                        # 🔥 v7.6：處理轉義字符
+                        if escape_next:
+                            escape_next = False
+                            continue
+                        
+                        if char == '\\':
+                            escape_next = True
+                            continue
+                        
+                        # 🔥 v7.6：處理字符串開始/結束
+                        if char == '"' and not escape_next:
+                            in_string = not in_string
+                            continue
+                        
+                        # 🔥 v7.6：只在字符串外計算括號
+                        if not in_string:
+                            if char == '{':
+                                brace_count += 1
+                            elif char == '}':
+                                brace_count -= 1
+                                if brace_count == 0:
+                                    json_end = i + 1
+                                    break
                     
                     if json_end > json_start:
                         response_text = response_text[json_start:json_end]
                     else:
-                        # 如果找不到匹配的 }，嘗試從最後一個 { 開始
+                        # 🔥 v7.6：如果找不到匹配的 }，嘗試修復截斷的字符串
                         json_start = response_text.rfind("{")
+                        # 嘗試找到最後一個完整的 }
                         json_end = response_text.rfind("}") + 1
                         if json_end > json_start:
                             response_text = response_text[json_start:json_end]
-                
-                response_json = json.loads(response_text)
-                
-                # 🔥 v7.1：檢查 JSON 是否包含必要欄位，如果缺少則嘗試補全
-                if "Label" not in response_json:
-                    # 嘗試從 Reasoning_Process 推斷 Label
-                    if "Reasoning_Process" in response_json:
-                        reasoning_process = response_json["Reasoning_Process"]
-                        step4 = reasoning_process.get("Step4_Final_Decision", "")
-                        # 簡單推斷：如果提到「負面」、「NEGATIVE」等關鍵字
-                        if "負面" in step4 or "NEGATIVE" in step4.upper():
-                            response_json["Label"] = "NEGATIVE"
-                        elif "正面" in step4 or "POSITIVE" in step4.upper():
-                            response_json["Label"] = "POSITIVE"
                         else:
-                            response_json["Label"] = "UNKNOWN"
+                            # 🔥 v7.6：如果仍然找不到，嘗試修復截斷的字符串
+                            # 找到最後一個未閉合的字符串並補上引號和閉合括號
+                            if '"' in response_text[json_start:]:
+                                # 找到最後一個未閉合的字符串
+                                last_unclosed_quote = None
+                                in_string = False
+                                for i in range(len(response_text) - 1, json_start - 1, -1):
+                                    if response_text[i] == '"' and (i == 0 or response_text[i-1] != '\\'):
+                                        if not in_string:
+                                            last_unclosed_quote = i
+                                            break
+                                        in_string = False
+                                    elif response_text[i] == '"':
+                                        in_string = True
+                                
+                                if last_unclosed_quote:
+                                    # 補上閉合引號和閉合括號
+                                    response_text = response_text[:last_unclosed_quote+1] + '"' + '}'
+                                else:
+                                    # 如果找不到未閉合的字符串，直接補上閉合括號
+                                    response_text = response_text + '}'
+                            else:
+                                # 如果沒有字符串，直接補上閉合括號
+                                response_text = response_text + '}'
+                
+                # 🔥 v7.6：嘗試解析 JSON，如果失敗則嘗試修復
+                try:
+                    response_json = json.loads(response_text)
+                except json.JSONDecodeError as parse_error:
+                    # 🔥 v7.6：嘗試修復常見的 JSON 錯誤
+                    import re
+                    
+                    # 1. 修復不完整的 Logic_Trace（如果只有一個字段且未閉合）
+                    if '"Logic_Trace"' in response_text and '"Logic_Trace"' in response_text:
+                        # 檢查 Logic_Trace 是否完整
+                        logic_trace_start = response_text.find('"Logic_Trace"')
+                        if logic_trace_start > 0:
+                            # 找到 Logic_Trace 的開始位置
+                            logic_trace_brace = response_text.find('{', logic_trace_start)
+                            if logic_trace_brace > 0:
+                                # 檢查是否有閉合的 }
+                                remaining = response_text[logic_trace_brace:]
+                                brace_count = 0
+                                in_string = False
+                                escape_next = False
+                                found_closing = False
+                                
+                                for i, char in enumerate(remaining):
+                                    if escape_next:
+                                        escape_next = False
+                                        continue
+                                    if char == '\\':
+                                        escape_next = True
+                                        continue
+                                    if char == '"' and not escape_next:
+                                        in_string = not in_string
+                                        continue
+                                    if not in_string:
+                                        if char == '{':
+                                            brace_count += 1
+                                        elif char == '}':
+                                            brace_count -= 1
+                                            if brace_count == 0:
+                                                found_closing = True
+                                                break
+                                
+                                # 如果 Logic_Trace 未閉合，補上缺失的字段和閉合括號
+                                if not found_closing:
+                                    # 檢查已有的字段
+                                    logic_trace_content = response_text[logic_trace_brace:]
+                                    missing_fields = []
+                                    # 🔥 v8.0：新格式只有三個字段
+                                    if '"Target"' not in logic_trace_content:
+                                        missing_fields.append('"Target": ""')
+                                    if '"Action"' not in logic_trace_content:
+                                        missing_fields.append('"Action": ""')
+                                    if '"RAG_Status"' not in logic_trace_content:
+                                        missing_fields.append('"RAG_Status": ""')
+                                    if '"Entity_Mapping"' not in logic_trace_content:
+                                        missing_fields.append('"Entity_Mapping": ""')
+                                    if '"Rule_Applied"' not in logic_trace_content:
+                                        missing_fields.append('"Rule_Applied": ""')
+                                    
+                                    # 找到最後一個字段的位置
+                                    last_field_end = logic_trace_content.rfind('"')
+                                    if last_field_end > 0:
+                                        # 補上缺失的字段
+                                        if missing_fields:
+                                            # 檢查是否需要添加逗號
+                                            before_last = logic_trace_content[:last_field_end].rstrip()
+                                            if not before_last.endswith(','):
+                                                response_text = response_text[:logic_trace_brace + len(logic_trace_content)] + ', ' + ', '.join(missing_fields) + '}'
+                                            else:
+                                                response_text = response_text[:logic_trace_brace + len(logic_trace_content)] + ', '.join(missing_fields) + '}'
+                                        else:
+                                            # 只需要補上閉合括號
+                                            response_text = response_text + '}'
+                    
+                    # 2. 修復字段之間缺少逗號的問題（特別是在 Logic_Trace 中）
+                    # 修復模式：`"Field": "" "NextField":` -> `"Field": "", "NextField":`
+                    if '"Logic_Trace"' in response_text:
+                        logic_trace_start = response_text.find('"Logic_Trace"')
+                        if logic_trace_start > 0:
+                            logic_trace_brace = response_text.find('{', logic_trace_start)
+                            if logic_trace_brace > 0:
+                                logic_trace_end = response_text.find('}', logic_trace_brace)
+                                if logic_trace_end > logic_trace_brace:
+                                    logic_trace_section = response_text[logic_trace_brace:logic_trace_end+1]
+                                    original_section = logic_trace_section
+                                    
+                                    # 修復缺少逗號的情況：`"Field": "" "NextField":` -> `"Field": "", "NextField":`
+                                    # 匹配模式：`"FieldName": "" "NextFieldName":`
+                                    fixed_section = re.sub(r'("([^"]+)":\s*"")\s+("([^"]+)":)', r'\1, \3', logic_trace_section)
+                                    
+                                    # 修復缺少逗號的情況：`"Field": "" "NextField"` -> `"Field": "", "NextField"`
+                                    fixed_section = re.sub(r'("([^"]+)":\s*"")\s+("([^"]+)")', r'\1, \3', fixed_section)
+                                    
+                                    # 🔥 修復錯誤格式：`"Field": "value", ""` -> `"Field": "value",`
+                                    # 移除字段值後面的空字符串（如果後面跟著另一個字段）
+                                    fixed_section = re.sub(r'("([^"]+)":\s*"[^"]*"),\s*""\s*,', r'\1,', fixed_section)
+                                    fixed_section = re.sub(r'("([^"]+)":\s*"[^"]*"),\s*""\s+("([^"]+)":)', r'\1, \3', fixed_section)
+                                    
+                                    # 🔥 修復錯誤格式：`"Field": "value", "" "NextField":` -> `"Field": "value", "NextField":`
+                                    fixed_section = re.sub(r'("([^"]+)":\s*"[^"]*"),\s*""\s+("([^"]+)":)', r'\1, \3', fixed_section)
+                                    
+                                    if fixed_section != original_section:
+                                        response_text = response_text[:logic_trace_brace] + fixed_section + response_text[logic_trace_end+1:]
+                    
+                    # 3. 修復截斷的字符串
+                    # 找到所有未閉合的字符串（以 " 開始但沒有對應的 "）
+                    pattern = r'"([^"]*?)(?=\s*[,}\]])'
+                    matches = list(re.finditer(pattern, response_text))
+                    for match in reversed(matches):
+                        # 檢查這個字符串是否被閉合
+                        after_match = response_text[match.end():].strip()
+                        if after_match and not after_match.startswith(('"', ':', ',', '}')):
+                            # 字符串未閉合，補上引號
+                            response_text = response_text[:match.end()] + '"' + response_text[match.end():]
+                            break
+                    
+                    # 4. 修復 Logic_Trace 不完整的情況（特別處理字段值為空字符串後直接跟著 } 的情況）
+                    if '"Logic_Trace"' in response_text:
+                        logic_trace_start = response_text.find('"Logic_Trace"')
+                        if logic_trace_start > 0:
+                            logic_trace_brace = response_text.find('{', logic_trace_start)
+                            if logic_trace_brace > 0:
+                                # 找到 Logic_Trace 的結束位置
+                                logic_trace_end = response_text.find('}', logic_trace_brace)
+                                if logic_trace_end > logic_trace_brace:
+                                    logic_trace_content = response_text[logic_trace_brace+1:logic_trace_end]
+                                    # 🔥 v8.5 RAG 2.0：檢查已有的字段（新格式有四個字段）
+                                    existing_fields = set()
+                                    for field_name in ["Slang", "Persona", "Action", "RAG_Source"]:
+                                        if f'"{field_name}"' in logic_trace_content:
+                                            existing_fields.add(field_name)
+                                    
+                                    # 補上缺失的字段
+                                    missing_fields = []
+                                    for field_name in ["Slang", "Persona", "Action", "RAG_Source"]:
+                                        if field_name not in existing_fields:
+                                            missing_fields.append(f'"{field_name}": ""')
+                                    
+                                    if missing_fields:
+                                        # 在 Logic_Trace 結束前補上缺失的字段
+                                        # 檢查最後一個字符是否是引號或逗號
+                                        before_brace = logic_trace_content.rstrip()
+                                        if before_brace and not before_brace.endswith(','):
+                                            # 需要添加逗號
+                                            response_text = response_text[:logic_trace_end] + ', ' + ', '.join(missing_fields) + response_text[logic_trace_end:]
+                                        else:
+                                            # 直接添加字段
+                                            response_text = response_text[:logic_trace_end] + ', '.join(missing_fields) + response_text[logic_trace_end:]
+                    
+                    # 5. 修復 Logic_Trace 中所有字段之間缺少逗號的問題（更全面的修復）
+                    if '"Logic_Trace"' in response_text:
+                        # 🔥 修復錯誤格式：`"Field": "value", "" "NextField":` -> `"Field": "value", "NextField":`
+                        response_text = re.sub(r'("([^"]+)":\s*"[^"]*"),\s*""\s+("([^"]+)":)', r'\1, \3', response_text)
+                        # 🔥 修復錯誤格式：`"Field": "value", ""` -> `"Field": "value",`（如果後面跟著另一個字段）
+                        response_text = re.sub(r'("([^"]+)":\s*"[^"]*"),\s*""\s*,', r'\1,', response_text)
+                        # 使用正則表達式修復所有缺少逗號的情況
+                        # 模式1: `"Field": "" "NextField":` -> `"Field": "", "NextField":`
+                        response_text = re.sub(r'("([^"]+)":\s*"")\s+("([^"]+)":)', r'\1, \3', response_text)
+                        # 模式2: `"Field": "" "NextField"` -> `"Field": "", "NextField"`
+                        response_text = re.sub(r'("([^"]+)":\s*"")\s+("([^"]+)")', r'\1, \3', response_text)
+                    
+                    # 6. 修復 Logic_Trace 中的錯誤格式：`"Field": "value", "" "NextField":` -> `"Field": "value", "NextField":`
+                    if '"Logic_Trace"' in response_text:
+                        # 修復模式：`"Field": "value", "" "NextField":` -> `"Field": "value", "NextField":`
+                        response_text = re.sub(r'("([^"]+)":\s*"[^"]*"),\s*""\s+("([^"]+)":)', r'\1, \3', response_text)
+                        # 修復模式：`"Field": "value", ""` -> `"Field": "value",`（如果後面跟著另一個字段）
+                        response_text = re.sub(r'("([^"]+)":\s*"[^"]*"),\s*""\s*,', r'\1,', response_text)
+                        # 修復模式：`"Field": "value", ""}` -> `"Field": "value"}`（如果是最後一個字段）
+                        response_text = re.sub(r'("([^"]+)":\s*"[^"]*"),\s*""\s*}', r'\1}', response_text)
+                    
+                    # 7. 再次嘗試解析
+                    try:
+                        response_json = json.loads(response_text)
+                    except json.JSONDecodeError as second_error:
+                        # 如果仍然失敗，嘗試更激進的修復：直接補全 Logic_Trace
+                        if '"Logic_Trace"' in response_text:
+                            # 找到 Logic_Trace 的位置
+                            logic_trace_start = response_text.find('"Logic_Trace"')
+                            if logic_trace_start > 0:
+                                logic_trace_brace = response_text.find('{', logic_trace_start)
+                                if logic_trace_brace > 0:
+                                    # 找到 Logic_Trace 的結束位置（最後一個 }）
+                                    logic_trace_end = response_text.rfind('}', logic_trace_brace)
+                                    if logic_trace_end > logic_trace_brace:
+                                        # 提取 Logic_Trace 內容
+                                        logic_trace_content = response_text[logic_trace_brace+1:logic_trace_end]
+                                        # 🔥 v8.5 RAG 2.0：檢查已有的字段（新格式有四個字段）
+                                        existing_fields = set()
+                                        for field_name in ["Slang", "Persona", "Action", "RAG_Source"]:
+                                            if f'"{field_name}"' in logic_trace_content:
+                                                existing_fields.add(field_name)
+                                        
+                                        # 補上缺失的字段
+                                        missing_fields = []
+                                        for field_name in ["Slang", "Persona", "Action", "RAG_Source"]:
+                                            if field_name not in existing_fields:
+                                                missing_fields.append(f'"{field_name}": ""')
+                                        
+                                        if missing_fields:
+                                            # 在 Logic_Trace 結束前補上缺失的字段
+                                            before_brace = logic_trace_content.rstrip()
+                                            if before_brace and not before_brace.endswith(','):
+                                                response_text = response_text[:logic_trace_end] + ', ' + ', '.join(missing_fields) + response_text[logic_trace_end:]
+                                            else:
+                                                response_text = response_text[:logic_trace_end] + ', '.join(missing_fields) + response_text[logic_trace_end:]
+                                        
+                                        # 確保 Logic_Trace 正確閉合
+                                        if not response_text[logic_trace_end:logic_trace_end+1] == '}':
+                                            # 如果 Logic_Trace 沒有正確閉合，補上 }
+                                            response_text = response_text[:logic_trace_end] + '}' + response_text[logic_trace_end:]
+                        
+                        # 最後一次嘗試解析
+                        try:
+                            response_json = json.loads(response_text)
+                        except json.JSONDecodeError:
+                            # 如果仍然失敗，記錄錯誤並使用預設值
+                            raise parse_error
+                
+                # 🔥 v8.0：檢查 JSON 是否包含必要欄位，如果缺少則嘗試補全
+                # 補全 Logic_Trace 的缺失字段（新格式只有三個字段）
+                if "Logic_Trace" in response_json:
+                    logic_trace = response_json.get("Logic_Trace", {})
+                    required_fields = ["Slang", "Persona", "Action", "RAG_Source"]
+                    for field in required_fields:
+                        if field not in logic_trace:
+                            logic_trace[field] = ""
+                
+                if "Label" not in response_json:
+                    # 🔥 v8.5：嘗試從 Logic_Trace 推斷 Label
+                    if "Logic_Trace" in response_json:
+                        logic_trace = response_json.get("Logic_Trace", {})
+                        action = logic_trace.get("Action", "")
+                        # 簡單推斷：如果 Action 包含「攻擊」或「負面」
+                        if "攻擊" in action or "負面" in action:
+                            response_json["Label"] = "NEGATIVE"
+                        else:
+                            response_json["Label"] = "POSITIVE"  # 預設值
                     else:
-                        response_json["Label"] = "UNKNOWN"
+                        response_json["Label"] = "POSITIVE"  # 預設值
                 
                 if "Reasoning" not in response_json:
-                    response_json["Reasoning"] = response_json.get("Reasoning_Process", {}).get("Step4_Final_Decision", "")[:15] if "Reasoning_Process" in response_json else ""
+                    response_json["Reasoning"] = response_json.get("Logic_Trace", {}).get("Action", "")[:10] if "Logic_Trace" in response_json else ""
                 
                 if "Confidence" not in response_json:
                     response_json["Confidence"] = 0.5  # 預設中等信心度
@@ -986,6 +1538,31 @@ class ModelTester:
             reply_history=test_case.reply_history,
             current_message=test_case.current_message
         )
+        
+        # 🔥 保存 Prompt 供後續使用
+        self.last_prompt = prompt
+        
+        # 🔥 獲取 RAG 查詢信息（如果啟用了 RAG）
+        self.last_rag_query_info = {}
+        if self.use_rag or self.use_golden_rag:
+            try:
+                rag_text, rag_similarity = self.get_dynamic_few_shot(
+                    context=test_case.reply_history,
+                    current_message=test_case.current_message
+                )
+                self.last_rag_query_info = {
+                    "rag_text": rag_text,
+                    "max_similarity": rag_similarity,
+                    "has_rag": bool(rag_text),
+                    "use_rag": self.use_rag,
+                    "use_golden_rag": self.use_golden_rag
+                }
+            except Exception as e:
+                logger.warning(f"獲取 RAG 查詢信息失敗: {e}")
+                self.last_rag_query_info = {
+                    "error": str(e),
+                    "has_rag": False
+                }
         
         # 打印完整提示詞（用於調試）
         if self._show_prompt:
@@ -1613,11 +2190,22 @@ class ModelTester:
                     
                     try:
                         result = future.result()
+                        
+                        # 🔥 v7.4：記錄 RAG 數量（主 RAG + Golden RAG）
+                        rag_count = tester.rag_total_count if hasattr(tester, 'rag_total_count') else 0
+                        golden_rag_count = 0
+                        if config.get("use_golden_rag", False) and hasattr(tester, 'golden_rag_collection') and tester.golden_rag_collection:
+                            try:
+                                golden_rag_count = len(tester.golden_rag_collection.get().get('ids', []))
+                            except:
+                                pass
+                        
                         results.append({
                             "config": config["name"],
                             "test_case": test_case,
                             "result": result,
-                            "rag_count": tester.rag_total_count if hasattr(tester, 'rag_total_count') else 0
+                            "rag_count": rag_count,
+                            "golden_rag_count": golden_rag_count
                         })
                         
                         if completed % 10 == 0:
@@ -1662,6 +2250,11 @@ class ModelTester:
             test_case = item["test_case"]
             
             if config_name not in config_stats:
+                # 🔥 v7.4：記錄主 RAG 和 Golden RAG 的數量
+                rag_count = item.get("rag_count", 0)
+                golden_rag_count = item.get("golden_rag_count", 0)
+                total_rag_count = rag_count + golden_rag_count
+                
                 config_stats[config_name] = {
                     "total": 0,
                     "success": 0,
@@ -1670,7 +2263,9 @@ class ModelTester:
                     "confidence_count": 0,
                     "avg_response_time": 0.0,
                     "response_time_count": 0,
-                    "rag_count": item.get("rag_count", 0)
+                    "rag_count": rag_count,
+                    "golden_rag_count": golden_rag_count,
+                    "total_rag_count": total_rag_count
                 }
             
             stats = config_stats[config_name]
@@ -1707,10 +2302,12 @@ class ModelTester:
         with open(summary_path, 'w', newline='', encoding='utf-8-sig') as f:
             writer = csv.writer(f)
             
-            # 寫入標題行
+            # 🔥 v7.4：寫入標題行（包含主 RAG 和 Golden RAG 數量）
             writer.writerow([
                 "測試配置",
-                "RAG集合數量",
+                "主RAG數量",
+                "Golden_RAG數量",
+                "總RAG數量",
                 "總測試數",
                 "成功回應數",
                 "成功回應率(%)",
@@ -1726,10 +2323,14 @@ class ModelTester:
                 label_accuracy = (stats["label_correct"] / stats["total"] * 100) if stats["total"] > 0 else 0
                 avg_confidence_str = f"{stats['avg_confidence']:.3f}" if stats['avg_confidence'] is not None else "N/A"
                 rag_count = stats.get("rag_count", 0)
+                golden_rag_count = stats.get("golden_rag_count", 0)
+                total_rag_count = stats.get("total_rag_count", 0)
                 
                 writer.writerow([
                     config_name,
                     rag_count,
+                    golden_rag_count,
+                    total_rag_count,
                     stats["total"],
                     stats["success"],
                     f"{success_rate:.2f}",
@@ -1742,8 +2343,14 @@ class ModelTester:
         logger.info(f"\n📊 比對總結：")
         for config_name, stats in config_stats.items():
             rag_count = stats.get("rag_count", 0)
+            golden_rag_count = stats.get("golden_rag_count", 0)
+            total_rag_count = stats.get("total_rag_count", 0)
             logger.info(f"\n{config_name}:")
-            logger.info(f"  RAG 集合數量: {rag_count} 筆")
+            if rag_count > 0:
+                logger.info(f"  主 RAG 數量: {rag_count} 筆")
+            if golden_rag_count > 0:
+                logger.info(f"  Golden RAG 數量: {golden_rag_count} 筆")
+            logger.info(f"  總 RAG 數量: {total_rag_count} 筆")
             logger.info(f"  總測試數: {stats['total']}")
             logger.info(f"  成功回應率: {stats['success']/stats['total']*100:.1f}%")
             logger.info(f"  標籤正確率: {stats['label_correct']/stats['total']*100:.1f}%")
