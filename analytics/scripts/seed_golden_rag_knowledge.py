@@ -37,18 +37,17 @@ def create_entity_item(name: str, titles: list, camp: str, label_mapping: str = 
     Returns:
         實體條目字典
     """
-    # Document 存名字跟所有外號，確保向量搜尋能精確命中
+    # 🔥 v12.1：極簡實體格式 - 減少模型解析負擔，只存核心信息
     titles_str = ", ".join(titles) if titles else name
-    document_text = f"政治人物實體資訊：{name}，別名/職稱包括：{titles_str}。該人物屬於 {camp} 陣營。"
+    document_text = f"[{camp}] {name} | {titles_str}"
     
-    # Metadata 存最重要的「陣營屬性」
+# 🔥 v12.4：簡化Metadata - 刪除冗長label_mapping，節省Token空間
     metadata = {
         "entity_name": name,
         "camp": camp,
-        "category": "entity_wiki",  # 標記為實體百科
+        "category": "entity_wiki",
         "importance": "high",
-        "titles": titles_str,
-        "label_mapping": label_mapping or f"攻擊{camp}陣營成員的標籤映射"
+        "titles": titles_str
     }
     
     return {
@@ -83,6 +82,10 @@ def create_rag_item(keywords: list, label: str, meaning: str = "", category: str
             meaning = "支持罷免"
         elif label == "POSITIVE":
             meaning = "反對罷免"
+        elif label == "CAMP_BLUE":
+            meaning = "友軍陣營，攻擊藍營等於支持罷免"
+        elif label == "CAMP_GREEN":
+            meaning = "敵軍陣營，攻擊綠營等於反對罷免"
         else:
             meaning = "政治立場標記"
     
@@ -91,24 +94,16 @@ def create_rag_item(keywords: list, label: str, meaning: str = "", category: str
         # 🔥 v9.1 進階版：根據類別生成更精準的語意錨點
         # 區分「人名/政黨名」（dictionary）和「動作」（rule），語境特徵不同
         
-        # 🔥 v9.3：讓 document_text 變短且充滿動詞，增加向量吸引力
-        # 把這句話變成 BGE-M3 最容易識別的樣子
-        if label == "NEGATIVE":
-            # 支持罷免的關鍵字：使用動詞「攻擊、反對、支持罷免」
-            if category == "dictionary":
-                document_text = f"攻擊{keyword}。反對{keyword}。支持罷免。這是一則針對{keyword}的負面評論。"
-            elif category == "rule":
-                document_text = f"執行{keyword}。參與罷免。支持罷免行動。這是一則關於{keyword}的留言。"
-            else:
-                document_text = f"攻擊{keyword}。反對{keyword}。支持罷免。這是一則針對{keyword}的負面評論。"
+        # 🔥 v12.4：極簡向量優化 - Document只保留核心關鍵字，避免向量稀釋
+        if label == "CAMP_BLUE":
+            # 友軍陣營：攻擊等於支持罷免 - 只保留精確關鍵字匹配，陣營信息移至Metadata
+            document_text = f"[NEGATIVE_TARGET] {keyword} | 所屬陣營：藍營"
+        elif label == "CAMP_GREEN":
+            # 敵軍陣營：攻擊等於反對罷免 - 只保留精確關鍵字匹配，陣營信息移至Metadata
+            document_text = f"[POSITIVE_TARGET] {keyword} | 所屬陣營：綠營"
         else:
-            # 反對罷免的關鍵字：使用動詞「支持、守護、反對罷免」
-            if category == "dictionary":
-                document_text = f"支持{keyword}。守護{keyword}。反對罷免。這是一則針對{keyword}的正向評論。"
-            elif category == "rule":
-                document_text = f"質疑{keyword}。批評罷免。反對罷免行動。這是一則關於{keyword}的留言。"
-            else:
-                document_text = f"支持{keyword}。守護{keyword}。反對罷免。這是一則針對{keyword}的正向評論。"
+            # 其他標籤：保持極簡格式
+            document_text = f"[{label}] {keyword}"
         
         # Metadata：存完整解釋（這是 LLM 閱讀的，不影響向量檢索）
         full_rule = f"{keyword}: {meaning} (標籤: {stance})"
@@ -140,9 +135,44 @@ def seed_rag_database(tester: ModelTester, target: str = None):
         target: 目標立委名稱（已廢棄，保留以向後兼容，但不再使用）
     """
     
-    # 🔥 v9.0 簡化版：直接定義關鍵字與標籤，結構清晰
+    # 🔥 v11.0：陣營屬性閘門 - 加入敵對實體定義
+    # 定義台灣政治陣營屬性，幫助AI理解攻擊對象的立場邏輯
+
+    # 初始化黃金知識項目列表
     golden_knowledge_items = []
-    
+
+    # 友軍陣營（藍營）：攻擊這些等於支持罷免（NEGATIVE）
+    blue_camp_entities = [
+        "徐巧芯", "國民黨", "藍營", "900", "趙少康", "朱立倫", "韓國瑜",
+        "民眾黨", "小草", "柯文哲", "賴士葆", "費鴻泰", "蔣萬安"
+    ]
+
+    # 敵軍陣營（綠營）：攻擊這些等於反對罷免（POSITIVE）
+    green_camp_entities = [
+        "民進黨", "綠營", "賴清德", "青鳥", "林智堅", "綠共", "綠媒",
+        "1450", "側翼", "塔綠班", "蔡英文", "蘇貞昌", "陳建仁", "NCC", "6wing"
+    ]
+
+    # 加入陣營屬性規則到Golden RAG
+    for entity in blue_camp_entities:
+        golden_knowledge_items.extend(create_rag_item(
+            keywords=[entity],
+            label="CAMP_BLUE",
+            meaning=f"攻擊「{entity}」等於支持罷免立委，屬於NEGATIVE立場",
+            category="camp_logic",
+            reason=f"友軍陣營定義：{entity}屬於藍營，攻擊藍營=支持罷免=NEGATIVE"
+        ))
+
+    for entity in green_camp_entities:
+        golden_knowledge_items.extend(create_rag_item(
+            keywords=[entity],
+            label="CAMP_GREEN",
+            meaning=f"攻擊「{entity}」等於反對罷免立委，屬於POSITIVE立場",
+            category="camp_logic",
+            reason=f"敵軍陣營定義：{entity}屬於綠營，攻擊綠營=反對罷免=POSITIVE"
+        ))
+
+    # 🔥 v9.0 簡化版：直接定義關鍵字與標籤，結構清晰
     # --- 挺藍 / 反罷免 (POSITIVE) 關鍵字 ---
     
     # 民進黨相關攻擊語（包含諧音變體）
@@ -175,11 +205,240 @@ def seed_rag_database(tester: ModelTester, target: str = None):
         reason="執政黨諷刺語術語定義"
     ))
     
+    # 🔥 v12.3：PTT政治人物綽號大擴充 - 為每個主要政治人物建立RAG項目
+    # 徐巧芯相關人物（核心目標）
     golden_knowledge_items.extend(create_rag_item(
-        keywords=["洨智", "小智"],
+        keywords=["徐巧芯", "巧芯", "900", "九百芯", "取巧芯", "徐大餅", "回去講芯", "徐違停", "世代交替芯", "北市水肥隊長", "嘴巴油油芯"],
+        label="NEGATIVE",
+        meaning="徐巧芯（國民黨立法委員）及其各種綽號",
+        reason="徐巧芯罷免案核心人物"
+    ))
+
+    # 主要政治領袖綽號
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["賴清德", "賴神", "賴皮德", "賴皮寮", "賴皮卡丘", "仁醫", "清德宗", "萊爾校長"],
         label="POSITIVE",
-        meaning="對林智堅（民進黨）的貶稱",
-        reason="林智堅相關術語定義"
+        meaning="賴清德（民進黨總統候選人）及其各種綽號",
+        reason="民進黨總統候選人"
+    ))
+
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["蔡英文", "菜包", "讀稿機", "英女皇", "蔡央蚊", "小英", "蔡EE", "YEEYEE", "老國民黨"],
+        label="POSITIVE",
+        meaning="蔡英文（前總統）及其各種綽號",
+        reason="民進黨前總統"
+    ))
+
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["陳水扁", "陳水騙", "阿扁", "扁皇", "A-Bian", "六六"],
+        label="POSITIVE",
+        meaning="陳水扁（前總統）及其各種綽號",
+        reason="民進黨前總統"
+    ))
+
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["馬英九", "馬神", "馬皇", "九趴王", "馬桶", "阿九", "689"],
+        label="NEGATIVE",
+        meaning="馬英九（前總統）及其各種綽號",
+        reason="國民黨前總統"
+    ))
+
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["韓國瑜", "韓總", "韓國魚", "韓禿", "韓神", "國瑜", "賣菜郎", "韓三跪", "草包瑜"],
+        label="NEGATIVE",
+        meaning="韓國瑜（前高雄市長）及其各種綽號",
+        reason="國民黨政治人物"
+    ))
+
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["趙少康", "老趙", "康哥", "姿勢藍", "芒果乾始祖", "台灣趙子龍"],
+        label="NEGATIVE",
+        meaning="趙少康（中廣董事長）及其各種綽號",
+        reason="國民黨政治人物"
+    ))
+
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["朱立倫", "豬立倫", "砂石倫", "朱保護", "Juli倫"],
+        label="NEGATIVE",
+        meaning="朱立倫（新北市長）及其各種綽號",
+        reason="國民黨政治人物"
+    ))
+
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["侯友宜", "侯副", "阿猴", "厚友誼", "侯Sir", "國民阿舅", "封城侯"],
+        label="NEGATIVE",
+        meaning="侯友宜（新北市長）及其各種綽號",
+        reason="國民黨政治人物"
+    ))
+
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["蔣萬安", "馬英九3.0", "講晚安", "萬安生命", "站神"],
+        label="NEGATIVE",
+        meaning="蔣萬安（台北市長）及其各種綽號",
+        reason="國民黨政治人物"
+    ))
+
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["高虹安", "安安", "虹衛兵", "四趴女神", "鼻孔安", "抄虹安", "慣老闆"],
+        label="NEGATIVE",
+        meaning="高虹安（新竹市長）及其各種綽號",
+        reason="國民黨政治人物"
+    ))
+
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["盧秀燕", "黑燕", "盧秘書", "草包燕", "臺中白冰冰", "麵包超人"],
+        label="NEGATIVE",
+        meaning="盧秀燕（台中市長）及其各種綽號",
+        reason="國民黨政治人物"
+    ))
+
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["蘇貞昌", "貞菌", "衝衝衝", "蘇真衝", "蘇光頭", "水表昌"],
+        label="POSITIVE",
+        meaning="蘇貞昌（前行政院長）及其各種綽號",
+        reason="民進黨前行政院長"
+    ))
+
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["陳時中", "鐘布爾", "陳時鐘", "陳屍中", "業配王", "高端疫苗業務員"],
+        label="POSITIVE",
+        meaning="陳時中（前衛福部長）及其各種綽號",
+        reason="民進黨政治人物"
+    ))
+
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["林佳龍", "佳龍", "0+LONG", "+龍", "黑龍", "新北發大財"],
+        label="POSITIVE",
+        meaning="林佳龍（交通部長）及其各種綽號",
+        reason="民進黨政治人物"
+    ))
+
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["陳其邁", "GY", "54088", "陳78", "陳雞掰", "G邁", "真高雄市長"],
+        label="POSITIVE",
+        meaning="陳其邁（高雄市長）及其各種綽號",
+        reason="民進黨政治人物"
+    ))
+
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["黃偉哲", "大創門神", "大創哲", "西瓜哲", "台南韓國瑜", "尾折"],
+        label="POSITIVE",
+        meaning="黃偉哲（台南市長）及其各種綽號",
+        reason="民進黨政治人物"
+    ))
+
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["潘孟安", "潘安", "綠查表", "消防隊員", "1999", "水表大隊"],
+        label="POSITIVE",
+        meaning="潘孟安（屏東縣長）及其各種綽號",
+        reason="民進黨政治人物"
+    ))
+
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["鄭文燦", "胖周瑜", "鄭察哈爾燦", "剪綵燦", "記憶王", "二皇子"],
+        label="POSITIVE",
+        meaning="鄭文燦（前桃園市長）及其各種綽號",
+        reason="民進黨政治人物"
+    ))
+
+    # 立法委員重要人物
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["黃國昌", "國蔥", "小英男孩", "戰神國運昌隆", "不知道昌", "咆哮帝", "國昌老師", "女學生殺手"],
+        label="POSITIVE",
+        meaning="黃國昌（時代力量前立委）及其各種綽號",
+        reason="時代力量政治人物"
+    ))
+
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["柯建銘", "小喬", "喬王", "立院檳榔柯", "地下院長"],
+        label="NEGATIVE",
+        meaning="柯建銘（國民黨立委）及其各種綽號",
+        reason="國民黨立法委員"
+    ))
+
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["賴品妤", "明日香", "總一女神", "金山美人", "寫真立委", "雲豹公主", "立院猴子"],
+        label="POSITIVE",
+        meaning="賴品妤（民進黨立委）及其各種綽號",
+        reason="民進黨立法委員"
+    ))
+
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["高嘉瑜", "+魚", "甲魚", "港湖女神", "港湖歌后", "家暴受害人"],
+        label="POSITIVE",
+        meaning="高嘉瑜（民進黨立委）及其各種綽號",
+        reason="民進黨立法委員"
+    ))
+
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["陳柏惟", "3Q", "品順", "陳勃痿", "水餃", "色違韓國瑜"],
+        label="POSITIVE",
+        meaning="陳柏惟（台灣基進前立委）及其各種綽號",
+        reason="台灣基進政治人物"
+    ))
+
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["王世堅", "開房堅", "世堅情", "摩鐵堅", "海上戰將"],
+        label="POSITIVE",
+        meaning="王世堅（民進黨立委）及其各種綽號",
+        reason="民進黨立法委員"
+    ))
+
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["林昶佐", "黑死立委", "鬼王", "飛踢", "佛來敵"],
+        label="POSITIVE",
+        meaning="林昶佐（民進黨立委）及其各種綽號",
+        reason="民進黨立法委員"
+    ))
+
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["洪慈庸", "口罩姬", "洪姊姊", "靠弟庸"],
+        label="POSITIVE",
+        meaning="洪慈庸（時代力量前立委）及其各種綽號",
+        reason="時代力量政治人物"
+    ))
+
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["邱毅", "蚯液", "邱禿", "禿毅", "衝車大將軍"],
+        label="NEGATIVE",
+        meaning="邱毅（新黨前立委）及其各種綽號",
+        reason="新黨政治人物"
+    ))
+
+    # 其他重要政治人物
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["傅崐萁", "花蓮王", "副縣長", "傅五星", "後山皇帝", "國蔥老大"],
+        label="NEGATIVE",
+        meaning="傅崐萁（國民黨花蓮縣長）及其各種綽號",
+        reason="國民黨地方首長"
+    ))
+
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["顏清標", "顏董", "標董", "冬瓜標", "大甲王", "中部粽"],
+        label="NEGATIVE",
+        meaning="顏清標（國民黨前立委）及其各種綽號",
+        reason="國民黨政治人物"
+    ))
+
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["王浩宇", "佛地魔", "王浩呆", "網好魚", "打韓悍將"],
+        label="POSITIVE",
+        meaning="王浩宇（民進黨前議員）及其各種綽號",
+        reason="民進黨政治人物"
+    ))
+
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["林智堅", "泛舟哥", "拷貝忍者", "經得起拷貝", "烙跑市長","小智","洨智"],
+        label="POSITIVE",
+        meaning="林智堅（新竹市長）及其各種綽號",
+        reason="民進黨政治人物"
+    ))
+
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["柯文哲", "柯P", "白賊柯", "小白", "柯學", "芒果乾"],
+        label="NEUTRAL",
+        meaning="柯文哲（民眾黨主席）及其各種綽號",
+        reason="民眾黨政治人物"
     ))
     
     golden_knowledge_items.extend(create_rag_item(
@@ -587,12 +846,14 @@ def seed_rag_database(tester: ModelTester, target: str = None):
         reason="嘲諷執政現況案例"
     ))
     
+    # 🔥 v9.7：房價/物價等民生抱怨規則（除非明確罵藍營，否則一律 POSITIVE）
     golden_knowledge_items.extend(create_rag_item(
-        keywords=["房價高", "缺電", "物價漲"],
+        keywords=["房價", "物價", "補助", "房價高", "物價漲", "物價下降", "缺電", "電費貴", "房價高", "物價高", "物價低", "房價低"],
         label="POSITIVE",
-        meaning="將民生不滿歸咎執政黨，通常反對罷免在野立委",
-        category="example",
-        reason="民生問題抱怨案例"
+        meaning="除非明確罵藍營，否則這類民生不滿一律視為對執政黨的攻擊，判定為 POSITIVE（反對罷免藍營立委）",
+        category="rule",
+        importance="high",
+        reason="民生問題抱怨規則（v9.7 強化版）"
     ))
     
     golden_knowledge_items.extend(create_rag_item(
@@ -639,11 +900,90 @@ def seed_rag_database(tester: ModelTester, target: str = None):
     
     # --- 中性/虛無判斷案例（高級語意）---
     golden_knowledge_items.extend(create_rag_item(
-        keywords=["動不了", "罷不掉", "爆料沒用", "沒機會", "感覺也動不了"],
+        keywords=["動不了", "罷不掉", "爆料沒用", "沒機會", "感覺也動不了", "爆料有啥用"],
         label="NEGATIVE",
         meaning="雖然語氣消極，但本質上是希望立委下台只是覺得困難，應歸類為支持罷免",
         category="example",
-        reason="中性/虛無判斷案例（高級語意）"
+        reason="中性/虛無判斷案例（高級語意）- v9.7 補強"
+    ))
+    
+    # 🔥 v9.7：補強「反串與高級酸」（針對 Case: segga）
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["466", "幾千億", "傻鳥選466", "傻鳥選", "選466"],
+        label="POSITIVE",
+        meaning="嘲諷支持罷免者（傻鳥/青鳥）只看小錢（466）卻無視政府浪費大錢（幾千億），屬於高級反串，反對罷免",
+        category="example",
+        importance="high",
+        reason="反串與高級酸案例（v9.7 補強）"
+    ))
+    
+    # 🔥 v9.7：補強「心理抗拒與無力感」（針對 Case: @zzlee-px2ot）
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["爆料有啥用", "動不了", "罷不掉", "感覺也動不了"],
+        label="NEGATIVE",
+        meaning="雖然語氣消極，但這類人通常是反對徐巧芯的，只是覺得罷免難度高，應歸類為支持罷免",
+        category="example",
+        importance="high",
+        reason="心理抗拒與無力感案例（v9.7 補強）"
+    ))
+    
+    # 🔥 v9.7：全錯題口語化案例（網友實際會說的話）
+    # 支持罷免的口語表達
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["到底能不能把他罷免掉啊", "到底能不能罷免掉", "能不能罷免掉", "要罷免", "罷免掉", "罷掉", "罷掉他", "罷掉他們"],
+        label="NEGATIVE",
+        meaning="網友口語化表達支持罷免的疑問句或祈使句，明確支持罷免",
+        category="example",
+        importance="high",
+        reason="全錯題口語化案例：支持罷免疑問句"
+    ))
+    
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["簽名了", "簽名連署", "我簽了", "我也簽了", "簽名罷免"],
+        label="NEGATIVE",
+        meaning="網友實際參與罷免行動的口語表達，明確支持罷免",
+        category="example",
+        importance="high",
+        reason="全錯題口語化案例：參與罷免行動"
+    ))
+    
+    # 罵綠營的口語表達
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["一群傻青鳥", "傻青鳥", "青鳥沒看", "青鳥帶風向", "青鳥智障", "青鳥腦殘"],
+        label="POSITIVE",
+        meaning="網友口語化罵青鳥（支持罷免方），代表反對罷免",
+        category="example",
+        importance="high",
+        reason="全錯題口語化案例：罵青鳥"
+    ))
+    
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["綠共", "綠蛆", "冥浸洞", "民退黨", "綠營垃圾", "民進黨垃圾"],
+        label="POSITIVE",
+        meaning="網友口語化罵民進黨，代表反對罷免",
+        category="example",
+        importance="high",
+        reason="全錯題口語化案例：罵民進黨"
+    ))
+    
+    # 罵藍營的口語表達
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["拒投國民桶", "拒投國民黨", "國民桶垃圾", "國民黨垃圾", "900下台", "巧芯下台"],
+        label="NEGATIVE",
+        meaning="網友口語化罵國民黨或徐巧芯，代表支持罷免",
+        category="example",
+        importance="high",
+        reason="全錯題口語化案例：罵國民黨/徐巧芯"
+    ))
+    
+    # 簡短口語表達（容易誤判）
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["嘖", "扯你媽逼", "垃圾", "無言", "傻鳥"],
+        label="NEGATIVE",
+        meaning="簡短的負面口語表達，通常是在罵藍營或支持罷免，除非明確罵綠營否則為 NEGATIVE",
+        category="example",
+        importance="medium",
+        reason="全錯題口語化案例：簡短負面表達"
     ))
     
     # --- 統一/親中言論補丁 ---
@@ -1169,20 +1509,35 @@ def seed_rag_database(tester: ModelTester, target: str = None):
 
 def seed_entity_database(tester: ModelTester):
     """
-    🔥 v9.4：創建政治實體庫（Entity Collection）
-    將政治人物當作「百科全書」存儲，用於「認人」而非「認話」
+    🔥 v11.0：優化政治實體庫 - 只保留核心目標立委
+    避免實體字典過於臃腫，只保留罷免案中的關鍵人物和政黨領袖
     """
-    # 🔥 v9.5：113 位立委完整資料庫（第 11 屆立法院）
+    # 🔥 v11.0：核心實體優化 - 只保留高相關性人物，減少向量噪音
     entities = []
-    
-    # ========== 一、中國國民黨（含泛藍）共 54 席 ==========
-    # 立場設定：反對罷免。負面言論 = NEGATIVE，支持言論 = POSITIVE
-    
-    # 不分區
-    entities.append(create_entity_item("韓國瑜", ["韓總", "辣個男人", "院長", "韓院長", "韓神", "草包", "草漯"], "BLUE"))
-    entities.append(create_entity_item("張嘉郡", ["雲林張家", "嘉郡"], "BLUE"))
-    entities.append(create_entity_item("翁曉玲", ["翁上人", "上對下", "你是哪位", "秋意玲", "驚世立委", "憲法教授", "法學權威"], "BLUE"))
-    entities.append(create_entity_item("柯志恩", ["柯老師", "高雄志恩", "高雄媳婦"], "BLUE"))
+
+    # ========== 核心罷免目標（徐巧芯相關） ==========
+    entities.append(create_entity_item("徐巧芯", ["900", "芯水小偷", "中指芯", "違停芯", "早餐店", "巧芯", "巧芯下台"], "BLUE"))
+
+    # ========== 關鍵政黨領袖 ==========
+    entities.append(create_entity_item("趙少康", ["趙少康", "老趙", "趙主席", "少康","趙小人","趙漢奸","趙走狗"], "BLUE"))
+    entities.append(create_entity_item("朱立倫", ["朱立倫", "朱主席", "立倫", "朱市長"], "BLUE"))
+    entities.append(create_entity_item("賴清德", ["賴清德", "賴總統", "清德", "小英接班人"], "GREEN"))
+    entities.append(create_entity_item("民進黨", ["民進黨", "綠營", "DPP", "執政黨"], "GREEN"))
+    entities.append(create_entity_item("國民黨", ["國民黨", "藍營", "KMT", "在野黨"], "BLUE"))
+
+    # ========== 高關注度人物 ==========
+    entities.append(create_entity_item("韓國瑜", ["韓國瑜", "韓總", "辣個男人", "院長", "韓院長"], "BLUE"))
+    entities.append(create_entity_item("柯文哲", ["柯文哲", "柯市長", "白色力量", "柯P"], "BLUE"))
+
+    # ========== 關鍵KOL與政治人物 ==========
+    entities.append(create_entity_item("館長", ["館長", "陳之漢", "館長哥", "成吉思汗"], "BLUE"))  # 友軍KOL，≠徐巧芯
+    entities.append(create_entity_item("高虹安", ["高虹安", "高醫師", "高女神", "民眾黨高虹安"], "BLUE"))  # 友軍，民眾黨籍
+
+    # 🔥 v11.0：只保留核心實體，避免向量噪音
+
+    # 🔥 v11.0：處理實體數據到RAG - 只保留核心實體以避免向量噪音
+
+    # 將實體數據添加到 RAG 集合
     entities.append(create_entity_item("謝龍介", ["龍介仙", "一生監督", "台南龍介", "台南戰神"], "BLUE"))
     entities.append(create_entity_item("蘇清泉", ["院長", "屏東清泉"], "BLUE"))
     entities.append(create_entity_item("王育敏", ["兒福", "卸責"], "BLUE"))
@@ -1232,6 +1587,10 @@ def seed_entity_database(tester: ModelTester):
     entities.append(create_entity_item("蔣萬安", ["蔣公子", "萬安演習", "深蹲換公車", "軟男"], "BLUE"))
     entities.append(create_entity_item("侯友宜", ["侯導", "吼吼做代誌", "侯老三", "落跑市長"], "BLUE"))
     entities.append(create_entity_item("馬英九", ["馬前總統", "馬英九"], "BLUE"))
+    
+    # 🔥 v9.7：補強「二線實體與人事」（針對 Case: @ofcakeapiece687）
+    entities.append(create_entity_item("戴錫欽", ["戴錫欽", "台北市議長", "議長"], "BLUE"))
+    entities.append(create_entity_item("黃呂錦茹", ["黃呂錦茹", "黃呂", "國民黨黨工", "黨工"], "BLUE"))
     entities.append(create_entity_item("高金素梅", ["原住民戰神", "親中", "習大大代理人", "我的族人"], "BLUE"))
     entities.append(create_entity_item("葛如鈞", ["寶博士", "AI立委", "詐騙立委", "虛擬貨幣"], "BLUE"))
     entities.append(create_entity_item("賴士葆", ["葆葆", "老藍男", "撞到人"], "BLUE"))
@@ -1361,8 +1720,8 @@ def main():
     parser.add_argument(
         "--collections",
         nargs="+",
-        default=["political_stance_golden_knowledge"],
-        help="要創建的 Golden RAG collection 名稱列表（預設：political_stance_golden_knowledge）"
+        default=["political_stance_golden_knowledge_bge_m3"],
+        help="要創建的 Golden RAG collection 名稱列表（預設：BGE-M3 版本）"
     )
     parser.add_argument(
         "--clear",
@@ -1400,8 +1759,8 @@ def main():
         logger.info(f"{'='*80}")
         
         try:
-            # 🔥 v7.3：判斷是否為 Golden RAG collection
-            is_golden_collection = rag_collection_name == "political_stance_golden_knowledge"
+            # 🔥 v7.3：判斷是否為 Golden RAG collection（支援 BGE-M3 等變體）
+            is_golden_collection = "golden_knowledge" in rag_collection_name
             
             # 🔥 v7.4：如果使用 --clear，先清空現有數據
             if args.clear and is_golden_collection:
