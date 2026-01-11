@@ -21,7 +21,7 @@ import logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s [%(levelname)s] %(message)s')
 logger = logging.getLogger(__name__)
 
-def test_single_case_from_csv(csv_path: str, row_index: int = 0, use_rag: bool = True, use_golden_rag: bool = False, debug_mode: bool = True, target: Optional[str] = None, random_rows: Optional[int] = None, previous_results_path: Optional[str] = None):
+def test_single_case_from_csv(csv_path: str = "sentiment_rerun_test_20260101_142056.csv", row_index: int = 0, use_rag: bool = True, use_golden_rag: bool = False, debug_mode: bool = True, target: Optional[str] = None, random_rows: Optional[int] = None, previous_results_path: Optional[str] = None, force_rag_display: bool = False):
     """
     從 CSV 測試集中載入單條數據並測試
     
@@ -217,6 +217,16 @@ def test_single_case_from_csv(csv_path: str, row_index: int = 0, use_rag: bool =
                 logger.info(f"  - 主 RAG 模式: {'啟用' if use_rag else '關閉'}")
                 logger.info(f"  - Golden RAG 模式: {'啟用' if use_golden_rag else '關閉'}")
                 logger.info(f"  - Debug 模式: {'啟用' if debug_mode else '關閉'}")
+
+                # 檢查 RAG 實際狀態
+                if hasattr(tester, 'use_rag') and hasattr(tester, 'use_golden_rag'):
+                    actual_rag = tester.use_rag
+                    actual_golden_rag = tester.use_golden_rag
+                    if actual_rag != use_rag or actual_golden_rag != use_golden_rag:
+                        logger.warning("⚠️ RAG 狀態不一致（可能 ChromaDB 未安裝）:")
+                        logger.warning(f"  - 請求主 RAG: {'啟用' if use_rag else '關閉'} → 實際: {'啟用' if actual_rag else '關閉'}")
+                        logger.warning(f"  - 請求黃金 RAG: {'啟用' if use_golden_rag else '關閉'} → 實際: {'啟用' if actual_golden_rag else '關閉'}")
+
                 if use_rag and hasattr(tester, 'rag_total_count'):
                     logger.info(f"  - 主 RAG 集合總數: {tester.rag_total_count} 筆")
                 if use_golden_rag and hasattr(tester, 'golden_rag_collection') and tester.golden_rag_collection:
@@ -240,7 +250,22 @@ def test_single_case_from_csv(csv_path: str, row_index: int = 0, use_rag: bool =
             rag_info = {}
             if hasattr(tester, 'last_rag_query_info'):
                 rag_info = tester.last_rag_query_info.copy()
-            
+
+            # 🔥 輸出 RAG 檢索結果
+            logger.info("📚 RAG 檢索結果:")
+            if rag_info.get('rag_text'):
+                logger.info(f"   ✅ RAG 已啟用並檢索到內容")
+                logger.info(f"   相似度: {rag_info.get('max_similarity', 0):.3f}")
+                logger.info(f"   檢索到的內容: {rag_info.get('rag_text', '')[:200]}...")
+                if rag_info.get('contrastive_examples'):
+                    pos_example = rag_info['contrastive_examples'].get('positive')
+                    neg_example = rag_info['contrastive_examples'].get('negative')
+                    if pos_example:
+                        logger.info(f"   正面對照案例: {pos_example[0][:100]}...")
+                    if neg_example:
+                        logger.info(f"   負面對照案例: {neg_example[0][:100]}...")
+            logger.info("")
+
             # 🔥 獲取 Prompt（如果可用）
             prompt_text = ""
             if hasattr(tester, 'last_prompt'):
@@ -294,6 +319,7 @@ def test_single_case_from_csv(csv_path: str, row_index: int = 0, use_rag: bool =
                 "reasoning": result.response_json.get("Reasoning", "") if result.success else "",
                 "response_time": result.response_time if result.success else None,
                 "error": result.error if not result.success else None,
+                "rag_info": rag_info,  # 🔥 新增：RAG 檢索信息
                 "comparison": comparison_info  # 🔥 v9.1：新增比較信息
             }
             
@@ -486,13 +512,14 @@ if __name__ == "__main__":
     import argparse
     
     parser = argparse.ArgumentParser(description="單條測試案例 RAG 模式測試（Debug 思考模式）")
-    parser.add_argument("csv_path", type=str, help="CSV 檔案路徑（相對於 test_data 目錄或絕對路徑）")
+    parser.add_argument("csv_path", type=str, nargs='?', default="sentiment_rerun_test_20260101_142056.csv", help="CSV 檔案路徑（預設使用 sentiment_rerun_test_20260101_142056.csv）")
     parser.add_argument("--row", type=int, default=0, help="要測試的行索引（從 0 開始，預設 0）")
     parser.add_argument("--random", type=int, metavar="N", help="隨機測試 N 行（0-10 行，會從 CSV 中隨機選擇）")
     parser.add_argument("--target", type=str, default=None, help="目標立委名稱（如果 CSV 中沒有，則使用此參數，預設為「徐巧芯」）")
     parser.add_argument("--no-rag", action="store_true", help="不使用主 RAG")
-    parser.add_argument("--golden-rag", action="store_true", help="使用 Golden RAG（黃金知識庫）")
+    parser.add_argument("--golden-rag", action="store_true", help="使用 Golden RAG（黃金知識庫）", default=True)
     parser.add_argument("--no-debug", action="store_true", help="不啟用 Debug 模式")
+    parser.add_argument("--show-rag-info", action="store_true", help="強制顯示 RAG 檢索信息（用於調試）", default=True)
     parser.add_argument("--compare-with", type=str, default=None, help="與之前的測試結果比較（提供 JSON 檔案名稱或路徑）")
     
     args = parser.parse_args()
@@ -511,6 +538,7 @@ if __name__ == "__main__":
         debug_mode=not args.no_debug,
         target=args.target,
         random_rows=args.random,  # 🔥 隨機測試模式
-        previous_results_path=args.compare_with  # 🔥 v9.1：與之前的結果比較
+        previous_results_path=args.compare_with,  # 🔥 v9.1：與之前的結果比較
+        force_rag_display=args.show_rag_info  # 🔥 新增：強制顯示 RAG 信息
     )
 

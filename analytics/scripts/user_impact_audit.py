@@ -91,24 +91,6 @@ class UserImpactAuditor:
         else:
             raise ImportError("pymongo 未安裝，無法使用此功能")
     
-    def get_all_legislators(self) -> List[str]:
-        """
-        自動從資料庫找出所有立委
-        
-        Returns:
-            立委名稱列表
-        """
-        try:
-            legislators = self.collection.distinct("target", {
-                "target_type": "legislator",
-                "platform": "youtube",
-                "comments_history": {"$exists": True, "$ne": []}
-            })
-            logger.info(f"✅ 找到 {len(legislators)} 個立委：{', '.join(legislators[:10])}{'...' if len(legislators) > 10 else ''}")
-            return sorted(legislators)
-        except Exception as e:
-            logger.error(f"❌ 查詢立委列表失敗: {e}")
-            return []
     
     def get_high_impact_users(
         self, 
@@ -950,56 +932,33 @@ class UserImpactAuditor:
     
     def _normalize_csv_row(self, row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """
-        統一不同格式的 CSV 欄位映射
-        
-        支援兩種格式：
-        1. rag_training_data.csv: 用戶名稱,主動留言歷史,回覆互動背景,當前留言,正確標籤,留言類型,原因,...
-        2. sentiment_rerun_*.csv: 用戶名稱,留言內容,上下文,原始情感標籤,判斷後情感標籤,人工修正後情感標籤,AI判斷原因,...
-        
+        🔥 v11.0：簡化CSV欄位映射，移除舊格式相容代碼
+
+        只支援當前使用的格式：sentiment_rerun_*.csv
+
         Args:
             row: CSV 原始行資料
-            
+
         Returns:
-            標準化的資料字典，如果無法映射則返回 None
+            標準化的資料字典
         """
         normalized = {}
-        
+
         # 用戶名稱
-        normalized["user_name"] = (
-            row.get("用戶名稱", "") or 
-            row.get("user_name", "")
-        ).strip()
-        
-        # 當前留言（支援多種欄位名稱）
-        normalized["current_message"] = (
-            row.get("當前留言", "") or 
-            row.get("留言內容", "") or
-            row.get("current_message", "")
-        ).strip()
-        
-        # 回覆互動背景/上下文
-        normalized["reply_history"] = (
-            row.get("回覆互動背景", "") or 
-            row.get("上下文", "") or
-            row.get("reply_history", "") or
-            row.get("context", "")
-        ).strip()
-        
-        # 主動留言歷史（應該為空，但還是提取）
-        normalized["proactive_history"] = (
-            row.get("主動留言歷史", "") or 
-            row.get("proactive_history", "")
-        ).strip()
-        # 🔥 每條留言獨立，proactive_history 應該為空
+        normalized["user_name"] = row.get("用戶名稱", "").strip()
+
+        # 當前留言
+        normalized["current_message"] = row.get("留言內容", "").strip()
+
+        # 回覆互動背景
+        normalized["reply_history"] = row.get("上下文", "").strip()
+
+        # 主動留言歷史（設為空）
         normalized["proactive_history"] = ""
-        
-        # 正確標籤（支援多種欄位名稱）
-        normalized["correct_label"] = (
-            row.get("正確標籤", "") or 
-            row.get("人工修正後情感標籤", "") or
-            row.get("correct_label", "") or
-            row.get("ground_truth", "")
-        ).strip().upper()
+
+        # 正確標籤
+        normalized["correct_label"] = (row.get("人工修正後情感標籤", "") or
+            row.get("ground_truth", "")).strip().upper()
         
         # 留言類型（如果沒有，根據 reply_history 自動判斷）
         normalized["message_type"] = (
@@ -1031,7 +990,8 @@ class UserImpactAuditor:
         positive_party: str = "國民黨",
         negative_party: str = "民進黨",
         rag_size_limit: Optional[int] = None,
-        rag_collection_suffix: str = ""
+        rag_collection_suffix: str = "",
+        training_data_override: Optional[List[Dict[str, Any]]] = None
     ):
         """
         讀取人工確認後的檔案，與 AI v3 邏輯進行比對
@@ -1050,9 +1010,15 @@ class UserImpactAuditor:
             rag_collection_suffix: RAG collection 名稱後綴（例如：_300, _500, _1000，用於區分不同規模）
         """
         logger.info(f"🧠 開始執行 AI 校對與 RAG 自動訓練...")
-        
-        # 解析路徑
-        input_path = Path(audit_file_path)
+
+        # 🔥 v10.0：支援直接傳入訓練數據（用於難題專門訓練）
+        if training_data_override is not None:
+            logger.info(f"📂 使用自定義訓練數據：{len(training_data_override)} 筆")
+            all_audited_data = training_data_override
+            # 跳過文件讀取，直接進入數據處理
+        else:
+            # 解析路徑
+            input_path = Path(audit_file_path)
         if not input_path.is_absolute():
             # 如果路徑已經包含 backend/analytics/outputs，直接使用
             if "backend" in str(input_path) or "outputs" in str(input_path):
@@ -1111,18 +1077,7 @@ class UserImpactAuditor:
                 raise ValueError(f"不支援的檔案格式：{input_path.suffix}")
         
         logger.info(f"📋 總共讀取了 {len(all_audited_data)} 筆審核資料")
-        
-        # 🔥 如果指定了 RAG 規模限制，隨機選取指定數量的資料
-        if rag_size_limit is not None and rag_size_limit > 0:
-            import random
-            random.seed(42)  # 確保可重現
-            if len(all_audited_data) > rag_size_limit:
-                logger.info(f"📊 限制 RAG 規模為 {rag_size_limit} 筆，從 {len(all_audited_data)} 筆中隨機選取")
-                all_audited_data = random.sample(all_audited_data, rag_size_limit)
-                logger.info(f"✅ 已選取 {len(all_audited_data)} 筆資料")
-            else:
-                logger.info(f"📊 資料量 ({len(all_audited_data)} 筆) 小於限制 ({rag_size_limit} 筆)，使用全部資料")
-        
+
         # 導入 ModelTester（復用 ai_model_benchmark_test.py 的邏輯）
         import sys
         sys.path.insert(0, str(SCRIPT_DIR))
@@ -1242,11 +1197,26 @@ class UserImpactAuditor:
                         model_name="paraphrase-multilingual-MiniLM-L12-v2"
                     )
                 
-                rag_path = PROJECT_ROOT / "backend" / "rag_memory"
-                client = chromadb.PersistentClient(path=str(rag_path))
-                
+                # 🔥 v12.6：為每個RAG規模建立獨立資料庫目錄
+                rag_base_path = PROJECT_ROOT / "backend" / "rag_memory"
+
                 # 創建新的 collection（使用後綴）
                 collection_name = f"political_stance_fixes{rag_collection_suffix}"
+
+                # 🔥 v9.10：檢查是否使用 BGE-M3，如果是則使用特殊命名
+                if "bge-m3" in str(type(emb_fn)).lower():
+                    if collection_name == "political_stance_fixes":
+                        collection_name = "political_stance_fixes_bge_m3"
+                        logger.info(f"💡 使用 BGE-M3，collection 名稱調整為: {collection_name}")
+
+                # 根據collection名稱決定路徑 - 每個collection都使用獨立目錄
+                rag_path = rag_base_path / collection_name
+                rag_path.mkdir(parents=True, exist_ok=True)
+                logger.info(f"📁 RAG 使用獨立資料夾: {collection_name}")
+
+                # 確保目錄存在
+                rag_path.mkdir(parents=True, exist_ok=True)
+                client = chromadb.PersistentClient(path=str(rag_path))
                 
                 # 🔥 如果 collection 已存在但使用不同的 embedding function，先刪除再創建
                 try:
@@ -1290,140 +1260,224 @@ class UserImpactAuditor:
             except Exception as e:
                 logger.warning(f"⚠️ 創建自定義 RAG collection 失敗: {e}，使用預設 collection")
         
-        # 統計
-        total = 0
+        # 🔥 v9.9：批次處理優化 - 先批量脫水，再批量存入RAG
+        logger.info("🚀 開始批次 AI 脫水處理...")
+
+        # 準備數據進行批次處理
+        valid_entries = []
+        skipped_unknown = 0
+
+        # 第一階段：數據預處理和過濾
+        for entry in all_audited_data:
+            # 統一數據提取邏輯 - 使用標準化的欄位名稱
+            ground_truth = entry.get("correct_label", "").strip().upper()
+            current_message = entry.get("current_message", "").strip()
+            reply_history = entry.get("reply_history", "").strip()
+            proactive_history = entry.get("proactive_history", "").strip()
+            message_type = entry.get("message_type", "").strip()
+            audit_reason = entry.get("audit_reason", "").strip()
+
+            # 過濾條件
+            if not current_message or ground_truth not in ["POSITIVE", "NEGATIVE"]:
+                skipped_unknown += 1
+                continue
+
+            # 數據清理
+            import re
+            cleaned_message = re.sub(r'[，。！？、\n\t\r]+', ' ', current_message)
+            cleaned_message = re.sub(r'\s+', ' ', cleaned_message).strip()
+            message_length = len(cleaned_message)
+
+            if message_length < 5:
+                skipped_unknown += 1
+                continue
+
+            # 保存處理後的數據
+            valid_entries.append({
+                'entry': entry,
+                'ground_truth': ground_truth,
+                'current_message': cleaned_message,
+                'reply_history': reply_history,
+                'proactive_history': proactive_history,
+                'message_type': message_type,
+                'audit_reason': audit_reason,
+                'message_length': message_length
+            })
+
+        logger.info(f"📊 數據預處理完成：{len(valid_entries)} 條有效數據，跳過 {skipped_unknown} 條")
+
+        # 第二階段：批次 AI 脫水（帶緩存機制）
+        dehydrated_messages = []
+
+        if valid_entries:
+            batch_messages = [item['current_message'] for item in valid_entries]
+            batch_labels = [item['ground_truth'] for item in valid_entries]
+            batch_reply_histories = [item['reply_history'] for item in valid_entries]
+
+            # 🔥 添加脫水結果緩存機制，避免重複脫水
+            import json
+            import hashlib
+
+            # 計算數據的哈希值，用於檢查是否需要重新脫水
+            data_hash = hashlib.md5(json.dumps(batch_messages + batch_labels, sort_keys=True).encode()).hexdigest()
+            cache_dir = PROJECT_ROOT / "backend" / "analytics" / "outputs" / "cache"
+            cache_file = cache_dir / f"dehydrated_cache_{data_hash}.json"
+
+            # 檢查是否存在緩存的脫水結果
+            import os
+            cache_dir.mkdir(parents=True, exist_ok=True)
+
+            if os.path.exists(cache_file):
+                try:
+                    with open(cache_file, 'r', encoding='utf-8') as f:
+                        cache_data = json.load(f)
+                        if cache_data.get('data_hash') == data_hash and len(cache_data.get('dehydrated_messages', [])) == len(batch_messages):
+                            dehydrated_messages = cache_data['dehydrated_messages']
+                            logger.info(f"✅ 從緩存加載脫水結果，獲得 {len(dehydrated_messages)} 條脫水結果")
+                        else:
+                            logger.warning("⚠️ 緩存數據不匹配，將重新脫水")
+                            dehydrated_messages = []
+                except Exception as e:
+                    logger.warning(f"⚠️ 讀取緩存失敗: {e}，將重新脫水")
+                    dehydrated_messages = []
+
+            # 如果沒有緩存或緩存無效，進行脫水
+            if not dehydrated_messages:
+                logger.info(f"🔄 開始批次脫水 {len(batch_messages)} 條留言...")
+                dehydrated_messages = self._batch_extract_political_core(tester, batch_messages, batch_labels, batch_reply_histories, batch_size=10)
+                logger.info(f"✅ 批次脫水完成，獲得 {len(dehydrated_messages)} 條脫水結果")
+
+                # 保存脫水結果到緩存
+                if len(dehydrated_messages) == len(batch_messages):
+                    try:
+                        cache_data = {
+                            'data_hash': data_hash,
+                            'dehydrated_messages': dehydrated_messages,
+                            'timestamp': str(datetime.now()),
+                            'message_count': len(batch_messages)
+                        }
+                        with open(cache_file, 'w', encoding='utf-8') as f:
+                            json.dump(cache_data, f, ensure_ascii=False, indent=2)
+                        logger.info(f"💾 脫水結果已保存到緩存: {cache_file}")
+                    except Exception as e:
+                        logger.warning(f"⚠️ 保存脫水緩存失敗: {e}")
+                else:
+                    logger.warning(f"⚠️ 脫水結果數量不匹配 ({len(dehydrated_messages)}/{len(batch_messages)})，不保存緩存")
+
+            # 🔥 v9.9：優化選取邏輯 - 先脫水所有資料，再隨機選取指定數量的RAG資料
+            if (rag_size_limit is not None and rag_size_limit > 0 and
+                len(valid_entries) == len(dehydrated_messages) and
+                len(valid_entries) > rag_size_limit):
+                logger.info(f"📊 從脫水後的 {len(valid_entries)} 筆資料中隨機選取 {rag_size_limit} 筆用於 RAG")
+
+                # 將脫水結果與原始數據配對
+                paired_data = list(zip(valid_entries, dehydrated_messages))
+
+                # 🔥 v12.5：平衡抽樣 - 確保 POSITIVE/NEGATIVE 比例接近1:1，避免標籤偏置
+                import random
+                random.seed(42)  # 確保可重現的隨機選取
+
+                # 分離 POSITIVE 和 NEGATIVE 資料
+                positive_paired = [(entry, msg) for entry, msg in paired_data if entry.get('ground_truth') == 'POSITIVE']
+                negative_paired = [(entry, msg) for entry, msg in paired_data if entry.get('ground_truth') == 'NEGATIVE']
+
+                logger.info(f"📊 平衡抽樣統計: POSITIVE {len(positive_paired)} 筆, NEGATIVE {len(negative_paired)} 筆")
+
+                # 調試：檢查前幾個entry的ground_truth值
+                if paired_data:
+                    sample_entry = paired_data[0][0]
+                    logger.info(f"🔍 樣本entry欄位: {list(sample_entry.keys())}")
+                    logger.info(f"🔍 樣本ground_truth: '{sample_entry.get('ground_truth', 'NOT_FOUND')}'")
+                    logger.info(f"🔍 樣本correct_label: '{sample_entry.get('correct_label', 'NOT_FOUND')}'")
+
+                    # 檢查所有可能的ground_truth值
+                    all_ground_truth = [entry.get('ground_truth', '') for entry, msg in paired_data[:10]]
+                    logger.info(f"🔍 前10個ground_truth值: {all_ground_truth}")
+
+                    unique_values = set(entry.get('ground_truth', '') for entry, msg in paired_data)
+                    logger.info(f"🔍 所有唯一的ground_truth值: {unique_values}")
+
+                # 計算每個類別應選取的數量（強制平衡）
+                target_per_class = rag_size_limit // 2
+
+                # 確保至少選取一些資料（如果某個類別為空，則全選另一個類別）
+                if not positive_paired and not negative_paired:
+                    selected_paired = []
+                elif not positive_paired:
+                    selected_negative = random.sample(negative_paired, min(rag_size_limit, len(negative_paired)))
+                    selected_paired = selected_negative
+                elif not negative_paired:
+                    selected_positive = random.sample(positive_paired, min(rag_size_limit, len(positive_paired)))
+                    selected_paired = selected_positive
+                else:
+                    # 兩類都有資料，平衡分配
+                    pos_count = min(target_per_class, len(positive_paired))
+                    neg_count = min(target_per_class, len(negative_paired))
+
+                    # 如果還有剩餘名額，分配給資料較多的類別
+                    remaining = rag_size_limit - (pos_count + neg_count)
+                    if remaining > 0:
+                        if len(positive_paired) > pos_count:
+                            pos_count = min(pos_count + remaining, len(positive_paired))
+                        elif len(negative_paired) > neg_count:
+                            neg_count = min(neg_count + remaining, len(negative_paired))
+
+                    # 隨機選取各類別資料
+                    selected_positive = random.sample(positive_paired, pos_count)
+                    selected_negative = random.sample(negative_paired, neg_count)
+                    selected_paired = selected_positive + selected_negative
+
+                logger.info(f"✅ 平衡抽樣結果: POSITIVE {len([p for p in selected_paired if p[0].get('ground_truth') == 'POSITIVE'])} 筆, NEGATIVE {len([p for p in selected_paired if p[0].get('ground_truth') == 'NEGATIVE'])} 筆")
+
+                # 分離回原始格式
+                valid_entries = [item[0] for item in selected_paired]
+                dehydrated_messages = [item[1] for item in selected_paired]
+
+                logger.info(f"✅ 已從脫水結果中隨機選取 {len(valid_entries)} 筆資料")
+
+        # 第三階段：批次存入 RAG
+        total = len(valid_entries)
         errors = 0
         added_to_rag = 0
-        skipped_unknown = 0  # 🔥 統計跳過的 UNKNOWN 數量
-        
-        # 處理每個用戶
-        for entry in all_audited_data:
-            # 🔥 從標準化的資料中提取欄位
-            # 如果已經是標準化格式（來自 CSV），直接使用
-            # 如果是 JSON 格式，需要額外處理
-            if "correct_label" in entry:
-                # 已經是標準化格式（來自 CSV）
-                ground_truth = entry.get("correct_label", "").strip().upper()
-                current_message = entry.get("current_message", "").strip()
-                reply_history = entry.get("reply_history", "").strip()
-                proactive_history = entry.get("proactive_history", "").strip()
-                message_type = entry.get("message_type", "").strip()
-                audit_reason = entry.get("audit_reason", "").strip()
-            else:
-                # JSON 格式（舊格式）
-                ground_truth = (
-                    entry.get("current_ai_label", "") or 
-                    entry.get("人工修正後情感標籤", "")
-                ).strip().upper()
-                current_message = (
-                    entry.get("current_message", "") or 
-                    entry.get("留言內容", "")
-                ).strip()
-                
-                # 🔥 v5：從 all_comments 提取 proactive_history 和 reply_history
-                all_comments = entry.get("all_comments", [])
-                reply_history = ""
-                
-                # 找到當前留言在 all_comments 中的位置
-                current_comment = None
-                for comment in all_comments:
-                    if comment.get("content", "").strip() == current_message:
-                        current_comment = comment
-                        break
-                
-                if current_comment:
-                    # 提取 reply_history（當前留言的回覆鏈）
-                    reply_chain = current_comment.get("reply_chain", [])
-                    if reply_chain:
-                        reply_parts = []
-                        for chain_item in reply_chain:
-                            user = chain_item.get("user", "")
-                            content = chain_item.get("content", "")
-                            if content:
-                                reply_parts.append(f"[{user}: {content}]")
-                        reply_history = " → ".join(reply_parts)
-                
-                # 🔥 每條留言獨立存入，不包含用戶之前的留言歷史
-                # 不從 context 提取 proactive_history，因為每條留言都是獨立的
-                # 只提取回覆鏈（reply_history），如果有
-                if not reply_history:
-                    context = (
-                        entry.get("context", "") or 
-                        entry.get("上下文", "")
-                    ).strip()
-                    if context:
-                        # 只檢查是否包含回覆鏈（格式：A → B → C）
-                        if "→" in context:
-                            # 提取回覆鏈部分
-                            reply_history = context
-                
-                # 🔥 每條留言獨立存入，proactive_history 為空
-                proactive_history = ""
-                
-                # 判斷 message_type
-                message_type = "REACTIVE" if reply_history else "PROACTIVE"
-                audit_reason = entry.get("audit_reason", "").strip()
-            
-            # 驗證必要欄位
-            if not ground_truth or ground_truth not in ["POSITIVE", "NEGATIVE", "UNKNOWN"]:
-                logger.debug(f"⚠️  跳過未標註或用戶：{entry.get('user_name', 'unknown')}")
-                continue
-            
-            # 🔥 跳過 UNKNOWN 標籤，不存入 RAG
-            if ground_truth == "UNKNOWN":
-                skipped_unknown += 1
-                logger.debug(f"⚠️  跳過 UNKNOWN 標籤：{entry.get('user_name', 'unknown')}")
-                continue
-            
-            if not current_message:
-                logger.warning(f"⚠️  用戶 {entry.get('user_name', 'unknown')} 沒有留言內容，跳過")
-                continue
-            
-            # 🔥 v6.1 新增：過濾短文本且無 Context 的低品質數據
-            message_length = len(current_message.strip())
-            has_context = bool(reply_history.strip() or proactive_history.strip())
-            
-            # 過濾條件：字數 < 5 且無 Context
-            if message_length < 5 and not has_context:
-                logger.debug(f"⚠️  跳過短文本且無 Context：用戶 {entry.get('user_name', 'unknown')} | 留言：{current_message[:20]}... | 長度：{message_length} 字")
-                skipped_unknown += 1  # 統計時歸類為跳過
-                continue
-            
-            # 🔥 v6.1 新增：過濾極短單字（如：1、2、3、？、……）
-            if message_length <= 2 and not has_context:
-                logger.debug(f"⚠️  跳過極短單字：用戶 {entry.get('user_name', 'unknown')} | 留言：{current_message}")
-                skipped_unknown += 1
-                continue
-            
-            total += 1
-            
-            try:
-                # 🔥 v5：直接將人工確認的標籤存入 RAG（不需要先讓 AI 判斷）
-                # 只使用人工審核原因（audit_reason），不使用 AI 判斷原因
-                reason = f"人工審核確認標籤：{ground_truth}"
-                if audit_reason:
-                    reason += f"。原因：{audit_reason}"
-                
-                # 🔥 v5：存入 RAG（包含立委資訊）
-                tester.save_correction(
-                    proactive_history=proactive_history,
-                    reply_history=reply_history,
-                    current_message=current_message,
-                    correct_label=ground_truth,
-                    message_type=message_type,
-                    reason=reason
-                )
-                
-                logger.info(f"✅ 已存入 RAG：用戶 {entry.get('user_name', 'unknown')} | 標籤：{ground_truth} | 類型：{message_type}")
-                added_to_rag += 1
-                    
-            except Exception as e:
-                logger.error(f"❌ 處理用戶 {entry.get('user_name', 'unknown')} 時發生錯誤：{e}")
-                import traceback
-                logger.error(traceback.format_exc())
-                errors += 1
-                continue
-        
+
+        if valid_entries and len(dehydrated_messages) == len(valid_entries):
+            logger.info("💾 開始批次存入 RAG...")
+
+            for i, (item, dehydrated_message) in enumerate(zip(valid_entries, dehydrated_messages)):
+                try:
+                    # 準備存入 RAG 的數據
+                    ground_truth = item['ground_truth']
+                    reply_history = item['reply_history']
+                    proactive_history = item['proactive_history']
+                    message_type = item['message_type']
+                    audit_reason = item['audit_reason']
+
+                    reason = f"人工審核確認標籤：{ground_truth}"
+                    if audit_reason:
+                        reason += f"。原因：{audit_reason}"
+
+                    # 🔥 v9.9：存入 RAG（使用批次脫水後的核心特徵）
+                    tester.save_correction(
+                        proactive_history=proactive_history,
+                        reply_history=reply_history,
+                        current_message=dehydrated_message,
+                        correct_label=ground_truth,
+                        message_type=message_type,
+                        reason=reason
+                    )
+
+                    added_to_rag += 1
+
+                    # 每處理100條顯示進度
+                    if (i + 1) % 100 == 0 or (i + 1) == len(valid_entries):
+                        logger.info(f"📊 RAG 存入進度: {i + 1}/{len(valid_entries)} ({(i + 1)/len(valid_entries)*100:.1f}%)")
+
+                except Exception as e:
+                    logger.error(f"❌ 處理用戶 {item['entry'].get('user_name', 'unknown')} 時發生錯誤：{e}")
+                    errors += 1
+
+        logger.info(f"✅ 批次 RAG 存入完成")
+
         # 輸出統計
         logger.info(f"\n{'='*80}")
         logger.info(f"RAG 訓練完成統計")
@@ -1434,12 +1488,356 @@ class UserImpactAuditor:
         logger.info(f"✅ 已將 {added_to_rag} 個人工確認案例存入 RAG")
         logger.info(f"💡 注意：")
         logger.info(f"   - 重複的留言內容會自動去重（基於內容 hash）")
-        logger.info(f"   - 已自動過濾字數 < 5 且無 Context 的低品質數據")
-        logger.info(f"   - 已自動過濾極短單字（<= 2 字且無 Context）")
+        logger.info(f"   - 使用增強版 AI 脫水，提取 [對象] + [動作/特徵] + [情緒極性]")
+        logger.info(f"   - 批次處理優化，大幅提升處理效率")
         logger.info(f"{'='*80}\n")
-        
+
         if added_to_rag > 0:
             logger.info(f"🎉 RAG 系統已更新！下次 AI 判斷時會自動參考這些案例。")
+    
+    def _batch_extract_political_core(self, tester, messages: List[str], labels: List[str],
+                                     reply_histories: List[str] = None, batch_size: int = 10) -> List[str]:
+        """
+        🔥 v11.0：上下文合併批次脫水 - 批量提取核心政治特徵，支援回覆上下文
+
+        批量處理多條留言，減少 API 調用次數和網路延遲。
+        支援上下文合併：對於附和類留言，會考慮父留言的對象與行為。
+
+        Args:
+            tester: ModelTester 實例
+            messages: 留言列表
+            labels: 對應的標籤列表
+            reply_histories: 回覆上下文列表（可選）
+            batch_size: 每批處理的數量
+
+        Returns:
+            脫水後的特徵列表
+        """
+        if reply_histories is None:
+            reply_histories = [""] * len(messages)
+        results = []
+
+        # 分批處理
+        for i in range(0, len(messages), batch_size):
+            batch_messages = messages[i:i + batch_size]
+            batch_labels = labels[i:i + batch_size]
+
+            logger.info(f"🔄 處理批次 {i//10 + 1}/{(len(messages) + 9)//10} ({len(batch_messages)} 條)")
+
+            # 為這批消息創建綜合的脫水請求
+            combined_prompt = self._create_batch_dehydration_prompt(batch_messages, batch_labels)
+
+            # 🔥 添加重試機制
+            max_retries = 3
+            retry_delay = 5  # 秒
+
+            # 🔥 添加外層異常處理，當批次處理完全失敗時切換到單個處理
+            batch_success = False
+
+            for attempt in range(max_retries):
+                try:
+                    # 調用 Ollama API 進行批次脫水
+                    import requests
+                    import time
+
+                    if attempt > 0:
+                        logger.info(f"🔄 第 {attempt + 1} 次重試批次脫水...")
+                        time.sleep(retry_delay)
+
+                    url = f"{tester.ollama_base_url}/api/generate"
+                    payload = {
+                        "model": "qwen2.5:14b",
+                        "prompt": combined_prompt,
+                        "stream": False,
+                        "options": {
+                            "temperature": 0,
+                            "num_predict": 200,  # 批次處理需要更多tokens
+                            "num_ctx": 2048     # 增加上下文長度
+                        }
+                    }
+
+                    response = requests.post(url, json=payload, timeout=60)  # 增加到60秒
+                    if response.status_code == 200:
+                        batch_success = True
+                        break  # 成功，跳出重試循環
+
+                except (requests.exceptions.Timeout, requests.exceptions.RequestException) as e:
+                    if attempt == max_retries - 1:
+                        # 最後一次重試也失敗了，記錄失敗並切換到單個處理
+                        logger.warning(f"⚠️ 批次脫水完全失敗，切換到單個處理: {e}")
+                        batch_success = False
+                        break
+                    logger.warning(f"⚠️ 批次脫水第 {attempt + 1} 次嘗試失敗: {e}，將重試...")
+                    continue
+
+            if batch_success and response.status_code == 200:
+                    result = response.json()
+                    batch_extracted = self._parse_batch_dehydration_response(result.get("response", ""), len(batch_messages))
+
+                    # 如果解析失敗，使用單個處理作為備用
+                    if len(batch_extracted) != len(batch_messages):
+                        logger.warning(f"⚠️ 批次解析失敗 ({len(batch_extracted)}/{len(batch_messages)})，切換到單個處理")
+                        batch_extracted = []
+                        batch_reply_histories = reply_histories[i:i + batch_size]
+                        for msg, lbl, reply_hist in zip(batch_messages, batch_labels, batch_reply_histories):
+                            extracted = self._extract_political_core(tester, msg, lbl, reply_hist)
+                            batch_extracted.append(extracted)
+
+                    results.extend(batch_extracted)
+            else:
+                # 批次處理失敗，切換到單個處理
+                logger.warning(f"⚠️ 批次處理失敗，切換到單個處理")
+                batch_reply_histories = reply_histories[i:i + batch_size]
+                for msg, lbl, reply_hist in zip(batch_messages, batch_labels, batch_reply_histories):
+                    extracted = self._extract_political_core(tester, msg, lbl, reply_hist)
+                    results.append(extracted)
+
+        return results
+
+    def _create_batch_dehydration_prompt(self, messages: List[str], labels: List[str]) -> str:
+        """創建批次脫水請求的 Prompt"""
+        prompt = """請批量分析以下政治留言，提取每條的結構化邏輯特徵。請只輸出特徵值，嚴禁輸出任何解釋、標點符號、前綴、編號或標記。
+
+格式要求：每行一條留言的分析結果，用 | 分隔四個部分：[對象]|[行為]|[態度]|[語氣]
+
+對象：政治人物/政黨名稱（如：徐巧芯、國民黨、民進黨、賴清德）
+行為：關鍵行為或特徵詞（如：薪水小偷、罷免、效率、900、割草）
+態度：肯定標籤/否定標籤/質疑標籤（如：贊同該行為、反對該行為、質疑該行為）
+語氣：直白/反諷/懷疑/諷刺（如：直接表達、諷刺意味、質疑口吻）
+
+重要：每行只輸出四個特徵值，用 | 分隔。不要包含任何編號（如1.）、標記、句點或其他符號。
+
+範例輸出格式：
+徐巧芯|薪水小偷|肯定標籤|直白
+民進黨|效率|肯定標籤|直白
+罷免|科學|否定標籤|反諷
+
+留言列表：
+"""
+
+        for i, (msg, label) in enumerate(zip(messages, labels), 1):
+            # 截斷過長的留言
+            truncated_msg = msg[:100] + "..." if len(msg) > 100 else msg
+            prompt += f"{i}. {truncated_msg}\n"
+
+        prompt += "\n請按照留言順序，每行只輸出四個特徵值，用 | 分隔，不要任何編號或標記："
+        return prompt
+
+    def _parse_batch_dehydration_response(self, response_text: str, expected_count: int) -> List[str]:
+        """解析批次邏輯特徵萃取回應"""
+        import re
+
+        # 清理回應
+        response_text = response_text.strip()
+
+        # 按行分割
+        lines = response_text.split('\n')
+        results = []
+
+        for line in lines:
+            line = line.strip()
+            if not line:
+                continue
+
+            # 移除可能的行號前綴（如 "1. "）
+            line = re.sub(r'^\d+\.\s*', '', line)
+
+            # 分割邏輯特徵（用 | 分隔）
+            parts = line.split('|')
+            if len(parts) >= 4:
+                # 正確的四個邏輯特徵
+                result = '|'.join([p.strip() for p in parts[:4]])
+                results.append(result)
+            elif len(parts) >= 2:
+                # 如果特徵數量不完整，補上預設值
+                if len(parts) == 2:
+                    # 只有對象和行為，補上態度(中性)和語氣(直白)
+                    result = f"{parts[0].strip()}|{parts[1].strip()}|中性態度|直白"
+                elif len(parts) == 3:
+                    # 只有三個特徵，補上語氣(直白)
+                    result = f"{parts[0].strip()}|{parts[1].strip()}|{parts[2].strip()}|直白"
+                results.append(result)
+
+        # 確保返回正確數量的結果
+        while len(results) < expected_count:
+            results.append("政治|未知|中性態度|直白")  # 補全缺失的結果
+
+        return results[:expected_count]  # 不超過預期數量
+
+    def _extract_political_core(self, tester, message: str, label: str, reply_history: str = "") -> str:
+        """
+        🔥 v11.0：上下文合併脫水 - 實現上下文合併的邏輯特徵萃取
+
+        將長留言轉換為結構化邏輯特徵，同時考慮回覆上下文：
+        - 如果是附和類留言（如+1、確實），會繼承父留言的對象與行為
+        - 捕捉意圖而非表面關鍵詞
+
+        格式：[對象]|[行為]|[態度]|[語氣]
+
+        對象：政治人物/政黨名稱（如：徐巧芯、國民黨）
+        行為：關鍵行為或特徵詞（如：薪水小偷、罷免、效率）
+        態度：贊同/反對該標籤（如：肯定標籤、否定標籤）
+        語氣：直白/反諷/質疑/附和（如：直接、諷刺、懷疑、附和）
+
+        例如：
+        - 「徐巧芯是薪水小偷」 -> 「徐巧芯|薪水小偷|肯定標籤|直白」
+        - 「+1」（回覆上述） -> 「徐巧芯|薪水小偷|肯定標籤|附和」
+        - 「誰說徐巧芯是薪水小偷？」 -> 「徐巧芯|薪水小偷|否定標籤|質疑」
+        - 「這波罷免真的很科學」（反諷） -> 「罷免|科學|否定標籤|反諷」
+
+        優勢：能區分「攻擊標籤」vs「質疑標籤」，處理附和邏輯，避免向量空間重疊問題。
+
+        Args:
+            tester: ModelTester 實例（用於調用 Ollama）
+            message: 原始留言
+            label: 標籤（POSITIVE/NEGATIVE）
+            reply_history: 回覆上下文（父留言）
+
+        Returns:
+            邏輯特徵字串（格式：[對象]|[行為]|[態度]|[語氣]）
+        """
+        try:
+            # 🔥 v11.0：上下文合併脫水 Prompt - 同時考慮當前留言與回覆上下文
+            context_info = ""
+            if reply_history:
+                context_info = f"""
+
+回覆上下文（父留言）：
+{reply_history}
+
+注意：如果當前留言是附和類表達（如+1、確實、沒錯、支持），請分析父留言的對象與行為，然後將當前留言標記為「附和」語氣。"""
+
+            prompt = f"""請分析以下政治留言，提取結構化邏輯特徵。請只輸出特徵值，嚴禁輸出任何解釋、標點符號或前綴。
+
+格式要求（用 | 分隔五個部分）：
+[對象]|[行為]|[態度]|[語氣]|[動作]
+
+對象：政治人物/政黨名稱（如：徐巧芯、國民黨、民進黨、賴清德）
+行為：關鍵行為或特徵詞（如：薪水小偷、罷免、效率、900、割草）
+態度：攻擊友軍/攻擊敵軍/質疑標籤（如：攻擊藍營成員、攻擊綠營成員、質疑該行為）
+語氣：直白/反諷/懷疑/諷刺/附和（如：直接表達、諷刺意味、質疑口吻、附和父留言）
+動作：投票動作/行動意圖（如：投不同意、簽名連署、捐款、無動作）
+
+範例分析：
+- 「徐巧芯是薪水小偷」 -> 「徐巧芯|薪水小偷|攻擊友軍|直白|無動作」
+- 「+1」（附和上述攻擊） -> 「徐巧芯|薪水小偷|攻擊友軍|附和|無動作」
+- 「投不同意教訓民進黨」 -> 「民進黨|教訓|攻擊敵軍|直白|投不同意」
+- 「簽名連署罷免」 -> 「無對象|罷免|攻擊友軍|直白|簽名連署」
+- 「這波罷免真的很科學」（反諷） -> 「罷免|科學|攻擊友軍|反諷|無動作」
+- 「捐款給反罷免團體」 -> 「反罷免團體|支持|攻擊友軍|直白|捐款」
+- 「確實如此」 -> 「同上|同上|同上|附和」{context_info}
+
+留言內容：
+{message}
+
+請只輸出四個特徵值，用 | 分隔，不要其他任何文字："""
+
+            # 調用 Ollama API（使用 Qwen2.5-14B）
+            import requests
+            import time
+
+            # 🔥 添加重試機制
+            max_retries = 3
+            retry_delay = 2  # 秒
+
+            for attempt in range(max_retries):
+                try:
+                    if attempt > 0:
+                        logger.debug(f"🔄 第 {attempt + 1} 次重試單個脫水...")
+                        time.sleep(retry_delay)
+
+                    url = f"{tester.ollama_base_url}/api/generate"
+                    payload = {
+                        "model": "qwen2.5:14b",
+                        "prompt": prompt,
+                        "stream": False,
+                        "options": {
+                            "temperature": 0,
+                            "num_predict": 30,  # 🔥 v9.9：縮短輸出長度，只需要三個關鍵詞
+                            "num_ctx": 512
+                        }
+                    }
+
+                    response = requests.post(url, json=payload, timeout=30)  # 30秒超時
+                    if response.status_code == 200:
+                        break  # 成功，跳出重試循環
+
+                except (requests.exceptions.Timeout, requests.exceptions.RequestException) as e:
+                    if attempt == max_retries - 1:
+                        # 最後一次重試也失敗了
+                        raise e
+                    logger.debug(f"⚠️ 單個脫水第 {attempt + 1} 次嘗試失敗: {e}")
+                    continue
+
+            if response.status_code == 200:
+                result = response.json()
+                extracted = result.get("response", "").strip()
+
+                # 🔥 v9.9：增強清理邏輯，確保輸出格式正確
+                import re
+
+                # 移除可能的 markdown 代碼塊和多餘文字
+                extracted = re.sub(r'```\w*\n?', '', extracted)
+                extracted = re.sub(r'^.*?(?=\w)', '', extracted, flags=re.DOTALL)  # 移除開頭的非字母文字
+
+                # 清理標點和多餘空白
+                extracted = re.sub(r'[，。！？、：；""''（）《》〈〉【】\[\]{}()]\n?', ' ', extracted)
+                extracted = re.sub(r'\s+', ' ', extracted).strip()
+
+                # 🔥 v12.0：驗證輸出格式（應該是五個邏輯特徵）
+                parts = extracted.split('|')
+                if len(parts) == 5:
+                    # 正確的五個邏輯特徵格式
+                    object_part, behavior_part, attitude_part, tone_part, action_part = [p.strip() for p in parts]
+                    logger.debug(f"✅ 邏輯特徵萃取成功：{message[:30]}... -> {extracted}")
+                    return extracted
+                elif len(parts) >= 2:
+                    # 如果特徵數量不完整，補上預設值
+                    if len(parts) == 2:
+                        # 只有對象和行為，補上態度(中性)和語氣(直白)和動作(無動作)
+                        extracted = f"{parts[0].strip()}|{parts[1].strip()}|中性態度|直白|無動作"
+                    elif len(parts) == 3:
+                        # 只有三個特徵，補上語氣(直白)和動作(無動作)
+                        extracted = f"{parts[0].strip()}|{parts[1].strip()}|{parts[2].strip()}|直白|無動作"
+                    elif len(parts) == 4:
+                        # 只有四個特徵，補上動作(無動作)
+                        extracted = f"{parts[0].strip()}|{parts[1].strip()}|{parts[2].strip()}|{parts[3].strip()}|無動作"
+                    logger.debug(f"⚠️ 邏輯特徵補全：{message[:30]}... -> {extracted}")
+                    return extracted
+                else:
+                    # 格式不正確，使用備用邏輯
+                    logger.warning(f"⚠️ 邏輯特徵格式不正確：{extracted}，使用備用邏輯")
+
+                    # 備用邏輯：從原始留言中提取邏輯特徵
+                    # 提取政治人物/政黨
+                    political_entities = []
+                    for entity in ["徐巧芯", "國民黨", "民進黨", "朱立倫", "賴清德", "趙少康"]:
+                        if entity in message:
+                            political_entities.append(entity)
+                            break  # 只取第一個找到的
+
+                    # 根據標籤確定態度
+                    if label == "NEGATIVE":
+                        attitude = "肯定標籤"  # NEGATIVE表示贊同攻擊標籤
+                        behavior = "負面行為"
+                    else:
+                        attitude = "否定標籤"  # POSITIVE表示反對攻擊標籤
+                        behavior = "正面行為"
+
+                    if political_entities:
+                        extracted = f"{political_entities[0]}|{behavior}|{attitude}|直白|無動作"
+                    else:
+                        extracted = f"政治|{behavior}|{attitude}|直白|無動作"
+
+                    logger.debug(f"✅ 邏輯特徵備用：{message[:30]}... -> {extracted}")
+                    return extracted
+            else:
+                logger.warning(f"⚠️ Ollama API 調用失敗，使用原始留言前 50 字")
+                return message[:50].strip()
+        
+        except Exception as e:
+            logger.warning(f"⚠️ AI 脫水處理失敗：{e}，使用原始留言前 50 字")
+            return message[:50].strip()
     
     def close(self):
         """關閉連接"""
@@ -1471,7 +1869,7 @@ def main():
         rag_sizes = [300, 500, 1000, None]  # None 表示全部
     
     # 固定參數
-    audit_file = "backend/analytics/outputs/training_data"
+    audit_file = str(PROJECT_ROOT / "backend" / "analytics" / "outputs" / "training_data")
     positive_party = "國民黨"
     negative_party = "民進黨"
     
