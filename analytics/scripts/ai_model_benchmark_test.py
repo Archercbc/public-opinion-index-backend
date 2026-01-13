@@ -31,6 +31,13 @@ import os
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import multiprocessing
 
+# Gemini API 支援
+try:
+    import google.generativeai as genai
+    GEMINI_AVAILABLE = True
+except ImportError:
+    GEMINI_AVAILABLE = False
+
 # 🔥 v9.5：導入畫圖庫
 try:
     import matplotlib
@@ -76,6 +83,10 @@ logger = logging.getLogger(__name__)
 # 如果 ChromaDB 未安裝，記錄警告
 if not CHROMADB_AVAILABLE:
     logger.warning("ChromaDB 未安裝，RAG 功能將被禁用。安裝方式：pip install chromadb sentence-transformers")
+
+# 如果 Gemini 未安裝，記錄警告
+if not GEMINI_AVAILABLE:
+    logger.warning("Google Generative AI 未安裝，Gemini 模型將無法使用。安裝方式：pip install google-generativeai")
 @dataclass
 class TestCase:
     """測試案例資料結構（v5：三維度輸入 + 情緒判斷）"""
@@ -130,7 +141,7 @@ class ModelTester:
         if self.use_rag or self.use_golden_rag:
             self._init_rag_system()
         
-        # 模型配置（生產環境：僅使用 Qwen2.5-14B，測試結果顯示 100% 準確率）
+        # 模型配置
         self.models = {
             "Qwen2.5-14B": {
                 "type": "ollama",
@@ -138,6 +149,23 @@ class ModelTester:
                 "description": "🔥 生產環境推薦：100% 準確率（14/14），平均回應時間 9.02 秒，所有測試階段均通過"
             }
         }
+
+        # Gemini 模型配置（如果可用）
+        if GEMINI_AVAILABLE:
+            # 檢查環境變數中是否有 Gemini API Key
+            gemini_api_key = os.getenv('GEMINI_API_KEY')
+            if gemini_api_key:
+                # 配置 Gemini
+                genai.configure(api_key=gemini_api_key)
+
+                self.models["Gemini-2.5-Flash"] = {
+                    "type": "gemini",
+                    "model_name": "gemini-2.5-flash",
+                    "description": "⚡ Gemini 2.5 Flash：Google 的快速響應模型，平衡速度與準確性，適合高效測試"
+                }
+                logger.info("✅ Gemini API 已配置，可使用 Gemini-2.5-Flash 模型")
+            else:
+                logger.warning("⚠️ 未找到 GEMINI_API_KEY 環境變數，Gemini 模型將無法使用")
         
         # 其他模型測試結果：
         # - Qwen2.5-7B: 71.4% 準確率（10/14），平均回應時間 6.81 秒
@@ -1733,6 +1761,95 @@ class ModelTester:
             logger.error(f"調用模型時發生錯誤: {e}")
             logger.error(traceback.format_exc())
             return {}, response_time, False, f"未知錯誤: {e}"
+
+    def call_gemini_model(self, model_name: str, prompt: str, timeout: int = 300) -> Tuple[Dict[str, Any], float, bool, Optional[str]]:
+        """
+        調用 Gemini 模型
+
+        Args:
+            model_name: Gemini 模型名稱（如 "gemini-1.5-pro"）
+            prompt: 提示詞
+            timeout: 超時時間（秒）
+
+        Returns:
+            (response_json, response_time, success, error_message)
+        """
+        start_time = time.time()
+
+        try:
+            # 創建 Gemini 模型實例
+            model = genai.GenerativeModel(model_name)
+
+            # 配置生成參數
+            generation_config = genai.types.GenerationConfig(
+                temperature=0,  # 絕對穩定
+                top_p=0.9,
+                top_k=10,
+                max_output_tokens=2000,  # 限制輸出長度
+            )
+
+            # 調用模型
+            response = model.generate_content(
+                prompt,
+                generation_config=generation_config,
+                request_options={"timeout": timeout}
+            )
+
+            response_time = time.time() - start_time
+            response_text = response.text.strip()
+
+            # 移除可能的 markdown 代碼塊標記
+            if response_text.startswith("```json"):
+                response_text = response_text.replace("```json", "").replace("```", "").strip()
+            elif response_text.startswith("```"):
+                response_text = response_text.replace("```", "").strip()
+
+            # 嘗試解析 JSON
+            try:
+                response_json = json.loads(response_text)
+            except json.JSONDecodeError as parse_error:
+                # 嘗試修復常見的 JSON 錯誤
+                import re
+
+                # 移除可能的 markdown 代碼塊標記
+                response_text = re.sub(r'```\w*\n?', '', response_text)
+
+                # 嘗試找到 JSON 部分
+                if "{" in response_text and "}" in response_text:
+                    json_start = response_text.find("{")
+                    json_end = response_text.rfind("}") + 1
+                    if json_end > json_start:
+                        response_text = response_text[json_start:json_end]
+
+                # 再次嘗試解析
+                try:
+                    response_json = json.loads(response_text)
+                except json.JSONDecodeError:
+                    # 如果仍然失敗，嘗試從原始回應中提取 Label 和 Confidence
+                    label_match = re.search(r'"Label":\s*"([^"]+)"', response_text)
+                    confidence_match = re.search(r'"Confidence":\s*([0-9.]+)', response_text)
+
+                    if label_match:
+                        response_json = {
+                            "Label": label_match.group(1).upper(),
+                            "Confidence": float(confidence_match.group(1)) if confidence_match else 0.5
+                        }
+                        logger.debug(f"✅ 從 Gemini 回應中提取 Label: {response_json['Label']}, Confidence: {response_json['Confidence']}")
+                    else:
+                        raise parse_error
+
+            # 確保必要欄位存在
+            if "Label" not in response_json:
+                response_json["Label"] = "UNKNOWN"
+            if "Confidence" not in response_json:
+                response_json["Confidence"] = 0.5
+
+            return response_json, response_time, True, None
+
+        except Exception as e:
+            response_time = time.time() - start_time
+            logger.error(f"調用 Gemini 模型時發生錯誤: {e}")
+            return {}, response_time, False, f"Gemini API 錯誤: {e}"
     
     def test_model(self, model_config: Dict[str, Any], test_case: TestCase) -> ModelResponse:
         """
@@ -1797,8 +1914,10 @@ class ModelTester:
         # 調用模型
         if model_config["type"] == "ollama":
             response_json, response_time, success, error = self.call_ollama_model(model_name, prompt)
+        elif model_config["type"] == "gemini":
+            response_json, response_time, success, error = self.call_gemini_model(model_name, prompt)
         else:
-            # 未來可以擴展其他類型的模型
+            # 不支援的模型類型
             response_json, response_time, success, error = {}, 0.0, False, "不支援的模型類型"
         
         return ModelResponse(
@@ -2264,7 +2383,7 @@ class ModelTester:
             else:
                 logger.info("✅ 所有測試案例均正確")
 
-    def run_advanced_rag_comparison(self, output_dir: Optional[str] = None, test_dataset_csv: Optional[str] = None, golden_only: bool = False, real_time_output: bool = True, fast_mode: bool = False) -> str:
+    def run_advanced_rag_comparison(self, output_dir: Optional[str] = None, test_dataset_csv: Optional[str] = None, golden_only: bool = False, real_time_output: bool = True, fast_mode: bool = False, use_gemini: bool = False) -> str:
         """
         執行進階 RAG 比對測試：比對不用 RAG vs RAG 300筆 vs RAG 500筆 vs RAG 1000筆 vs RAG 2000筆
 
@@ -2289,6 +2408,8 @@ class ModelTester:
             logger.info("  2. RAG 300/500/1000/2000筆")
             logger.info("  3. 只用 Golden RAG（黃金知識庫）")
             logger.info("  4. RAG 300/500/1000/2000筆 + Golden RAG")
+            if use_gemini:
+                logger.info("🤖 啟用 Gemini 模型測試")
 
         if real_time_output:
             logger.info("  📊 即時輸出：每個配置測試完就輸出結果")
@@ -2430,6 +2551,9 @@ class ModelTester:
             test_tasks = []
             for test_case in test_cases:
                 for model_display_name, model_config in tester.models.items():
+                    # 如果沒有指定使用 Gemini，則跳過 Gemini 模型
+                    if not use_gemini and model_config.get("type") == "gemini":
+                        continue
                     test_tasks.append((test_case, model_display_name, model_config))
             
             # 多執行緒並行處理
@@ -3016,6 +3140,7 @@ def main():
     golden_only = "--golden-only" in sys.argv or "-golden-only" in sys.argv or "-g" in sys.argv
     real_time_output = "--real-time" in sys.argv or "-rt" in sys.argv
     fast_mode = "--fast-mode" in sys.argv or "-fm" in sys.argv
+    use_gemini = "--gemini" in sys.argv or "-gemini" in sys.argv or "-gem" in sys.argv
 
     # 🔥 檢查是否指定了測試集 CSV
     test_dataset_csv = None
@@ -3061,7 +3186,8 @@ def main():
         test_dataset_csv=test_dataset_csv,
         golden_only=golden_only,
         real_time_output=real_time_output,
-        fast_mode=fast_mode
+        fast_mode=fast_mode,
+        use_gemini=use_gemini
     )
 
     if golden_only:
@@ -3080,6 +3206,8 @@ def main():
         logger.info(f"   - 比較項目：準確率、信心度、回應時間")
         if real_time_output:
             logger.info(f"   - 即時輸出：每個配置測試完就輸出結果")
+        if use_gemini:
+            logger.info(f"   - 包含 Gemini 模型測試")
 
 
 if __name__ == "__main__":
