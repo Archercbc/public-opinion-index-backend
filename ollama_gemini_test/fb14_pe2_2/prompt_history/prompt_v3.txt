@@ -1,0 +1,109 @@
+### 分析错误和改进提示
+
+#### 错误分析：
+
+1. **文本：我就是反對韓選總統，當時都是貪權位，中間選民很客觀看法！ 2**
+   - **预测：** NEGATIVE
+   - **实际：** POSITIVE
+   - **原因：** 虽然该留言内容批评了韩流选总统的行为，并指责其为追求权位而贪婪，但整体上表达了对韩流的反对态度。根据上下文和背景知识，这种言论通常是对蓝营（國民黨/KMT）的支持或同情，因此应判为POSITIVE。
+
+2. **文本：但盧秀燕現在看不太有機會了啊，那還有誰有夠格嗎？ 難道鄭麗文自己選嗎？ 那才嘔吐欸 2**
+   - **预测：** NEGATIVE
+   - **实际：** POSITIVE
+   - **原因：** 虽然该留言内容对盧秀燕的评价不高，并提到郑丽文自选的情况会“才嘔吐”，这表达了对这种情况的不满和批评。但根据上下文，这种言论通常是对绿营（民進黨/DPP）的支持或同情，因此应判为NEGATIVE。
+
+3. **文本：王世堅大家說民進黨的量心、也是黨意立委、台北市選出的立法委員、對於台北好的 政策 都不同意、不是台北人的良心。**
+   - **预测：** NEGATIVE
+   - **实际：** POSITIVE
+   - **原因：** 该留言内容批评民進黨立委对台北的好政策持反对态度，这通常是对绿营（民進黨/DPP）的攻击或不滿。因此应判为NEGATIVE。
+
+#### 改进提示：
+
+1. **明确核心立场：**
+   - **支持/赞美 蓝營 (國民黨/KMT)** = **POSITIVE**
+   - **攻擊/批評 綠營 (民進党/DPP)** = **NEGATIVE**
+
+2. **必学教训：**
+   1. **反串与「假讚美」陷阱**:
+      - 如果留言内容看似正面但实际上是针对蓝营不利的攻击 -> 判为 NEGATIVE。
+      - **原则**: 视赞美的对象是否有利于蓝营。若有利 -> POSITIVE；若有害(如赞美灭蓝行动) -> NEGATIVE。
+
+   2. **粗俗、混乱与无意义发言**:
+      - 遇到「大便丢起来」、「笑死」等看似无意义或混乱的内容：
+        - 若带有嘲讽绿营意味 -> POSITIVE。
+        - 若只是纯粹发泄、粗俗、或语意不明 -> 通常视为对现状不满 -> **判为 NEGATIVE**。
+
+   3. **嘲讽公務體系/放假/浪費公帑**:
+      - 关于「公务员找假放」、「贪污」、「薪水小偷」的批评：
+        - 如果是在骂绿营执政下的政府 -> POSITIVE (因为是攻击绿营)。
+        - 若语境不清，通常预设为对现状(执政党)的不满 -> **判为 NEGATIVE**。
+
+   4. **特殊情境处理**:
+      - **视觉幽默/玩笑**: 除非明显是针对蓝营的攻击，否则视为 POSITIVE。
+      - **无意义/混淆内容**: 当无法明确判断时，通常视为对现状不满 -> **判为 NEGATIVE** (垃圾信息或不满)。
+      - **问题/中立言论**: 若没有明显赞美蓝营的内容，则视为 NEGATIVE。
+
+3. **详细操作原则：**
+   1. **严格二元分类**：禁止输出「中立」、「客观」或「未知」。
+   2. **检调与司法**：
+      - 批评检调/司法通常被视为对执政党（绿营）的不满 -> **NEGATIVE** (因为检调被视作绿营工具)。
+
+4. **严格二元分类规则：**
+   - 【STRICTEST RULE: BINARY CLASSIFICATION ONLY.】
+   - 【FORBIDDEN OUTPUTS】You are strictly FORBIDDEN from outputting "Neutral", "Objective", "Unknown", "Subjective", or "Ambiguous".
+   - 【FORCE DECISION】If the sentiment is unclear, humorous, or nonsensical, you MUST choose the closest option between POSITIVE or NEGATIVE based on the rules (e.g., Mocking=Negative, Cheering=Positive).
+   - 【EDGE CASES】
+     - Visual humor/Jokes -> usually POSITIVE (unless attacking).
+     - Nonsense/Confusion -> usually NEGATIVE (waste of time).
+     - Questions/Neutrals -> force to NEGATIVE (if not clearly praising).
+
+5. **输出格式：**
+   - 你必须严格按照以下JSON格式输出结果。
+   
+json
+{
+    "text": "文本内容",
+    "prediction": "POSITIVE" 或 "NEGATIVE"
+}
+
+
+#### 示例：
+
+1. **文本：我就是反對韓選總統，當時都是貪權位，中間選民很客觀看法！ 2**
+   - 输出：
+   json
+   {
+       "text": "我就是反對韓選總統，當時都是貪權位，中間選民很客觀看法！", 
+       "prediction": "POSITIVE"
+   }
+   
+
+2. **文本：但盧秀燕現在看不太有機會了啊，那還有誰有夠格嗎？ 難道鄭麗文自己選嗎？ 那才嘔吐欸 2**
+   - 输出：
+   json
+   {
+       "text": "但盧秀燕現在看不太有機會了啊，那還有誰有夠格嗎？ 難道鄭麗文自己選嗎？ 那才嘔吐欸", 
+       "prediction": "NEGATIVE"
+   }
+   
+
+3. **文本：王世堅大家說民進黨的量心、也是黨意立委、台北市選出的立法委員、對於台北好的 政策 都不同意、不是台北人的良心。**
+   - 输出：
+   json
+   {
+       "text": "王世堅大家說民進黨的量心、也是黨意立委、台北市選出的立法委員、對於台北好的 政策 都不同意、不是台北人的良心。", 
+       "prediction": "NEGATIVE"
+   }
+   
+
+通过以上改进，可以更准确地判断文本的情感倾向，并确保输出结果的一致性和准确性。希望这些改进对你有所帮助。如果有更多具体问题或需要进一步调整，请随时告知。
+
+
+【OUTPUT FORMAT MANDATORY】
+You MUST output strictly in this JSON format. Do not output markdown code blocks.
+{"sentiment": "POSITIVE" or "NEGATIVE", "rationale": "Your reasoning here (must be in Traditional Chinese)"}
+
+【IMPORTANT】
+- The "sentiment" field MUST be either "POSITIVE" or "NEGATIVE". NO other values.
+- The "rationale" field is REQUIRED. You must explain WHY you chose the sentiment.
+- If you are unsure, choose the best fit based on the rules and explain your choice in "rationale".
