@@ -18,8 +18,17 @@ from datetime import datetime
 import pandas as pd
 from pathlib import Path
 
+# 獲取腳本所在目錄的上兩層目錄（專案根目錄）
+PROJECT_ROOT = Path(__file__).parent.parent.parent
+
+# 如果當前工作目錄是 backend 子目錄，調整路徑
+current_dir = Path.cwd()
+if current_dir.name == 'backend':
+    # 從 backend 目錄運行，PROJECT_ROOT 應該是父目錄
+    PROJECT_ROOT = current_dir.parent
+
 # 載入環境變數
-load_dotenv()
+load_dotenv(Path(__file__).parent.parent.parent / ".env")
 
 # 設置日誌
 logging.basicConfig(
@@ -37,14 +46,22 @@ class GeminiAccuracyTester:
     """Gemini 準確率測試器"""
 
     def __init__(self):
-        # 載入 Gemini API Key
-        self.api_key = os.getenv('GEMINI_API_KEY')
-        if not self.api_key:
+        # 載入 Gemini API Key（支援多個 key 用逗號分隔）
+        gemini_api_keys_str = os.getenv('GEMINI_API_KEY')
+        if not gemini_api_keys_str:
             raise ValueError("請在 .env 檔案中設定 GEMINI_API_KEY")
 
-        # 配置 Gemini
-        genai.configure(api_key=self.api_key)
-        self.model = genai.GenerativeModel('gemini-2.5-flash')
+        # 解析多個 API key
+        self.gemini_api_keys = [key.strip() for key in gemini_api_keys_str.split(',') if key.strip()]
+        if not self.gemini_api_keys:
+            raise ValueError("GEMINI_API_KEY 格式錯誤，請用逗號分隔多個 key")
+
+        # 使用第一個 key 進行初始配置
+        genai.configure(api_key=self.gemini_api_keys[0])
+        self.model = genai.GenerativeModel('gemini-2.0-flash-exp')
+
+        # 初始化 key 輪換索引
+        self._current_gemini_key_index = 0
 
         # 測試配置
         self.max_workers = 5  # 控制並行數量避免超過 API 限制
@@ -148,134 +165,198 @@ class GeminiAccuracyTester:
             raise
 
     def analyze_single_message(self, message_data: Dict[str, Any]) -> Dict[str, Any]:
-        """分析單條訊息"""
-        try:
-            content = message_data['content']
+        """分析單條訊息（支援多個 API key 輪流使用）"""
+        max_retries = len(self.gemini_api_keys)
+        last_error = None
 
-            # 創建分析提示詞 (使用徐巧芯作為目標)
-            prompt = self.create_analysis_prompt(
-                target="徐巧芯",
-                positive_party="國民黨",
-                negative_party="民進黨",
-                combined_content=content
-            )
-
-            # 呼叫 Gemini API
-            response = self.model.generate_content(
-                prompt,
-                generation_config=genai.types.GenerationConfig(
-                    temperature=0.1,  # 降低溫度以提高一致性
-                    top_p=0.9,
-                    max_output_tokens=2000  # 增加 token 限制避免回應被截斷
-                )
-            )
-
-            # 解析回應
-            response_text = response.text.strip()
-
-            # 嘗試解析 JSON
+        for attempt in range(max_retries):
             try:
-                # 移除可能的 markdown 標記
-                if response_text.startswith('```json'):
-                    response_text = response_text[7:]
-                if response_text.endswith('```'):
-                    response_text = response_text[:-3]
+                content = message_data['content']
 
-                # 清理回應文本
-                cleaned_text = response_text.strip()
+                # 選擇當前 key
+                current_key_index = (self._current_gemini_key_index + attempt) % len(self.gemini_api_keys)
+                api_key = self.gemini_api_keys[current_key_index]
 
-                # 嘗試修復可能的截斷 JSON
-                if not cleaned_text.endswith('}'):
-                    # 如果 JSON 不完整，嘗試在最後一個完整字段後關閉
-                    last_complete_field = cleaned_text.rfind('",')
-                    if last_complete_field > 0:
-                        cleaned_text = cleaned_text[:last_complete_field + 2] + '\n}'
+                # 重新配置 Gemini API（如果 key 不同）
+                genai.configure(api_key=api_key)
 
-                # 嘗試直接解析 JSON
-                result = json.loads(cleaned_text)
+                # 創建分析提示詞 (使用徐巧芯作為目標)
+                prompt = self.create_analysis_prompt(
+                    target="徐巧芯",
+                    positive_party="國民黨",
+                    negative_party="民進黨",
+                    combined_content=content
+                )
 
-                predicted_label = result.get('Label', '').upper()
-                predicted_emotion = result.get('Emotion', '').lower()
-                reasoning = result.get('Reasoning', '')
+                # 呼叫 Gemini API
+                response = self.model.generate_content(
+                    prompt,
+                    generation_config=genai.types.GenerationConfig(
+                        temperature=0.1,  # 降低溫度以提高一致性
+                        top_p=0.9,
+                        max_output_tokens=2000  # 增加 token 限制避免回應被截斷
+                    )
+                )
 
-                # 驗證預測結果
-                if predicted_label not in ['POSITIVE', 'NEGATIVE']:
-                    raise ValueError(f"無效的預測標籤: {predicted_label}")
+                # 解析回應
+                response_text = response.text.strip()
 
-                valid_emotions = ['joy', 'trust', 'anticipation', 'sadness',
-                                'surprise', 'disgust', 'fear', 'anger']
-                if predicted_emotion not in valid_emotions:
-                    predicted_emotion = 'neutral'  # 預設值
-
-                return {
-                    'predicted_label': predicted_label,
-                    'predicted_emotion': predicted_emotion,
-                    'reasoning': reasoning,
-                    'confidence': 1.0,  # Gemini 不提供信心分數
-                    'raw_response': response_text,  # 保存原始回復
-                    'error': None
-                }
-
-            except json.JSONDecodeError as e:
-                logger.warning(f"JSON 解析失敗，嘗試修復的回應: {cleaned_text if 'cleaned_text' in locals() else response_text}")
-
-                # 即使解析失敗，也嘗試從原始回應中提取基本信息
+                # 嘗試解析 JSON
                 try:
-                    # 簡單的正則表達式提取
-                    import re
-                    label_match = re.search(r'"Label"\s*:\s*"([^"]*)"', response_text, re.IGNORECASE)
-                    emotion_match = re.search(r'"Emotion"\s*:\s*"([^"]*)"', response_text, re.IGNORECASE)
+                    # 移除可能的 markdown 標記
+                    if response_text.startswith('```json'):
+                        response_text = response_text[7:]
+                    if response_text.endswith('```'):
+                        response_text = response_text[:-3]
 
-                    predicted_label = label_match.group(1).upper() if label_match else None
-                    predicted_emotion = emotion_match.group(1).lower() if emotion_match else None
+                    # 清理回應文本
+                    cleaned_text = response_text.strip()
 
-                    if predicted_label in ['POSITIVE', 'NEGATIVE']:
-                        logger.info(f"⚠️ 通過正則表達式提取成功: Label={predicted_label}, Emotion={predicted_emotion}")
-                        return {
-                            'predicted_label': predicted_label,
-                            'predicted_emotion': predicted_emotion,
-                            'reasoning': 'JSON解析失敗，只能提取基本信息',
-                            'confidence': 0.5,  # 降低信心分數
-                            'raw_response': response_text,
-                            'error': f"JSON 解析失敗但通過正則提取: {e}"
-                        }
-                except Exception as regex_error:
-                    logger.warning(f"正則表達式提取也失敗: {regex_error}")
+                    # 嘗試修復可能的截斷 JSON
+                    if not cleaned_text.endswith('}'):
+                        # 如果 JSON 不完整，嘗試在最後一個完整字段後關閉
+                        last_complete_field = cleaned_text.rfind('",')
+                        if last_complete_field > 0:
+                            cleaned_text = cleaned_text[:last_complete_field + 2] + '\n}'
 
-                return {
-                    'predicted_label': None,
-                    'predicted_emotion': None,
-                    'reasoning': None,
-                    'confidence': None,
-                    'raw_response': response_text,  # 保存原始回復用於後續分析
-                    'error': f"JSON 解析失敗: {e}, 回應長度: {len(response_text)}"
-                }
+                    # 嘗試直接解析 JSON
+                    result = json.loads(cleaned_text)
 
-        except Exception as e:
-            return {
-                'predicted_label': None,
-                'predicted_emotion': None,
-                'reasoning': None,
-                'confidence': None,
-                'raw_response': None,  # API 呼叫失敗，沒有回復
-                'error': f"API 呼叫失敗: {str(e)}"
-            }
+                    predicted_label = result.get('Label', '').upper()
+                    predicted_emotion = result.get('Emotion', '').lower()
+                    reasoning = result.get('Reasoning', '')
+
+                    # 驗證預測結果
+                    if predicted_label not in ['POSITIVE', 'NEGATIVE']:
+                        raise ValueError(f"無效的預測標籤: {predicted_label}")
+
+                    valid_emotions = ['joy', 'trust', 'anticipation', 'sadness',
+                                    'surprise', 'disgust', 'fear', 'anger']
+                    if predicted_emotion not in valid_emotions:
+                        predicted_emotion = 'neutral'  # 預設值
+
+                    # 成功調用，記錄使用的 key 索引供下次使用
+                    self._current_gemini_key_index = (current_key_index + 1) % len(self.gemini_api_keys)
+                    logger.debug(f"✅ Gemini API 調用成功（使用 Key #{current_key_index + 1}）")
+
+                    return {
+                        'predicted_label': predicted_label,
+                        'predicted_emotion': predicted_emotion,
+                        'reasoning': reasoning,
+                        'confidence': 1.0,  # Gemini 不提供信心分數
+                        'raw_response': response_text,  # 保存原始回復
+                        'error': None
+                    }
+
+                except json.JSONDecodeError as e:
+                    logger.warning(f"JSON 解析失敗，嘗試修復的回應: {cleaned_text if 'cleaned_text' in locals() else response_text}")
+
+                    # 即使解析失敗，也嘗試從原始回應中提取基本信息
+                    try:
+                        # 簡單的正則表達式提取
+                        import re
+                        label_match = re.search(r'"Label"\s*:\s*"([^"]*)"', response_text, re.IGNORECASE)
+                        emotion_match = re.search(r'"Emotion"\s*:\s*"([^"]*)"', response_text, re.IGNORECASE)
+
+                        predicted_label = label_match.group(1).upper() if label_match else None
+                        predicted_emotion = emotion_match.group(1).lower() if emotion_match else None
+
+                        if predicted_label in ['POSITIVE', 'NEGATIVE']:
+                            logger.info(f"⚠️ 通過正則表達式提取成功: Label={predicted_label}, Emotion={predicted_emotion}")
+                            # 成功調用，記錄使用的 key 索引供下次使用
+                            self._current_gemini_key_index = (current_key_index + 1) % len(self.gemini_api_keys)
+                            return {
+                                'predicted_label': predicted_label,
+                                'predicted_emotion': predicted_emotion,
+                                'reasoning': 'JSON解析失敗，只能提取基本信息',
+                                'confidence': 0.5,  # 降低信心分數
+                                'raw_response': response_text,
+                                'error': f"JSON 解析失敗但通過正則提取: {e}"
+                            }
+                    except Exception as regex_error:
+                        logger.warning(f"正則表達式提取也失敗: {regex_error}")
+
+                    return {
+                        'predicted_label': None,
+                        'predicted_emotion': None,
+                        'reasoning': None,
+                        'confidence': None,
+                        'raw_response': response_text,  # 保存原始回復用於後續分析
+                        'error': f"JSON 解析失敗: {e}, 回應長度: {len(response_text)}"
+                    }
+
+            except Exception as e:
+                last_error = str(e)
+                logger.warning(f"⚠️ Gemini API Key #{current_key_index + 1} 調用失敗: {e}")
+
+                # 如果是速率限制或配額問題，嘗試下一個 key
+                if "quota" in last_error.lower() or "rate" in last_error.lower() or "429" in last_error:
+                    logger.info(f"🔄 切換到下一個 API Key（當前: #{current_key_index + 1}）")
+                    continue
+                else:
+                    # 如果是其他錯誤，直接返回錯誤
+                    return {
+                        'predicted_label': None,
+                        'predicted_emotion': None,
+                        'reasoning': None,
+                        'confidence': None,
+                        'raw_response': None,  # API 呼叫失敗，沒有回復
+                        'error': f"API 呼叫失敗: {last_error}"
+                    }
+
+        # 所有 key 都失敗了
+        error_msg = f"所有 {len(self.gemini_api_keys)} 個 Gemini API key 均調用失敗，最後錯誤: {last_error}"
+        logger.error(f"❌ {error_msg}")
+        return {
+            'predicted_label': None,
+            'predicted_emotion': None,
+            'reasoning': None,
+            'confidence': None,
+            'raw_response': None,
+            'error': error_msg
+        }
 
     def analyze_batch(self, batch_data: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """批次分析訊息"""
+        """批次分析訊息（並行處理）"""
         results = []
 
-        for message_data in batch_data:
-            result = self.analyze_single_message(message_data)
-            message_data.update(result)
-            results.append(message_data)
+        # 使用 ThreadPoolExecutor 進行並行處理
+        max_workers = min(len(batch_data), 5)  # 最多 5 個並行請求，避免過度負載
 
-            # 更新統計
-            self.total_processed += 1
-            if result['predicted_label'] == message_data['true_label']:
-                self.correct_predictions += 1
-            if result['error']:
-                self.errors += 1
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            # 提交所有任務
+            future_to_data = {executor.submit(self.analyze_single_message, message_data): message_data
+                            for message_data in batch_data}
+
+            # 收集結果
+            for future in as_completed(future_to_data):
+                message_data = future_to_data[future]
+                try:
+                    result = future.result()
+                    message_data.update(result)
+
+                    # 更新統計
+                    self.total_processed += 1
+                    if result['predicted_label'] == message_data['true_label']:
+                        self.correct_predictions += 1
+                    if result['error']:
+                        self.errors += 1
+
+                    results.append(message_data)
+
+                except Exception as e:
+                    logger.error(f"批次處理中的任務失敗: {e}")
+                    # 即使失敗也要添加到結果中
+                    message_data.update({
+                        'predicted_label': None,
+                        'predicted_emotion': None,
+                        'reasoning': None,
+                        'confidence': None,
+                        'error': f"批次處理失敗: {str(e)}"
+                    })
+                    results.append(message_data)
+                    self.total_processed += 1
+                    self.errors += 1
 
         return results
 
@@ -402,7 +483,7 @@ class GeminiAccuracyTester:
 
         return report_path, csv_path
 
-    def run_accuracy_test(self, csv_path: str, max_samples: int = None):
+    def run_accuracy_test(self, csv_path: str, max_samples: int = None, output_dir: str = None):
         """執行準確率測試"""
         logger.info("開始 Gemini 準確率測試")
 
@@ -447,7 +528,7 @@ class GeminiAccuracyTester:
         metrics = self.calculate_metrics(all_results)
 
         # 儲存結果
-        report_path, csv_path = self.save_results(all_results, metrics)
+        report_path, csv_path = self.save_results(all_results, metrics, output_dir)
 
         # 輸出最終報告
         logger.info("=" * 80)
@@ -476,7 +557,7 @@ def main():
     parser = argparse.ArgumentParser(description="Gemini 情感分析準確率測試")
     parser.add_argument(
         "--csv-path",
-        default="analytics/outputs/training_data/merged_training_data_20260101_133609_updated_20260109_133518.csv",
+        default=str(PROJECT_ROOT / "backend" / "analytics" / "outputs" / "test_data" / "sentiment_rerun_test_20260101_142056.csv"),
         help="訓練資料 CSV 檔案路徑"
     )
     parser.add_argument(
@@ -486,7 +567,7 @@ def main():
     )
     parser.add_argument(
         "--output-dir",
-        default="backend/analytics/outputs/gemini_accuracy_test",
+        default=str(PROJECT_ROOT / "backend" / "analytics" / "outputs" / "gemini_accuracy_test"),
         help="輸出目錄"
     )
 
@@ -494,7 +575,7 @@ def main():
 
     try:
         tester = GeminiAccuracyTester()
-        metrics = tester.run_accuracy_test(args.csv_path, args.max_samples)
+        metrics = tester.run_accuracy_test(args.csv_path, args.max_samples, args.output_dir)
 
         # 輸出最終摘要
         print("\n" + "="*80)
