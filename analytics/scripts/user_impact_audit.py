@@ -1210,9 +1210,9 @@ class UserImpactAuditor:
                         logger.info(f"💡 使用 BGE-M3，collection 名稱調整為: {collection_name}")
 
                 # 根據collection名稱決定路徑 - 每個collection都使用獨立目錄
-                rag_path = rag_base_path / collection_name
-                rag_path.mkdir(parents=True, exist_ok=True)
-                logger.info(f"📁 RAG 使用獨立資料夾: {collection_name}")
+                    rag_path = rag_base_path / collection_name
+                    rag_path.mkdir(parents=True, exist_ok=True)
+                    logger.info(f"📁 RAG 使用獨立資料夾: {collection_name}")
 
                 # 確保目錄存在
                 rag_path.mkdir(parents=True, exist_ok=True)
