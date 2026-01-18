@@ -269,12 +269,28 @@ class SentimentLabelRestorer:
         json_files = list(BACKUP_DIR.glob('*.json'))
         
         # 過濾出包含用戶分析的檔案
-        analysis_files = [
-            f for f in json_files 
-            if '_使用者分析_final_data.json' in f.name or '_alldata.json' in f.name
-        ]
+        # 優先使用 _使用者分析_final_data.json（合併後的完整檔案）
+        # 其次使用 _alldata.json（如果沒有 _使用者分析_final_data.json）
+        analysis_files = []
+        processed_bases = set()
+        
+        # 先收集 _使用者分析_final_data.json
+        for f in json_files:
+            if '_使用者分析_final_data.json' in f.name:
+                base_name = f.name.replace('_使用者分析_final_data.json', '')
+                analysis_files.append(f)
+                processed_bases.add(base_name)
+        
+        # 再收集 _alldata.json（如果沒有對應的 _使用者分析_final_data.json）
+        for f in json_files:
+            if '_alldata.json' in f.name and not f.name.endswith('_alldata_alldata.json'):
+                base_name = f.name.replace('_alldata.json', '')
+                if base_name not in processed_bases:
+                    analysis_files.append(f)
         
         logger.info(f"  📊 找到 {len(analysis_files)} 個分析檔案")
+        logger.info(f"    其中 {len([f for f in analysis_files if '_使用者分析_final_data.json' in f.name])} 個是 _使用者分析_final_data.json")
+        logger.info(f"    其中 {len([f for f in analysis_files if '_alldata.json' in f.name])} 個是 _alldata.json")
         
         # 收集所有情感標籤
         all_sentiments = {}
@@ -300,31 +316,44 @@ class SentimentLabelRestorer:
         updates = []
         updated_count = 0
         skipped_count = 0
+        skipped_not_found = 0  # 找不到文檔
+        skipped_has_label = 0  # 已有標籤
         error_count = 0
         
         for user_name, sentiment_data in all_sentiments.items():
             try:
-                # 查找 MongoDB 中的用戶（使用 record_id 或 user_name）
+                # 查找 MongoDB 中的用戶（使用多種方式）
                 record_id = sentiment_data.get('record_id')
-                query = {}
+                legislator = sentiment_data.get('legislator', '')
+                existing_doc = None
                 
+                # 方式1: 使用 record_id（優先）
                 if record_id:
-                    # 嘗試使用 ObjectId 或字符串格式
                     from bson import ObjectId
                     try:
-                        query['_id'] = ObjectId(record_id)
+                        existing_doc = self.collection.find_one({'_id': ObjectId(record_id)})
                     except:
-                        query['_id'] = record_id
-                else:
-                    query['user_name'] = user_name
-                    if sentiment_data.get('legislator'):
-                        query['target'] = sentiment_data['legislator']
+                        try:
+                            existing_doc = self.collection.find_one({'_id': record_id})
+                        except:
+                            pass
                 
-                # 檢查是否需要更新（沒有情感標籤或標籤為空）
-                existing_doc = self.collection.find_one(query)
+                # 方式2: 使用 user_name + target（如果方式1失敗）
+                if not existing_doc:
+                    query = {'user_name': user_name}
+                    if legislator:
+                        query['target'] = legislator
+                    existing_doc = self.collection.find_one(query)
+                
+                # 方式3: 只使用 user_name（如果方式2失敗）
+                if not existing_doc:
+                    existing_doc = self.collection.find_one({'user_name': user_name})
                 
                 if not existing_doc:
                     skipped_count += 1
+                    skipped_not_found += 1
+                    if skipped_not_found <= 20:  # 記錄前20個
+                        logger.warning(f"  ⚠️ {user_name}: MongoDB 中找不到對應文檔 (record_id={record_id}, legislator={legislator})")
                     continue
                 
                 existing_label = existing_doc.get('情感標籤', '').strip()
@@ -333,6 +362,9 @@ class SentimentLabelRestorer:
                 # 如果已有標籤，跳過
                 if existing_label and existing_label not in ['', 'UNKNOWN', 'unknown']:
                     skipped_count += 1
+                    skipped_has_label += 1
+                    if skipped_has_label <= 10:  # 只記錄前10個
+                        logger.debug(f"  ⚠️ {user_name}: 已有情感標籤 '{existing_label}'，跳過")
                     continue
                 
                 # 準備更新
@@ -380,11 +412,17 @@ class SentimentLabelRestorer:
             'total_sentiments': len(all_sentiments),
             'updated': updated_count,
             'skipped': skipped_count,
+            'skipped_not_found': skipped_not_found,
+            'skipped_has_label': skipped_has_label,
             'errors': error_count,
             'updates_queued': len(updates) if not dry_run else 0
         }
         
-        logger.info(f"  📊 還原完成: 總標籤={result['total_sentiments']}, 已更新={result['updated']}, 跳過={result['skipped']}, 錯誤={result['errors']}")
+        logger.info(f"  📊 還原完成:")
+        logger.info(f"    總標籤: {result['total_sentiments']}")
+        logger.info(f"    已更新: {result['updated']}")
+        logger.info(f"    跳過: {result['skipped']} (找不到文檔: {skipped_not_found}, 已有標籤: {skipped_has_label})")
+        logger.info(f"    錯誤: {result['errors']}")
         
         return result
     

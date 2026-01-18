@@ -1007,7 +1007,7 @@ class UserImpactAuditor:
             positive_party: 正面政黨
             negative_party: 負面政黨
             rag_size_limit: RAG 資料數量限制（None 表示不限制，用於建立不同規模的 RAG）
-            rag_collection_suffix: RAG collection 名稱後綴（例如：_300, _500, _1000，用於區分不同規模）
+            rag_collection_suffix: RAG collection 名稱後綴（例如：_200, _600, _1000, _all，用於區分不同規模）
         """
         logger.info(f"🧠 開始執行 AI 校對與 RAG 自動訓練...")
 
@@ -1088,18 +1088,24 @@ class UserImpactAuditor:
         # 暫時先使用預設的，稍後會修改 ModelTester 來支援
         
         # 🔥 v7.3：根據 rag_collection_suffix 決定 collection 名稱
-        collection_name = "political_stance_fixes"
+        # 格式：political_stance_fixes_bge_m3_{size}，其中 size 為 200/600/1000/all
+        collection_name = "political_stance_fixes_bge_m3"
         if rag_collection_suffix:
-            collection_name = f"political_stance_fixes{rag_collection_suffix}"
+            collection_name = f"political_stance_fixes_bge_m3{rag_collection_suffix}"
+        else:
+            # 如果沒有後綴，預設為 _all
+            collection_name = "political_stance_fixes_bge_m3_all"
         
         # 🔥 v5：不需要指定 target，使用預設值（RAG 存儲不依賴特定立委，所有立委都能檢索）
         # 🔥 v7.3：直接使用 rag_collection_name 參數創建 ModelTester
+        # 🔥 傳入 create_if_not_exists=True，允許創建新的 RAG collection
         tester = ModelTester(
             target="徐巧芯",  # 預設值，僅用於提示詞模板，RAG 存儲時不包含 target 欄位
             positive_party=positive_party,
             negative_party=negative_party,
             use_rag=True,  # 🔥 啟用 RAG 功能
-            rag_collection_name=collection_name  # 🔥 v7.3：指定 RAG collection 名稱
+            rag_collection_name=collection_name,  # 🔥 v7.3：指定 RAG collection 名稱
+            create_if_not_exists=True  # 🔥 允許創建新的 RAG collection（用於建立 RAG）
         )
         
         logger.info(f"✅ 使用 RAG Collection: {collection_name}")
@@ -1107,15 +1113,8 @@ class UserImpactAuditor:
         # 🔥 v7.3：驗證 collection 是否正確設置
         if tester.rag_collection is None:
             logger.error(f"❌ RAG collection 設置失敗：{collection_name}")
-        else:
-            # 嘗試獲取 collection 的數據量
-            try:
-                test_data = tester.rag_collection.get(limit=1)
-                logger.info(f"📊 Collection {collection_name} 當前數據量：{len(test_data.get('ids', []))} 筆")
-            except Exception as e:
-                logger.warning(f"⚠️ 無法獲取 collection 數據量：{e}")
-        
-        # 🔥 v7.3：舊的手動創建 collection 邏輯已移除，ModelTester 會自動處理
+            # 如果 ModelTester 初始化失敗，嘗試手動創建 collection
+            logger.info("🔄 嘗試手動創建 RAG collection...")
             try:
                 import chromadb
                 from chromadb.utils import embedding_functions
@@ -1124,8 +1123,31 @@ class UserImpactAuditor:
                 emb_fn = None
                 try:
                     from sentence_transformers import SentenceTransformer
+                    import os
+                    # Path 已在文件開頭導入，無需重複導入
+                    
+                    # 設置 Hugging Face 環境變數
+                    os.environ['HF_HUB_DOWNLOAD_TIMEOUT'] = '300'  # 5分鐘超時
+                    
+                    # 檢查本地緩存是否存在
+                    cache_dir = Path.home() / ".cache" / "huggingface" / "hub"
+                    model_cache_path = cache_dir / "models--BAAI--bge-m3"
+                    
+                    # 如果本地緩存存在，設置離線模式避免遠端檢查
+                    if model_cache_path.exists():
+                        logger.info(f"✅ 發現本地模型緩存，將使用本地模型（跳過遠端檢查）")
+                        os.environ['TRANSFORMERS_OFFLINE'] = '1'
+                    else:
+                        logger.info(f"📥 未找到本地模型緩存，將從 Hugging Face 下載")
+                        os.environ['TRANSFORMERS_OFFLINE'] = '0'
+                    
                     model_name = "BAAI/bge-m3"
+                    logger.info(f"📥 正在載入模型 {model_name}...")
                     embedding_model = SentenceTransformer(model_name)
+                    
+                    # 恢復離線模式設置
+                    if 'TRANSFORMERS_OFFLINE' in os.environ:
+                        del os.environ['TRANSFORMERS_OFFLINE']
                     
                     # 🔥 創建包裝類，讓它符合 ChromaDB 的接口
                     # 使用 __getattr__ 來同時支持 name 作為屬性和方法
@@ -1198,45 +1220,45 @@ class UserImpactAuditor:
                     )
                 
                 # 🔥 v12.6：為每個RAG規模建立獨立資料庫目錄
+                # PROJECT_ROOT 已經是專案根目錄，所以直接使用 backend/rag_memory
                 rag_base_path = PROJECT_ROOT / "backend" / "rag_memory"
+                logger.debug(f"🔍 RAG 基礎路徑: {rag_base_path}")
 
                 # 創建新的 collection（使用後綴）
-                collection_name = f"political_stance_fixes{rag_collection_suffix}"
+                # 格式：political_stance_fixes_bge_m3_{size}，其中 size 為 200/600/1000/all
+                if rag_collection_suffix:
+                    collection_name = f"political_stance_fixes_bge_m3{rag_collection_suffix}"
+                else:
+                    collection_name = "political_stance_fixes_bge_m3_all"
 
-                # 🔥 v9.10：檢查是否使用 BGE-M3，如果是則使用特殊命名
-                if "bge-m3" in str(type(emb_fn)).lower():
-                    if collection_name == "political_stance_fixes":
-                        collection_name = "political_stance_fixes_bge_m3"
-                        logger.info(f"💡 使用 BGE-M3，collection 名稱調整為: {collection_name}")
+                # 🔥 v9.10：檢查是否使用 BGE-M3（現在預設都使用 BGE-M3）
+                if "bge-m3" in str(type(emb_fn)).lower() or hasattr(emb_fn, '_name'):
+                    logger.info(f"💡 使用 BGE-M3，collection 名稱: {collection_name}")
 
                 # 根據collection名稱決定路徑 - 每個collection都使用獨立目錄
                     rag_path = rag_base_path / collection_name
                     rag_path.mkdir(parents=True, exist_ok=True)
                     logger.info(f"📁 RAG 使用獨立資料夾: {collection_name}")
 
-                # 確保目錄存在
-                rag_path.mkdir(parents=True, exist_ok=True)
+                # 創建 ChromaDB 客戶端
                 client = chromadb.PersistentClient(path=str(rag_path))
                 
-                # 🔥 如果 collection 已存在但使用不同的 embedding function，先刪除再創建
+                # 🔥 如果 collection 已存在，直接使用；否則創建新的
                 try:
                     existing_collection = client.get_collection(name=collection_name)
-                    # 檢查 embedding function 是否匹配
-                    if hasattr(existing_collection, 'metadata') and existing_collection.metadata:
-                        existing_emb_name = existing_collection.metadata.get('embedding', '')
-                        # 🔥 支持 name 作為方法或屬性
-                        name_attr = getattr(emb_fn, 'name', None)
-                        if name_attr:
-                            current_emb_name = name_attr() if callable(name_attr) else str(name_attr)
-                        else:
-                            current_emb_name = 'unknown'
-                        if existing_emb_name != current_emb_name:
-                            logger.info(f"⚠️ Collection {collection_name} 已存在但使用不同的 embedding function ({existing_emb_name} vs {current_emb_name})，將重新創建")
-                            client.delete_collection(name=collection_name)
+                    logger.info(f"✅ Collection {collection_name} 已存在，將使用現有 collection")
+                    custom_collection = existing_collection
                 except Exception:
-                    # Collection 不存在，繼續創建
-                    pass
-                
+                    # Collection 不存在，創建新的
+                    logger.info(f"📝 Collection {collection_name} 不存在，將創建新 collection")
+                    try:
+                        custom_collection = client.create_collection(
+                            name=collection_name,
+                            embedding_function=emb_fn
+                        )
+                    except Exception as e:
+                        # 如果創建失敗，嘗試使用 get_or_create_collection
+                        logger.warning(f"⚠️ 創建 collection 失敗: {e}，嘗試使用 get_or_create_collection")
                 custom_collection = client.get_or_create_collection(
                     name=collection_name,
                     embedding_function=emb_fn
@@ -1266,6 +1288,11 @@ class UserImpactAuditor:
         # 準備數據進行批次處理
         valid_entries = []
         skipped_unknown = 0
+        skipped_empty = 0
+        skipped_duplicate = 0
+
+        # 🔥 用於追蹤已處理的留言內容（去重）
+        seen_messages = set()
 
         # 第一階段：數據預處理和過濾
         for entry in all_audited_data:
@@ -1277,8 +1304,13 @@ class UserImpactAuditor:
             message_type = entry.get("message_type", "").strip()
             audit_reason = entry.get("audit_reason", "").strip()
 
-            # 過濾條件
-            if not current_message or ground_truth not in ["POSITIVE", "NEGATIVE"]:
+            # 🔥 過濾條件 1：空內容
+            if not current_message:
+                skipped_empty += 1
+                continue
+
+            # 🔥 過濾條件 2：標籤必須是 POSITIVE 或 NEGATIVE
+            if ground_truth not in ["POSITIVE", "NEGATIVE"]:
                 skipped_unknown += 1
                 continue
 
@@ -1288,9 +1320,26 @@ class UserImpactAuditor:
             cleaned_message = re.sub(r'\s+', ' ', cleaned_message).strip()
             message_length = len(cleaned_message)
 
+            # 🔥 過濾條件 3：清理後仍為空
+            if not cleaned_message:
+                skipped_empty += 1
+                continue
+
+            # 🔥 過濾條件 4：留言長度過短（少於 5 個字符）
             if message_length < 5:
                 skipped_unknown += 1
                 continue
+
+            # 🔥 過濾條件 5：重複的留言內容（基於清理後的內容）
+            # 使用留言內容的 hash 來判斷重複
+            import hashlib
+            message_hash = hashlib.md5(cleaned_message.encode('utf-8')).hexdigest()
+            if message_hash in seen_messages:
+                skipped_duplicate += 1
+                continue
+            
+            # 記錄已處理的留言
+            seen_messages.add(message_hash)
 
             # 保存處理後的數據
             valid_entries.append({
@@ -1301,10 +1350,14 @@ class UserImpactAuditor:
                 'proactive_history': proactive_history,
                 'message_type': message_type,
                 'audit_reason': audit_reason,
-                'message_length': message_length
+                'message_length': message_length,
+                'message_hash': message_hash  # 保存 hash 供後續使用
             })
 
-        logger.info(f"📊 數據預處理完成：{len(valid_entries)} 條有效數據，跳過 {skipped_unknown} 條")
+        logger.info(f"📊 數據預處理完成：{len(valid_entries)} 條有效數據")
+        logger.info(f"   - 跳過空內容：{skipped_empty} 條")
+        logger.info(f"   - 跳過無效標籤：{skipped_unknown} 條")
+        logger.info(f"   - 跳過重複內容：{skipped_duplicate} 條")
 
         # 第二階段：批次 AI 脫水（帶緩存機制）
         dehydrated_messages = []
@@ -1316,29 +1369,47 @@ class UserImpactAuditor:
 
             # 🔥 添加脫水結果緩存機制，避免重複脫水
             import json
+            import os
             import hashlib
 
-            # 計算數據的哈希值，用於檢查是否需要重新脫水
-            data_hash = hashlib.md5(json.dumps(batch_messages + batch_labels, sort_keys=True).encode()).hexdigest()
+            # 🔥 計算數據 hash（用於緩存驗證）
+            # 基於 batch_messages 的內容計算 hash
+            data_content = json.dumps(batch_messages, sort_keys=True, ensure_ascii=False)
+            data_hash = hashlib.md5(data_content.encode('utf-8')).hexdigest()
+            
+            # 🔥 使用固定的緩存文件名（已存在的緩存文件）
             cache_dir = PROJECT_ROOT / "backend" / "analytics" / "outputs" / "cache"
-            cache_file = cache_dir / f"dehydrated_cache_{data_hash}.json"
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            cache_file = cache_dir / "dehydrated_cache_45836f7dcf9647ba49333de9ae7852e7.json"
 
             # 檢查是否存在緩存的脫水結果
-            import os
-            cache_dir.mkdir(parents=True, exist_ok=True)
-
             if os.path.exists(cache_file):
                 try:
+                    logger.info(f"📖 讀取緩存文件: {cache_file.name}")
                     with open(cache_file, 'r', encoding='utf-8') as f:
                         cache_data = json.load(f)
-                        if cache_data.get('data_hash') == data_hash and len(cache_data.get('dehydrated_messages', [])) == len(batch_messages):
-                            dehydrated_messages = cache_data['dehydrated_messages']
+                    
+                    cached_messages = cache_data.get('dehydrated_messages', [])
+                    cached_count = cache_data.get('message_count', 0)
+                    
+                    logger.info(f"📊 緩存文件資訊: message_count={cached_count}, dehydrated_count={len(cached_messages)}")
+                    logger.info(f"📊 當前請求資訊: message_count={len(batch_messages)}")
+                    
+                    # 🔥 從緩存讀取所有脫水結果（不管數量是否完全匹配，只要緩存有數據就使用）
+                    if len(cached_messages) > 0:
+                        dehydrated_messages = cached_messages
                             logger.info(f"✅ 從緩存加載脫水結果，獲得 {len(dehydrated_messages)} 條脫水結果")
+                        logger.info(f"💡 將根據 rag_size_limit={rag_size_limit} 從緩存中隨機選取指定數量")
                         else:
-                            logger.warning("⚠️ 緩存數據不匹配，將重新脫水")
+                        logger.warning(f"⚠️ 緩存文件為空，將重新脫水")
                             dehydrated_messages = []
                 except Exception as e:
                     logger.warning(f"⚠️ 讀取緩存失敗: {e}，將重新脫水")
+                    import traceback
+                    logger.debug(traceback.format_exc())
+                    dehydrated_messages = []
+            else:
+                logger.warning(f"⚠️ 緩存文件不存在: {cache_file.name}，將重新脫水")
                     dehydrated_messages = []
 
             # 如果沒有緩存或緩存無效，進行脫水
@@ -1365,10 +1436,19 @@ class UserImpactAuditor:
                     logger.warning(f"⚠️ 脫水結果數量不匹配 ({len(dehydrated_messages)}/{len(batch_messages)})，不保存緩存")
 
             # 🔥 v9.9：優化選取邏輯 - 先脫水所有資料，再隨機選取指定數量的RAG資料
+            # 🔥 如果從緩存讀取，需要確保 valid_entries 和 dehydrated_messages 數量匹配
+            # 如果數量不匹配，只使用前 min(len(valid_entries), len(dehydrated_messages)) 條
+            if len(valid_entries) != len(dehydrated_messages):
+                min_count = min(len(valid_entries), len(dehydrated_messages))
+                logger.warning(f"⚠️ valid_entries ({len(valid_entries)}) 與 dehydrated_messages ({len(dehydrated_messages)}) 數量不匹配，將只使用前 {min_count} 條")
+                valid_entries = valid_entries[:min_count]
+                dehydrated_messages = dehydrated_messages[:min_count]
+            
+            # 🔥 根據 rag_size_limit 從緩存中隨機選取指定數量
             if (rag_size_limit is not None and rag_size_limit > 0 and
                 len(valid_entries) == len(dehydrated_messages) and
                 len(valid_entries) > rag_size_limit):
-                logger.info(f"📊 從脫水後的 {len(valid_entries)} 筆資料中隨機選取 {rag_size_limit} 筆用於 RAG")
+                logger.info(f"📊 從緩存中的 {len(valid_entries)} 筆資料中隨機選取 {rag_size_limit} 筆用於 RAG")
 
                 # 將脫水結果與原始數據配對
                 paired_data = list(zip(valid_entries, dehydrated_messages))
@@ -1451,19 +1531,24 @@ class UserImpactAuditor:
                     proactive_history = item['proactive_history']
                     message_type = item['message_type']
                     audit_reason = item['audit_reason']
+                    original_message = item['current_message']  # 🔥 原始留言（清理後）
 
                     reason = f"人工審核確認標籤：{ground_truth}"
                     if audit_reason:
                         reason += f"。原因：{audit_reason}"
 
-                    # 🔥 v9.9：存入 RAG（使用批次脫水後的核心特徵）
+                    # 🔥 生產環境優化方案：混合 Document 構造 + 雙重索引儲存
+                    # Document = "[原始留言] 特徵:[脫水結果]"
+                    # Metadata = {"label": "...", "logic": "脫水特徵", "reason": "..."}
                     tester.save_correction(
                         proactive_history=proactive_history,
                         reply_history=reply_history,
-                        current_message=dehydrated_message,
+                        current_message=dehydrated_message,  # 向後兼容
                         correct_label=ground_truth,
                         message_type=message_type,
-                        reason=reason
+                        reason=reason,
+                        original_message=original_message,  # 🔥 原始留言（用於混合 Document）
+                        dehydrated_logic=dehydrated_message  # 🔥 脫水後的邏輯特徵
                     )
 
                     added_to_rag += 1
@@ -1483,13 +1568,19 @@ class UserImpactAuditor:
         logger.info(f"RAG 訓練完成統計")
         logger.info(f"{'='*80}")
         logger.info(f"總處理數：{total}")
-        logger.info(f"跳過（UNKNOWN + 短文本過濾）：{skipped_unknown}（不存入 RAG）")
+        logger.info(f"跳過空內容：{skipped_empty}（不存入 RAG）")
+        logger.info(f"跳過無效標籤：{skipped_unknown}（不存入 RAG）")
+        logger.info(f"跳過重複內容：{skipped_duplicate}（不存入 RAG）")
         logger.info(f"處理失敗：{errors}")
         logger.info(f"✅ 已將 {added_to_rag} 個人工確認案例存入 RAG")
-        logger.info(f"💡 注意：")
-        logger.info(f"   - 重複的留言內容會自動去重（基於內容 hash）")
-        logger.info(f"   - 使用增強版 AI 脫水，提取 [對象] + [動作/特徵] + [情緒極性]")
+        logger.info(f"💡 數據清理說明：")
+        logger.info(f"   - 自動過濾空內容和重複留言（基於內容 hash）")
+        logger.info(f"   - 過濾無效標籤（只保留 POSITIVE/NEGATIVE）")
+        logger.info(f"   - 過濾過短留言（少於 5 個字符）")
+        logger.info(f"💡 脫水處理說明：")
+        logger.info(f"   - 使用增強版 AI 脫水，提取 [對象]|[行為]|[態度]|[語氣]|[動作]")
         logger.info(f"   - 批次處理優化，大幅提升處理效率")
+        logger.info(f"   - 支援上下文合併（考慮回覆歷史）")
         logger.info(f"{'='*80}\n")
 
         if added_to_rag > 0:
@@ -1595,32 +1686,59 @@ class UserImpactAuditor:
         return results
 
     def _create_batch_dehydration_prompt(self, messages: List[str], labels: List[str]) -> str:
-        """創建批次脫水請求的 Prompt"""
-        prompt = """請批量分析以下政治留言，提取每條的結構化邏輯特徵。請只輸出特徵值，嚴禁輸出任何解釋、標點符號、前綴、編號或標記。
+        """
+        創建批次脫水請求的 Prompt
+        
+        🔥 優化：提示詞更清晰，明確說明輸出格式和要求
+        """
+        prompt = """你是一位政治留言分析專家。請批量分析以下政治留言，提取每條留言的結構化邏輯特徵。
 
-格式要求：每行一條留言的分析結果，用 | 分隔四個部分：[對象]|[行為]|[態度]|[語氣]
+【輸出格式要求】
+- 每行對應一條留言的分析結果
+- 每行用 | 分隔四個部分：[對象]|[行為]|[態度]|[語氣]
+- 嚴禁輸出任何解釋、標點符號、前綴、編號（如1.、2.）、標記或其他文字
+- 只輸出特徵值，不要有任何額外說明
 
-對象：政治人物/政黨名稱（如：徐巧芯、國民黨、民進黨、賴清德）
-行為：關鍵行為或特徵詞（如：薪水小偷、罷免、效率、900、割草）
-態度：肯定標籤/否定標籤/質疑標籤（如：贊同該行為、反對該行為、質疑該行為）
-語氣：直白/反諷/懷疑/諷刺（如：直接表達、諷刺意味、質疑口吻）
+【四個部分的定義】
+1. 對象：政治人物/政黨名稱
+   - 範例：徐巧芯、國民黨、民進黨、賴清德、朱立倫、趙少康
+   - 如果沒有明確對象，填寫「無對象」或「政治」
 
-重要：每行只輸出四個特徵值，用 | 分隔。不要包含任何編號（如1.）、標記、句點或其他符號。
+2. 行為：關鍵行為或特徵詞
+   - 範例：薪水小偷、罷免、效率、900、割草、教訓、支持、反對
+   - 提取留言中的核心行為或特徵
 
-範例輸出格式：
+3. 態度：對該行為的態度
+   - 肯定標籤：贊同、支持該行為（如「確實是薪水小偷」）
+   - 否定標籤：反對、質疑該行為（如「不是薪水小偷」）
+   - 質疑標籤：對該行為表示懷疑（如「真的是這樣嗎？」）
+
+4. 語氣：表達方式
+   - 直白：直接表達（如「徐巧芯是薪水小偷」）
+   - 反諷：諷刺意味（如「這波罷免真的很科學」）
+   - 懷疑：質疑口吻（如「誰說徐巧芯是薪水小偷？」）
+   - 諷刺：帶有諷刺意味
+   - 附和：附和他人（如「+1」、「確實」）
+
+【範例輸出格式】
 徐巧芯|薪水小偷|肯定標籤|直白
 民進黨|效率|肯定標籤|直白
 罷免|科學|否定標籤|反諷
+無對象|罷免|肯定標籤|直白
 
-留言列表：
+【留言列表】
 """
 
         for i, (msg, label) in enumerate(zip(messages, labels), 1):
-            # 截斷過長的留言
-            truncated_msg = msg[:100] + "..." if len(msg) > 100 else msg
+            # 截斷過長的留言（保留前150字符，確保關鍵信息不丟失）
+            truncated_msg = msg[:150] + "..." if len(msg) > 150 else msg
             prompt += f"{i}. {truncated_msg}\n"
 
-        prompt += "\n請按照留言順序，每行只輸出四個特徵值，用 | 分隔，不要任何編號或標記："
+        prompt += "\n【重要提醒】\n"
+        prompt += "請按照留言順序，每行只輸出四個特徵值，用 | 分隔。\n"
+        prompt += "不要包含任何編號、標記、句點或其他符號。\n"
+        prompt += "每行格式：對象|行為|態度|語氣\n"
+        prompt += "\n開始分析："
         return prompt
 
     def _parse_batch_dehydration_response(self, response_text: str, expected_count: int) -> List[str]:
@@ -1707,30 +1825,51 @@ class UserImpactAuditor:
 
 注意：如果當前留言是附和類表達（如+1、確實、沒錯、支持），請分析父留言的對象與行為，然後將當前留言標記為「附和」語氣。"""
 
-            prompt = f"""請分析以下政治留言，提取結構化邏輯特徵。請只輸出特徵值，嚴禁輸出任何解釋、標點符號或前綴。
+            prompt = f"""你是一位政治留言分析專家。請分析以下政治留言，提取結構化邏輯特徵。
 
-格式要求（用 | 分隔五個部分）：
-[對象]|[行為]|[態度]|[語氣]|[動作]
+【輸出格式要求】
+- 用 | 分隔五個部分：[對象]|[行為]|[態度]|[語氣]|[動作]
+- 嚴禁輸出任何解釋、標點符號、前綴或其他文字
+- 只輸出特徵值，格式：對象|行為|態度|語氣|動作
 
-對象：政治人物/政黨名稱（如：徐巧芯、國民黨、民進黨、賴清德）
-行為：關鍵行為或特徵詞（如：薪水小偷、罷免、效率、900、割草）
-態度：攻擊友軍/攻擊敵軍/質疑標籤（如：攻擊藍營成員、攻擊綠營成員、質疑該行為）
-語氣：直白/反諷/懷疑/諷刺/附和（如：直接表達、諷刺意味、質疑口吻、附和父留言）
-動作：投票動作/行動意圖（如：投不同意、簽名連署、捐款、無動作）
+【五個部分的定義】
+1. 對象：政治人物/政黨名稱
+   - 範例：徐巧芯、國民黨、民進黨、賴清德、朱立倫、趙少康
+   - 如果沒有明確對象，填寫「無對象」或「政治」
 
-範例分析：
+2. 行為：關鍵行為或特徵詞
+   - 範例：薪水小偷、罷免、效率、900、割草、教訓、支持、反對、連署、捐款
+
+3. 態度：對該行為的態度
+   - 攻擊友軍：攻擊藍營成員（如「徐巧芯是薪水小偷」）
+   - 攻擊敵軍：攻擊綠營成員（如「民進黨很爛」）
+   - 質疑標籤：質疑該行為（如「真的是這樣嗎？」）
+
+4. 語氣：表達方式
+   - 直白：直接表達（如「徐巧芯是薪水小偷」）
+   - 反諷：諷刺意味（如「這波罷免真的很科學」）
+   - 懷疑：質疑口吻（如「誰說徐巧芯是薪水小偷？」）
+   - 諷刺：帶有諷刺意味
+   - 附和：附和他人（如「+1」、「確實」、「沒錯」）
+
+5. 動作：投票動作/行動意圖
+   - 範例：投不同意、投同意、簽名連署、捐款、無動作
+
+【範例分析】
 - 「徐巧芯是薪水小偷」 -> 「徐巧芯|薪水小偷|攻擊友軍|直白|無動作」
 - 「+1」（附和上述攻擊） -> 「徐巧芯|薪水小偷|攻擊友軍|附和|無動作」
 - 「投不同意教訓民進黨」 -> 「民進黨|教訓|攻擊敵軍|直白|投不同意」
 - 「簽名連署罷免」 -> 「無對象|罷免|攻擊友軍|直白|簽名連署」
 - 「這波罷免真的很科學」（反諷） -> 「罷免|科學|攻擊友軍|反諷|無動作」
 - 「捐款給反罷免團體」 -> 「反罷免團體|支持|攻擊友軍|直白|捐款」
-- 「確實如此」 -> 「同上|同上|同上|附和」{context_info}
+- 「確實如此」（附和） -> 「同上|同上|同上|附和|無動作」{context_info}
 
-留言內容：
+【待分析的留言】
 {message}
 
-請只輸出四個特徵值，用 | 分隔，不要其他任何文字："""
+【重要提醒】
+請只輸出五個特徵值，用 | 分隔，格式：對象|行為|態度|語氣|動作
+不要包含任何編號、標記、句點或其他文字。"""
 
             # 調用 Ollama API（使用 Qwen2.5-14B）
             import requests
@@ -1864,9 +2003,9 @@ def main():
                 elif s.isdigit():
                     rag_sizes.append(int(s))
     
-    # 如果沒有指定，建立所有規模（300、500、1000、全部）
+    # 如果沒有指定，建立所有規模（200、600、1000、全部）
     if not rag_sizes:
-        rag_sizes = [300, 500, 1000, None]  # None 表示全部
+        rag_sizes = [200, 600, 1000, None]  # None 表示全部
     
     # 固定參數
     audit_file = str(PROJECT_ROOT / "backend" / "analytics" / "outputs" / "training_data")
@@ -1882,13 +2021,13 @@ def main():
                 logger.info("\n" + "="*80)
                 logger.info("建立 RAG：全部資料（無限制）")
                 logger.info("="*80)
-                collection_suffix = ""
+                collection_suffix = "_all"  # 全部使用 "_all" 後綴
                 size_desc = "全部"
             else:
                 logger.info("\n" + "="*80)
                 logger.info(f"建立 RAG：{rag_size} 筆")
                 logger.info("="*80)
-                collection_suffix = f"_{rag_size}"
+                collection_suffix = f"_{rag_size}"  # 按照數量：_200, _600, _1000
                 size_desc = f"{rag_size} 筆"
             
             auditor.run_rag_training(
@@ -1911,9 +2050,9 @@ def main():
     logger.info("\n💡 RAG Collection 列表：")
     for rag_size in rag_sizes:
         if rag_size is None:
-            logger.info("   - political_stance_fixes (全部資料)")
+            logger.info("   - political_stance_fixes_bge_m3_all (全部資料)")
         else:
-            logger.info(f"   - political_stance_fixes_{rag_size} ({rag_size} 筆)")
+            logger.info(f"   - political_stance_fixes_bge_m3_{rag_size} ({rag_size} 筆)")
 
 
 if __name__ == "__main__":
