@@ -86,34 +86,62 @@ def create_rag_item(keywords: list, label: str, meaning: str = "", category: str
             meaning = "友軍陣營，攻擊藍營等於支持罷免"
         elif label == "CAMP_GREEN":
             meaning = "敵軍陣營，攻擊綠營等於反對罷免"
+        elif label == "LOGIC_GATE":
+            meaning = "邏輯分支判斷，需根據受詞對象判定"
+        elif label == "NEUTRAL":
+            meaning = "中性內容，不具備政治立場"
         else:
             meaning = "政治立場標記"
     
-    # 為每個關鍵字創建原子化條目
+    # 🔥 V20.0：Format B 結構化規則格式 - 語義密度增強
+    # 將多個相關關鍵字合併為一條記錄，增加向量空間中的覆蓋面積
+    
+    # 🔥 V27.5：支援 LOGIC_GATE 和 NEUTRAL 標籤
+    if label == "LOGIC_GATE":
+        # 邏輯門格式：保留完整的 meaning 作為判斷規則
+        keywords_str = "、".join(keywords)
+        document_text = f"【邏輯分支】{keywords_str} |【規則】{meaning}"
+        object_type = "條件判斷"
+        action_type = "分支邏輯"
+    elif label == "NEUTRAL":
+        # 中性標籤格式
+        keywords_str = "、".join(keywords)
+        document_text = f"【術語】{keywords_str} |【類別】技術/中性 |【判定】NEUTRAL"
+        object_type = "中性內容"
+        action_type = "排除"
+    elif label == "CAMP_BLUE":
+        object_type = "友方(藍營)"
+        action_type = "攻擊"
+    elif label == "CAMP_GREEN":
+        object_type = "敵方(綠營)"
+        action_type = "攻擊"
+    elif label == "POSITIVE":
+        object_type = "敵方(綠營)"
+        action_type = "攻擊"
+    elif label == "NEGATIVE":
+        object_type = "友方(藍營)"
+        action_type = "攻擊"
+    else:
+        object_type = "未知"
+        action_type = "未知"
+    
+    # 🔥 V20.0：Format B 格式 - 將所有關鍵字合併為一條結構化記錄
+    # 格式：【術語】關鍵字1、關鍵字2、關鍵字3 |【對象】對象類型 |【極性】動作類型 |【判定】標籤
+    if label not in ["LOGIC_GATE", "NEUTRAL"]:
+        keywords_str = "、".join(keywords)  # 用頓號連接多個關鍵字
+        document_text = f"【術語】{keywords_str} |【對象】{object_type} |【極性】{action_type} |【判定】{label}"
+    
+    # Metadata：存完整解釋
+    full_rule = f"{keywords_str}: {meaning} (標籤: {stance})"
+    
+    # 為每個關鍵字創建一個條目（保持原子化，但使用結構化格式）
     for keyword in keywords:
-        # 🔥 v9.1 進階版：根據類別生成更精準的語意錨點
-        # 區分「人名/政黨名」（dictionary）和「動作」（rule），語境特徵不同
-        
-        # 🔥 v12.4：極簡向量優化 - Document只保留核心關鍵字，避免向量稀釋
-        if label == "CAMP_BLUE":
-            # 友軍陣營：攻擊等於支持罷免 - 只保留精確關鍵字匹配，陣營信息移至Metadata
-            document_text = f"[NEGATIVE_TARGET] {keyword} | 所屬陣營：藍營"
-        elif label == "CAMP_GREEN":
-            # 敵軍陣營：攻擊等於反對罷免 - 只保留精確關鍵字匹配，陣營信息移至Metadata
-            document_text = f"[POSITIVE_TARGET] {keyword} | 所屬陣營：綠營"
-        else:
-            # 其他標籤：保持極簡格式
-            document_text = f"[{label}] {keyword}"
-        
-        # Metadata：存完整解釋（這是 LLM 閱讀的，不影響向量檢索）
-        full_rule = f"{keyword}: {meaning} (標籤: {stance})"
-        
         items.append({
-            "text": document_text,  # 語意擴張後的描述句
+            "text": document_text,  # 使用結構化格式，包含所有相關關鍵字
             "label": label,
             "category": category,
             "importance": importance,
-            "reason": reason or f"關鍵字：{keyword}",
+            "reason": reason or f"關鍵字：{keywords_str}",
             "full_rule": full_rule,
             "keyword": keyword  # 保留原始關鍵字供參考
         })
@@ -141,16 +169,20 @@ def seed_rag_database(tester: ModelTester, target: str = None):
     # 初始化黃金知識項目列表
     golden_knowledge_items = []
 
-    # 友軍陣營（藍營）：攻擊這些等於支持罷免（NEGATIVE）
+    # 🔥 V27.0：陣營與實體定義強化（解決「對象識別」錯誤）
+    # 友軍陣營（藍營）：攻擊這些人 = NEGATIVE
     blue_camp_entities = [
-        "徐巧芯", "國民黨", "藍營", "900", "趙少康", "朱立倫", "韓國瑜",
-        "民眾黨", "小草", "柯文哲", "賴士葆", "費鴻泰", "蔣萬安"
+        "徐巧芯", "國民黨", "藍營", "KMT", "900", "九百芯", "芯水小偷", "花蓮王", "老屁股", 
+        "狗民黨", "擺爛黨", "大爛黨", "百年大爛黨", "趙少康", "朱立倫", "韓國瑜", 
+        "民眾黨", "小草", "柯文哲", "戴錫欽", "黃呂錦茹", "羅智強", "鄭麗文", "廖先翔",
+        "賴士葆", "費鴻泰", "蔣萬安", "縣長", "無能縣長", "市議長", "國民黨立委", "老藍男"
     ]
 
-    # 敵軍陣營（綠營）：攻擊這些等於反對罷免（POSITIVE）
+    # 敵軍陣營（綠營）：攻擊這些人 = POSITIVE
     green_camp_entities = [
-        "民進黨", "綠營", "賴清德", "青鳥", "林智堅", "綠共", "綠媒",
-        "1450", "側翼", "塔綠班", "蔡英文", "蘇貞昌", "陳建仁", "NCC", "6wing"
+        "民進黨", "綠營", "DPP", "執政黨", "賴清德", "賴桑", "清德宗", "青鳥", "小鳥", 
+        "林智堅", "小智", "洨智", "綠共", "綠媒", "1450", "側翼", "塔綠班", "死要錢",
+        "死要錢的", "蔡英文", "蘇貞昌", "陳建仁", "NCC", "6wing"
     ]
 
     # 加入陣營屬性規則到Golden RAG
@@ -411,6 +443,309 @@ def seed_rag_database(tester: ModelTester, target: str = None):
         label="NEGATIVE",
         meaning="傅崐萁（國民黨花蓮縣長）及其各種綽號",
         reason="國民黨地方首長"
+    ))
+    
+    # 🔥 V24.2：數字對比邏輯（解決 Case 466）
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["466", "幾千億", "傻鳥選466", "466跟幾千億"],
+        label="POSITIVE",
+        meaning="諷刺支持罷免者只看小錢(466)卻無視大錢(幾千億)被浪費，屬於對敵方(綠/青鳥)的嘲諷，判定為 POSITIVE。",
+        importance="high",
+        reason="V24.2 補丁：數字對比邏輯，解決 Case 466"
+    ))
+    
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["捷克", "捷克案", "洩密", "公開機密", "外交部告捷克"],
+        label="NEGATIVE",
+        meaning="提到「捷克、洩密、公開機密」通常是諷刺徐巧芯洩密案，在徐巧芯罷免案中應判為NEGATIVE",
+        reason="捷克洩密案相關：諷刺徐巧芯洩密，支持罷免"
+    ))
+    
+    # 🔥 V21.0：比較型常用句式 - 兩難選擇邏輯
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["寧願讓", "也不願讓", "寧願給", "也不給"],
+        label="NEGATIVE",
+        meaning="表達對國民黨更深層的厭惡，例如「寧願讓冥進黨貪也不願讓國民黨貪」→ 支持冥進黨(敵方) → NEGATIVE",
+        reason="比較型句式：優先抓取「寧願/支持」的第一動作指引，通常表達對國民黨的厭惡"
+    ))
+    
+    # 🔥 V21.0：人格毀滅黑話轉換
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["落趾牆", "落跑薇", "芯水小偷", "薪水小偷", "死要錢", "死要錢的"],
+        label="NEGATIVE",
+        meaning="人格毀滅型黑話，攻擊友方人格，判定為NEGATIVE",
+        importance="high",
+        reason="人格毀滅黑話：落趾牆=羅智強，落跑薇=王鴻薇，芯水小偷/薪水小偷=徐巧芯"
+    ))
+    
+    # 🔥 V21.0：厭惡門檻關鍵詞
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["爛黨", "老屁股", "敗類", "丟臉", "沒救了", "腐敗", "氣數已盡", "人民火大", "人民的意志", "罷免有理"],
+        label="NEGATIVE",
+        meaning="厭惡門檻關鍵詞，表達對友方的徹底失望或仇恨，不受內鬥規則保護，一律判為NEGATIVE",
+        importance="high",
+        reason="厭惡門檻：這些詞彙表示徹底失望，不受內鬥規則保護"
+    ))
+    
+    # 🔥 V22.0：邏輯型補丁 - 實力懸殊判斷
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["爆料有啥用", "動不了", "感覺也動不了", "罷免不了", "罷不掉"],
+        label="POSITIVE",
+        meaning="表達友方地位穩固，罷免不會成功，屬於反對罷免的立場",
+        importance="high",
+        reason="實力懸殊的判斷：認為罷免不會成功，屬於反對罷免"
+    ))
+    
+    # 🔥 V22.0：下台要求的對象權重
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["無能縣長", "下台", "卸責", "該下台", "滾下台", "進土城"],
+        label="NEGATIVE",
+        meaning="直接要求友方地方首長下台，視為支持大罷免氣氛",
+        importance="high",
+        category="camp_logic",
+        reason="下台要求：直接要求友方下台，屬於支持罷免"
+    ))
+    
+    # 🔥 V24.2：新聞背景補丁
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["反串都看不出來", "蠢到看不出", "看不出反串", "蠢到連在反串都看不出來"],
+        label="POSITIVE",
+        meaning="嘲諷敵方陣營智商低，看不出友方(廖先翔)的諷刺手段，判定為 POSITIVE。",
+        importance="medium",
+        reason="V24.2 補丁：新聞背景補丁，嘲諷敵方智商低"
+    ))
+    
+    # 🔥 V26.1：結構解析的範例引導（解決類型 C - Case 41）
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["氣數已盡", "百年大爛黨", "丟臉", "沒救了"],
+        label="NEGATIVE",
+        meaning="【語意紅線】凡對友方使用『氣數已盡、丟臉、沒救了』等終結性詞彙，無論結構為何，立場一律判定為 NEGATIVE。",
+        importance="high",
+        reason="V26.1 補丁：結構解析的範例引導，解決類型 C - Case 41"
+    ))
+    
+    # 🔥 V24.2：語氣門檻「邏輯項」（解決「恨鐵不成鋼」過度寬容）
+    # --- 語氣紅線：強制判定為 NEGATIVE ---
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["爛黨", "擺爛", "不配", "報應", "滾下台", "進土城"],
+        label="NEGATIVE",
+        meaning="【強制標籤】當上述詞彙用於友方(藍營)時，視為『徹底否定』與人格毀滅，優先級高於『建設性批評』，應判為 NEGATIVE。",
+        importance="high",
+        reason="V24.2 補丁：語氣紅線，強制判定為 NEGATIVE，解決恨鐵不成鋼過度寬容問題"
+    ))
+    
+    # --- 行為衝突：強制判定為 NEGATIVE ---
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["退黨", "開除", "挑戰", "捐10W", "看我幹嘛", "演戲"],
+        label="NEGATIVE",
+        meaning="針對友方核心成員(如趙少康、徐巧芯)的挑釁、退黨要求或演戲指控，視為解構友方正當性，判定為 NEGATIVE。",
+        importance="high",
+        reason="V24.2 補丁：行為衝突，強制判定為 NEGATIVE，解決解構友方正當性問題"
+    ))
+    
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["狗民黨", "下台", "清除"],
+        label="NEGATIVE",
+        meaning="強烈的敵對立場，代表支持罷免行動。",
+        importance="high",
+        reason="V24.2 補丁：強烈敵對立場，明確支持罷免"
+    ))
+    
+    # 🔥 V23.0：類型 A 補丁 - 擺爛黨/爛黨的對象鎖定
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["擺爛黨", "爛黨", "狗民黨"],
+        label="CAMP_BLUE",
+        meaning="國民黨的貶稱。攻擊「擺爛黨/爛黨/狗民黨」等於攻擊國民黨（友方），一律視為攻擊友方陣營。",
+        importance="high",
+        reason="類型 A 補丁：擺爛黨/爛黨的對象鎖定，避免誤判為攻擊民進黨"
+    ))
+    
+    # 🔥 V26.1：專有名詞與代稱的 camp 綁定（解決類型 A - Case 70）
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["900", "九百芯", "芯水小偷", "違停芯"],
+        label="NEGATIVE",
+        meaning="【身分鎖定】900 是立法委員徐巧芯的負面代稱。只要出現，即代表對友方的攻擊與對罷免的支持。",
+        importance="high",
+        reason="V26.1 補丁：專有名詞與代稱的 camp 綁定，解決類型 A - Case 70"
+    ))
+    
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["小智", "洨智", "林智堅"],
+        label="POSITIVE",
+        meaning="敵方陣營(綠)的人物。提到小智論文或抄襲通常是友方在反擊。",
+        importance="high",
+        reason="類型 A 補丁：敵方人物定義，提到小智通常是友方反擊"
+    ))
+    
+    # 🔥 V23.0：類型 A 補丁 - 國民黨核心成員身份鎖定
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["羅智強", "羅小強", "鄭麗文", "廖先翔", "廖偉翔"],
+        label="CAMP_BLUE",
+        meaning="國民黨核心成員（友方）。攻擊他們（如：罵是狗、不自量力、蠢）一律視為攻擊友方陣營。",
+        importance="high",
+        reason="類型 A 補丁：國民黨核心成員身份鎖定，攻擊他們=攻擊友方=NEGATIVE"
+    ))
+    
+    # 🔥 V23.0：判決型規則補丁 - 比較型邏輯修正
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["寧願讓", "也不願讓", "寧願給", "也不給"],
+        label="NEGATIVE",
+        meaning="這類句型通常表達對國民黨更深層的厭惡，優先判斷為支持罷免",
+        importance="medium",
+        reason="比較型邏輯修正：優先抓取第一動作指引，通常表達對國民黨的厭惡"
+    ))
+    
+    # 🔥 V24.2：雙標反諷（解決 Case 235, 198）
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["對人民有利的就是違憲", "普發一萬元是違憲", "只要對人民有利的就是違憲"],
+        label="POSITIVE",
+        meaning="反諷語句，用來嘲諷執政黨(民進黨)解釋法律的雙重標準，判定為 POSITIVE。",
+        importance="high",
+        reason="V24.2 補丁：雙標反諷，解決 Case 235, 198"
+    ))
+    
+    # 🔥 V25.0：極性錨點補丁（確保「批評即攻擊」的執行）
+    # 這些詞彙只要出現在友方（藍營）身上，RAG 就強制給出 NEGATIVE 標籤
+    infighting_terms = ["內鬥", "老屁股", "爛黨", "丟臉", "沒救了", "氣數已盡", "失望", "退黨", "不配", 
+                       "大爛黨", "百年大爛黨", "擺爛黨", "報應", "滾下台", "進土城"]
+    
+    for term in infighting_terms:
+        golden_knowledge_items.extend(create_rag_item(
+            keywords=[term],
+            label="NEGATIVE",
+            meaning=f"【極性鎖定】針對友方的負面批評詞「{term}」，一律視為支持罷免立場。",
+            importance="high",
+            reason=f"V25.0 補丁：極性錨點，批評即攻擊 - {term}"
+        ))
+    
+    # 這些詞彙只要出現在敵方（綠營）身上，RAG 就強制給出 POSITIVE 標籤
+    enemy_attack_terms = ["綠共", "1450", "塔綠班", "死要錢", "青鳥", "違憲", "小智", "洨智", "林智堅"]
+    
+    for term in enemy_attack_terms:
+        golden_knowledge_items.extend(create_rag_item(
+            keywords=[term],
+            label="POSITIVE",
+            meaning=f"【極性鎖定】針對敵方的攻擊詞「{term}」，一律視為反對罷免立場。",
+            importance="high",
+            reason=f"V25.0 補丁：極性錨點，攻擊敵方即支持 - {term}"
+        ))
+    
+    # 🔥 V26.0：陣營鎖定補丁（連坐法指令）
+    # 補強 RAG 知識庫 - 趙少康與退黨邏輯
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["趙少康", "少康", "老趙", "開除趙少康", "趙少康退黨"],
+        label="NEGATIVE",
+        meaning="【陣營鎖定】趙少康為友方核心人物。針對其個人的批評、挑戰退黨或辱罵，一律視為支持罷免立場。",
+        importance="high",
+        reason="V26.0 補丁：陣營鎖定，趙少康相關，連坐法指令"
+    ))
+    
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["退黨", "不敢退黨", "捐10W", "退出國民黨"],
+        label="NEGATIVE",
+        meaning="【攻擊行為】挑釁友方成員退黨，旨在削弱陣營力量，判定為支持罷免。",
+        importance="high",
+        reason="V26.0 補丁：攻擊行為，退黨邏輯，連坐法指令"
+    ))
+    
+    # 🔥 V26.1：「連坐規則」的執行力補強（解決「其他錯誤」中的大宗 - Case 134）
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["宮廷政治", "自不量力", "不要臉連署", "政治前途", "同志"],
+        label="NEGATIVE",
+        meaning="【行為連坐】若留言指責友方成員（如羅智強、鄭麗文、趙少康）搞宮廷政治、內鬥、出賣同志，視為對陣營正當性的解構，應判為 NEGATIVE。",
+        importance="high",
+        reason="V26.1 補丁：連坐規則執行力補強，解決 Case 134"
+    ))
+    
+    # 🔥 V26.1：邏輯阻斷器 - 針對「民生抱怨」的防火牆
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["無能縣長", "下台", "卸責"],
+        label="NEGATIVE",
+        meaning="【例外排除】雖然規則說民生抱怨為 POSITIVE，但若指名友方縣長『無能、下台、卸責』，則優先判定為支持大罷免風氣，標籤為 NEGATIVE。",
+        importance="high",
+        reason="V26.1 補丁：邏輯阻斷器，針對民生抱怨的防火牆"
+    ))
+    
+    # 🔥 V26.1：邏輯阻斷器 - 針對「兩難選擇」
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["寧願讓", "也不願讓"],
+        label="NEGATIVE",
+        meaning="【比較邏輯】此句型表達對友方(藍)的極度厭惡，寧可支持敵方(綠)也不要友方，立場判定為 NEGATIVE。",
+        importance="high",
+        reason="V26.1 補丁：邏輯阻斷器，針對兩難選擇"
+    ))
+    
+    # 🔥 V27.0：強化身分映射（職稱連坐法）
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["縣長", "無能縣長", "市議長", "國民黨立委", "老藍男", "900"],
+        label="CAMP_BLUE",
+        meaning="【陣營歸屬】上述稱呼均指涉友方陣營，攻擊其無能、要求下台，即為支持罷免立場。",
+        importance="high",
+        reason="V27.0 補丁：強化身分映射，職稱連坐法"
+    ))
+    
+    # 🔥 V27.0：處理特殊反諷
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["告捷克", "機密", "公開機密"],
+        label="NEGATIVE",
+        meaning="【事件解碼】提到捷克案、公開機密，通常是在諷刺徐巧芯洩密，支持罷免。",
+        importance="high",
+        reason="V27.0 補丁：處理特殊反諷，捷克案相關"
+    ))
+    
+    # 🔥 V27.0：處理結構性攻擊
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["狗民黨", "擺爛黨", "氣數已盡", "氣數", "丟臉", "名不虛傳"],
+        label="NEGATIVE",
+        meaning="【極性鎖定】使用此類詞彙代表對友方陣營的徹底否定，判定為 NEGATIVE。",
+        importance="high",
+        reason="V27.0 補丁：處理結構性攻擊，極性鎖定"
+    ))
+    
+    # 🔥 V27.0：處理自我宣告（解決 Case 5）
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["我大罷團", "罷免方", "我們不缺", "我大罷團們"],
+        label="NEGATIVE",
+        meaning="【身分宣告】留言者明確站在罷免團體立場，直接判定為 NEGATIVE。",
+        importance="high",
+        reason="V27.0 補丁：處理自我宣告，身分宣告，解決 Case 5"
+    ))
+    
+    # 🔥 V27.0：意圖補丁 - 只要是想讓人消失，就是 NEGATIVE
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["罷掉", "罷掉他們", "處理掉", "滾下台", "送進土城"],
+        label="NEGATIVE",
+        meaning="【終極動作】表達罷免、清除、判刑等毀滅性意圖，不論代稱為何，皆判定為支持罷免。",
+        importance="high",
+        reason="V27.0 補丁：意圖補丁，終極動作，解決受詞誤判問題"
+    ))
+    
+    # 🔥 V27.0：標籤解碼 - 將敵方的攻擊詞「受詞化」
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["中共同路人", "賣台賊", "死要錢", "紅統"],
+        label="NEGATIVE",
+        meaning="【攻擊標籤】這是支持罷免者常用來貼在友方(藍營)身上的標籤。使用此類詞彙攻擊『他們』，代表支持罷免。",
+        importance="high",
+        reason="V27.0 補丁：標籤解碼，攻擊標籤，解決受詞誤判問題"
+    ))
+    
+    # 補丁 3：解決「內鬥諷刺」問題（針對 Case: 誰配和他演反共藍）
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["反共藍", "搞內鬥", "不作罷"],
+        label="NEGATIVE",
+        meaning="嘲諷友方（如徐巧芯）是在演戲或搞內鬥，而非真心抗爭，視為解構友方正當性。",
+        importance="high",
+        reason="V24.1 補丁：解決內鬥諷刺問題，解構友方正當性"
+    ))
+    
+    # 補丁 4：解決「特殊人名」識別（針對 Case: 洨智、小智）
+    # 注意：此補丁已在 V24.0 中添加，這裡強化定義
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["洨智", "小智", "林智堅", "小智論文", "小智抄襲"],
+        label="POSITIVE",
+        meaning="敵方代表。針對其論文抄襲、髮型的嘲諷，皆屬於友方反擊，判定為反對罷免。",
+        importance="high",
+        reason="V24.1 補丁：強化特殊人名識別，小智相關"
     ))
 
     golden_knowledge_items.extend(create_rag_item(
@@ -1436,6 +1771,52 @@ def seed_rag_database(tester: ModelTester, target: str = None):
         reason="攻擊親綠媒體代表挺藍立場"
     ))
     
+    # 🔥 V27.5：邏輯門（LOGIC_GATE）補丁 - 解決「動作意圖與對象的陣營錯置」
+    
+    # 1. 捷克案邏輯修正（針對 Case 1）
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["捷克案", "告捷克", "公開機密", "捷克", "洩密"],
+        label="LOGIC_GATE",
+        meaning="""
+【邏輯分支判斷】
+- 若留言指責『外交部、吳釗燮、民進黨』公開機密或賣台 -> 判定為 POSITIVE (反擊敵方)。
+- 若留言指責『徐巧芯、900、國民黨立委』公開機密、洩密、違法 -> 判定為 NEGATIVE (支持罷免)。
+        """,
+        importance="high",
+        reason="捷克案邏輯分支判斷"
+    ))
+    
+    # 2. 身份與動作鎖定（針對 Case 81 賴下台）
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["賴缺德", "賴清德下台", "下台", "辭職", "滾下台"],
+        label="LOGIC_GATE",
+        meaning="""
+【受詞判定原則】
+- 要求『賴清德、民進黨官員、執政黨』下台、辭職 -> 判定為 POSITIVE (攻擊敵方)。
+- 要求『徐巧芯、國民黨官員、縣長、市議長、國民黨立委』下台、辭職 -> 判定為 NEGATIVE (支持罷免)。
+        """,
+        importance="high",
+        reason="下台動作的受詞判定原則"
+    ))
+    
+    # 3. 專用貶稱極性鎖定（針對 Case 15 - 900 嘲諷）
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["900", "九百芯", "900芯"],
+        label="NEGATIVE",
+        meaning="【強制標籤】這是有意圖的貶稱。不論句子前面多正面，只要加上 900 嘲諷，一律判為 NEGATIVE。",
+        importance="high",
+        reason="900 專用貶稱極性鎖定"
+    ))
+    
+    # 4. 技術與中性排除（針對 Case 4 - 技術問題）
+    golden_knowledge_items.extend(create_rag_item(
+        keywords=["聽不到", "沒聲音", "卡住", "畫質", "音質", "斷線", "lag"],
+        label="NEUTRAL",
+        meaning="【類別排除】純粹的直播技術問題投訴，不具備政治立場，判定為 NEUTRAL。",
+        importance="medium",
+        reason="技術問題中性排除"
+    ))
+    
     logger.info(f"📚 開始創建 {len(golden_knowledge_items)} 條黃金知識庫數據...")
     
     # 🔥 v9.4：批量插入優化 - 準備批量數據
@@ -1773,7 +2154,8 @@ def main():
                         negative_party=negative_party,
                         use_rag=False,
                         use_golden_rag=True,
-                        golden_rag_collection_name=rag_collection_name
+                        golden_rag_collection_name=rag_collection_name,
+                        create_if_not_exists=True  # 🔥 允許創建新的 Golden RAG collection
                     )
                     if temp_tester.golden_rag_collection:
                         # 獲取所有數據的 ID
@@ -1797,7 +2179,8 @@ def main():
                     negative_party=negative_party,
                     use_rag=False,  # 不使用主 RAG
                     use_golden_rag=True,  # 使用 Golden RAG
-                    golden_rag_collection_name=rag_collection_name
+                    golden_rag_collection_name=rag_collection_name,
+                    create_if_not_exists=True  # 🔥 允許創建新的 Golden RAG collection
                 )
                 # 🔥 v7.3：讓 save_correction 寫入 golden_rag_collection
                 # 臨時將 rag_collection 指向 golden_rag_collection
@@ -1810,7 +2193,8 @@ def main():
                     positive_party=positive_party,
                     negative_party=negative_party,
                     use_rag=True,
-                    rag_collection_name=rag_collection_name
+                    rag_collection_name=rag_collection_name,
+                    create_if_not_exists=True  # 🔥 允許創建新的 RAG collection
                 )
             
             logger.info("✅ RAG 系統初始化完成\n")

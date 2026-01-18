@@ -1,0 +1,2 @@
+﻿原始留言,回覆背景_no_rag,回覆背景_rag_golden,預期標籤,預測標籤_no_rag,預測標籤_rag_golden,預測情緒_no_rag,預測情緒_rag_golden,Thought_no_rag,Thought_rag_golden,Reasoning_no_rag,Reasoning_rag_golden,RAG類型,RAG內容摘要,回應時間_no_rag,回應時間_rag_golden
+講得切中要害，黨機器的功能就是勝選，若是在地方選舉有新的斬獲，其他人就只得閉嘴了 2,無,無,POSITIVE,POSITIVE,NEGATIVE,trust,anger,評論黨機器功能，暗示徐巧芯在黨內的角色，偏向支持徐巧芯。,評論黨機器功能，暗示徐巧芯為黨機器，負面,留言肯定黨機器功能，並暗示徐巧芯在黨內的重要性，因此判斷為支持徐巧芯，情緒偏向信任。,留言提到黨機器功能，並暗示徐巧芯是黨機器的一員，且目的是為了勝選，整體語氣偏向負面，因此判斷為支持罷免徐巧芯，情緒偏向不滿的anger。,none,,1.42,1.50

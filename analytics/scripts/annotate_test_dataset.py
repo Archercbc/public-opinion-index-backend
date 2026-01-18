@@ -336,9 +336,9 @@ def fetch_parent_content_from_mongodb(collection, parent_comment_id=None, parent
         logger.warning(f"查詢父留言內容時發生錯誤: {e}")
         return None
 
-def extract_negative_samples_from_mongodb():
+def extract_balanced_samples_from_mongodb(positive_count=500, negative_count=500):
     """
-    從 MongoDB legislator_recall.crawler_data 中提取 NEGATIVE 標籤的留言樣本
+    從 MongoDB legislator_recall.crawler_data 中提取平衡的留言樣本（POSITIVE 和 NEGATIVE 各一半）
 
     數據結構說明：
     - 每個文檔代表一個用戶的所有留言歷史
@@ -346,19 +346,26 @@ def extract_negative_samples_from_mongodb():
     - reply_path: 回覆關聯，只儲存 comment_id/user_name，不含內容
 
     提取策略：
-    1. 篩選情感標籤為 NEGATIVE 的用戶
+    1. 分別篩選 POSITIVE 和 NEGATIVE 標籤的用戶
     2. 限制平台為 YouTube/Facebook（更好的上下文品質）
     3. 遍歷每位用戶的 comments_history
     4. 通過 reply_path 查詢父留言內容作為上下文
-    5. 限制樣本數量約 1100 筆
+    5. 只保留有上下文的樣本
+    6. 過濾掉字數少於等於3的留言
+    7. POSITIVE 和 NEGATIVE 各抓取指定數量
+
+    Args:
+        positive_count: POSITIVE 樣本數量（預設 500）
+        negative_count: NEGATIVE 樣本數量（預設 500）
 
     Returns:
-        List[Dict]: NEGATIVE 留言樣本列表，每個樣本包含完整元數據
+        List[Dict]: 平衡的留言樣本列表，每個樣本包含完整元數據
     """
 
     try:
         from pymongo import MongoClient
         import re
+        import random
         from datetime import datetime
 
         logger.info("🔍 連接到 MongoDB...")
@@ -369,111 +376,41 @@ def extract_negative_samples_from_mongodb():
         collection = db['crawler_data']
 
         # ========== 定義查詢條件 ==========
-        # 只提取 NEGATIVE 標籤且來自 YouTube/Facebook 的數據
-        query = {
-            '情感標籤': 'NEGATIVE',                                    # 情感標籤篩選
-            'platform': {'$in': ['yt', 'youtube', 'facebook', 'fb']}, # 平台篩選
-            'comments_history': {'$exists': True, '$ne': []}          # 必須有留言歷史
-        }
+        # 平台篩選：YouTube/Facebook
+        platform_filter = {'$in': ['yt', 'youtube', 'facebook', 'fb']}
+        
+        # 必須有留言歷史
+        comments_history_filter = {'$exists': True, '$ne': []}
 
-        # ========== 統計總數 ==========
-        total_docs = collection.count_documents(query)
-        logger.info(f"📊 找到 {total_docs} 個符合條件的用戶文檔")
+        # ========== 提取 POSITIVE 樣本 ==========
+        logger.info(f"\n📊 開始提取 POSITIVE 樣本（目標：{positive_count} 筆）...")
+        positive_samples = _extract_samples_by_label(
+            collection, 'POSITIVE', platform_filter, comments_history_filter, 
+            positive_count, min_length=4
+        )
 
-        negative_samples = []
-        processed_comments = 0
-        processed_users = 0
-        seen_contents = set()  # 用於追蹤已處理的留言內容，避免重複
-
-        # ========== 批次處理文檔 ==========
-        cursor = collection.find(query).batch_size(100)
-
-        for doc in cursor:
-            try:
-                processed_users += 1
-
-                # ========== 提取用戶基本信息 ==========
-                user_info = {
-                    'user_name': str(doc.get('user_name', 'anonymous')),
-                    'sentiment_label': str(doc.get('情感標籤', 'UNKNOWN')),
-                    'emotion': str(doc.get('情緒', 'unknown')),
-                    'platform': str(doc.get('platform', 'unknown')),
-                    'target': str(doc.get('target', 'unknown')),
-                    'target_type': str(doc.get('target_type', 'unknown')),
-                    'doc_date': str(doc.get('日期', ''))
-                }
-
-                # ========== 處理該用戶的所有留言 ==========
-                comments_history = doc.get('comments_history', [])
-
-                for comment in comments_history:
-                    if not isinstance(comment, dict):
-                        continue
-
-                    # 檢查留言內容
-                    content = comment.get('content', '').strip()
-                    if not content:
-                        continue
-
-                    # ========== 重複內容檢查 ==========
-                    # 如果該留言內容已經處理過，跳過以避免重複
-                    if content in seen_contents:
-                        continue
-                    seen_contents.add(content)
-
-                    # ========== 上下文提取邏輯 ==========
-                    context_result = _extract_context_from_reply_path(
-                        collection, comment.get('reply_path', [])
-                    )
-
-                    # ========== 構建樣本 ==========
-                    sample = {
-                        # 用戶信息
-                        'username': user_info['user_name'],
-                        'platform': user_info['platform'],
-                        'target': user_info['target'],
-                        'target_type': user_info['target_type'],
-
-                        # 留言內容
-                        'message': content,
-                        'comment_id': comment.get('comment_id', ''),
-                        'date': comment.get('date', ''),
-
-                        # 上下文信息
-                        'context': context_result['context'],
-                        'is_reply': context_result['is_reply'],
-                        'reply_path': comment.get('reply_path', []),
-
-                        # 標籤信息
-                        'sentiment_label': user_info['sentiment_label'],
-                        'emotion': user_info['emotion'],
-
-                        # 元數據
-                        'doc_date': user_info['doc_date'],
-                        'context_source': context_result['source']
-                    }
-
-                    negative_samples.append(sample)
-                    processed_comments += 1
-
-                    # 控制樣本數量，大約 1100 筆
-                    if len(negative_samples) >= 1100:
-                        break
-
-                if len(negative_samples) >= 1100:
-                    break
-
-            except Exception as e:
-                logger.warning(f"處理用戶文檔時出錯 (用戶 {processed_users}): {e}")
-                continue
+        # ========== 提取 NEGATIVE 樣本 ==========
+        logger.info(f"\n📊 開始提取 NEGATIVE 樣本（目標：{negative_count} 筆）...")
+        negative_samples = _extract_samples_by_label(
+            collection, 'NEGATIVE', platform_filter, comments_history_filter,
+            negative_count, min_length=4
+        )
 
         client.close()
 
-        # ========== 統計結果 ==========
-        duplicate_count = processed_comments - len(negative_samples)
-        _log_extraction_statistics(negative_samples, processed_users, processed_comments, duplicate_count)
+        # ========== 合併樣本 ==========
+        all_samples = positive_samples + negative_samples
+        
+        # 隨機打亂順序
+        random.shuffle(all_samples)
 
-        return negative_samples
+        # ========== 統計結果 ==========
+        logger.info(f"\n📊 提取完成統計：")
+        logger.info(f"   POSITIVE: {len(positive_samples)} 筆")
+        logger.info(f"   NEGATIVE: {len(negative_samples)} 筆")
+        logger.info(f"   總計: {len(all_samples)} 筆")
+
+        return all_samples
 
     except ImportError:
         logger.error("❌ 無法連接到 MongoDB，請確保已安裝 pymongo")
@@ -481,6 +418,157 @@ def extract_negative_samples_from_mongodb():
     except Exception as e:
         logger.error(f"❌ MongoDB 連接或查詢錯誤: {e}")
         return []
+
+
+def _extract_samples_by_label(collection, label, platform_filter, comments_history_filter, 
+                               target_count, min_length=4):
+    """
+    根據標籤隨機提取樣本（內部函數）
+    
+    策略：先收集所有符合條件的留言（字數>3），然後隨機採樣指定數量
+    
+    Args:
+        collection: MongoDB collection
+        label: 標籤（'POSITIVE' 或 'NEGATIVE'）
+        platform_filter: 平台篩選條件
+        comments_history_filter: 留言歷史篩選條件
+        target_count: 目標樣本數量
+        min_length: 最小字數要求（預設 4，即多於3個字）
+    
+    Returns:
+        List[Dict]: 樣本列表
+    """
+    import random
+    
+    query = {
+        '情感標籤': label,
+        'platform': platform_filter,
+        'comments_history': comments_history_filter
+    }
+
+    # 統計總數
+    total_docs = collection.count_documents(query)
+    logger.info(f"   找到 {total_docs} 個符合條件的用戶文檔")
+
+    # ========== 第一步：收集所有符合條件的候選留言 ==========
+    logger.info(f"   正在收集候選留言（字數>{min_length-1}）...")
+    candidate_samples = []
+    processed_users = 0
+    seen_contents = set()  # 用於追蹤已處理的留言內容，避免重複
+
+    cursor = collection.find(query).batch_size(100)
+
+    for doc in cursor:
+        try:
+            processed_users += 1
+            
+            # ========== 進度輸出 ==========
+            if processed_users % 50000 == 0:
+                logger.info(f"   進度：已處理 {processed_users}/{total_docs} 個用戶，收集到 {len(candidate_samples)} 筆候選留言...")
+
+            # ========== 提取用戶基本信息 ==========
+            user_info = {
+                'user_name': str(doc.get('user_name', 'anonymous')),
+                'sentiment_label': str(doc.get('情感標籤', 'UNKNOWN')),
+                'emotion': str(doc.get('情緒', 'unknown')),
+                'platform': str(doc.get('platform', 'unknown')),
+                'target': str(doc.get('target', 'unknown')),
+                'target_type': str(doc.get('target_type', 'unknown')),
+                'doc_date': str(doc.get('日期', ''))
+            }
+
+            # ========== 處理該用戶的所有留言 ==========
+            comments_history = doc.get('comments_history', [])
+
+            for comment in comments_history:
+                if not isinstance(comment, dict):
+                    continue
+
+                # 檢查留言內容
+                content = comment.get('content', '').strip()
+                if not content:
+                    continue
+
+                # ========== 字數檢查 ==========
+                # 過濾掉字數少於等於 min_length-1 的留言（多於 min_length-1 個字）
+                if len(content) <= min_length - 1:
+                    continue
+
+                # ========== 重複內容檢查 ==========
+                if content in seen_contents:
+                    continue
+                seen_contents.add(content)
+
+                # ========== 構建候選樣本（暫時不提取上下文，加快速度）==========
+                candidate = {
+                    # 用戶信息
+                    'username': user_info['user_name'],
+                    'platform': user_info['platform'],
+                    'target': user_info['target'],
+                    'target_type': user_info['target_type'],
+
+                    # 留言內容
+                    'message': content,
+                    'comment_id': comment.get('comment_id', ''),
+                    'date': comment.get('date', ''),
+
+                    # 上下文信息（稍後提取）
+                    'reply_path': comment.get('reply_path', []),
+
+                    # 標籤信息
+                    'sentiment_label': user_info['sentiment_label'],
+                    'emotion': user_info['emotion'],
+
+                    # 元數據
+                    'doc_date': user_info['doc_date']
+                }
+
+                candidate_samples.append(candidate)
+
+        except Exception as e:
+            logger.warning(f"處理用戶文檔時出錯 (用戶 {processed_users}): {e}")
+            continue
+
+    logger.info(f"   ✅ 收集完成：{len(candidate_samples)} 筆候選留言")
+
+    # ========== 第二步：隨機採樣 ==========
+    if len(candidate_samples) < target_count:
+        logger.warning(f"   ⚠️ 候選留言數 ({len(candidate_samples)}) 少於目標數量 ({target_count})，返回所有候選留言")
+        selected_samples = candidate_samples
+    else:
+        logger.info(f"   從 {len(candidate_samples)} 筆候選留言中隨機選取 {target_count} 筆...")
+        selected_samples = random.sample(candidate_samples, target_count)
+
+    # ========== 第三步：為選中的樣本提取上下文（如果有 reply_path）==========
+    logger.info(f"   正在為選中的樣本提取上下文...")
+    samples = []
+    for idx, candidate in enumerate(selected_samples, 1):
+        if idx % 100 == 0:
+            logger.info(f"   進度：已處理 {idx}/{len(selected_samples)} 筆樣本...")
+        
+        reply_path = candidate.get('reply_path', [])
+        context_result = {
+            'context': '',
+            'is_reply': False,
+            'source': 'none'
+        }
+        
+        # 如果有 reply_path，嘗試提取上下文
+        if reply_path and len(reply_path) > 0:
+            context_result = _extract_context_from_reply_path(collection, reply_path)
+        
+        # 構建最終樣本
+        sample = candidate.copy()
+        sample['context'] = context_result['context']
+        sample['is_reply'] = context_result['is_reply']
+        sample['context_source'] = context_result['source']
+        
+        samples.append(sample)
+
+    logger.info(f"   ✅ {label} 樣本提取完成：{len(samples)} 筆（目標：{target_count} 筆）")
+    logger.info(f"   處理用戶數：{processed_users}，候選留言數：{len(candidate_samples)}")
+    
+    return samples
 
 
 def _extract_context_from_reply_path(collection, reply_path):
@@ -590,9 +678,12 @@ def _log_extraction_statistics(samples, processed_users, processed_comments, dup
         logger.info(f"     - {source}: {count} 筆 ({percentage:.1f}%)")
 
 def enrich_context_with_ai(samples, target="徐巧芯"):
-    """使用 MongoDB 中的 reply_path 信息補齊上下文信息"""
+    """使用 MongoDB 中的 reply_path 信息補齊上下文信息
+    
+    注意：由於提取時已經過濾掉無上下文的樣本，此函數主要用於驗證和統計
+    """
 
-    logger.info("🔍 開始上下文補齊分析...")
+    logger.info("🔍 開始上下文驗證與補齊分析...")
 
     enriched_samples = []
 
@@ -604,7 +695,7 @@ def enrich_context_with_ai(samples, target="徐巧芯"):
         context = sample.get('context', '').strip()
 
         # MongoDB 中的 reply_path 已經提供了準確的上下文信息
-        # 如果沒有上下文，使用規則嘗試補齊
+        # 如果沒有上下文，使用規則嘗試補齊（雖然理論上不應該發生）
         if not context:
             # 使用規則嘗試補齊上下文
             # 檢查是否包含 @ 用戶名
@@ -632,7 +723,7 @@ def enrich_context_with_ai(samples, target="徐巧芯"):
     mongodb_context = sum(1 for s in enriched_samples if s.get('is_reply', False))
     rule_based_context = with_context - mongodb_context
 
-    logger.info(f"✅ 上下文補齊完成: {len(enriched_samples)} 筆樣本")
+    logger.info(f"✅ 上下文驗證完成: {len(enriched_samples)} 筆樣本")
     logger.info(f"   MongoDB reply_path 上下文: {mongodb_context} 筆")
     logger.info(f"   規則補齊上下文: {rule_based_context} 筆")
     logger.info(f"   總上下文覆蓋率: {with_context/len(enriched_samples)*100:.1f}%")
@@ -640,13 +731,13 @@ def enrich_context_with_ai(samples, target="徐巧芯"):
     return enriched_samples
 
 def save_negative_samples(samples, output_path=None):
-    """保存從 MongoDB 提取的 NEGATIVE 留言樣本，格式與原始訓練數據相同"""
+    """保存從 MongoDB 提取的留言樣本，格式與原始訓練數據相同"""
 
     if output_path is None:
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        output_path = TEST_DATA_DIR / f"negative_samples_{timestamp}.csv"
+        output_path = TEST_DATA_DIR / f"balanced_samples_{timestamp}.csv"
 
-    logger.info(f"💾 保存 NEGATIVE 留言樣本數據集: {output_path}")
+    logger.info(f"💾 保存平衡留言樣本數據集: {output_path}")
 
     with open(output_path, 'w', encoding='utf-8-sig', newline='') as f:
         # 寫入表頭（與原始格式相同）
@@ -670,27 +761,27 @@ def save_negative_samples(samples, output_path=None):
             line = f"{username},{message},{context},,,{label}\n"
             f.write(line)
 
-    logger.info(f"✅ 保存完成: {len(samples)} 筆 NEGATIVE 留言樣本")
+    logger.info(f"✅ 保存完成: {len(samples)} 筆留言樣本")
     return output_path
 
 def main():
-    """主函數 - 提取 NEGATIVE 樣本並補齊上下文"""
+    """主函數 - 提取平衡樣本（POSITIVE 和 NEGATIVE 各一半）並補齊上下文"""
 
     logger.info("="*80)
-    logger.info("🎯 NEGATIVE 樣本提取與上下文補齊工具")
+    logger.info("🎯 平衡樣本提取與上下文補齊工具（POSITIVE/NEGATIVE 各 500 筆）")
     logger.info("="*80)
 
     # 1. 從 MongoDB 提取留言樣本
-    logger.info("📊 第一步：從 MongoDB legislator_recall.crawler_data 提取留言樣本")
-    negative_samples = extract_negative_samples_from_mongodb()
+    logger.info("📊 第一步：從 MongoDB legislator_recall.crawler_data 提取平衡樣本")
+    samples = extract_balanced_samples_from_mongodb(positive_count=500, negative_count=500)
 
-    if not negative_samples:
-        logger.error("❌ 沒有找到 NEGATIVE 樣本")
+    if not samples:
+        logger.error("❌ 沒有找到樣本")
         return
 
-    # 2. 補齊上下文
+    # 2. 補齊上下文（雖然已經過濾，但確保所有樣本都有上下文）
     logger.info("\n🤖 第二步：AI 上下文補齊分析")
-    enriched_samples = enrich_context_with_ai(negative_samples)
+    enriched_samples = enrich_context_with_ai(samples)
 
     # 3. 保存結果
     logger.info("\n💾 第三步：保存處理後的數據集")
@@ -699,14 +790,20 @@ def main():
     # 統計信息
     with_context = sum(1 for s in enriched_samples if s.get('context', '').strip())
     no_context = sum(1 for s in enriched_samples if not s.get('context', '').strip())
+    
+    # 按標籤統計
+    positive_count = sum(1 for s in enriched_samples if s.get('sentiment_label') == 'POSITIVE')
+    negative_count = sum(1 for s in enriched_samples if s.get('sentiment_label') == 'NEGATIVE')
 
     logger.info("\n📈 統計摘要:")
     logger.info(f"   總樣本數: {len(enriched_samples)}")
+    logger.info(f"   POSITIVE: {positive_count} 筆")
+    logger.info(f"   NEGATIVE: {negative_count} 筆")
     logger.info(f"   有上下文: {with_context}")
     logger.info(f"   無上下文: {no_context}")
     logger.info(f"\n📄 輸出文件: {output_file}")
 
-    logger.info("\n✅ NEGATIVE 樣本處理完成！")
+    logger.info("\n✅ 平衡樣本處理完成！")
     logger.info("💡 可以將此文件用於進一步的模型訓練或測試")
 
 
