@@ -112,7 +112,7 @@ def create_rag_item(keywords: list, label: str, meaning: str = "", category: str
     elif label == "CAMP_BLUE":
         object_type = "友方(藍營)"
         action_type = "攻擊"
-    elif label == "CAMP_GREEN":
+        elif label == "CAMP_GREEN":
         object_type = "敵方(綠營)"
         action_type = "攻擊"
     elif label == "POSITIVE":
@@ -121,7 +121,7 @@ def create_rag_item(keywords: list, label: str, meaning: str = "", category: str
     elif label == "NEGATIVE":
         object_type = "友方(藍營)"
         action_type = "攻擊"
-    else:
+        else:
         object_type = "未知"
         action_type = "未知"
     
@@ -130,10 +130,10 @@ def create_rag_item(keywords: list, label: str, meaning: str = "", category: str
     if label not in ["LOGIC_GATE", "NEUTRAL"]:
         keywords_str = "、".join(keywords)  # 用頓號連接多個關鍵字
         document_text = f"【術語】{keywords_str} |【對象】{object_type} |【極性】{action_type} |【判定】{label}"
-    
+        
     # Metadata：存完整解釋
     full_rule = f"{keywords_str}: {meaning} (標籤: {stance})"
-    
+        
     # 為每個關鍵字創建一個條目（保持原子化，但使用結構化格式）
     for keyword in keywords:
         items.append({

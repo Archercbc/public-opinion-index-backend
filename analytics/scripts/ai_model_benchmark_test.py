@@ -604,14 +604,13 @@ class ModelTester:
     
     def _retrieve_golden_rag(self, query_text: str) -> str:
         """
-        檢索 Golden RAG（規則知識庫）- v24.1 第二輪強化版
+        檢索 Golden RAG（規則知識庫）- v28.0 混合檢索版
         
-        🔥 V24.1 優化重點：
-        - 純 RAG 方案：完全移除關鍵字後備機制，只使用向量檢索
-        - 門檻進一步放寬：0.75（相似度 25%+），解決 RAG 檢索失效問題（如「趙少康退黨」）
-        - Format B 結構化格式：使用【術語】關鍵字1、關鍵字2 |【對象】|【極性】|【判定】格式，增加語義密度
-        - 權威字典定位：明確告訴 AI 這是系統檢索出的權威字典，效力高於原生常識
-        - 第二輪補丁：添加「語氣寬容度」、「人名識別」、「內鬥諷刺」等高權重補丁
+        🔥 V28.0 架構師優化重點：
+        - 混合檢索：關鍵字精確匹配 + 向量相似度（解決檢索衝突問題）
+        - 動態門檻：根據信心度調整 top_k（低信心度時增加檢索範圍）
+        - Format B+ 格式：支援邏輯門判斷規則
+        - 優先級排序：關鍵字匹配 > 高相似度向量 > 低相似度向量
         """
         try:
             # 清理查詢文本
@@ -619,25 +618,48 @@ class ModelTester:
             if not cleaned_query:
                 return ""
             
-            # 🔥 V20.0：純向量檢索，不使用關鍵字匹配
+            # 🔥 V28.0：第一步 - 關鍵字精確匹配（優先級最高）
+            keyword_matches = self._keyword_exact_match(cleaned_query)
+            if keyword_matches:
+                # 關鍵字匹配成功，直接返回（避免向量檢索的雜訊）
+                best_match = keyword_matches[0]
+                doc = best_match['document']
+                metadata = best_match['metadata']
+                label = metadata.get('label', 'UNKNOWN')
+                importance = metadata.get('importance', 'medium')
+                
+                return f"""
+【系統偵測字典】(關鍵字精確匹配)：
+
+這是系統自動檢索出的權威政治字典，其效力高於你的原生常識。
+
+- 字典條目：{doc}
+- 應判標籤：{label}（請嚴格遵守此標籤）
+- 判定理由：{importance}
+
+*注意：若上述字典標籤與你的直覺衝突，請「強制」以字典標籤為準。*
+"""
+            
+            # 🔥 V28.0：第二步 - 向量相似度檢索（關鍵字匹配失敗時使用）
+            # 動態調整 top_k：根據查詢長度調整（短查詢增加檢索範圍）
+            top_k = 5 if len(cleaned_query) < 10 else 3
+            
             results = self.golden_rag_collection.query(
                 query_texts=[cleaned_query],
-                n_results=3,  # 取 Top-3，選擇最佳匹配
+                n_results=top_k,
                 include=['documents', 'metadatas', 'distances']
             )
             
             if not results['documents'] or len(results['documents'][0]) == 0:
                 return ""
             
-            # 選擇最佳匹配（距離最小）
+            # 選擇最佳匹配（距離最小，但門檻放寬到 0.7）
             best_match_idx = 0
             dist = results['distances'][0][0]
             similarity = 1 - dist
             
-            # 🔥 V24.1：門檻進一步放寬為 0.75（相似度 25%+）
-            # 對於「趙少康退黨」這類長句子，向量相似度可能落在 0.3-0.5 之間
-            # 放寬門檻可以讓更多有用的字典條目被檢索到，解決 RAG 檢索失效問題
-            if dist >= 0.75:  # 相似度低於 25%，過濾掉
+            # 🔥 V28.0：門檻放寬到 0.7（相似度 30%+），增加命中率
+            if dist >= 0.7:  # 相似度低於 30%，過濾掉
                 return ""
             
             doc = results['documents'][0][best_match_idx]
@@ -645,7 +667,7 @@ class ModelTester:
             label = metadata.get('label', 'UNKNOWN')
             importance = metadata.get('importance', 'medium')
             
-            # 🔥 V20.0：權威字典格式，明確告訴 AI 這是系統檢索出的權威字典
+            # 🔥 V28.0：權威字典格式
             similarity_display = f"{similarity:.2f}"
             return f"""
 【系統偵測字典】(相似度：{similarity_display})：
@@ -662,6 +684,63 @@ class ModelTester:
         except Exception as e:
             logger.debug(f"Golden RAG 檢索失敗: {e}")
             return ""
+    
+    def _keyword_exact_match(self, query_text: str) -> List[Dict[str, Any]]:
+        """
+        關鍵字精確匹配（解決檢索衝突問題）
+        
+        從查詢文本中提取可能的關鍵字（數字、專有名詞），然後在 RAG 中精確匹配
+        
+        Returns:
+            List[Dict]: 匹配的條目列表（按優先級排序）
+        """
+        try:
+            # 提取可能的關鍵字（數字、短詞）
+            import re
+            
+            # 提取數字（如：900、466、10W）
+            numbers = re.findall(r'\d+[W萬]?', query_text)
+            
+            # 提取可能的專有名詞（2-5個字）
+            # 這裡簡化處理，實際可以更複雜
+            potential_keywords = numbers + [
+                word for word in query_text.split() 
+                if 2 <= len(word) <= 5 and word not in ['的', '是', '在', '有', '了', '也', '都']
+            ]
+            
+            if not potential_keywords:
+                return []
+            
+            # 獲取所有 RAG 條目（用於關鍵字匹配）
+            all_data = self.golden_rag_collection.get(include=['documents', 'metadatas'])
+            
+            matches = []
+            for i, doc in enumerate(all_data['documents']):
+                # 檢查文檔中是否包含關鍵字
+                for keyword in potential_keywords:
+                    # 檢查關鍵字是否出現在【術語】欄位
+                    if f'【術語】' in doc and keyword in doc:
+                        # 提取關鍵字所在的部分
+                        term_match = re.search(r'【術語】([^|]+)', doc)
+                        if term_match:
+                            terms_str = term_match.group(1)
+                            if keyword in terms_str:
+                                matches.append({
+                                    'document': doc,
+                                    'metadata': all_data['metadatas'][i],
+                                    'matched_keyword': keyword,
+                                    'priority': 1 if keyword in numbers else 2  # 數字優先級更高
+                                })
+                                break  # 每個文檔只匹配一次
+            
+            # 按優先級排序（數字關鍵字優先）
+            matches.sort(key=lambda x: x['priority'])
+            
+            return matches[:3]  # 返回前3個最佳匹配
+            
+        except Exception as e:
+            logger.debug(f"關鍵字匹配失敗: {e}")
+            return []
     
     def _retrieve_golden_rag_all(self, query_text: str, max_results: int = 3) -> List[Dict[str, Any]]:
         """
@@ -812,11 +891,22 @@ class ModelTester:
 請回傳以下 JSON 格式：
 
 {{
-  "Thought": "1.發言者身分宣告 2.核心動作意圖(罷免vs反罷) 3.受詞陣營歸屬 4.RAG字典匹配 5.最終邏輯核對",
+  "Thought": {{
+    "Object": "受詞對象（如：徐巧芯、國民黨、賴清德）",
+    "RAG_Match": "None | Matched（是否匹配到 RAG 字典）",
+    "Uncertain_Terms": ["不確定的專有名詞列表，如：900、466、捷克案"],
+    "Reasoning": "完整推理過程：1.發言者身分宣告 2.核心動作意圖(罷免vs反罷) 3.受詞陣營歸屬 4.RAG字典匹配 5.最終邏輯核對"
+  }},
   "Label": "POSITIVE" | "NEGATIVE",
   "Emotion": "joy" | "trust" | "anticipation" | "sadness" | "surprise" | "disgust" | "fear" | "anger",
   "Confidence": 0.0-1.0
 }}
+
+**⚠️ 信心度協議（Confidence Protocol）**：
+- 若留言中包含你不理解的專有名詞、數字代號（如：900、466、10W）或特定事件（如：捷克案），且 RAG 字典未提供定義，**信心度必須設定為 0**。
+- 在 Thought 的 "Uncertain_Terms" 欄位中**明確列出**所有不確定的詞彙。
+- 若 RAG 字典已提供定義，信心度應根據匹配程度設定（0.7-1.0）。
+- 若完全理解留言且 RAG 匹配成功，信心度應設定為 0.9-1.0。
 """
         
         return prompt
