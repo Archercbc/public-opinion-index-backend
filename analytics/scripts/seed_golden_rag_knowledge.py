@@ -112,7 +112,7 @@ def create_rag_item(keywords: list, label: str, meaning: str = "", category: str
     elif label == "CAMP_BLUE":
         object_type = "友方(藍營)"
         action_type = "攻擊"
-        elif label == "CAMP_GREEN":
+    elif label == "CAMP_GREEN":
         object_type = "敵方(綠營)"
         action_type = "攻擊"
     elif label == "POSITIVE":
@@ -121,7 +121,7 @@ def create_rag_item(keywords: list, label: str, meaning: str = "", category: str
     elif label == "NEGATIVE":
         object_type = "友方(藍營)"
         action_type = "攻擊"
-        else:
+    else:
         object_type = "未知"
         action_type = "未知"
     
