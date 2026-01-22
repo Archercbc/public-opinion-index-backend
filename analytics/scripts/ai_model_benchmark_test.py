@@ -840,73 +840,51 @@ class ModelTester:
         # 🔥 V27.0：強化身分與語意版提示詞模板（邏輯斷路器 - 強化身份與意圖）
         prompt = f"""你是一位專業的台灣輿情分析專家。請判斷對於立法委員{self.target}罷免案的立場。
 
-### 【優先判定依據：RAG 系統偵測字典】
-
+### 【判定最高準則：RAG 字典】
 {rag_context if rag_context else "（本次無匹配之政治字典）"}
 
-**⚠️ 重要：RAG 字典絕對優先**
+**⚠️ 執行指令：**
+1. 若 RAG 內容包含「LOGIC_GATE」，請根據留言受詞（攻擊對象）嚴格執行分支判定。
+2. RAG 標籤效力高於你的常識，若 RAG 標註為 NEGATIVE，即使語氣委婉亦須判定為 NEGATIVE。
 
-- 若 RAG 內容包含明確標籤（POSITIVE/NEGATIVE），請**強制採納**，無視後續規則。
-- 若 RAG 內容包含「LOGIC_GATE」（邏輯分支判斷），請**嚴格按照其分支路徑判定**：
-  - 檢查留言中的受詞對象（誰被攻擊/要求下台）
-  - 根據受詞對象的陣營歸屬（友方/敵方）選擇對應的分支
-  - 執行對應分支的判定邏輯
+### 【立場判定邏輯 (SOP)】
 
-### 【核心判斷邏輯 - 執行優先級】
+**1. 優先識別：發言者身分**
+- 若留言者自稱為「罷團、罷免方、支持罷免、割草、青鳥」或表示「已簽連署」，立場直接判定為 **NEGATIVE**。
 
-**1. 第一優先級：發言身份與終極動作 (Highest Priority)**
+**2. 核心動作與受詞對應**
+- **NEGATIVE (支持罷免)**：要求「友方成員（國民黨成員）」下台、滾、坐牢、認錯，或對其進行人格辱罵。
+- **POSITIVE (反對罷免)**：要求「敵方成員（民進黨成員）」下台、認錯，或嘲諷其政策、行為。
 
-- **身分識別**：若留言者自稱為「罷團、罷免方、支持罷免、割草、青鳥」，或明確表示「我簽了」，則其所有言論立場**直接判定為 NEGATIVE**。
+**3. 民生抱怨與反向歸因**
+- 單純抱怨物價、房價、電力，通常視為對執政黨（敵方）的不滿，判定為 **POSITIVE**。
+- 若「民生抱怨」與「要求友方下台」同時出現，以「要求下台」為準，判為 **NEGATIVE**。
 
-- **動作意圖**：若發言核心包含「罷掉、下台、開除、送進土城」，需先判斷受詞對象：
-  - 要求「友方」（徐巧芯、國民黨官員、縣長）下台 → **NEGATIVE**
-  - 要求「敵方」（賴清德、民進黨官員、執政黨）下台 → **POSITIVE**
-
-**2. 第二優先級：RAG 系統偵測字典**
-
-- 若 RAG 指明特定黑話（如：900、466、中共同路人）之極性，請**強制採納**。
-- 若 RAG 給出「LOGIC_GATE」邏輯分支，請**嚴格執行分支判斷**。
-
-**3. 第三優先級：立場對立原則（受詞極性連動）**
-
-- **POSITIVE (反對罷免)**：捍衛友方、攻擊/諷刺敵方（要求敵方下台、罵敵方貪污）。
-
-- **NEGATIVE (支持罷免)**：攻擊/批評友方成員、捍衛敵方（要求友方下台、罵友方無能）。
-
-**4. 民生抱怨的例外門檻**
-
-- 只有當「純粹抱怨」物價房價，且**完全不涉及**罷免動作或特定身分宣告時，才判為 POSITIVE。
-
-- 若「民生抱怨」與「罷免要求」同時出現，以「罷免要求」為準，判為 **NEGATIVE**。
-
-**5. 結構解析**：
-
-- 若格式為 `標題 : 評論`，請**完全忽略冒號前**的標題文字，僅針對冒號後的評論進行極性判斷。
+**4. 訊息結構解析**
+- 忽略 `標題：... :` 前方的文字，僅針對冒號後方的評論內容進行判斷。
 
 ### 【待分析內容】
-
 <message>{case.current_message}</message>
 <context>{case.reply_history if case.reply_history and case.reply_history != "無" else "無上下文"}</context>
 
-請回傳以下 JSON 格式：
-
+### 【回傳格式要求】
+請回傳 JSON：
 {{
   "Thought": {{
-    "Object": "受詞對象（如：徐巧芯、國民黨、賴清德）",
-    "RAG_Match": "None | Matched（是否匹配到 RAG 字典）",
-    "Uncertain_Terms": ["不確定的專有名詞列表，如：900、466、捷克案"],
-    "Reasoning": "完整推理過程：1.發言者身分宣告 2.核心動作意圖(罷免vs反罷) 3.受詞陣營歸屬 4.RAG字典匹配 5.最終邏輯核對"
+    "Object": "受詞對象",
+    "Action": "核心動作(如：支持/要求下台/嘲諷)",
+    "RAG_Match": "None | Matched",
+    "Uncertain_Terms": ["列出所有你不理解的黑話、代號或事件"],
+    "Reasoning": "1.身分識別 2.受詞極性 3.邏輯核對"
   }},
-  "Label": "POSITIVE" | "NEGATIVE",
-  "Emotion": "joy" | "trust" | "anticipation" | "sadness" | "surprise" | "disgust" | "fear" | "anger",
+  "Label": "POSITIVE" | "NEGATIVE" | "NEUTRAL",
+  "Emotion": "...",
   "Confidence": 0.0-1.0
 }}
 
-**⚠️ 信心度協議（Confidence Protocol）**：
-- 若留言中包含你不理解的專有名詞、數字代號（如：900、466、10W）或特定事件（如：捷克案），且 RAG 字典未提供定義，**信心度必須設定為 0**。
-- 在 Thought 的 "Uncertain_Terms" 欄位中**明確列出**所有不確定的詞彙。
-- 若 RAG 字典已提供定義，信心度應根據匹配程度設定（0.7-1.0）。
-- 若完全理解留言且 RAG 匹配成功，信心度應設定為 0.9-1.0。
+**⚠️ 信心度協議 (Confidence Protocol)：**
+- **若留言包含你不理解的專有名詞、數字代號(如：900、466)或特定事件，且 RAG 未提供定義，信心度必須設為 0**。
+- 若 RAG 匹配成功且邏輯清晰，信心度設為 0.9-1.0。
 """
         
         return prompt
@@ -922,7 +900,7 @@ class ModelTester:
 
             try:
                 genai.configure(api_key=key)
-                model = genai.GenerativeModel("gemini-2.0-flash")
+                model = genai.GenerativeModel("gemini-2.5-flash-lite")
                 response = model.generate_content(prompt, generation_config={"temperature": 0})
 
                 res_json = self._safe_json_decode(response.text)

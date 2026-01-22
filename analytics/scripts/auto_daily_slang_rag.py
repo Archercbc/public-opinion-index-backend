@@ -47,31 +47,100 @@ class HybridHarvester:
         self.ddgs = DDGS()
 
     def fetch_wiki_and_social(self, query: str, is_social=False) -> str:
-        """採集維基或社群討論"""
+        """採集維基或社群討論（帶重試機制）"""
         search_query = query
         if is_social:
             search_query = f"{query} ({' OR '.join(Config.SOCIAL_SITES)})"
         
-        try:
-            logger.info(f"🌐 採集搜尋: {search_query}")
-            results = list(self.ddgs.text(search_query, max_results=10))
-            prefix = "[Social]" if is_social else "[Wiki/Web]"
-            return "\n".join([f"{prefix} {r['title']}: {r['body']}" for r in results])
-        except Exception as e:
-            logger.warning(f"搜尋失敗: {e}")
-            return ""
+        # 🔥 添加重試機制（最多重試 3 次）
+        max_retries = 3
+        for attempt in range(max_retries):
+            try:
+                logger.info(f"🌐 採集搜尋: {search_query}")
+                results = list(self.ddgs.text(search_query, max_results=10))
+                prefix = "[Social]" if is_social else "[Wiki/Web]"
+                content = "\n".join([f"{prefix} {r['title']}: {r['body']}" for r in results])
+                if content:
+                    return content
+                # 如果結果為空，繼續重試
+                if attempt < max_retries - 1:
+                    logger.debug(f"   搜尋結果為空，重試 ({attempt + 1}/{max_retries})...")
+                    time.sleep(1)
+                    continue
+                return ""
+            except Exception as e:
+                error_msg = str(e)
+                # 檢查是否為可重試的錯誤（超時、429、503）
+                is_retryable = (
+                    'timeout' in error_msg.lower() or
+                    '429' in error_msg or
+                    '503' in error_msg or
+                    'TimeoutException' in error_msg
+                )
+                
+                if attempt < max_retries - 1 and is_retryable:
+                    wait_time = (attempt + 1) * 2  # 2秒、4秒、6秒
+                    logger.debug(f"   搜尋失敗（可重試），等待 {wait_time} 秒後重試 ({attempt + 1}/{max_retries}): {error_msg[:100]}")
+                    time.sleep(wait_time)
+                    continue
+                else:
+                    # 最後一次嘗試或不可重試的錯誤
+                    logger.warning(f"搜尋失敗: {error_msg[:200]}")
+                    return ""
+        
+        return ""
 
     def fetch_news_api(self, query: str) -> str:
-        """採集 NewsAPI 事實"""
-        if not Config.NEWS_API_KEY: return ""
-        try:
-            logger.info(f"📰 採集新聞: {query}")
-            from_date = (datetime.now() - timedelta(days=14)).strftime('%Y-%m-%d')
-            url = f"https://newsapi.org/v2/everything?q={query}&from={from_date}&sortBy=relevancy&apiKey={Config.NEWS_API_KEY}&language=zh"
-            res = requests.get(url, timeout=10).json()
-            articles = res.get("articles", [])
-            return "\n".join([f"[NewsFact] {a['title']}: {a['description']}" for a in articles[:8]])
-        except: return ""
+        """採集 NewsAPI 事實（帶重試機制）"""
+        if not Config.NEWS_API_KEY: 
+            return ""
+        
+        # 🔥 添加重試機制（最多重試 3 次）
+        max_retries = 3
+        for attempt in range(max_retries):
+            try:
+                logger.info(f"📰 採集新聞: {query}")
+                from_date = (datetime.now() - timedelta(days=14)).strftime('%Y-%m-%d')
+                url = f"https://newsapi.org/v2/everything?q={query}&from={from_date}&sortBy=relevancy&apiKey={Config.NEWS_API_KEY}&language=zh"
+                res = requests.get(url, timeout=15).json()  # 增加超時時間到 15 秒
+                
+                # 檢查 API 錯誤
+                if res.get('status') == 'error':
+                    error_msg = res.get('message', 'Unknown error')
+                    logger.warning(f"   NewsAPI 錯誤: {error_msg}")
+                    return ""
+                
+                articles = res.get("articles", [])
+                content = "\n".join([f"[NewsFact] {a['title']}: {a['description']}" for a in articles[:8]])
+                if content:
+                    return content
+                return ""
+            except requests.exceptions.Timeout:
+                if attempt < max_retries - 1:
+                    wait_time = (attempt + 1) * 2
+                    logger.debug(f"   NewsAPI 超時，等待 {wait_time} 秒後重試 ({attempt + 1}/{max_retries})...")
+                    time.sleep(wait_time)
+                    continue
+                logger.warning(f"   NewsAPI 超時（已重試 {max_retries} 次）")
+                return ""
+            except Exception as e:
+                error_msg = str(e)
+                # 檢查是否為可重試的錯誤
+                is_retryable = (
+                    'timeout' in error_msg.lower() or
+                    '429' in error_msg or
+                    '503' in error_msg
+                )
+                
+                if attempt < max_retries - 1 and is_retryable:
+                    wait_time = (attempt + 1) * 2
+                    logger.debug(f"   NewsAPI 錯誤（可重試），等待 {wait_time} 秒後重試 ({attempt + 1}/{max_retries}): {error_msg[:100]}")
+                    time.sleep(wait_time)
+                    continue
+                logger.warning(f"   NewsAPI 錯誤: {error_msg[:200]}")
+                return ""
+        
+        return ""
 
 # --- 3. 核心管線 ---
 class SlangPipeline:
