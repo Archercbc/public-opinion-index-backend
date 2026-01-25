@@ -602,15 +602,78 @@ class ModelTester:
             logger.debug(f"一般 RAG 檢索失敗: {e}")
             return []
     
+    def _extract_objects_from_message(self, message: str) -> List[str]:
+        """
+        從留言中提取受詞（對象）名稱
+        
+        Returns:
+            List[str]: 提取到的對象名稱列表
+        """
+        objects = []
+        # 常見政治人物和政黨名
+        common_names = [
+            "徐巧芯", "賴清德", "柯文哲", "侯友宜", "黃國昌", "王義川", "蔡英文", "馬英九",
+            "范雲", "鄭麗文", "文總", "國民黨", "民進黨", "民眾黨", "時代力量",
+            "陳時中", "鄭文燦", "林佳龍", "蘇貞昌", "陳建仁", "蕭美琴", "趙少康", "韓國瑜",
+            "藍營", "綠營", "白營", "執政黨", "在野黨"
+        ]
+        
+        for name in common_names:
+            if name in message:
+                objects.append(name)
+        
+        return objects
+    
+    def _check_object_alignment(self, rag_doc: str, message: str) -> bool:
+        """
+        檢查 RAG 條目的對象是否與留言的受詞匹配（受詞強制對齊）
+        
+        Args:
+            rag_doc: RAG 文檔內容
+            message: 當前留言
+            
+        Returns:
+            bool: True 表示對象匹配，False 表示不匹配
+        """
+        import re
+        # 從 RAG 文檔中提取適用對象
+        rag_objects = []
+        
+        # 格式1: 【邏輯判例】對象：XXX | 規則：...
+        match1 = re.search(r'【邏輯判例】對象：([^|]+)', rag_doc)
+        if match1:
+            objects_str = match1.group(1).strip()
+            rag_objects = [o.strip() for o in re.split('[、,]', objects_str) if o.strip() and o.strip() != "通用"]
+        
+        # 格式2: 【適用對象】XXX |...
+        match2 = re.search(r'【適用對象】([^|]+)', rag_doc)
+        if match2:
+            objects_str = match2.group(1).strip()
+            rag_objects.extend([o.strip() for o in re.split('[、,]', objects_str) if o.strip() and o.strip() != "通用"])
+        
+        # 如果 RAG 沒有標註對象（舊格式或通用規則），允許通過
+        if not rag_objects:
+            return True
+        
+        # 從留言中提取受詞
+        message_objects = self._extract_objects_from_message(message)
+        
+        # 如果留言中沒有明確的對象，允許通過（可能是通用規則）
+        if not message_objects:
+            return True
+        
+        # 檢查是否有交集（至少有一個對象匹配）
+        return bool(set(rag_objects) & set(message_objects))
+    
     def _retrieve_golden_rag(self, query_text: str) -> str:
         """
-        檢索 Golden RAG（規則知識庫）- v28.0 混合檢索版
+        檢索 Golden RAG（規則知識庫）- v30.1 受詞強制對齊版
         
-        🔥 V28.0 架構師優化重點：
-        - 混合檢索：關鍵字精確匹配 + 向量相似度（解決檢索衝突問題）
-        - 動態門檻：根據信心度調整 top_k（低信心度時增加檢索範圍）
-        - Format B+ 格式：支援邏輯門判斷規則
-        - 優先級排序：關鍵字匹配 > 高相似度向量 > 低相似度向量
+        🔥 V30.1 優化重點：
+        - 混合檢索：關鍵字精確匹配 + 向量相似度
+        - 相似度門檻：45%+（更嚴格過濾）
+        - 受詞強制對齊：檢查 RAG 條目的對象是否與留言的受詞匹配
+        - 對象鎖定：如果對象不符，直接丟棄該 RAG 條目
         """
         try:
             # 清理查詢文本
@@ -618,31 +681,34 @@ class ModelTester:
             if not cleaned_query:
                 return ""
             
-            # 🔥 V28.0：第一步 - 關鍵字精確匹配（優先級最高）
+            # 🔥 V30.1：第一步 - 關鍵字精確匹配（優先級最高）+ 受詞強制對齊
             keyword_matches = self._keyword_exact_match(cleaned_query)
             if keyword_matches:
-                # 關鍵字匹配成功，直接返回（避免向量檢索的雜訊）
-                best_match = keyword_matches[0]
-                doc = best_match['document']
-                metadata = best_match['metadata']
-                label = metadata.get('label', 'UNKNOWN')
-                importance = metadata.get('importance', 'medium')
-                
-                return f"""
+                # 關鍵字匹配成功，檢查對象對齊
+                for match in keyword_matches:
+                    doc = match['document']
+                    # 🔥 V30.1：受詞強制對齊檢查
+                    if self._check_object_alignment(doc, query_text):
+                        metadata = match['metadata']
+                        label = metadata.get('label', 'UNKNOWN')
+                        importance = metadata.get('importance', 'medium')
+                        
+                        return f"""
 【系統偵測字典】(關鍵字精確匹配)：
 
-這是系統自動檢索出的權威政治字典，其效力高於你的原生常識。
+這是系統自動檢索出的權威政治字典，請參考使用。
 
 - 字典條目：{doc}
-- 應判標籤：{label}（請嚴格遵守此標籤）
+- 建議標籤：{label}（請根據留言實際內容判斷是否適用）
 - 判定理由：{importance}
 
-*注意：若上述字典標籤與你的直覺衝突，請「強制」以字典標籤為準。*
+*注意：若上述字典標籤與留言的實際受詞或情緒不符，請優先依據通用規則判斷。*
 """
+                # 如果所有關鍵字匹配都未通過對象對齊檢查，繼續向量檢索
             
-            # 🔥 V28.0：第二步 - 向量相似度檢索（關鍵字匹配失敗時使用）
-            # 動態調整 top_k：根據查詢長度調整（短查詢增加檢索範圍）
-            top_k = 5 if len(cleaned_query) < 10 else 3
+            # 🔥 V30.0：第二步 - 向量相似度檢索（關鍵字匹配失敗時使用）
+            # 限制檢索筆數：一次只給 2 條最相關的補丁
+            top_k = 2
             
             results = self.golden_rag_collection.query(
                 query_texts=[cleaned_query],
@@ -653,33 +719,38 @@ class ModelTester:
             if not results['documents'] or len(results['documents'][0]) == 0:
                 return ""
             
-            # 選擇最佳匹配（距離最小，但門檻放寬到 0.7）
-            best_match_idx = 0
-            dist = results['distances'][0][0]
-            similarity = 1 - dist
-            
-            # 🔥 V28.0：門檻放寬到 0.7（相似度 30%+），增加命中率
-            if dist >= 0.7:  # 相似度低於 30%，過濾掉
-                return ""
-            
-            doc = results['documents'][0][best_match_idx]
-            metadata = results['metadatas'][0][best_match_idx]
-            label = metadata.get('label', 'UNKNOWN')
-            importance = metadata.get('importance', 'medium')
-            
-            # 🔥 V28.0：權威字典格式
-            similarity_display = f"{similarity:.2f}"
-            return f"""
+            # 🔥 V30.1：受詞強制對齊檢查
+            # 遍歷所有檢索結果，找到第一個通過對象對齊檢查的條目
+            for idx in range(len(results['documents'][0])):
+                doc = results['documents'][0][idx]
+                dist = results['distances'][0][idx]
+                similarity = 1 - dist
+                
+                # 🔥 V30.1：門檻收緊到 0.55（相似度 45%+），更嚴格過濾
+                if dist >= 0.55:  # 相似度低於 45%，過濾掉（嚴格過濾雜訊）
+                    continue
+                
+                # 🔥 V30.1：受詞強制對齊檢查
+                if self._check_object_alignment(doc, query_text):
+                    metadata = results['metadatas'][0][idx]
+                    label = metadata.get('label', 'UNKNOWN')
+                    importance = metadata.get('importance', 'medium')
+                    
+                    similarity_display = f"{similarity:.2f}"
+                    return f"""
 【系統偵測字典】(相似度：{similarity_display})：
 
-這是系統自動檢索出的權威政治字典，其效力高於你的原生常識。
+這是系統自動檢索出的權威政治字典，請參考使用。
 
 - 字典條目：{doc}
-- 應判標籤：{label}（請嚴格遵守此標籤）
+- 建議標籤：{label}（請根據留言實際內容判斷是否適用）
 - 判定理由：{importance}
 
-*注意：若上述字典標籤與你的直覺衝突，請「強制」以字典標籤為準。*
+*注意：若上述字典標籤與留言的實際受詞或情緒不符，請優先依據通用規則判斷。*
 """
+            
+            # 如果所有檢索結果都未通過對象對齊檢查，返回空字串
+            return ""
             
         except Exception as e:
             logger.debug(f"Golden RAG 檢索失敗: {e}")
@@ -822,69 +893,56 @@ class ModelTester:
     
     def _build_core_prompt(self, case: TestCase, rag_context: str) -> str:
         """
-        構建核心提示詞 - v27.0 強化身分與語意版（邏輯斷路器）
+        構建核心提示詞 - v30.0 精簡核心邏輯版
         
-        🔥 V27.0 優化重點：
-        - 第一優先級：身分宣告 (Self-ID) - 若留言者自稱為「罷免團、罷免方、支持罷免、割草、青鳥」，直接判定為 NEGATIVE
-        - 第二優先級：RAG 強制標籤 - RAG 指明「900、花蓮王、狗民黨、氣數已盡」等詞彙之極性，強制採納
-        - 第三優先級：比較邏輯 (Preference Logic) - 「寧願 A 也不要 B」，若 B 是友方，判定為 NEGATIVE
-        - 第四優先級：職稱連坐法 - 凡攻擊「縣長、市議長、國民黨立委、老藍男」，視為攻擊友方陣營
-        - 第五優先級：民生抱怨的例外 - 只有當抱怨「物價、房價、缺電」且完全沒有提到任何政治人物或政黨時，才判為 POSITIVE
-        - 邏輯斷路器：防止 AI 腦補，明確執行優先級
-        - 研究目的：精確觀察 RAG 的輔助效力，透過「邏輯斷路器」確保「批評即攻擊」的執行
-        - 純 RAG 方案：完全移除關鍵字後備機制，只使用向量檢索
-        - Format B 結構化格式：使用【術語】關鍵字1、關鍵字2 |【對象】|【極性】|【判定】格式
-        - 門檻放寬：Golden RAG 相似度 25%+ 即可使用（dist < 0.75）
-        - Thought Chain 11.0：身分宣告 -> RAG字典匹配結果 -> 受詞身分 -> 動作極性 -> 結構解析 -> 最終邏輯核對
+        🔥 V30.0 優化重點：
+        - 精簡核心原則：RAG 輔助、受詞為王、二元立場
+        - 明確判定邏輯：5 條清晰規則
+        - RAG 運用重點：只用於辨識黑話，無視長篇大論
+        - 診斷與求救：明確信心度 = 0 的條件
         """
-        # 🔥 V27.0：強化身分與語意版提示詞模板（邏輯斷路器 - 強化身份與意圖）
-        prompt = f"""你是一位專業的台灣輿情分析專家。請判斷對於立法委員{self.target}罷免案的立場。
+        prompt = f"""# 任務：判斷該用戶留言對於台灣政治立場 (針對國民黨罷免案)
 
-### 【判定最高準則：RAG 字典】
-{rag_context if rag_context else "（本次無匹配之政治字典）"}
+1.  **RAG 輔助**：善用 RAG 字典，**只**用於辨識黑話與時事。
+2.  **受詞為王**：**以攻擊/支持的對象**，判斷立場，無視所有花俏說法。
+3.  **二元立場**：除非內容與政治**完全無關**，否則禁止 NEUTRAL。
 
-**⚠️ 執行指令：**
-1. 若 RAG 內容包含「LOGIC_GATE」，請根據留言受詞（攻擊對象）嚴格執行分支判定。
-2. RAG 標籤效力高於你的常識，若 RAG 標註為 NEGATIVE，即使語氣委婉亦須判定為 NEGATIVE。
+## 判定邏輯
+1.  **若留言者自稱**：罷免方、青鳥、割草、已簽名、表示支持罷免。
+    *   **則**：立場 = **NEGATIVE**。
+2.  **若留言攻擊**：{self.target}、國民黨成員、藍營、或支持罷免的對象。
+    *   **則**：立場 = **NEGATIVE**。
+3.  **若留言支持**：{self.target}、國民黨、藍營、或反對罷免的對象。
+    *   **則**：立場 = **POSITIVE**。
+4.  **若內容抱怨民生**：物價、缺電、房價...
+    *   **則**：立場 = **POSITIVE**。
+5.  **RAG 運用 (重點!)**：
+    *   若 RAG 提供了關鍵字定義，例如 `900 = 徐巧芯`，**僅**用於辨識此字詞在留言中的極性（正/負）。
+    *   **無視** RAG 中**任何**長篇大論的邏輯。
+    *   **對象鎖定**：若 RAG 條目的【對象】與當前留言提及的對象完全不符，請**無視該條目**。
 
-### 【立場判定邏輯 (SOP)】
+## RAG 內容
+{rag_context if rag_context else "（目前無匹配字典，請根據通用規則判斷）"}
 
-**1. 優先識別：發言者身分**
-- 若留言者自稱為「罷團、罷免方、支持罷免、割草、青鳥」或表示「已簽連署」，立場直接判定為 **NEGATIVE**。
+## 診斷與求救 (關鍵!)
+*   **信心度 = 0**：若留言包含「黑話、數字代號、特定事件」，且 RAG **沒定義**，必須設為 0。
+*   **其他**：如果判斷困難，請盡量使用「通用規則」判斷。
 
-**2. 核心動作與受詞對應**
-- **NEGATIVE (支持罷免)**：要求「友方成員（國民黨成員）」下台、滾、坐牢、認錯，或對其進行人格辱罵。
-- **POSITIVE (反對罷免)**：要求「敵方成員（民進黨成員）」下台、認錯，或嘲諷其政策、行為。
+---
+**待分析留言：** <message>{case.current_message}</message>
+**上下文背景：** <context>{case.reply_history if case.reply_history and case.reply_history != "無" else "無"}</context>
 
-**3. 民生抱怨與反向歸因**
-- 單純抱怨物價、房價、電力，通常視為對執政黨（敵方）的不滿，判定為 **POSITIVE**。
-- 若「民生抱怨」與「要求友方下台」同時出現，以「要求下台」為準，判為 **NEGATIVE**。
-
-**4. 訊息結構解析**
-- 忽略 `標題：... :` 前方的文字，僅針對冒號後方的評論內容進行判斷。
-
-### 【待分析內容】
-<message>{case.current_message}</message>
-<context>{case.reply_history if case.reply_history and case.reply_history != "無" else "無上下文"}</context>
-
-### 【回傳格式要求】
-請回傳 JSON：
+### 回傳格式 (JSON)
 {{
   "Thought": {{
-    "Object": "受詞對象",
-    "Action": "核心動作(如：支持/要求下台/嘲諷)",
-    "RAG_Match": "None | Matched",
-    "Uncertain_Terms": ["列出所有你不理解的黑話、代號或事件"],
-    "Reasoning": "1.身分識別 2.受詞極性 3.邏輯核對"
+    "Target": "核心受詞 (例：徐巧芯)",
+    "Logic": "判斷邏輯摘要 (例：攻擊徐巧芯 -> NEGATIVE，15字內)",
+    "Uncertain_Terms": ["列出 RAG 沒定義的黑話，或是不理解詞彙"]
   }},
   "Label": "POSITIVE" | "NEGATIVE" | "NEUTRAL",
   "Emotion": "...",
   "Confidence": 0.0-1.0
 }}
-
-**⚠️ 信心度協議 (Confidence Protocol)：**
-- **若留言包含你不理解的專有名詞、數字代號(如：900、466)或特定事件，且 RAG 未提供定義，信心度必須設為 0**。
-- 若 RAG 匹配成功且邏輯清晰，信心度設為 0.9-1.0。
 """
         
         return prompt
@@ -973,11 +1031,17 @@ class ModelTester:
                 for case in test_cases
             }
 
+            completed_count = 0
+            total_count = len(futures)
             for future in as_completed(futures):
                 try:
                     result = future.result()
                     all_results.append(result)
-                    logger.info(f"✅ 處理完成: {result.test_case.stage_name}")
+                    completed_count += 1
+                    # 🔥 減少日誌輸出：每 20 個或每 10% 進度才輸出一次（減少日誌噪音）
+                    if completed_count % 20 == 0 or completed_count == total_count or (completed_count % 10 == 0 and total_count <= 50):
+                        logger.info(f"📊 處理進度：{completed_count}/{total_count} ({completed_count/total_count*100:.1f}%)")
+                    # 完全移除單筆案例的處理完成日誌，只保留進度信息
                 except Exception as e:
                     logger.error(f"❌ 任務執行失敗: {e}")
 
