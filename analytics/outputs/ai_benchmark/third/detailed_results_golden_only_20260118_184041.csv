@@ -1,4 +1,5 @@
-﻿索引,原始留言,回覆背景,預期標籤,預測標籤,是否正確,預測情緒,Thought,Reasoning,Confidence,是否使用RAG,RAG類型,RAG內容摘要,一般RAG案例1_留言,一般RAG案例1_標籤,一般RAG案例1_相似度,一般RAG案例2_留言,一般RAG案例2_標籤,一般RAG案例2_相似度,一般RAG案例3_留言,一般RAG案例3_標籤,一般RAG案例3_相似度,GoldenRAG案例1_內容,GoldenRAG案例1_標籤,GoldenRAG案例1_相似度,GoldenRAG案例2_內容,GoldenRAG案例2_標籤,GoldenRAG案例2_相似度,GoldenRAG案例3_內容,GoldenRAG案例3_標籤,GoldenRAG案例3_相似度,回應時間(秒),處理狀態,錯誤信息
+﻿
+索引,原始留言,回覆背景,預期標籤,預測標籤,是否正確,預測情緒,Thought,Reasoning,Confidence,是否使用RAG,RAG類型,RAG內容摘要,一般RAG案例1_留言,一般RAG案例1_標籤,一般RAG案例1_相似度,一般RAG案例2_留言,一般RAG案例2_標籤,一般RAG案例2_相似度,一般RAG案例3_留言,一般RAG案例3_標籤,一般RAG案例3_相似度,GoldenRAG案例1_內容,GoldenRAG案例1_標籤,GoldenRAG案例1_相似度,GoldenRAG案例2_內容,GoldenRAG案例2_標籤,GoldenRAG案例2_相似度,GoldenRAG案例3_內容,GoldenRAG案例3_標籤,GoldenRAG案例3_相似度,回應時間(秒),處理狀態,錯誤信息
 1,到底能不能把他罷免掉啊 真的非常討厭的一個人,無,NEGATIVE,NEGATIVE,正確,anger,1. 受詞身分：徐巧芯，為友方成員。2. 動作極性：罷免，為負面動作。3. RAG字典匹配結果：匹配到NEGATIVE標籤。4. 結構解析：無結構。5. 最終邏輯核對：根據RAG字典，應判為NEGATIVE。,,1.0,是,golden,"【系統偵測字典】(相似度：0.42)：
 
 這是系統自動檢索出的權威政治字典，其效力高於你的原生常識。

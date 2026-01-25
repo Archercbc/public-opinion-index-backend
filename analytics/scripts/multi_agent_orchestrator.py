@@ -83,13 +83,22 @@ class AgentA_Classifier:
         try:
             # 如果 thought_text 是字符串，嘗試解析
             if isinstance(thought_text, str):
+                # 移除 Markdown 代碼塊標記（如果有）
+                text_cleaned = re.sub(r'```json\s*', '', thought_text)
+                text_cleaned = re.sub(r'```\s*', '', text_cleaned)
+                text_cleaned = text_cleaned.strip()
+                
                 # 嘗試直接解析 JSON
-                if thought_text.strip().startswith('{'):
-                    parsed = json.loads(thought_text)
-                    # 如果解析出來的是嵌套結構（Thought 是對象）
-                    if isinstance(parsed, dict) and 'Thought' in parsed:
-                        return parsed['Thought']
-                    return parsed
+                if text_cleaned.startswith('{'):
+                    try:
+                        parsed = json.loads(text_cleaned)
+                        # 如果解析出來的是嵌套結構（Thought 是對象）
+                        if isinstance(parsed, dict) and 'Thought' in parsed:
+                            return parsed['Thought']
+                        return parsed
+                    except json.JSONDecodeError:
+                        # JSON 解析失敗，繼續使用正則提取
+                        pass
                 
                 # 否則使用正則提取
                 structured = {
@@ -152,41 +161,124 @@ class AgentA_Classifier:
 
 
 class AgentB_Extractor:
-    """Agent B：邏輯診斷代理人（診斷官）"""
+    """Agent B：邏輯診斷代理人（診斷官）- 後設認知版本
+    
+    職責轉變：從「提取者」轉向「診斷者」
+    - 任務 A (知識類)：有不懂的詞 → 產生搜尋關鍵字
+    - 任務 B (邏輯類)：全都懂但判錯了 → 分析失敗原因（誤判受詞、沒聽出反諷等）
+    - 任務 C (衝突解決)：寫出「邏輯補丁」
+    """
     
     def __init__(self, gemini_api_key: Optional[str], target: str = "徐巧芯", 
                  positive_party: str = "國民黨", negative_party: str = "民進黨",
-                 orchestrator=None):
-        from google import genai
-        if not gemini_api_key:
-            logger.error("Agent B: 未提供有效的 Gemini API key")
-            self.client = None
-        else:
-            try:
-                self.client = genai.Client(api_key=gemini_api_key)
-            except Exception as e:
-                logger.error(f"Agent B: 初始化 Gemini client 失敗: {e}")
-                self.client = None
-        self.model_id = "gemini-2.5-flash-lite"
+                 orchestrator=None, use_local_model: bool = False,
+                 ollama_url: str = "http://localhost:11434",
+                 qwen_model: str = "qwen2.5:14b"):
         self.target = target
         self.positive_party = positive_party
         self.negative_party = negative_party
         self.orchestrator = orchestrator
-        self.orchestrator = orchestrator  # 保存引用以便獲取 prompt
+        self.use_local_model = use_local_model
+        self.ollama_url = ollama_url
+        self.qwen_model = qwen_model
+        
+        if use_local_model:
+            # 使用本地 Qwen 模型
+            logger.info(f"🤖 Agent B: 使用本地模型 {qwen_model}")
+            self._check_ollama_service()
+            self.client = None
+            self.model_id = qwen_model
+        else:
+            # 使用 Gemini API
+            from google import genai
+            if not gemini_api_key:
+                logger.error("Agent B: 未提供有效的 Gemini API key")
+                self.client = None
+            else:
+                try:
+                    self.client = genai.Client(api_key=gemini_api_key)
+                except Exception as e:
+                    logger.error(f"Agent B: 初始化 Gemini client 失敗: {e}")
+                    self.client = None
+            self.model_id = "gemini-2.5-flash-lite"
     
-    def extract_knowledge_gaps(self, failure_cases: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    def _check_ollama_service(self):
+        """檢查 Ollama 服務是否可用"""
+        try:
+            import requests
+            response = requests.get(f"{self.ollama_url}/api/tags", timeout=5)
+            if response.status_code == 200:
+                models = response.json().get('models', [])
+                model_names = [m.get('name', '') for m in models]
+                if self.qwen_model not in model_names:
+                    logger.warning(f"⚠️  模型 {self.qwen_model} 未找到，可用模型：{model_names}")
+                else:
+                    logger.info(f"✅ 找到本地模型：{self.qwen_model}")
+            else:
+                raise Exception(f"Ollama 服務不可用：HTTP {response.status_code}")
+        except Exception as e:
+            raise Exception(f"無法連接到 Ollama 服務 ({self.ollama_url}): {e}")
+    
+    def diagnose_failure_cases(self, failure_cases: List[Dict[str, Any]]) -> Dict[str, Any]:
         """
-        分析錯題，找出知識斷點
+        診斷失敗案例，分類為知識類、邏輯類、衝突解決類
         
         Returns:
-            List[Dict]: [{"term": "900", "context": "...", "research_focus": "..."}]
+            Dict: {
+                "knowledge_tasks": [...],  # 有不懂的詞，需要搜尋
+                "logic_tasks": [...],      # 邏輯失效，需要案例學習
+                "conflict_tasks": [...]    # 衝突解決，需要邏輯補丁
+            }
         """
-        logger.info(f"🔍 Agent B：分析 {len(failure_cases)} 個失敗案例...")
+        logger.info(f"🔍 Agent B：診斷 {len(failure_cases)} 個失敗案例...")
         
+        # 分類失敗案例
+        knowledge_cases = []  # 有 Uncertain_Terms
+        logic_cases = []      # 沒有 Uncertain_Terms 但判錯
+        
+        for case in failure_cases:
+            uncertain_terms = case.get('uncertain_terms', [])
+            if uncertain_terms:
+                knowledge_cases.append(case)
+            else:
+                logic_cases.append(case)
+        
+        logger.info(f"   📊 分類結果：")
+        logger.info(f"      - 知識類（有不懂的詞）：{len(knowledge_cases)} 個")
+        logger.info(f"      - 邏輯類（邏輯失效）：{len(logic_cases)} 個")
+        
+        result = {
+            "knowledge_tasks": [],
+            "logic_tasks": [],
+            "conflict_tasks": []
+        }
+        
+        # 任務 A：知識類 - 提取關鍵字並生成搜尋指令
+        if knowledge_cases:
+            logger.info(f"   🔬 任務 A：處理知識類案例...")
+            result["knowledge_tasks"] = self._extract_knowledge_gaps(knowledge_cases)
+        
+        # 任務 B：邏輯類 - 分析失敗原因並生成案例學習任務
+        if logic_cases:
+            logger.info(f"   🔬 任務 B：處理邏輯類案例...")
+            result["logic_tasks"] = self._diagnose_logic_failures(logic_cases)
+        
+        # 任務 C：衝突解決 - 分析衝突並生成邏輯補丁
+        # （暫時合併到邏輯類中處理）
+        
+        return result
+    
+    def _extract_knowledge_gaps(self, failure_cases: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """
+        任務 A：提取知識斷點（有不懂的詞）
+        
+        Returns:
+            List[Dict]: [{"term": "900", "context": "...", "research_focus": "...", "type": "knowledge"}]
+        """
         research_tasks = []
         
         # 如果 client 未初始化，直接從失敗案例中提取 Uncertain_Terms
-        if not self.client:
+        if not self.client and not self.use_local_model:
             logger.warning("⚠️  Agent B client 未初始化，直接從失敗案例提取 Uncertain_Terms")
             return self._extract_terms_from_failures(failure_cases)
         
@@ -202,13 +294,14 @@ class AgentB_Extractor:
             logger.warning("⚠️  Agent B 分析失敗，回退到直接提取 Uncertain_Terms")
             return self._extract_terms_from_failures(failure_cases)
         
-        # 去重並添加 expected_label
+        # 去重並添加 expected_label 和 type
         seen_terms = {}
         unique_tasks = []
         for task in research_tasks:
             term = task.get('term', '')
             if term and term not in seen_terms:
                 seen_terms[term] = task
+                task['type'] = 'knowledge'  # 標記為知識類
                 unique_tasks.append(task)
         
         # 🔥 為每個 research_task 添加 expected_label（從 failure_cases 中提取）
@@ -237,34 +330,278 @@ class AgentB_Extractor:
                 # 如果找不到，設為空（Agent C 會自己判斷）
                 task['expected_label'] = ''
         
-        logger.info(f"✅ Agent B：提取到 {len(unique_tasks)} 個研究任務")
+        logger.info(f"   ✅ 提取到 {len(unique_tasks)} 個知識類研究任務")
         return unique_tasks
+    
+    def _diagnose_logic_failures(self, failure_cases: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """
+        任務 B：診斷邏輯失效（沒有不懂的詞但判錯了）
+        
+        Returns:
+            List[Dict]: [{"type": "logic", "case": {...}, "failure_reason": "...", "correct_logic": "..."}]
+        """
+        logic_tasks = []
+        
+        # 如果 client 未初始化，使用簡單模板
+        if not self.client and not self.use_local_model:
+            logger.warning("⚠️  Agent B client 未初始化，使用簡單模板生成邏輯任務")
+            for case in failure_cases[:10]:  # 限制處理數量
+                logic_tasks.append({
+                    'type': 'logic',
+                    'case': case,
+                    'failure_reason': '需要分析失敗原因',
+                    'correct_logic': f"正確標籤應為 {case.get('expected_label', '')}，但模型判為 {case.get('predicted_label', '')}"
+                })
+            return logic_tasks
+        
+        # 批量診斷邏輯失效
+        batch_size = 5  # 邏輯診斷需要更詳細的分析，批次較小
+        for i in range(0, min(len(failure_cases), 20), batch_size):  # 最多處理 20 個
+            batch = failure_cases[i:i+batch_size]
+            batch_tasks = self._analyze_logic_batch(batch)
+            logic_tasks.extend(batch_tasks)
+        
+        logger.info(f"   ✅ 診斷到 {len(logic_tasks)} 個邏輯失效案例")
+        return logic_tasks
+    
+    def _analyze_logic_batch(self, batch: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """批量分析邏輯失效案例"""
+        batch_summary = []
+        for case in batch:
+            batch_summary.append({
+                "原始留言": case.get('message', ''),
+                "預期標籤": case.get('expected_label', ''),
+                "預測標籤": case.get('predicted_label', ''),
+                "信心度": case.get('confidence', 0),
+                "思考過程": case.get('thought', '')
+            })
+        
+        prompt = f"""
+# Role: 政治輿情診斷專家 (Agent B - 邏輯診斷模式)
+
+# Task: 分析 AI 判定錯誤的原因，產出「邏輯補丁」
+
+# Input:
+失敗案例（沒有不懂的詞，但判錯了）：
+{json.dumps(batch_summary, ensure_ascii=False, indent=2)[:3000]}
+
+目標對象：{self.target}罷免案
+- 友方陣營：{self.positive_party}（被罷免方）
+- 敵方陣營：{self.negative_party}（支持罷免方）
+
+# 診斷任務：
+請分析每個案例的失敗原因，可能的原因包括：
+1. **誤判受詞**：模型誤判了留言攻擊或支持的對象（例如：攻擊范雲不代表支持徐巧芯）
+2. **沒聽出反諷**：模型沒理解反諷語氣
+3. **陣營連鎖失效**：模型誤用了「罵綠=挺藍」的規則
+4. **上下文缺失**：模型沒考慮到回覆鏈或歷史背景
+5. **邏輯補丁需求**：需要特殊的判斷條件（例如：范雲被攻擊不代表發言者支持徐巧芯）
+
+# 邏輯補丁格式要求（必須簡潔，50 字內）：
+邏輯補丁必須遵循以下格式：
+```
+對象：[受詞名稱] | 規則：[簡潔規則]
+```
+
+範例：
+- 錯誤情境：模型認為「攻擊范雲 = POSITIVE」（因為范雲是綠營）
+- 邏輯補丁：「對象：范雲 | 規則：攻擊范雲不等於支持國民黨」
+
+**重要**：
+- 補丁必須專注於「受詞偏差」，寫出「如果是罵 A，標籤應改為 B」
+- 禁止長篇大論的檢討報告，只保留核心規則
+- 格式必須是「對象：XXX | 規則：...」，總長度不超過 50 字
+
+# Output (JSON):
+{{
+  "logic_tasks": [
+    {{
+      "case_index": 0,
+      "diagnosis": "為什麼錯了（簡要說明）",
+      "failure_reason": "失敗原因分類（誤判受詞/沒聽出反諷/陣營連鎖失效/上下文缺失/邏輯補丁需求）",
+      "failure_details": "詳細說明為什麼會失敗",
+      "correct_logic": "正確的邏輯鏈應該是什麼",
+      "logic_patch": "注意：[描述錯誤情境]。正確判斷邏輯應為：[邏輯說明]。",
+      "example_message": "原始留言",
+      "expected_label": "預期標籤"
+    }}
+  ]
+}}
+
+輸出 JSON 格式（僅輸出 JSON，不要其他文字）：
+"""
+        
+        try:
+            if self.use_local_model:
+                # 使用本地 Qwen 模型
+                import requests
+                payload = {
+                    "model": self.qwen_model,
+                    "prompt": prompt,
+                    "stream": False,
+                    "format": "json",
+                    "options": {
+                        "temperature": 0.0,
+                        "num_predict": 2048,
+                    }
+                }
+                response = requests.post(
+                    f"{self.ollama_url}/api/generate",
+                    json=payload,
+                    timeout=300
+                )
+                response.raise_for_status()
+                result = response.json()
+                response_text = result.get('response', '').strip()
+            else:
+                # 使用 Gemini API
+                if not self.client:
+                    return []
+                response = self.client.models.generate_content(
+                    model=self.model_id,
+                    contents=prompt
+                )
+                response_text = response.text.strip()
+            
+            # 解析 JSON
+            logic_tasks = self._parse_logic_tasks(response_text)
+            
+            # 將 case_index 映射回實際的 case
+            for task in logic_tasks:
+                case_idx = task.get('case_index', 0)
+                if 0 <= case_idx < len(batch):
+                    task['case'] = batch[case_idx]
+                    task['type'] = 'logic'
+            
+            return logic_tasks
+            
+        except Exception as e:
+            logger.warning(f"⚠️  Agent B 邏輯診斷失敗: {e}")
+            import traceback
+            logger.debug(traceback.format_exc())
+            return []
+    
+    def _parse_logic_tasks(self, response_text: str) -> List[Dict[str, Any]]:
+        """解析邏輯任務的回應（支援 Markdown 代碼塊包裹的 JSON）"""
+        try:
+            # 1. 移除 Markdown 代碼塊標記
+            text_cleaned = re.sub(r'```json\s*', '', response_text)
+            text_cleaned = re.sub(r'```\s*', '', text_cleaned)
+            text_cleaned = text_cleaned.strip()
+            
+            # 2. 嘗試直接解析清理後的文本
+            try:
+                parsed = json.loads(text_cleaned)
+                if isinstance(parsed, dict) and 'logic_tasks' in parsed:
+                    tasks = parsed.get('logic_tasks', [])
+                    return tasks if isinstance(tasks, list) else [tasks]
+            except json.JSONDecodeError:
+                pass
+            
+            # 3. 使用正則表達式提取包含 "logic_tasks" 的 JSON 物件
+            # 匹配從第一個 { 開始到對應的 } 結束（處理嵌套）
+            # 先嘗試簡單匹配
+            simple_pattern = r'\{[^{}]*"logic_tasks"[^{}]*\}'
+            match = re.search(simple_pattern, text_cleaned, re.DOTALL)
+            if match:
+                try:
+                    parsed = json.loads(match.group())
+                    if isinstance(parsed, dict) and 'logic_tasks' in parsed:
+                        tasks = parsed.get('logic_tasks', [])
+                        return tasks if isinstance(tasks, list) else [tasks]
+                except json.JSONDecodeError:
+                    pass
+            
+            # 4. 嘗試匹配嵌套的 JSON 結構（更寬鬆的匹配）
+            # 尋找包含 "logic_tasks" 的完整 JSON 物件
+            nested_pattern = r'\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*"logic_tasks"(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}'
+            nested_matches = re.findall(nested_pattern, text_cleaned, re.DOTALL)
+            
+            for match in nested_matches:
+                try:
+                    parsed = json.loads(match)
+                    if isinstance(parsed, dict) and 'logic_tasks' in parsed:
+                        tasks = parsed.get('logic_tasks', [])
+                        return tasks if isinstance(tasks, list) else [tasks]
+                except json.JSONDecodeError:
+                    continue
+            
+            # 5. 如果以上都失敗，嘗試提取 logic_tasks 陣列本身
+            array_pattern = r'"logic_tasks"\s*:\s*\[(?:[^\[\]]|\[[^\[\]]*\])*\]'
+            array_match = re.search(array_pattern, text_cleaned, re.DOTALL)
+            if array_match:
+                try:
+                    # 構建完整的 JSON 物件
+                    json_str = '{' + array_match.group() + '}'
+                    parsed = json.loads(json_str)
+                    tasks = parsed.get('logic_tasks', [])
+                    return tasks if isinstance(tasks, list) else [tasks]
+                except json.JSONDecodeError:
+                    pass
+            
+            logger.warning(f"⚠️  無法解析邏輯任務回應：{response_text[:200]}")
+            logger.debug(f"   清理後的文本前500字元：{text_cleaned[:500]}")
+            return []
+        except Exception as e:
+            logger.warning(f"❌ 解析邏輯任務錯誤：{e}")
+            import traceback
+            logger.debug(traceback.format_exc())
+            return []
+    
+    def extract_knowledge_gaps(self, failure_cases: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """
+        舊版接口：保持向後兼容，內部調用新的診斷方法
+        """
+        result = self.diagnose_failure_cases(failure_cases)
+        return result.get("knowledge_tasks", [])
     
     def _extract_terms_from_failures(self, failure_cases: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """直接從失敗案例中提取 Uncertain_Terms（當 Agent B 無法使用時的備用方案）"""
         research_tasks = []
         seen_terms = set()
         
+        # 🔥 情緒詞黑名單
+        emotion_words = {"垃圾", "爛黨", "無能", "廢物", "白癡", "智障", "綠共", "綠圾", "塔綠班"}
+        
         for case in failure_cases:
             uncertain_terms = case.get('uncertain_terms', [])
             message = case.get('message', '')
             expected_label = case.get('expected_label', '')
             
+            # 🔥 限制每則留言最多提取 2 個關鍵詞
+            extracted_count = 0
             for term in uncertain_terms:
-                if term and term not in seen_terms:
-                    seen_terms.add(term)
-                    # 備用方案：使用簡單模板生成搜尋指令
-                    research_tasks.append({
-                        'term': term,
-                        'context': f"台灣政治/徐巧芯罷免案（來自留言：{message[:50]}...）",
-                        'research_focus': f"{term}在政治嘲諷中的具體指代對象與立場極性",
-                        'news_queries': [f"{term} 爭議 新聞", f"{term} 意思 事件"],
-                        'slang_queries': [f"{term} 意思 PTT", f"{term} 黑話"],
-                        'case_index': case.get('index', 0),
-                        'expected_label': expected_label  # 🔥 添加預期標籤
-                    })
+                if extracted_count >= 2:
+                    break
+                    
+                if not term or term in seen_terms:
+                    continue
+                
+                # 🔥 過濾情緒詞
+                if term in emotion_words:
+                    logger.debug(f"   ⏭️  跳過情緒詞：{term}")
+                    continue
+                
+                # 🔥 過濾完整句子（超過 10 字）
+                if len(term) > 10:
+                    logger.debug(f"   ⏭️  跳過完整句子：{term[:30]}...")
+                    continue
+                
+                seen_terms.add(term)
+                extracted_count += 1
+                
+                # 備用方案：使用簡單模板生成搜尋指令
+                research_tasks.append({
+                    'term': term,
+                    'context': f"台灣政治/{self.target}罷免案（來自留言：{message[:50]}...）",
+                    'research_focus': f"{term}在政治嘲諷中的具體指代對象與立場極性",
+                    'news_queries': [f"{term} 爭議 新聞", f"{term} 意思 事件"],
+                    'slang_queries': [f"{term} 意思 PTT", f"{term} 黑話"],
+                    'case_index': case.get('index', 0),
+                    'expected_label': expected_label  # 🔥 添加預期標籤
+                })
         
-        logger.info(f"✅ 直接提取到 {len(research_tasks)} 個研究任務（從 Uncertain_Terms，使用模板搜尋）")
+        logger.info(f"✅ 直接提取到 {len(research_tasks)} 個研究任務（從 Uncertain_Terms，使用模板搜尋，已過濾情緒詞和完整句子）")
         return research_tasks
     
     def _analyze_batch(self, batch: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -282,11 +619,11 @@ class AgentB_Extractor:
             })
         
         prompt = f"""
-### 任務：政治黑話與意圖診斷 (Agent B)
+# Role: 政治輿情診斷專家 (Agent B)
 
-你是一位資深的台灣政治評論員與數據科學家。你的任務是分析 Agent A 判定失敗的留言，找出知識斷層，並生成精確的搜尋指令給 Agent C。
+# Task: 分析 AI 判定錯誤的原因，並產出「搜尋指令」或「邏輯補丁」
 
-#### 【輸入資料】
+# Input:
 失敗案例：
 {json.dumps(batch_summary, ensure_ascii=False, indent=2)[:4000]}
 
@@ -294,100 +631,198 @@ class AgentB_Extractor:
 - 友方陣營：{self.positive_party}（被罷免方）
 - 敵方陣營：{self.negative_party}（支持罷免方）
 
-#### 【分析邏輯】
-1. **實體識別**：判斷該詞彙是「人名變體」、「數字代號」、「特定事件」還是「地理位置」。
-2. **極性預判**：從上下文語氣判斷，該詞彙出現在此處是為了「美化」還是「醜化」？
-3. **關係映射**：該詞彙涉及的人物與「{self.target}/{self.positive_party}」是盟友、敵人還是競爭者？
+# 診斷邏輯：
 
-#### 【輸出 JSON 格式要求】
-請回傳以下格式，嚴禁輸出多餘文字：
+## 情境一：Agent A 有提供 Uncertain_Terms（困惑詞彙）
+
+你的工作：**檢查這些詞是否真的是「黑話」**，並生成精確的搜尋指令。
+
+### 🔥 關鍵字黑名單（禁止研究）
+**嚴格禁止提取以下通用詞彙**，這些詞彙模型應該已經知道，不需要研究：
+- **人名**：{self.target}、賴清德、柯文哲、侯友宜、黃國昌、王義川等所有政治人物姓名
+- **政黨名**：{self.positive_party}、{self.negative_party}、民眾黨、時代力量、藍營、綠營、白營
+- **通用動詞**：罷免、支持、反對、連署、簽名、投票、選舉
+- **通用名詞**：罷免案、選舉、投票、連署書、政治、政黨、立委、議員
+- **完整句子**：禁止將整句話（超過 10 個字）當作關鍵字
+- **明顯的立場情緒詞**：垃圾、爛黨、無能、廢物、白癡、智障 等純情緒詞彙
+
+### ✅ 只准提取以下類型的詞彙：
+- **數字代號**：900、466、817、1450 等數字黑話
+- **動植物代號**：青鳥、割草、塔綠班、冥浸洞 等代號
+- **特定事件名稱**：捷克案、大姑案、賴皮寮 等具體事件
+- **具備知識門檻的代號**：文總、凱達格蘭朝廷 等需要背景知識才能理解的詞彙
+
+### 過濾規則：
+1. 如果詞彙在「黑名單」中，**直接跳過**，不要生成 research_task
+2. 如果詞彙是明顯的立場情緒詞，**直接跳過**
+3. 每則留言最多提取 2 個關鍵詞，優先提取最具知識門檻的詞彙
+
+### 搜尋指令生成原則：
+- **新聞類**：關鍵字 + "爭議" + "事件" + "來源"。例如：「900 黑話 意思 爭議」
+- **社群類**：關鍵字 + "意思" + "PTT" + "黑話" + "懶人包」。例如：「900 黑話 PTT 意思」
+- **不要包含人名或政黨名**：搜尋指令中不要包含「{self.target}」、「{self.positive_party}」、「{self.negative_party}」等通用名詞
+
+## 情境二：Agent A 沒有提供 Uncertain_Terms 但判定錯誤
+
+你的工作：**進行「邏輯斷點分析」**，產出邏輯補丁。
+
+### 邏輯補丁格式（必須簡潔，50 字內）：
+```
+對象：[受詞名稱] | 規則：[簡潔規則]
+```
+
+### 範例：
+- 錯誤情境：模型認為「攻擊范雲 = POSITIVE」（因為范雲是綠營）
+- 邏輯補丁：「對象：范雲 | 規則：攻擊范雲不等於支持國民黨」
+
+**重要**：
+- 補丁必須專注於「受詞偏差」，寫出「如果是罵 A，標籤應改為 B」
+- 禁止長篇大論的檢討報告，只保留核心規則
+- 格式必須是「對象：XXX | 規則：...」，總長度不超過 50 字
+
+# Output (JSON):
 {{
+  "diagnosis": "為什麼錯了（簡要說明）",
   "research_tasks": [
     {{
-      "term": "詞彙名稱",
-      "research_focus": "該詞彙在台灣政治嘲諷中的具體指代對象及其立場極性",
-      "news_queries": ["精準搜尋指令1(新聞類)", "精準搜尋指令2"],
-      "slang_queries": ["社群搜尋指令1(PTT/Threads)", "社群搜尋指令2"]
+      "term": "詞彙（僅限黑話，已過濾通用詞）",
+      "context": "上下文",
+      "research_focus": "研究重點",
+      "news_queries": ["新聞搜尋關鍵字"],
+      "slang_queries": ["社群搜尋關鍵字"]
     }}
-  ]
+  ],
+  "logic_patch": "邏輯補丁（如果沒有 Uncertain_Terms 但判錯）"
 }}
 
-#### 【搜尋指令生成原則】
-- **新聞類**：關鍵字 + "爭議" + "事件" + "來源"。例如：「賴皮寮 意思 賴清德 爭議」
-- **社群類**：關鍵字 + "意思" + "PTT" + "黑話" + "懶人包」。例如：「900 黑話 徐巧芯 PTT」
-
-#### 【重要提示】
-- 每個 uncertain_term 都應該生成一個 research_task
-- news_queries 和 slang_queries 各至少 2 個，最多 3 個
+**重要提示**：
+- 如果有 Uncertain_Terms，只輸出 research_tasks，logic_patch 為空字串
+- 如果沒有 Uncertain_Terms 但判錯，只輸出 logic_patch，research_tasks 為空陣列
 - 搜尋指令要精確但不過於狹窄，確保能找到相關資訊
-- 如果詞彙是數字代號（如 900、466），優先搜尋「黑話」、「代號」
-- 如果詞彙是人名變體（如 清德宗、落趾牆），優先搜尋「意思」、「爭議」
+- news_queries 和 slang_queries 各至少 1 個，最多 3 個
 
 輸出 JSON 格式（僅輸出 JSON，不要其他文字）：
 """
         
         try:
-            if not self.client:
+            # 🔥 支持本地模型和 Gemini API
+            if self.use_local_model:
+                # 使用本地 Qwen 模型
+                import requests
+                payload = {
+                    "model": self.qwen_model,
+                    "prompt": prompt,
+                    "stream": False,
+                    "format": "json",
+                    "options": {
+                        "temperature": 0.0,
+                        "num_predict": 2048,
+                    }
+                }
+                response = requests.post(
+                    f"{self.ollama_url}/api/generate",
+                    json=payload,
+                    timeout=300
+                )
+                response.raise_for_status()
+                result = response.json()
+                response_text = result.get('response', '').strip()
+            elif not self.client:
                 logger.error("Agent B: Gemini client 未初始化，跳過分析")
                 return []
-            
-            # 添加重試機制（最多重試 3 次）
-            max_retries = 3
-            for attempt in range(max_retries):
-                try:
-                    response = self.client.models.generate_content(
-                        model=self.model_id,
-                        contents=prompt
-                    )
-                    
-                    # 嘗試解析 JSON（支援兩種格式）
-                    # 格式1: {"research_tasks": [...]}
-                    # 格式2: [...]
-                    text = response.text.strip()
-                    
-                    # 先嘗試解析完整 JSON 物件
-                    match = re.search(r'\{{[^}}]*"research_tasks"[^}}]*\}}', text, re.DOTALL)
-                    if match:
-                        try:
-                            parsed = json.loads(match.group())
-                            tasks = parsed.get('research_tasks', [])
-                            return tasks if isinstance(tasks, list) else [tasks]
-                        except:
-                            pass
-                    
-                    # 再嘗試解析 JSON 陣列
-                    match = re.search(r'\[.*\]', text, re.DOTALL)
-                    if match:
-                        try:
-                            tasks = json.loads(match.group())
-                            # 如果是 research_tasks 格式，提取 tasks
-                            if isinstance(tasks, dict) and 'research_tasks' in tasks:
-                                tasks = tasks['research_tasks']
-                            return tasks if isinstance(tasks, list) else [tasks]
-                        except:
-                            pass
-                    
-                    logger.warning(f"⚠️  Agent B 輸出格式無法解析，原始輸出：{text[:200]}")
+            else:
+                # 使用 Gemini API
+                # 添加重試機制（最多重試 3 次）
+                max_retries = 3
+                for attempt in range(max_retries):
+                    try:
+                        response = self.client.models.generate_content(
+                            model=self.model_id,
+                            contents=prompt
+                        )
+                        response_text = response.text.strip()
+                        break
+                    except Exception as retry_error:
+                        error_msg = str(retry_error)
+                        # 如果是 503 錯誤，等待後重試
+                        if attempt < max_retries - 1 and ('503' in error_msg or 'overloaded' in error_msg.lower() or 'UNAVAILABLE' in error_msg):
+                            wait_time = (attempt + 1) * 2  # 2秒、4秒、6秒
+                            logger.warning(f"⚠️  Gemini API 過載，等待 {wait_time} 秒後重試 ({attempt + 1}/{max_retries})...")
+                            import time
+                            time.sleep(wait_time)
+                            continue
+                        # 最後一次嘗試或非 503 錯誤，拋出異常
+                        raise retry_error
+                else:
+                    # 所有重試都失敗
                     return []
-                except Exception as retry_error:
-                    error_msg = str(retry_error)
-                    # 如果是 503 錯誤，等待後重試
-                    if attempt < max_retries - 1 and ('503' in error_msg or 'overloaded' in error_msg.lower() or 'UNAVAILABLE' in error_msg):
-                        wait_time = (attempt + 1) * 2  # 2秒、4秒、6秒
-                        logger.warning(f"⚠️  Gemini API 過載，等待 {wait_time} 秒後重試 ({attempt + 1}/{max_retries})...")
-                        import time
-                        time.sleep(wait_time)
-                        continue
-                    # 最後一次嘗試或非 503 錯誤，拋出異常
-                    raise retry_error
+            
+            # 解析 JSON（統一處理）
+            text = response_text if self.use_local_model else text
+            
+            # 🔥 新的輸出格式：包含 diagnosis, research_tasks, logic_patch
+            try:
+                parsed = json.loads(text)
+                # 如果包含 diagnosis 欄位，說明是新格式
+                if isinstance(parsed, dict) and 'diagnosis' in parsed:
+                    research_tasks = parsed.get('research_tasks', [])
+                    # 如果有 research_tasks，返回它們
+                    if research_tasks:
+                        return research_tasks if isinstance(research_tasks, list) else [research_tasks]
+                    # 如果沒有 research_tasks 但有 logic_patch，說明是邏輯類任務
+                    # 這種情況應該在 _diagnose_logic_failures 中處理，這裡不應該出現
+                    return []
+            except:
+                pass
+            
+            # 舊格式兼容：只包含 research_tasks
+            match = re.search(r'\{{[^}}]*"research_tasks"[^}}]*\}}', text, re.DOTALL)
+            if match:
+                try:
+                    parsed = json.loads(match.group())
+                    tasks = parsed.get('research_tasks', [])
+                    return tasks if isinstance(tasks, list) else [tasks]
+                except:
+                    pass
+            
+            # 再嘗試解析 JSON 陣列
+            match = re.search(r'\[.*\]', text, re.DOTALL)
+            if match:
+                try:
+                    tasks = json.loads(match.group())
+                    # 如果是 research_tasks 格式，提取 tasks
+                    if isinstance(tasks, dict) and 'research_tasks' in tasks:
+                        tasks = tasks['research_tasks']
+                    return tasks if isinstance(tasks, list) else [tasks]
+                except:
+                    pass
+            
+            # 嘗試直接解析整個文本
+            try:
+                parsed = json.loads(text)
+                if isinstance(parsed, dict) and 'research_tasks' in parsed:
+                    return parsed['research_tasks']
+                elif isinstance(parsed, list):
+                    return parsed
+            except:
+                pass
+            
+            logger.warning(f"⚠️  Agent B 輸出格式無法解析，原始輸出：{text[:200]}")
             return []
         except Exception as e:
-            logger.error(f"Agent B 分析失敗（已重試 {max_retries} 次）: {e}")
+            logger.error(f"Agent B 分析失敗: {e}")
+            import traceback
+            logger.debug(traceback.format_exc())
             return []
 
 
 class AgentC_Researcher:
-    """Agent C：情報研究代理人（情報官）"""
+    """Agent C：情報研究代理人（情報官）
+    
+    職責：
+    1. 知識類任務：搜尋詞彙背景，產出字典 RAG 條目
+    2. 邏輯類任務：將邏輯失效案例轉化為案例 RAG 條目（CORRECT_EXAMPLE）
+    """
     
     def __init__(self, gemini_api_key: Optional[str] = None, 
                  use_local_model: bool = True,  # 🔥 預設使用本地 Qwen2.5 14B
@@ -465,29 +900,45 @@ class AgentC_Researcher:
             logger.info(f"   新聞搜尋：{news_queries}")
             logger.info(f"   社群搜尋：{slang_queries}")
         
-        # 1. 搜尋 PTT/Threads 語料（使用多個關鍵字，限制每個查詢的內容長度）
-        social_content = ""
-        max_content_per_query = 1000  # 每個查詢最多 1000 字元
-        for query in slang_queries:
+        # 🔥 V30.0：分類搜尋，分別處理維基百科、新聞、PTT（無長度限制）
+        
+        # 1. 搜尋維基百科（用於介紹人物/事件）
+        wiki_content = ""
+        wiki_queries = slang_queries[:2] if slang_queries else [f"{person_name} {term} 維基百科"]
+        for query in wiki_queries:
             content = self.research_pipeline.harvester.fetch_wiki_and_social(
-                query, is_social=True
+                query, is_social=False  # 🔥 維基百科模式
             )
             if content:
-                # 限制每個查詢的內容長度，避免 token 爆炸
-                truncated_content = content[:max_content_per_query]
-                social_content += f"\n\n【搜尋：{query}】\n{truncated_content}"
+                wiki_content += f"\n\n【維基百科搜尋：{query}】\n{content}"
         
-        # 2. 搜尋新聞背景（使用多個關鍵字，限制每個查詢的內容長度）
+        # 2. 搜尋新聞（用於介紹人物/事件）
         news_content = ""
         for query in news_queries:
             content = self.research_pipeline.harvester.fetch_news_api(query)
             if content:
-                # 限制每個查詢的內容長度，避免 token 爆炸
-                truncated_content = content[:max_content_per_query]
-                news_content += f"\n\n【搜尋：{query}】\n{truncated_content}"
+                news_content += f"\n\n【新聞搜尋：{query}】\n{content}"
         
-        # 3. 情報統整：轉化為邏輯條目
-        raw_material = f"{social_content}\n\n{news_content}"
+        # 3. 搜尋 PTT/Threads（用於介紹人物/事件）
+        social_content = ""
+        for query in slang_queries:
+            content = self.research_pipeline.harvester.fetch_wiki_and_social(
+                query, is_social=True  # 🔥 社群模式
+            )
+            if content:
+                social_content += f"\n\n【PTT/Threads 搜尋：{query}】\n{content}"
+        
+        # 4. 情報統整：分類標示三個來源
+        raw_material = f"""
+## 【維基百科】人物/事件介紹
+{wiki_content if wiki_content else "（無維基百科資料）"}
+
+## 【新聞】人物/事件介紹
+{news_content if news_content else "（無新聞資料）"}
+
+## 【PTT/Threads】人物/事件介紹
+{social_content if social_content else "（無社群討論資料）"}
+"""
         
         # 🔥 如果使用本地模型，不需要限制 token（本地模型可以處理更長的內容）
         # 如果使用 Gemini API，限制在 5000 字元內以避免 token 爆炸
@@ -512,6 +963,150 @@ class AgentC_Researcher:
         )
         
         return logic_entry
+    
+    def synthesize_case_example(self, logic_task: Dict[str, Any], 
+                               person_name: str, positive_party: str, 
+                               negative_party: str) -> Optional[Dict[str, Any]]:
+        """
+        將邏輯失效案例轉化為案例 RAG 條目（FEW_SHOT_EXAMPLE 類型）
+        
+        Args:
+            logic_task: 來自 Agent B 的邏輯任務，包含：
+                - case: 失敗案例
+                - failure_reason: 失敗原因
+                - correct_logic: 正確的邏輯鏈
+                - logic_patch: 邏輯補丁（必須）
+        
+        Returns:
+            Dict: FEW_SHOT_EXAMPLE 類型的 RAG 條目
+        """
+        case = logic_task.get('case', {})
+        message = case.get('message', '')
+        expected_label = case.get('expected_label', '')
+        failure_reason = logic_task.get('failure_reason', '')
+        correct_logic = logic_task.get('correct_logic', '')
+        logic_patch = logic_task.get('logic_patch', '')
+        diagnosis = logic_task.get('diagnosis', failure_reason)
+        
+        logger.info(f"📝 Agent C：將邏輯失效案例轉化為案例 RAG 條目...")
+        logger.info(f"   留言：{message[:50]}...")
+        logger.info(f"   診斷：{diagnosis}")
+        
+        # 🔥 使用 logic_patch 作為核心內容（如果沒有則使用 correct_logic）
+        patch_text = logic_patch if logic_patch else correct_logic
+        
+        # 🔥 V30.0：精簡補丁內容，限制在 50 字內，只保留關鍵規則
+        # 從長篇診斷中提取核心規則（格式：如果是罵 A，標籤應改為 B）
+        simplified_patch = self._extract_core_rule(patch_text, message, expected_label)
+        
+        # 構建案例 RAG 條目（添加適用對象標籤，防止過度擬合）
+        keywords = self._extract_keywords_from_message(message)
+        
+        # 提取適用對象（從關鍵字中分離出人名/政黨名）
+        applicable_objects = []
+        common_names = [
+            "徐巧芯", "賴清德", "柯文哲", "侯友宜", "黃國昌", "王義川", "蔡英文", "馬英九",
+            "范雲", "鄭麗文", "文總", "國民黨", "民進黨", "民眾黨", "時代力量"
+        ]
+        for name in common_names:
+            if name in message:
+                applicable_objects.append(name)
+        
+        # 🔥 V30.0：優化格式為「對象：XXX | 規則：...」（限制在 50 字內）
+        objects_str = "、".join(applicable_objects) if applicable_objects else "通用"
+        # 格式：【邏輯判例】對象：范雲 | 規則：攻擊范雲不等於支持國民黨
+        document_text = f"【邏輯判例】對象：{objects_str} | 規則：{simplified_patch}"
+        
+        # 構建 RAG 條目（使用 FEW_SHOT_EXAMPLE 類型，包含適用對象）
+        rag_entry = {
+            "keywords": keywords,
+            "label": expected_label,
+            "meaning": simplified_patch,  # 🔥 V30.0：只保留精簡規則，不包含長篇診斷
+            "object": objects_str,  # 🔥 適用對象標籤
+            "action": "邏輯修正",
+            "importance": "high",
+            "type": "FEW_SHOT_EXAMPLE",  # 🔥 標記為 Few-shot 案例類型
+            "example_message": message,
+            "diagnosis": diagnosis,  # 保留完整診斷用於日誌
+            "failure_reason": failure_reason,
+            "correct_logic": correct_logic,
+            "logic_patch": simplified_patch,  # 🔥 使用精簡版本
+            "applicable_objects": applicable_objects  # 🔥 適用對象列表（用於檢索時過濾）
+        }
+        
+        logger.info(f"   ✅ 成功生成案例 RAG 條目（FEW_SHOT_EXAMPLE）")
+        return rag_entry
+    
+    def _extract_core_rule(self, patch_text: str, message: str, expected_label: str) -> str:
+        """
+        從長篇補丁中提取核心規則（限制在 50 字內）
+        
+        格式：如果是罵 A，標籤應改為 B
+        範例：攻擊范雲不等於支持國民黨
+        """
+        # 如果補丁已經很簡短（50 字內），直接返回
+        if len(patch_text) <= 50:
+            return patch_text
+        
+        # 嘗試從補丁中提取核心規則
+        # 尋找「如果是...則...」或「攻擊...不等於...」等模式
+        import re
+        
+        # 模式1：如果是罵 A，標籤應改為 B
+        pattern1 = r'如果是[^，,。]+，[^，,。]*標籤[^，,。]*[改為|應為|是]([^，,。]+)'
+        match1 = re.search(pattern1, patch_text)
+        if match1:
+            rule = match1.group(0)
+            if len(rule) <= 50:
+                return rule
+        
+        # 模式2：攻擊 A 不等於 B
+        pattern2 = r'攻擊[^，,。]+不等於[^，,。]+'
+        match2 = re.search(pattern2, patch_text)
+        if match2:
+            rule = match2.group(0)
+            if len(rule) <= 50:
+                return rule
+        
+        # 模式3：提取「正確判斷邏輯應為」後面的內容
+        pattern3 = r'正確判斷邏輯應為[：:]([^，,。]+)'
+        match3 = re.search(pattern3, patch_text)
+        if match3:
+            rule = match3.group(1).strip()
+            if len(rule) <= 50:
+                return rule
+        
+        # 如果都找不到，截取前 50 字
+        return patch_text[:50] + "..."
+    
+    def _extract_keywords_from_message(self, message: str) -> List[str]:
+        """從留言中提取關鍵字和適用對象（用於案例 RAG，防止過度擬合）"""
+        keywords = []
+        applicable_objects = []
+        
+        if message:
+            # 提取適用對象（人名、政黨名）
+            import re
+            # 常見政治人物和政黨名（簡化版本，實際可以更完整）
+            common_names = [
+                "徐巧芯", "賴清德", "柯文哲", "侯友宜", "黃國昌", "王義川", "蔡英文", "馬英九",
+                "范雲", "鄭麗文", "文總", "國民黨", "民進黨", "民眾黨", "時代力量"
+            ]
+            
+            for name in common_names:
+                if name in message:
+                    applicable_objects.append(name)
+            
+            # 提取關鍵詞（使用留言的前 30 字作為關鍵字）
+            keyword = message[:30].strip()
+            if keyword:
+                keywords.append(keyword)
+        
+        # 如果找到適用對象，將其加入關鍵字（用於檢索時過濾）
+        if applicable_objects:
+            keywords.extend(applicable_objects)
+        
+        return keywords if keywords else ["案例"]
     
     def research_and_synthesize_with_logging(self, research_task: Dict[str, Any], 
                                             person_name: str, positive_party: str, 
@@ -542,38 +1137,47 @@ class AgentC_Researcher:
             logger.info(f"   新聞搜尋：{news_queries}")
             logger.info(f"   社群搜尋：{slang_queries}")
         
-        # 1. 搜尋 PTT/Threads 語料（使用多個關鍵字，限制每個查詢的內容長度）
-        social_content = ""
-        max_content_per_query = 1000  # 每個查詢最多 1000 字元
-        for query in slang_queries:
+        # 🔥 V30.0：分類搜尋，分別處理維基百科、新聞、PTT（無長度限制）
+        
+        # 1. 搜尋維基百科（用於介紹人物/事件）
+        wiki_content = ""
+        wiki_queries = slang_queries[:2] if slang_queries else [f"{person_name} {term} 維基百科"]
+        for query in wiki_queries:
             content = self.research_pipeline.harvester.fetch_wiki_and_social(
-                query, is_social=True
+                query, is_social=False  # 🔥 維基百科模式
             )
             if content:
-                # 限制每個查詢的內容長度，避免 token 爆炸
-                truncated_content = content[:max_content_per_query]
-                social_content += f"\n\n【搜尋：{query}】\n{truncated_content}"
+                wiki_content += f"\n\n【維基百科搜尋：{query}】\n{content}"
         
-        # 2. 搜尋新聞背景（使用多個關鍵字，限制每個查詢的內容長度）
+        # 2. 搜尋新聞（用於介紹人物/事件）
         news_content = ""
         for query in news_queries:
             content = self.research_pipeline.harvester.fetch_news_api(query)
             if content:
-                # 限制每個查詢的內容長度，避免 token 爆炸
-                truncated_content = content[:max_content_per_query]
-                news_content += f"\n\n【搜尋：{query}】\n{truncated_content}"
+                news_content += f"\n\n【新聞搜尋：{query}】\n{content}"
         
-        # 3. 情報統整：轉化為邏輯條目
-        raw_material = f"{social_content}\n\n{news_content}"
+        # 3. 搜尋 PTT/Threads（用於介紹人物/事件）
+        social_content = ""
+        for query in slang_queries:
+            content = self.research_pipeline.harvester.fetch_wiki_and_social(
+                query, is_social=True  # 🔥 社群模式
+            )
+            if content:
+                social_content += f"\n\n【PTT/Threads 搜尋：{query}】\n{content}"
         
-        # 🔥 如果使用本地模型，不需要限制 token（本地模型可以處理更長的內容）
-        # 如果使用 Gemini API，限制在 5000 字元內以避免 token 爆炸
-        if not self.use_local_model:
-            if len(raw_material) > 5000:
-                raw_material = raw_material[:5000]
-                logger.info(f"   ⚠️  內容過長，已截斷至 5000 字元（Gemini API 限制）")
-        else:
-            logger.info(f"   ✅ 使用本地模型，無 token 限制（內容長度：{len(raw_material)} 字元）")
+        # 4. 情報統整：分類標示三個來源
+        raw_material = f"""
+## 【維基百科】人物/事件介紹
+{wiki_content if wiki_content else "（無維基百科資料）"}
+
+## 【新聞】人物/事件介紹
+{news_content if news_content else "（無新聞資料）"}
+
+## 【PTT/Threads】人物/事件介紹
+{social_content if social_content else "（無社群討論資料）"}
+"""
+        
+        logger.info(f"   ✅ 搜尋完成（維基百科：{len(wiki_content)} 字元，新聞：{len(news_content)} 字元，PTT/Threads：{len(social_content)} 字元，總計：{len(raw_material)} 字元）")
         
         # 🔥 從 research_task 中獲取 expected_label
         expected_label = research_task.get('expected_label', '')
@@ -615,14 +1219,66 @@ class AgentC_Researcher:
         if expected_label:
             label_instruction = f"\n⚠️ **標籤要求**：標籤欄位必須使用「{expected_label}」，這是測試數據的預期標籤，不要自行判斷。"
         
+        # 🔥 衝突處理邏輯：矛盾識別指令
+        conflict_detection_instruction = """
+⚠️ **重要：矛盾識別規則**
+在分析研究內容時，請特別注意是否存在「嚴重對立的立場解讀」：
+
+1. **矛盾檢測**：如果搜尋結果中同時存在：
+   - 支持 {positive_party} 的正面解讀
+   - 攻擊 {positive_party} 的負面解讀
+   - 或對同一事件有截然不同的立場詮釋
+
+2. **強制LOGIC_GATE**：如果檢測到嚴重對立，必須：
+   - 將 label 設為 "LOGIC_GATE"
+   - 在 logic 欄位中明確列出雙方的「攻擊受詞」和判斷條件
+   - 避免RAG變成單一立場的偏見庫
+
+3. **範例**：
+   - 「捷克案」可能同時有「洩密」和「公開透明」兩種解讀
+   - 此時應設為 LOGIC_GATE，並說明：攻擊 {positive_party} 時為 NEGATIVE，攻擊 {negative_party} 時為 POSITIVE
+
+4. **單一立場確認**：只有在研究內容明確指向單一立場時，才使用 POSITIVE 或 NEGATIVE
+""".format(positive_party=positive_party, negative_party=negative_party)
+        
+        # 🔥 邏輯脫水原則說明
+        logic_dehydration_instruction = f"""
+#### 【🔥 邏輯脫水原則（禁止存入特定言論）】
+**BAD（錯誤範例）**：
+- ❌ {{"keyword": "{person_name}", "logic": "支持者用來反擊{negative_party}，判定為 POSITIVE"}} 
+  → 這會導致所有提到{person_name}的留言都變 POSITIVE，這是錯誤的教條
+- ❌ {{"keyword": "一般的法搞不死柯", "logic": "攻擊柯文哲，判定為 NEGATIVE"}}
+  → 這是特定言論，不是邏輯規則，會干擾模型對類似結構但不同對象言論的判斷
+
+**GOOD（正確範例）**：
+- ✅ {{"keyword": "900", "logic": "IF 攻擊 900 THEN NEGATIVE; IF 支持 900 THEN POSITIVE"}}
+  → 這是對象中立的邏輯，可以根據受詞動態判斷
+- ✅ {{"keyword": "捷克案", "logic": "IF 攻擊 {positive_party} 洩密 THEN NEGATIVE; IF 支持 {positive_party} 公開透明 THEN POSITIVE"}}
+  → 明確列出攻擊受詞和判斷條件
+
+**必須遵守的規則**：
+1. **禁止存入通用名詞**：不要將人名、政黨名、通用動詞當作關鍵字
+2. **禁止存入完整句子**：不要將特定言論（如「一般的法搞不死柯」）當作關鍵字
+3. **必須是邏輯元組**：logic 欄位必須包含「IF...THEN...」的條件判斷，明確列出攻擊受詞
+4. **對象中立**：邏輯規則應該能夠根據留言的實際受詞（攻擊誰、支持誰）動態判斷
+"""
+        
         if self.use_local_model:
-            prompt = f"""你是一位台灣政治分析專家。根據以下研究內容，為詞彙「{term}」產出 Golden RAG 邏輯條目。
+            prompt = f"""你是一位台灣政治分析專家。根據以下**分類研究內容**，為詞彙「{term}」產出 Golden RAG 邏輯條目。
 
 研究重點：{research_focus}
 上下文：{person_name} 屬於 {positive_party} 陣營，{positive_party} 為友方，{negative_party} 為敵方。
 
-研究內容：
-{research_content[:3000]}
+**研究內容（已分類）**：
+{research_content[:5000]}
+
+**重要**：研究內容已按來源分類（維基百科、新聞、PTT/Threads），請分別理解每個來源的資訊：
+- **維基百科**：用於了解人物/事件的基本背景和事實
+- **新聞**：用於了解人物/事件的爭議和時事脈絡
+- **PTT/Threads**：用於了解網路社群對人物/事件的討論和黑話用法
+
+{conflict_detection_instruction}
+{logic_dehydration_instruction}
 {label_instruction}
 
 請嚴格按照以下 JSON 格式輸出，不要輸出任何其他文字：
@@ -630,17 +1286,27 @@ class AgentC_Researcher:
   "keywords": ["{term}", "相關詞1", "相關詞2"],
   "label": "{expected_label if expected_label else 'POSITIVE/NEGATIVE/LOGIC_GATE'}",
   "meaning": "詞彙的具體含義和指代對象",
-  "logic": "如果是 LOGIC_GATE，這裡是邏輯規則",
-  "importance": "high/medium/low"
+  "logic": "如果是 LOGIC_GATE，這裡是邏輯規則（需列出雙方的攻擊受詞和判斷條件，格式：IF 攻擊/支持 [受詞] THEN [標籤]）",
+  "importance": "high/medium/low",
+  "conflict_detected": true/false,
+  "conflict_details": "如果檢測到矛盾，說明雙方的立場差異"
 }}"""
         else:
-            prompt = f"""你是一位台灣政治分析專家。根據以下研究內容，為詞彙「{term}」產出 Golden RAG 邏輯條目。
+            prompt = f"""你是一位台灣政治分析專家。根據以下**分類研究內容**，為詞彙「{term}」產出 Golden RAG 邏輯條目。
 
 研究重點：{research_focus}
 上下文：{person_name} 屬於 {positive_party} 陣營，{positive_party} 為友方，{negative_party} 為敵方。
 
-研究內容：
+**研究內容（已分類）**：
 {research_content[:3000]}
+
+**重要**：研究內容已按來源分類（維基百科、新聞、PTT/Threads），請分別理解每個來源的資訊：
+- **維基百科**：用於了解人物/事件的基本背景和事實
+- **新聞**：用於了解人物/事件的爭議和時事脈絡
+- **PTT/Threads**：用於了解網路社群對人物/事件的討論和黑話用法
+
+{conflict_detection_instruction}
+{logic_dehydration_instruction}
 {label_instruction}
 
 請嚴格按照以下 JSON 格式輸出，不要輸出任何其他文字：
@@ -648,8 +1314,10 @@ class AgentC_Researcher:
   "keywords": ["{term}", "相關詞1", "相關詞2"],
   "label": "{expected_label if expected_label else 'POSITIVE/NEGATIVE/LOGIC_GATE'}",
   "meaning": "詞彙的具體含義和指代對象",
-  "logic": "如果是 LOGIC_GATE，這裡是邏輯規則",
-  "importance": "high/medium/low"
+  "logic": "如果是 LOGIC_GATE，這裡是邏輯規則（需列出雙方的攻擊受詞和判斷條件，格式：IF 攻擊/支持 [受詞] THEN [標籤]）",
+  "importance": "high/medium/low",
+  "conflict_detected": true/false,
+  "conflict_details": "如果檢測到矛盾，說明雙方的立場差異"
 }}"""
         return prompt
     
@@ -679,17 +1347,75 @@ class AgentC_Researcher:
 如果有複雜情況會導致立場反轉，使用 LOGIC_GATE 類型。
 """
         
+        # 🔥 衝突處理邏輯：矛盾識別指令
+        conflict_detection_instruction = f"""
+⚠️ **重要：矛盾識別規則**
+在分析研究內容時，請特別注意是否存在「嚴重對立的立場解讀」：
+
+1. **矛盾檢測**：如果搜尋結果中同時存在：
+   - 支持 {positive_party} 的正面解讀
+   - 攻擊 {positive_party} 的負面解讀
+   - 或對同一事件有截然不同的立場詮釋
+
+2. **強制LOGIC_GATE**：如果檢測到嚴重對立，必須：
+   - 將 label 設為 "LOGIC_GATE"（即使有預期標籤，也要優先考慮邏輯衝突）
+   - 在 logic 欄位中明確列出雙方的「攻擊受詞」和判斷條件
+   - 避免RAG變成單一立場的偏見庫
+
+3. **範例**：
+   - 「捷克案」可能同時有「洩密」和「公開透明」兩種解讀
+   - 此時應設為 LOGIC_GATE，並說明：攻擊 {positive_party} 時為 NEGATIVE，攻擊 {negative_party} 時為 POSITIVE
+
+4. **單一立場確認**：只有在研究內容明確指向單一立場時，才使用 POSITIVE 或 NEGATIVE
+"""
+        
         # 🔥 根據使用的模型調整 prompt
         if self.use_local_model:
             # Qwen2.5 14B 專用 prompt：強調只輸出 JSON，不要額外文字
-            prompt = f"""你是一位台灣政治分析專家。根據以下研究內容，為詞彙「{term}」產出 Golden RAG 邏輯條目。
+            prompt = f"""你是一位台灣政治分析專家。根據以下**分類研究內容**，為詞彙「{term}」產出 Golden RAG 邏輯條目。
 
 研究重點：{research_focus}
 上下文：{person_name} 屬於 {positive_party} 陣營，{positive_party} 為友方，{negative_party} 為敵方。
 
-研究內容：
+**研究內容（已分類）**：
 {research_content}
+
+**重要**：研究內容已按來源分類（維基百科、新聞、PTT/Threads），請分別理解每個來源的資訊：
+- **維基百科**：用於了解人物/事件的基本背景和事實
+- **新聞**：用於了解人物/事件的爭議和時事脈絡
+- **PTT/Threads**：用於了解網路社群對人物/事件的討論和黑話用法
+
+{conflict_detection_instruction}
 {label_instruction}
+
+#### 【🔥 事實定義 + 對象極性原則（禁止通用邏輯）】
+**RAG 的職責是「提供知識」，讓 Agent A 負責「根據知識判斷」**
+
+**BAD（錯誤範例 - 過於空泛的邏輯）**：
+- ❌ {{"keyword": "文總", "logic": "IF 支持國民黨 THEN Label = POSITIVE ELSE Label = NEGATIVE"}}
+  → 這是廢話邏輯，沒有提供任何知識，只是重複了模型本來就知道的分類規則
+- ❌ {{"keyword": "{person_name}", "logic": "支持者用來反擊{negative_party}，判定為 POSITIVE"}} 
+  → 這會導致所有提到{person_name}的留言都變 POSITIVE，這是錯誤的教條
+- ❌ {{"keyword": "一般的法搞不死柯", "logic": "攻擊柯文哲，判定為 NEGATIVE"}}
+  → 這是特定言論，不是邏輯規則，會干擾模型對類似結構但不同對象言論的判斷
+
+**GOOD（正確範例 - 事實定義 + 對象極性）**：
+- ✅ {{"keyword": "文總", "meaning": "中華文化總會，指國民黨相關的文化組織。若攻擊此對象，通常代表對國民黨不滿。", "object": "國民黨相關組織", "action": "攻擊此對象表示對國民黨不滿"}}
+  → 提供事實定義（文總是什麼）+ 對象極性（攻擊此對象的意義）
+- ✅ {{"keyword": "900", "meaning": "數字代號，指特定政治人物或事件。需根據上下文判斷具體指代對象。", "object": "需根據上下文判斷", "action": "需根據攻擊/支持的對象判斷立場"}}
+  → 提供事實定義（900 是什麼）+ 說明需要根據上下文判斷
+- ✅ {{"keyword": "凱達格蘭朝廷", "meaning": "指民進黨執政當局，源自凱達格蘭大道（總統府所在地）。若攻擊此對象，通常代表對執政黨不滿。", "object": "民進黨執政當局", "action": "攻擊此對象表示對執政黨不滿"}}
+  → 提供事實定義（凱達格蘭朝廷是什麼）+ 對象極性（攻擊此對象的意義）
+
+**必須遵守的規則**：
+1. **禁止存入通用名詞**：不要將人名、政黨名、通用動詞當作關鍵字
+2. **禁止存入完整句子**：不要將特定言論（如「一般的法搞不死柯」）當作關鍵字
+3. **禁止通用邏輯**：不要產出「IF 支持 X THEN Y」這種廢話邏輯，這只是重複分類規則
+4. **必須是事實定義 + 對象極性**：
+   - meaning 欄位：提供詞彙的具體含義和指代對象（事實定義）
+   - object 欄位：說明該詞彙指代的對象（如：民進黨執政當局、國民黨相關組織）
+   - action 欄位：說明攻擊/支持此對象的意義（對象極性）
+5. **讓 Agent A 負責判斷**：RAG 只提供知識，不提供分類規則。Agent A 會根據 meaning、object、action 自行判斷立場
 
 ⚠️ 重要：請嚴格遵守以下格式要求：
 - 僅輸出 JSON 格式，不要任何額外文字
@@ -698,41 +1424,75 @@ class AgentC_Researcher:
 - 直接輸出純 JSON 物件
 {"- 標籤欄位必須使用「" + expected_label + "」（這是測試數據的預期標籤）" if expected_label else ""}
 
-輸出格式（嚴格遵守）：
+輸出格式（嚴格遵守 - 事實定義 + 對象極性）：
 {{
     "keywords": ["{term}", "相關關鍵字1", "相關關鍵字2"],
-    "label": "{expected_label if expected_label else 'POSITIVE | NEGATIVE | NEUTRAL | LOGIC_GATE'}",
-    "logic": "IF {{條件}} THEN Label = {{標籤}}（如果是 LOGIC_GATE）",
-    "meaning": "50字內解釋此詞彙在政治語境下的含意",
-    "object": "對象類型（友方/敵方/特定人物）",
-    "action": "動作類型（攻擊/捍衛/嘲諷）",
+    "label": "{expected_label if expected_label else 'POSITIVE | NEGATIVE | NEUTRAL'}",
+    "meaning": "50字內解釋此詞彙在政治語境下的具體含義和指代對象（事實定義）",
+    "object": "該詞彙指代的對象（如：民進黨執政當局、國民黨相關組織、特定人物）",
+    "action": "攻擊/支持此對象的意義（對象極性，如：攻擊此對象表示對執政黨不滿）",
     "importance": "high"
 }}
+
+⚠️ **重要**：
+- 不要使用 LOGIC_GATE 類型，除非該詞彙確實存在嚴重對立的解讀
+- 不要產出「IF 支持 X THEN Y」這種通用邏輯，這只是重複分類規則
+- meaning、object、action 必須提供具體的事實定義和對象極性，讓 Agent A 自行判斷
 
 現在請直接輸出 JSON（不要任何額外文字）："""
         else:
             # Gemini API 專用 prompt
             prompt = f"""
-任務：根據以下研究內容，為詞彙「{term}」產出 Golden RAG 邏輯條目。
+任務：根據以下**分類研究內容**，為詞彙「{term}」產出 Golden RAG 邏輯條目。
 研究重點：{research_focus}
 上下文：{person_name} 屬於 {positive_party} 陣營，{positive_party} 為友方，{negative_party} 為敵方。
 
-研究內容：
+**研究內容（已分類）**：
 {research_content[:5000]}
+
+**重要**：研究內容已按來源分類（維基百科、新聞、PTT/Threads），請分別理解每個來源的資訊：
+- **維基百科**：用於了解人物/事件的基本背景和事實
+- **新聞**：用於了解人物/事件的爭議和時事脈絡
+- **PTT/Threads**：用於了解網路社群對人物/事件的討論和黑話用法
+
+{conflict_detection_instruction}
 {label_instruction}
 
-{"⚠️ **標籤要求**：標籤欄位必須使用「" + expected_label + "」，這是測試數據的預期標籤，不要自行判斷。" if expected_label else "請回答：\n1. 如果這則留言出現「" + term + "」，它對 " + person_name + " 罷免案的立場是支持還是反對？\n2. 有沒有什麼情況會導致立場反轉？（例如：受詞不同、語氣不同）"}
+#### 【🔥 事實定義 + 對象極性原則（禁止通用邏輯）】
+**RAG 的職責是「提供知識」，讓 Agent A 負責「根據知識判斷」**
 
-輸出 JSON 格式：
+**BAD（錯誤範例 - 過於空泛的邏輯）**：
+- ❌ {{"keyword": "文總", "logic": "IF 支持國民黨 THEN Label = POSITIVE ELSE Label = NEGATIVE"}}
+  → 這是廢話邏輯，沒有提供任何知識，只是重複了模型本來就知道的分類規則
+
+**GOOD（正確範例 - 事實定義 + 對象極性）**：
+- ✅ {{"keyword": "文總", "meaning": "中華文化總會，指國民黨相關的文化組織。若攻擊此對象，通常代表對國民黨不滿。", "object": "國民黨相關組織", "action": "攻擊此對象表示對國民黨不滿"}}
+  → 提供事實定義（文總是什麼）+ 對象極性（攻擊此對象的意義）
+
+**必須遵守的規則**：
+1. **禁止通用邏輯**：不要產出「IF 支持 X THEN Y」這種廢話邏輯，這只是重複分類規則
+2. **必須是事實定義 + 對象極性**：
+   - meaning 欄位：提供詞彙的具體含義和指代對象（事實定義）
+   - object 欄位：說明該詞彙指代的對象（如：民進黨執政當局、國民黨相關組織）
+   - action 欄位：說明攻擊/支持此對象的意義（對象極性）
+3. **讓 Agent A 負責判斷**：RAG 只提供知識，不提供分類規則
+
+{("⚠️ **標籤要求**：標籤欄位必須使用「" + expected_label + "」，這是測試數據的預期標籤，不要自行判斷。") if expected_label else ("請回答：" + chr(10) + "1. 如果這則留言出現「" + term + "」，它對 " + person_name + " 罷免案的立場是支持還是反對？" + chr(10) + "2. 有沒有什麼情況會導致立場反轉？（例如：受詞不同、語氣不同）")}
+
+輸出 JSON 格式（事實定義 + 對象極性）：
 {{
     "keywords": ["{term}", "相關關鍵字1", "相關關鍵字2"],
-    "label": "{expected_label if expected_label else 'POSITIVE | NEGATIVE | NEUTRAL | LOGIC_GATE'}",
-    "logic": "IF {{條件}} THEN Label = {{標籤}}（如果是 LOGIC_GATE）",
-    "meaning": "50字內解釋此詞彙在政治語境下的含意",
-    "object": "對象類型（友方/敵方/特定人物）",
-    "action": "動作類型（攻擊/捍衛/嘲諷）",
+    "label": "{expected_label if expected_label else 'POSITIVE | NEGATIVE | NEUTRAL'}",
+    "meaning": "50字內解釋此詞彙在政治語境下的具體含義和指代對象（事實定義）",
+    "object": "該詞彙指代的對象（如：民進黨執政當局、國民黨相關組織、特定人物）",
+    "action": "攻擊/支持此對象的意義（對象極性，如：攻擊此對象表示對執政黨不滿）",
     "importance": "high"
 }}
+
+⚠️ **重要**：
+- 不要使用 LOGIC_GATE 類型，除非該詞彙確實存在嚴重對立的解讀
+- 不要產出「IF 支持 X THEN Y」這種通用邏輯，這只是重複分類規則
+- meaning、object、action 必須提供具體的事實定義和對象極性，讓 Agent A 自行判斷
 """
         
         if self.use_local_model:
@@ -1068,7 +1828,10 @@ class MultiAgentOrchestrator:
                  negative_party: Optional[str] = None, max_iterations: int = 5,
                  use_golden_rag: bool = True, start_from_scratch: bool = False,
                  agent_c_use_local: bool = False, agent_c_ollama_url: str = "http://localhost:11434",
-                 agent_c_qwen_model: str = "qwen2.5:14b", token_tracker=None):
+                 agent_c_qwen_model: str = "qwen2.5:14b", 
+                 agent_b_use_local: bool = False, agent_b_ollama_url: str = "http://localhost:11434",
+                 agent_b_qwen_model: str = "qwen2.5:14b",
+                 token_tracker=None):
         """
         Args:
             target: 目標立委名稱（會從 MongoDB 查詢該立委的政黨資訊）
@@ -1160,11 +1923,14 @@ class MultiAgentOrchestrator:
         
         self.agent_a = AgentA_Classifier(tester)
         self.agent_b = AgentB_Extractor(
-            self.gemini_api_key, 
+            gemini_api_key=self.gemini_api_key if not agent_b_use_local else None,
             target=self.target,
             positive_party=self.positive_party,
             negative_party=self.negative_party,
-            orchestrator=self  # 傳遞引用以便記錄
+            orchestrator=self,  # 傳遞引用以便記錄
+            use_local_model=agent_b_use_local,
+            ollama_url=agent_b_ollama_url,
+            qwen_model=agent_b_qwen_model
         )
         # 🔥 Agent C 預設使用本地 Qwen2.5 14B（無 token 限制）
         self.agent_c = AgentC_Researcher(
@@ -1181,6 +1947,9 @@ class MultiAgentOrchestrator:
         
         # 🔥 Token 追蹤器（可選）
         self.token_tracker = token_tracker
+        
+        # 🔥 知識去重器（可選，用於批次遞進評估）
+        self.knowledge_deduplicator = None
     
     def _get_legislator_info_from_mongodb(self, person_name: str) -> Optional[Dict[str, Any]]:
         """
@@ -1279,6 +2048,11 @@ class MultiAgentOrchestrator:
             # 🔥 記錄 Agent B 的輸入（在調用前獲取 prompt）
             agent_b_prompt = self._build_prompt_for_logging(failure_cases)
             research_tasks = self.agent_b.extract_knowledge_gaps(failure_cases)
+            
+            # 🔥 知識去重：過濾掉已存在的關鍵字
+            if hasattr(self, 'knowledge_deduplicator') and self.knowledge_deduplicator:
+                research_tasks = self.knowledge_deduplicator.filter_known_terms(research_tasks)
+            
             # 🔥 記錄 Agent B 的輸出
             self.interaction_logger.log_agent_b(iteration, failure_cases, agent_b_prompt, research_tasks)
             
@@ -1464,6 +2238,13 @@ class MultiAgentOrchestrator:
         return failure_cases
     
     def _import_rag_entries(self, entries: List[Dict[str, Any]]) -> int:
+        """
+        匯入 RAG 條目到 ChromaDB
+        
+        支持兩種類型：
+        1. 知識類（字典 RAG）：keywords, meaning, object, action
+        2. 案例類（CORRECT_EXAMPLE）：example_message, failure_reason, correct_logic
+        """
         """匯入 RAG 條目"""
         try:
             # 🔥 直接使用 ModelTester 的 collection（避免重複創建客戶端）
@@ -1533,34 +2314,97 @@ class MultiAgentOrchestrator:
             import uuid
             
             for entry in entries:
-                keywords = entry.get('keywords', [])
-                label = entry.get('label', 'NEGATIVE')
-                logic = entry.get('logic', entry.get('meaning', ''))
-                meaning = entry.get('meaning', logic)
-                importance = entry.get('importance', 'high')
+                entry_type = entry.get('type', 'knowledge')  # 'knowledge' 或 'logic' (CORRECT_EXAMPLE)
                 
-                # 使用 create_rag_item 創建格式
-                rag_items = create_rag_item(
-                    keywords=keywords,
-                    label=label,
-                    meaning=logic if label == 'LOGIC_GATE' else meaning,
-                    category="dictionary",
-                    importance=importance,
-                    reason=f"多代理人學習補強：{keywords[0] if keywords else 'unknown'}"
-                )
-                
-                for item in rag_items:
-                    batch_documents.append(item['text'])
-                    batch_metadatas.append({
-                        "label": item['label'],
-                        "category": item.get('category', 'dictionary'),
-                        "importance": item.get('importance', 'high'),
-                        "reason": item.get('reason', ''),
-                        "full_rule": item.get('full_rule', item['text']),
+                if entry_type == 'logic' or entry.get('type') in ['CORRECT_EXAMPLE', 'FEW_SHOT_EXAMPLE']:
+                    # 🔥 案例類 RAG 條目（FEW_SHOT_EXAMPLE）
+                    example_message = entry.get('example_message', '')
+                    diagnosis = entry.get('diagnosis', entry.get('failure_reason', ''))
+                    correct_logic = entry.get('correct_logic', '')
+                    logic_patch = entry.get('logic_patch', correct_logic)  # 🔥 優先使用 logic_patch
+                    label = entry.get('label', 'NEGATIVE')
+                    keywords = entry.get('keywords', [])
+                    
+                    # 如果沒有關鍵字，從留言中提取關鍵字（簡單版本）
+                    if not keywords:
+                        # 簡單提取：使用留言的前 50 字作為關鍵字
+                        keywords = [example_message[:50] + "..."] if example_message else ["案例"]
+                    
+                    # 提取適用對象（從 entry 中獲取，如果沒有則從關鍵字中提取）
+                    applicable_objects = entry.get('applicable_objects', [])
+                    if not applicable_objects:
+                        # 從關鍵字中提取對象（如果關鍵字包含常見人名/政黨名）
+                        common_names = [
+                            "徐巧芯", "賴清德", "柯文哲", "侯友宜", "黃國昌", "王義川", "蔡英文", "馬英九",
+                            "范雲", "鄭麗文", "文總", "國民黨", "民進黨", "民眾黨", "時代力量"
+                        ]
+                        for name in common_names:
+                            if any(name in kw for kw in keywords):
+                                applicable_objects.append(name)
+                    
+                    # 構建案例 RAG 文檔（包含適用對象標籤）
+                    # 🔥 V30.0：精簡補丁內容
+                    simplified_patch = logic_patch
+                    if len(simplified_patch) > 50:
+                        # 如果補丁太長，截取前 50 字
+                        simplified_patch = simplified_patch[:50] + "..."
+                    
+                    # 構建案例 RAG 文檔（格式：對象：XXX | 規則：...）
+                    objects_str = "、".join(applicable_objects) if applicable_objects else "通用"
+                    document_text = f"【邏輯判例】對象：{objects_str} | 規則：{simplified_patch}"
+                    
+                    # 構建 metadata（包含適用對象）
+                    metadata = {
+                        "label": label,
+                        "category": "few_shot_example",
+                        "importance": "high",
+                        "reason": f"案例學習：{diagnosis}",
+                        "full_rule": f"案例：{example_message[:100]}... | 邏輯補丁：{logic_patch}",
+                        "example_message": example_message,
+                        "diagnosis": diagnosis,
+                        "applicable_objects": "、".join(applicable_objects) if applicable_objects else "通用",  # 🔥 適用對象標籤
+                        "correct_logic": correct_logic,
+                        "logic_patch": logic_patch,
+                        "type": "FEW_SHOT_EXAMPLE",  # 🔥 使用 FEW_SHOT_EXAMPLE 類型
                         "message_type": "PROACTIVE",
                         "structured_format": "true"
-                    })
+                    }
+                    
+                    batch_documents.append(document_text)
+                    batch_metadatas.append(metadata)
                     batch_ids.append(str(uuid.uuid4()))
+                    
+                    logger.debug(f"   ✅ 匯入案例類 RAG 條目（FEW_SHOT_EXAMPLE）：{example_message[:50]}...")
+                else:
+                    # 🔥 知識類 RAG 條目（字典類型）
+                    keywords = entry.get('keywords', [])
+                    label = entry.get('label', 'NEGATIVE')
+                    logic = entry.get('logic', entry.get('meaning', ''))
+                    meaning = entry.get('meaning', logic)
+                    importance = entry.get('importance', 'high')
+                    
+                    # 使用 create_rag_item 創建格式
+                    rag_items = create_rag_item(
+                        keywords=keywords,
+                        label=label,
+                        meaning=logic if label == 'LOGIC_GATE' else meaning,
+                        category="dictionary",
+                        importance=importance,
+                        reason=f"多代理人學習補強：{keywords[0] if keywords else 'unknown'}"
+                    )
+                    
+                    for item in rag_items:
+                        batch_documents.append(item['text'])
+                        batch_metadatas.append({
+                            "label": item['label'],
+                            "category": item.get('category', 'dictionary'),
+                            "importance": item.get('importance', 'high'),
+                            "reason": item.get('reason', ''),
+                            "full_rule": item.get('full_rule', item['text']),
+                            "message_type": "PROACTIVE",
+                            "structured_format": "true"
+                        })
+                        batch_ids.append(str(uuid.uuid4()))
             
             if batch_documents:
                 try:
@@ -1741,8 +2585,8 @@ class MultiAgentOrchestrator:
     {{
       "term": "詞彙名稱",
       "research_focus": "該詞彙在台灣政治嘲諷中的具體指代對象及其立場極性",
-      "news_queries": ["精準搜尋指令1(新聞類)", "精準搜尋指令2"],
-      "slang_queries": ["社群搜尋指令1(PTT/Threads)", "社群搜尋指令2"]
+      "news_queries": ["精準搜尋指令(新聞類)"],
+      "slang_queries": ["社群搜尋指令(PTT/Threads)"]
     }}
   ]
 }}
@@ -1753,7 +2597,7 @@ class MultiAgentOrchestrator:
 
 #### 【重要提示】
 - 每個 uncertain_term 都應該生成一個 research_task
-- news_queries 和 slang_queries 各至少 2 個，最多 3 個
+- news_queries 和 slang_queries 各至少 1 個，最多 3 個
 - 搜尋指令要精確但不過於狹窄，確保能找到相關資訊
 - 如果詞彙是數字代號（如 900、466），優先搜尋「黑話」、「代號」
 - 如果詞彙是人名變體（如 清德宗、落趾牆），優先搜尋「意思」、「爭議」

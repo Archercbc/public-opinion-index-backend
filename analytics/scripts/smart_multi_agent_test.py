@@ -243,7 +243,7 @@ class SmartMultiAgentTester:
                     message = (row.get('原始留言') or row.get('留言內容') or 
                               row.get('current_message') or row.get('message'))
                     expected = (row.get('預期標籤') or row.get('正確標籤') or 
-                               row.get('expected_label') or row.get('ground_truth'))
+                               row.get('人工修正後情感標籤') or row.get('expected_label') or row.get('ground_truth'))
                     
                     if message and expected:
                         test_cases.append({
@@ -271,7 +271,9 @@ class SmartMultiAgentTester:
         
         with open(output_path, 'w', encoding='utf-8-sig', newline='') as f:
             writer = csv.writer(f)
-            writer.writerow(['用戶名稱', '原始留言', '上下文', '預期標籤'])
+            # 🔥 使用 ModelTester 能識別的欄位名稱
+            # ModelTester 期望：留言內容（或當前留言）、人工修正後情感標籤（或正確標籤）
+            writer.writerow(['用戶名稱', '留言內容', '上下文', '人工修正後情感標籤'])
             
             for case in test_cases:
                 writer.writerow([
