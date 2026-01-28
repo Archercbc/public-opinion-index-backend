@@ -185,6 +185,12 @@ class KnowledgeDeduplicator:
             all_data = collection.get(include=['documents', 'metadatas'])
             
             for doc in all_data.get('documents', []):
+                # 🔥 V34.0：格式0: 【字典】關鍵字 -> 翻譯結果（極簡版）
+                match0 = re.search(r'【字典】([^->]+)', doc)
+                if match0:
+                    keyword_str = match0.group(1).strip()
+                    self.known_terms.add(keyword_str)
+                
                 # 格式1: 【術語】關鍵字1、關鍵字2 |【對象】...
                 match1 = re.search(r'【術語】([^|]+)', doc)
                 if match1:
@@ -236,41 +242,84 @@ class KnowledgeDeduplicator:
             import traceback
             logger.debug(traceback.format_exc())
     
-    def filter_known_terms(self, research_tasks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """過濾掉已存在的關鍵字和常用政治詞"""
-        filtered_tasks = []
-        skipped_known_count = 0
-        skipped_blacklist_count = 0
+    def _check_new_meaning(self, term: str, context: str) -> bool:
+        """
+        檢查詞彙是否為新含義（多義詞檢測）
         
+        🔥 V33.0：去重不能只看 key (詞彙)，要看 Meaning (含義)
+        
+        Args:
+            term: 詞彙
+            context: 上下文或留言內容
+        
+        Returns:
+            bool: True 表示是新含義，False 表示是已知含義
+        """
+        if not context:
+            return False
+        
+        try:
+            collection = self.orchestrator.chroma_client.get_collection(
+                name=self.orchestrator.collection_name
+            )
+            all_data = collection.get(include=['documents', 'metadatas'])
+            
+            # 檢查 RAG 中是否已有該詞彙的條目
+            existing_meanings = []
+            for doc in all_data.get('documents', []):
+                # 檢查是否包含該詞彙
+                if f'【術語】' in doc and term in doc:
+                    # 提取語意屬性層的含義
+                    semantic_match = re.search(r'【語意屬性】[^|]*含義：([^|]+)', doc)
+                    if semantic_match:
+                        existing_meanings.append(semantic_match.group(1).strip())
+            
+            # 如果沒有現有含義，允許新增
+            if not existing_meanings:
+                return True
+            
+            # 簡單的語義相似度檢查（如果上下文與現有含義差異很大，視為新含義）
+            # 這裡使用簡單的關鍵字匹配，實際可以升級為語義相似度模型
+            context_keywords = set(re.findall(r'\w+', context.lower()))
+            for meaning in existing_meanings:
+                meaning_keywords = set(re.findall(r'\w+', meaning.lower()))
+                # 如果上下文關鍵字與現有含義關鍵字有較大交集，視為相同含義
+                if len(context_keywords & meaning_keywords) >= 2:
+                    return False
+            
+            # 如果上下文與所有現有含義差異都很大，視為新含義
+            return True
+            
+        except Exception as e:
+            logger.debug(f"檢查新含義失敗: {e}")
+            # 如果檢查失敗，保守策略：允許新增
+            return True
+    
+    def filter_known_terms(self, research_tasks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """
+        過濾掉已存在的關鍵字和常用政治詞
+        
+        🔥 V34.0：增加對【字典】格式的去重支援，並允許同義詞補充
+        """
+        filtered = []
         for task in research_tasks:
             term = task.get('term', '')
-            if not term:
-                continue
             
-            # 🔥 檢查是否在常用政治詞黑名單中
+            # 1. 檢查是否在黑名單
             if term in self.COMMON_POLITICAL_TERMS_BLACKLIST:
-                skipped_blacklist_count += 1
-                logger.debug(f"   ⏭️  跳過常用政治詞（黑名單）：{term}")
                 continue
-            
-            # 🔥 檢查是否為完整句子（超過 10 字）
-            if len(term) > 10:
-                skipped_blacklist_count += 1
-                logger.debug(f"   ⏭️  跳過完整句子（超過 10 字）：{term[:30]}...")
+                
+            # 2. 檢查是否已存在
+            if term in self.known_terms:
+                # V34.0: 雖然存在，但如果 RAG 裡面的定義與現在的情境完全不符，
+                # 理論上應該允許更新。但在 Lite 版中，為求穩定，我們先跳過。
+                # 除非 user 明確要求多義詞處理。
                 continue
+                
+            filtered.append(task)
+            self.known_terms.add(term)
             
-            # 檢查是否已存在
-            if term not in self.known_terms:
-                filtered_tasks.append(task)
-                self.known_terms.add(term)
-            else:
-                skipped_known_count += 1
-                logger.debug(f"⏭️  跳過已知關鍵字：{term}")
-        
-        if skipped_known_count > 0:
-            logger.info(f"   ⏭️  跳過 {skipped_known_count} 個已存在的關鍵字")
-        if skipped_blacklist_count > 0:
-            logger.info(f"   ⏭️  跳過 {skipped_blacklist_count} 個常用政治詞或完整句子（黑名單）")
+        return filtered
         
         return filtered_tasks
 
@@ -316,6 +365,172 @@ class ProgressiveBatchEvaluator:
             'regression_tests': [],
             'checkpoints': self.checkpoints
         }
+    
+    def _merge_golden_rag_to_collection(self, target_collection_name: str):
+        """
+        🔥 V34.0：將 Golden RAG 的內容合併到指定的 collection
+        如果 Golden RAG 不存在，會自動建立
+        
+        Args:
+            target_collection_name: 目標 collection 名稱
+        """
+        try:
+            from sentence_transformers import SentenceTransformer
+            import torch
+            
+            # 初始化 embedding model（與 ModelTester 保持一致）
+            device = 'cuda' if torch.cuda.is_available() else 'cpu'
+            emb_model = SentenceTransformer("BAAI/bge-m3", device=device)
+            
+            # 創建 embedding function wrapper
+            class EmbeddingFunctionWrapper:
+                def __init__(self, model):
+                    self.model = model
+                    self._name = "BAAI/bge-m3"
+                
+                def name(self):
+                    """ChromaDB 需要的 name() 方法"""
+                    return self._name
+                
+                def __call__(self, input):
+                    if isinstance(input, str):
+                        input = [input]
+                    embeddings = self.model.encode(
+                        input,
+                        normalize_embeddings=True,
+                        show_progress_bar=False
+                    )
+                    return embeddings.tolist() if hasattr(embeddings, 'tolist') else embeddings
+                
+                def embed_query(self, input):
+                    if isinstance(input, str):
+                        input = [input]
+                    embeddings = self.model.encode(
+                        input,
+                        normalize_embeddings=True,
+                        show_progress_bar=False
+                    )
+                    return embeddings.tolist() if hasattr(embeddings, 'tolist') else embeddings
+            
+            emb_fn_wrapper = EmbeddingFunctionWrapper(emb_model)
+            
+            script_dir = Path(__file__).resolve()
+            backend_dir = script_dir.parent.parent.parent
+            rag_path = backend_dir / "rag_memory"
+            
+            # 🔥 V34.0：檢查 Golden RAG 是否存在，如果不存在則自動建立
+            golden_rag_path = rag_path / "political_stance_golden_knowledge_bge_m3"
+            golden_collection = None
+            
+            if not golden_rag_path.exists():
+                logger.info("📚 Golden RAG collection 不存在，開始自動建立...")
+                self._create_golden_rag()
+                # 等待一下確保建立完成
+                time.sleep(2)
+            
+            # 獲取 Golden RAG collection
+            golden_client = chromadb.PersistentClient(path=str(golden_rag_path))
+            try:
+                golden_collection = golden_client.get_collection(
+                    name="political_stance_golden_knowledge_bge_m3",
+                    embedding_function=emb_fn_wrapper
+                )
+            except Exception as e:
+                logger.warning(f"⚠️  無法獲取 Golden RAG collection: {e}，嘗試重新建立...")
+                self._create_golden_rag()
+                time.sleep(2)
+                try:
+                    golden_collection = golden_client.get_collection(
+                        name="political_stance_golden_knowledge_bge_m3",
+                        embedding_function=emb_fn_wrapper
+                    )
+                except Exception as e2:
+                    logger.error(f"❌ 重新建立後仍無法獲取 Golden RAG collection: {e2}，跳過合併")
+                    return
+            
+            golden_data = golden_collection.get(include=['documents', 'metadatas'])
+            
+            if not golden_data.get('ids'):
+                logger.warning(f"⚠️  Golden RAG collection 為空，嘗試重新建立...")
+                self._create_golden_rag()
+                time.sleep(2)
+                golden_data = golden_collection.get(include=['documents', 'metadatas'])
+                if not golden_data.get('ids'):
+                    logger.warning(f"⚠️  Golden RAG collection 仍為空，跳過合併")
+                    return
+            
+            # 獲取目標 collection
+            target_rag_path = rag_path / target_collection_name
+            if not target_rag_path.exists():
+                logger.warning(f"⚠️  目標 collection 不存在，跳過合併")
+                return
+            
+            target_client = chromadb.PersistentClient(path=str(target_rag_path))
+            try:
+                target_collection = target_client.get_collection(
+                    name=target_collection_name,
+                    embedding_function=emb_fn_wrapper
+                )
+            except Exception as e:
+                logger.warning(f"⚠️  無法獲取目標 collection: {e}，跳過合併")
+                return
+            
+            # 合併數據（使用新的 ID 避免衝突）
+            import uuid
+            golden_ids = golden_data.get('ids', [])
+            golden_docs = golden_data.get('documents', [])
+            golden_metas = golden_data.get('metadatas', [])
+            
+            new_ids = [str(uuid.uuid4()) for _ in golden_ids]
+            
+            target_collection.add(
+                documents=golden_docs,
+                metadatas=golden_metas,
+                ids=new_ids
+            )
+            
+            logger.info(f"✅ 成功合併 {len(golden_ids)} 筆 Golden RAG 條目到 '{target_collection_name}'")
+            
+        except Exception as e:
+            logger.error(f"❌ 合併 Golden RAG 失敗: {e}")
+            import traceback
+            logger.error(traceback.format_exc())
+    
+    def _create_golden_rag(self):
+        """
+        🔥 V34.0：自動建立 Golden RAG collection
+        """
+        try:
+            logger.info("📚 開始建立 Golden RAG collection...")
+            
+            # 導入 seed_golden_rag_knowledge 模組
+            import sys
+            seed_script_path = Path(__file__).parent / "seed_golden_rag_knowledge.py"
+            if not seed_script_path.exists():
+                logger.error(f"❌ 找不到 seed_golden_rag_knowledge.py，無法自動建立 Golden RAG")
+                return
+            
+            # 使用 subprocess 執行 seed_golden_rag_knowledge.py
+            import subprocess
+            result = subprocess.run(
+                [sys.executable, str(seed_script_path), "--clear"],
+                capture_output=True,
+                text=True,
+                encoding='utf-8',
+                errors='replace',  # 🔥 處理編碼錯誤，用替換字符代替無法解碼的字節
+                cwd=str(Path(__file__).parent)
+            )
+            
+            if result.returncode == 0:
+                logger.info("✅ Golden RAG collection 建立成功")
+            else:
+                logger.error(f"❌ 建立 Golden RAG collection 失敗:")
+                logger.error(result.stderr)
+                
+        except Exception as e:
+            logger.error(f"❌ 自動建立 Golden RAG 失敗: {e}")
+            import traceback
+            logger.error(traceback.format_exc())
     
     def load_all_cases(self) -> List[Dict[str, Any]]:
         """載入所有測試案例"""
@@ -455,6 +670,12 @@ class ProgressiveBatchEvaluator:
         
         logger.info(f"📦 分成 {len(batches)} 個批次，每批次約 {self.batch_size} 筆")
         
+        # 🔥 早停機制：追蹤前一個批次的準確率
+        previous_accuracy = None
+        if 'baseline' in self.results:
+            previous_accuracy = self.results['baseline'].get('accuracy', 0.0)
+            logger.info(f"📊 基準線準確率：{previous_accuracy:.1f}%（將用於早停判斷）")
+        
         for batch_idx, batch_cases in enumerate(batches, 1):
             logger.info(f"\n{'='*80}")
             logger.info(f"🔄 Batch {batch_idx} / {len(batches)}")
@@ -516,17 +737,52 @@ class ProgressiveBatchEvaluator:
                 'repetition_rate': repetition_rate
             })
             
+            current_accuracy = batch_results['accuracy']
             logger.info(f"📊 Batch {batch_idx} 結果：")
-            logger.info(f"   準確率：{batch_results['accuracy']:.1f}%")
+            logger.info(f"   準確率：{current_accuracy:.1f}%")
             logger.info(f"   F1-Score：{batch_results['f1_score']:.3f}")
             logger.info(f"   平均信心度：{batch_results['avg_confidence']:.2f}")
             logger.info(f"   信心度=0的比例：{batch_results['zero_confidence_ratio']:.1f}%")
             logger.info(f"   處理耗時：{batch_duration:.2f}秒")
             logger.info(f"   不確定詞彙重複率：{repetition_rate:.1f}%")
             
-            learning_curve.append(batch_results)
+            # 🔥 早停機制：檢查準確率是否下降（在學習前檢查）
+            # 設定閾值：只有當準確率下降超過 10% 時才觸發早停（避免因數據分布偏移而過早停止）
+            early_stop_threshold = 10.0  # 準確率下降超過 10% 才觸發早停
             
-            # 針對失敗案例進行學習
+            if previous_accuracy is not None:
+                accuracy_drop = previous_accuracy - current_accuracy
+                if accuracy_drop > early_stop_threshold:
+                    logger.warning(f"⚠️  準確率大幅下降：Batch {batch_idx} ({current_accuracy:.1f}%) < 前一批次 ({previous_accuracy:.1f}%)，下降 {accuracy_drop:.1f}%")
+                    logger.warning(f"🛑 觸發早停機制：停止學習以避免性能退化（閾值：{early_stop_threshold}%）")
+                    logger.warning(f"📊 已完成 {batch_idx - 1} 個批次，最後有效批次準確率：{previous_accuracy:.1f}%")
+                    # 記錄早停信息
+                    self.checkpoints['early_stopped'] = {
+                        'stopped_at_batch': batch_idx,
+                        'previous_accuracy': previous_accuracy,
+                        'current_accuracy': current_accuracy,
+                        'accuracy_drop': accuracy_drop,
+                        'threshold': early_stop_threshold,
+                        'reason': f'準確率下降超過閾值 {early_stop_threshold}%'
+                    }
+                    # 仍然將當前結果加入學習曲線（用於報告），但不進行學習
+                    learning_curve.append(batch_results)
+                    break  # 🔥 早停：跳出循環，不進行學習
+                elif accuracy_drop > 0:
+                    # 準確率有小幅下降（< 10%），記錄警告但繼續學習
+                    logger.warning(f"⚠️  準確率小幅下降：Batch {batch_idx} ({current_accuracy:.1f}%) < 前一批次 ({previous_accuracy:.1f}%)，下降 {accuracy_drop:.1f}%（未達早停閾值 {early_stop_threshold}%，繼續學習）")
+                    learning_curve.append(batch_results)
+                    previous_accuracy = current_accuracy  # 更新前一個批次的準確率
+                else:
+                    logger.info(f"✅ 準確率維持或提升：Batch {batch_idx} ({current_accuracy:.1f}%) >= 前一批次 ({previous_accuracy:.1f}%)")
+                    learning_curve.append(batch_results)
+                    previous_accuracy = current_accuracy  # 更新前一個批次的準確率
+            else:
+                # 第一個批次，沒有前一個批次可比較
+                learning_curve.append(batch_results)
+                previous_accuracy = current_accuracy  # 更新前一個批次的準確率
+            
+            # 針對失敗案例進行學習（只有在準確率沒有下降時才學習）
             logger.info(f"\n🔬 Step 2: 針對Batch {batch_idx}的失敗案例進行學習...")
             logger.info(f"   提取條件：錯誤案例 OR 信心度=0的案例")
             logger.info(f"   使用已有的結果 CSV（跳過重複分類）")
@@ -556,13 +812,14 @@ class ProgressiveBatchEvaluator:
         
         holdout_csv = self.create_batch_csv(holdout_cases, "holdout_test")
         
-        # 對比三種配置
+        # 🔥 V34.0：對比三種配置
+        # 注意：dynamic_rag 現在已經包含 Golden RAG（在學習曲線完成後已合併）
         configs = [
             {'name': 'no_rag', 'use_rag': False, 'use_golden_rag': False, 'desc': '純模型 (No RAG)'},
             {'name': 'static_rag', 'use_rag': False, 'use_golden_rag': True, 
-             'golden_collection': 'political_stance_golden_knowledge_bge_m3', 'desc': '靜態RAG'},
+             'golden_collection': 'political_stance_golden_knowledge_bge_m3', 'desc': '靜態RAG (僅 Golden RAG)'},
             {'name': 'dynamic_rag', 'use_rag': False, 'use_golden_rag': True,
-             'golden_collection': self.collection_name, 'desc': '動態RAG（經過學習）'}
+             'golden_collection': self.collection_name, 'desc': '動態RAG（學習後 + Golden RAG 合併）'}
         ]
         
         generalization_results = {}
@@ -663,13 +920,14 @@ class ProgressiveBatchEvaluator:
             logger.info(f"   此名稱將用於後續所有批次，確保知識累積")
         else:
             # 後續批次：使用Batch 0創建的collection名稱，實現累積學習
+            # 🔥 學習階段不需要 Golden RAG，只需要使用累積學習的 collection
             logger.info(f"🔄 Batch {batch_id}：使用collection '{self.collection_name}' 進行累積學習")
             orchestrator = MultiAgentOrchestrator(
                 target=self.target,
                 positive_party=self.positive_party,
                 negative_party=self.negative_party,
                 max_iterations=1,
-                use_golden_rag=True,
+                use_golden_rag=False,  # 🔥 學習階段不需要 Golden RAG，只在最後泛化測試時才需要
                 start_from_scratch=False,  # 🔥 使用現有collection，不創建新的
                 agent_c_use_local=True,
                 agent_b_use_local=True  # 🔥 Agent B 也使用本地模型
@@ -685,16 +943,22 @@ class ProgressiveBatchEvaluator:
             orchestrator.chroma_client = chromadb.PersistentClient(path=str(collection_rag_path))
             logger.info(f"   ✅ 重新初始化 ChromaDB 客戶端，路徑：{collection_rag_path}")
             
+            # 🔥 初始化 ModelTester，使用累積學習的 collection（不是 Golden RAG）
             orchestrator.tester = ModelTester(
                 target=self.target,
                 positive_party=self.positive_party,
                 negative_party=self.negative_party,
                 use_rag=False,
-                use_golden_rag=True,
-                golden_rag_collection_name=self.collection_name,
+                use_golden_rag=True,  # 使用 golden_rag 模式，但指向累積學習的 collection
+                golden_rag_collection_name=self.collection_name,  # 使用 Batch 0 創建的 collection
                 create_if_not_exists=False
             )
-            orchestrator.agent_a = orchestrator.agent_a.__class__(orchestrator.tester)
+            # 🔥 如果 agent_a 為 None（學習模式），則初始化它
+            if orchestrator.agent_a is None:
+                from backend.analytics.scripts.multi_agent_orchestrator import AgentA_Classifier
+                orchestrator.agent_a = AgentA_Classifier(orchestrator.tester)
+            else:
+                orchestrator.agent_a = orchestrator.agent_a.__class__(orchestrator.tester)
             # 🔥 確保 tester 的 collection 已載入（供 _import_rag_entries 使用）
             if hasattr(orchestrator.tester, 'golden_rag_collection') and orchestrator.tester.golden_rag_collection:
                 logger.info(f"   ✅ ModelTester collection 已載入：{self.collection_name}")
@@ -750,26 +1014,15 @@ class ProgressiveBatchEvaluator:
                     logger.warning(f"      ⚠️  未能生成 RAG 條目（可能 API 失敗）")
         
         # 🔥 任務 B：處理邏輯類任務（邏輯失效，案例學習）
+        # 🔥 V34.0 Lite：邏輯補丁功能已徹底禁用，RAG 只存儲字典格式
         if logic_tasks:
-            logger.info("📝 Step 4B: Agent C 處理邏輯類任務（案例學習）...")
-            logger.info(f"   處理 {min(len(logic_tasks), 10)} 個邏輯類任務")
-            
-            for idx, task in enumerate(logic_tasks[:10], 1):  # 限制處理數量
-                case = task.get('case', {})
-                message = case.get('message', '')[:50]
-                logger.info(f"   [{idx}/{min(len(logic_tasks), 10)}] 處理案例：{message}...")
-                
-                entry = orchestrator.agent_c.synthesize_case_example(
-                    task, orchestrator.target, orchestrator.positive_party, orchestrator.negative_party
-                )
-                
-                if entry:
-                    new_rag_entries.append(entry)
-                    logger.info(f"      ✅ 成功生成案例類 RAG 條目（CORRECT_EXAMPLE）")
-                else:
-                    logger.warning(f"      ⚠️  未能生成案例 RAG 條目")
+            logger.warning(f"⚠️  檢測到 {len(logic_tasks)} 個邏輯類任務，但 V34.0 Lite 架構已禁用邏輯補丁功能")
+            logger.warning(f"   跳過邏輯類任務處理（邏輯判斷完全交給 Agent A 的 Prompt 公式）")
+            # 不再處理邏輯類任務，直接跳過
+        else:
+            logger.info(f"   ✅ 無邏輯類任務（V34.0 Lite 架構：只處理知識類任務）")
         
-        logger.info(f"   總共生成 {len(new_rag_entries)} 個 RAG 條目（知識類 + 案例類）")
+        logger.info(f"   總共生成 {len(new_rag_entries)} 個 RAG 條目（知識類，V34.0 Lite 架構只存儲字典格式）")
         
         if not new_rag_entries:
             logger.warning("⚠️  未生成新的 RAG 條目")
@@ -947,6 +1200,12 @@ class ProgressiveBatchEvaluator:
             all_keywords = []
             
             for doc in all_data.get('documents', []):
+                # 🔥 V34.0：格式0: 【字典】關鍵字 -> 翻譯結果（極簡版）
+                match0 = re.search(r'【字典】([^->]+)', doc)
+                if match0:
+                    keyword_str = match0.group(1).strip()
+                    all_keywords.append(keyword_str)
+                
                 # 格式1: 【術語】關鍵字1、關鍵字2 |【對象】...
                 match1 = re.search(r'【術語】([^|]+)', doc)
                 if match1:
@@ -1008,6 +1267,50 @@ class ProgressiveBatchEvaluator:
             'cost_gain_ratio': cost_gain_ratio,
             'interpretation': f"以增加 {token_increase_ratio:.1f}% 的Token成本，換取了 {accuracy_gain:.1f}% 的準確率提升"
         }
+    
+    def _calculate_rag_retrieval_precision(self, results_csv: str) -> Dict[str, Any]:
+        """
+        計算 RAG 字典的「命中率」與「有效率」
+        
+        🔥 V34.0：判斷 RAG 是否「有用」
+        """
+        total_rag_triggered = 0
+        useful_cases = 0
+        
+        try:
+            with open(results_csv, 'r', encoding='utf-8-sig') as f:
+                reader = csv.DictReader(f)
+                for row in reader:
+                    rag_content = row.get('RAG內容摘要', '') or row.get('GoldenRAG案例1_內容', '')
+                    prediction = row.get('預測標籤', '')
+                    truth = row.get('預期標籤', '') or row.get('正確標籤', '') or row.get('人工修正後情感標籤', '')
+                    
+                    # 🔥 檢查是否有抓到字典（V34.0 格式）或舊格式（用於診斷）
+                    has_dict = '【字典】' in rag_content or '- **' in rag_content
+                    has_old_format = '【邏輯判例】' in rag_content
+                    
+                    if has_dict:
+                        # 新格式（字典）：正常計數
+                        total_rag_triggered += 1
+                        if prediction == truth:
+                            useful_cases += 1
+                    elif has_old_format:
+                        # 舊格式（邏輯判例）：記錄但不計入有效檢索（V34.0 不使用此格式）
+                        # 這表示 RAG 知識庫中還有舊格式的條目，需要清理
+                        logger.debug(f"⚠️  檢測到舊格式【邏輯判例】在 RAG 知識庫中：{rag_content[:50]}...")
+                            
+            return {
+                "total_retrievals": total_rag_triggered,
+                "useful_retrievals": useful_cases,
+                "precision": (useful_cases / total_rag_triggered * 100) if total_rag_triggered > 0 else 0.0
+            }
+        except Exception as e:
+            logger.warning(f"⚠️  計算 RAG 利用正確率失敗: {e}")
+            return {
+                "total_retrievals": 0,
+                "useful_retrievals": 0,
+                "precision": 0.0
+            }
     
     def _get_latest_results_csv(self) -> str:
         """
@@ -1085,6 +1388,9 @@ class ProgressiveBatchEvaluator:
             
             f1_score = accuracy / 100.0
             
+            # 🔥 V33.0：計算 RAG 利用正確率
+            rag_precision = self._calculate_rag_retrieval_precision(csv_path)
+            
             return {
                 'batch_name': batch_name,
                 'accuracy': accuracy,
@@ -1092,7 +1398,8 @@ class ProgressiveBatchEvaluator:
                 'avg_confidence': avg_confidence,
                 'zero_confidence_ratio': zero_confidence_ratio,
                 'total_cases': total_cases,
-                'correct': correct
+                'correct': correct,
+                'rag_retrieval_precision': rag_precision  # 🔥 V33.0：新增 RAG 利用正確率
             }
         except Exception as e:
             logger.error(f"❌ 分析結果失敗: {e}")
@@ -1136,6 +1443,11 @@ class ProgressiveBatchEvaluator:
         
         # 添加知識分佈熱點
         report['knowledge_heatmap'] = self.checkpoints.get('knowledge_distribution', {})
+        
+        # 🔥 添加早停信息
+        if 'early_stopped' in self.checkpoints:
+            report['early_stopping'] = self.checkpoints['early_stopped']
+            logger.info("📊 報告包含早停信息：學習過程因準確率下降而提前終止")
         
         # 添加成本增益分析（如果有token成本數據）
         if len(self.results['learning_curve']) > 0 and self.checkpoints.get('token_costs'):
@@ -1279,6 +1591,7 @@ def main():
     logger.info(f"   - 學習批次：{args.batch_size} × {args.num_batches} = {args.batch_size * args.num_batches} 筆")
     logger.info(f"   - 盲測集：{args.holdout_size} 筆")
     logger.info(f"   - 總需求：{args.baseline_size + args.batch_size * args.num_batches + args.holdout_size} 筆")
+    logger.info(f"   - 🔥 自動合併 Golden RAG：是（學習曲線完成後自動合併）")
     logger.info("=" * 80)
     logger.info("")
     logger.info("📋 執行流程說明：")
@@ -1340,7 +1653,15 @@ def main():
     remaining_cases = all_cases[args.baseline_size:]
     learning_curve = evaluator.run_learning_curve(remaining_cases)
     
-    # 第三階段：泛化測試
+    # 🔥 V34.0：在學習曲線完成後，自動合併 Golden RAG 到同一個 collection
+    logger.info("=" * 80)
+    logger.info("🔄 學習曲線完成，開始合併 Golden RAG...")
+    logger.info("=" * 80)
+    evaluator._merge_golden_rag_to_collection(evaluator.collection_name)
+    logger.info("✅ Golden RAG 合併完成，將使用合併後的 collection 進行泛化測試")
+    logger.info("=" * 80)
+    
+    # 第三階段：泛化測試（使用合併後的 collection）
     holdout_start = args.baseline_size + args.batch_size * args.num_batches
     holdout_cases = all_cases[holdout_start:holdout_start + args.holdout_size]
     generalization_results = evaluator.run_generalization_test(holdout_cases)

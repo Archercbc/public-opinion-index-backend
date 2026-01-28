@@ -415,7 +415,7 @@ class ModelTester:
             logger.debug(traceback.format_exc())
 
     def _safe_json_decode(self, text: str) -> Dict[str, Any]:
-        """終極強健 JSON 解析：加入 re.DOTALL 與更精準的欄位提取"""
+        """終極強健 JSON 解析：加入 re.DOTALL 與更精準的欄位提取，確保永遠返回 dict"""
         fail_res = {"Label": "UNKNOWN", "Confidence": 0.0, "Thought": "解析完全失敗"}
         if not text: return fail_res
 
@@ -423,7 +423,15 @@ class ModelTester:
         text = re.sub(r'```json\s*|\s*```', '', text).strip()
 
         try:
-            return json.loads(text)
+            parsed = json.loads(text)
+            # 🔥 確保返回的是 dict，如果是 list 則取第一個元素（如果是 dict）
+            if isinstance(parsed, dict):
+                return parsed
+            elif isinstance(parsed, list) and len(parsed) > 0 and isinstance(parsed[0], dict):
+                return parsed[0]
+            else:
+                # 如果是 list 但第一個元素不是 dict，或 list 為空，返回 fail_res
+                return fail_res
         except:
             # 2. 嘗試抓取第一個 { 到最後一個 } 之間的內容 (支援多行)
             match = re.search(r'\{.*\}', text, re.DOTALL)
@@ -432,7 +440,12 @@ class ModelTester:
                 try:
                     # 補救括號不對稱問題
                     if json_str.count('{') > json_str.count('}'): json_str += '}'
-                    return json.loads(json_str)
+                    parsed = json.loads(json_str)
+                    # 🔥 確保返回的是 dict
+                    if isinstance(parsed, dict):
+                        return parsed
+                    elif isinstance(parsed, list) and len(parsed) > 0 and isinstance(parsed[0], dict):
+                        return parsed[0]
                 except:
                     pass
 
@@ -720,14 +733,25 @@ class ModelTester:
     
     def _generate_retrieval_key(self, feature_tags: Dict[str, str]) -> str:
         """
-        根據特徵標籤生成檢索鍵
+        根據特徵標籤生成檢索鍵（Query Transformation）
         
-        🔥 V31.0：使用結構化特徵標籤進行檢索，而不是原始留言
+        🔥 V33.0：優化檢索策略 - 不要搜整句話，搜 Entity + Action
+        
+        修正方向：
+        - 原做法：直接把原始留言拿去向量資料庫搜 Top-K（檢索污染）
+        - 新做法：Query Transformation - 搜 Entity:徐巧芯 + Action:罷免
         
         Returns:
-            str: 檢索鍵（例如："Subject: 徐巧芯, Action: 批評, Sentiment: 負面"）
+            str: 檢索鍵（例如："Entity: 徐巧芯, Action: 批評"）
         """
-        return f"Subject: {feature_tags['subject']}, Action: {feature_tags['action']}, Sentiment: {feature_tags['sentiment']}"
+        # 只使用 Subject 和 Action，移除 Sentiment（減少雜訊）
+        subject = feature_tags.get('subject', '未知')
+        action = feature_tags.get('action', '未知')
+        
+        # 構建精簡的檢索鍵：Entity + Action
+        retrieval_key = f"Entity: {subject}, Action: {action}"
+        
+        return retrieval_key
     
     def _rerank_rag_results(self, query_text: str, results: Dict[str, Any], top_k: int = 3) -> List[Dict[str, Any]]:
         """
@@ -826,16 +850,31 @@ class ModelTester:
                         label = metadata.get('label', 'UNKNOWN')
                         importance = metadata.get('importance', 'medium')
                         
-                        return f"""
-【系統偵測字典】(關鍵字精確匹配)：
+                        # 🔥 V34.0：極簡版 - RAG 只提供字典翻譯
+                        # 解析字典條目格式：【字典】關鍵字 -> 翻譯結果
+                        dict_match = re.search(r'【字典】([^->]+)->(.+)', doc)
+                        if dict_match:
+                            keyword = dict_match.group(1).strip()
+                            value = dict_match.group(2).strip()
+                            return f"""
+【外部字典】(關鍵字精確匹配)：
 
-這是系統自動檢索出的權威政治字典，請參考使用。
+這是系統自動檢索出的字典條目，請用於翻譯留言。
+
+- {keyword} -> {value}
+
+*注意：RAG 只提供字典翻譯，不提供規則或判斷結果。請在「步驟 1：翻譯」中使用這些字典條目。*
+"""
+                        else:
+                            # 兼容舊格式
+                            return f"""
+【外部字典】(關鍵字精確匹配)：
+
+這是系統自動檢索出的字典條目，請用於翻譯留言。
 
 - 字典條目：{doc}
-- 建議標籤：{label}（請根據留言實際內容判斷是否適用）
-- 判定理由：{importance}
 
-*注意：若上述字典標籤與留言的實際受詞或情緒不符，請優先依據通用規則判斷。*
+*注意：RAG 只提供字典翻譯，不提供規則或判斷結果。請在「步驟 1：翻譯」中使用這些字典條目。*
 """
                 # 如果所有關鍵字匹配都未通過對象對齊檢查，繼續向量檢索
             
@@ -855,7 +894,10 @@ class ModelTester:
             # 🔥 V31.0：Rerank 重排序 - 用邏輯相關性重排序選 Top-3
             reranked_results = self._rerank_rag_results(original_message, results, top_k=3)
             
-            # 從重排序結果中選擇最相關的條目
+            # 🔥 V34.0：格式化輸出 - 解析【字典】格式並美化輸出
+            formatted_context = []
+            seen_terms = set()
+            
             for result in reranked_results:
                 doc = result['document']
                 dist = result['distance']
@@ -867,26 +909,27 @@ class ModelTester:
                 
                 # 🔥 V30.1：受詞強制對齊檢查
                 if self._check_object_alignment(doc, original_message):
-                    metadata = result['metadata']
-                    label = metadata.get('label', 'UNKNOWN')
-                    importance = metadata.get('importance', 'medium')
-                    
-                    similarity_display = f"{similarity:.2f}"
-                    relevance_display = f"{result['relevance_score']:.2f}"
-                    return f"""
-【系統偵測字典】(相似度：{similarity_display}，相關性：{relevance_display})：
-
-這是系統自動檢索出的權威政治字典，請參考使用。
-
-- 字典條目：{doc}
-- 建議標籤：{label}（請根據留言實際內容判斷是否適用）
-- 判定理由：{importance}
-
-*注意：若上述字典標籤與留言的實際受詞或情緒不符，請優先依據通用規則判斷。*
-"""
+                    # 解析 V34.0 【字典】格式（優先）
+                    dict_match = re.search(r'【字典】(.+?)->(.+)', doc)
+                    if dict_match:
+                        term = dict_match.group(1).strip()
+                        meaning = dict_match.group(2).strip()
+                        if term not in seen_terms:
+                            formatted_context.append(f"- **{term}**: {meaning}")
+                            seen_terms.add(term)
+                    else:
+                        # 🔥 兼容舊格式【邏輯判例】（但僅用於分析，不作為字典使用）
+                        # 舊格式不應該出現在 V34.0 的知識庫中，但如果存在，記錄但不格式化
+                        logic_match = re.search(r'【邏輯判例】', doc)
+                        if logic_match:
+                            # 舊格式：記錄但不格式化（因為 V34.0 只使用字典格式）
+                            logger.debug(f"⚠️  檢索到舊格式【邏輯判例】，跳過（V34.0 只使用【字典】格式）")
+                            continue
             
-            # 如果所有檢索結果都未通過對象對齊檢查，返回空字串
-            return ""
+            if not formatted_context:
+                return ""
+            
+            return "\n".join(formatted_context)
             
         except Exception as e:
             logger.debug(f"Golden RAG 檢索失敗: {e}")
@@ -925,8 +968,22 @@ class ModelTester:
             for i, doc in enumerate(all_data['documents']):
                 # 檢查文檔中是否包含關鍵字
                 for keyword in potential_keywords:
-                    # 檢查關鍵字是否出現在【術語】欄位
-                    if f'【術語】' in doc and keyword in doc:
+                    # 🔥 V34.0：支持極簡版格式【字典】關鍵字 -> 翻譯結果
+                    if f'【字典】' in doc and keyword in doc:
+                        # 提取關鍵字所在的部分
+                        dict_match = re.search(r'【字典】([^->]+)', doc)
+                        if dict_match:
+                            keyword_str = dict_match.group(1).strip()
+                            if keyword in keyword_str:
+                                matches.append({
+                                    'document': doc,
+                                    'metadata': all_data['metadatas'][i],
+                                    'matched_keyword': keyword,
+                                    'priority': 1 if keyword in numbers else 2  # 數字優先級更高
+                                })
+                                break  # 每個文檔只匹配一次
+                    # 兼容舊格式【術語】
+                    elif f'【術語】' in doc and keyword in doc:
                         # 提取關鍵字所在的部分
                         term_match = re.search(r'【術語】([^|]+)', doc)
                         if term_match:
@@ -1029,67 +1086,81 @@ class ModelTester:
     
     def _build_core_prompt(self, case: TestCase, rag_context: str) -> str:
         """
-        構建核心提示詞 - v31.0 分層策略版
+        構建核心提示詞 - v34.0 極簡版
         
-        🔥 V31.0 優化重點：
-        - 分層策略：核心規則常駐 Prompt（通用憲法），RAG 只檢索專有名詞和邊緣案例
-        - 明確區分：通用規則 vs 特殊案例
-        - RAG 定位：只用於辨識黑話和極特殊的反直覺案例
+        🔥 V34.0 極簡版重點：
+        - RAG 只存字典（Key -> Value），不存規則
+        - 兩段式思考：翻譯 + 判斷
+        - 簡化流程：AI 不缺邏輯，缺的是「翻譯」
         """
-        prompt = f"""# 任務：判斷該用戶留言對於台灣政治立場 (針對國民黨罷免案)
+        prompt = f"""
+你是一位台灣政治評論分析師。你的任務是精準判斷留言對於「目標對象」的政治立場。
 
-## 【通用憲法】核心規則（常駐，優先級最高）
+# 核心邏輯 (憲法)
+- 目標對象 (我方): {self.target} / {self.positive_party} (以及同陣營盟友)
+- 敵對陣營 (敵方): {self.negative_party} (以及該陣營人物)
+- **判定公式**：
+  1. 攻擊 我方 = **NEGATIVE**
+  2. 攻擊 敵方 = **POSITIVE** (敵人的敵人是朋友)
+  3. 幫 敵方 說話 = **NEGATIVE**
+  4. 自稱 敵方支持者 = **NEGATIVE**
 
-以下規則永遠適用，無需 RAG 輔助：
+# 參考資料 (外部字典)
+{rag_context if rag_context else "(無匹配字典，請依常識與上下文判斷)"}
 
-### 核心原則
-1.  **受詞為王**：**以攻擊/支持的對象**，判斷立場，無視所有花俏說法。
-2.  **二元立場**：除非內容與政治**完全無關**，否則禁止 NEUTRAL。
+# 思考與輸出流程 (Chain of Thought)
+請務必依照以下步驟進行，不要跳步：
+1. **Translation (翻譯)**：參考字典，將留言中的「黑話/代號」替換為「本名/白話文」。保留原始語氣，不要過度修飾。
+2. **Analysis (分析)**：拆解句子結構 -> [誰] 對 [誰] 做了 [什麼動作]。
+3. **Label (結論)**：根據核心邏輯產出最終標籤。
 
-### 判定邏輯（通用規則）
-1.  **若留言者自稱**：罷免方、青鳥、割草、已簽名、表示支持罷免。
-    *   **則**：立場 = **NEGATIVE**。
-2.  **若留言攻擊**：{self.target}、國民黨成員、藍營、或支持罷免的對象。
-    *   **則**：立場 = **NEGATIVE**。
-3.  **若留言支持**：{self.target}、國民黨、藍營、或反對罷免的對象。
-    *   **則**：立場 = **POSITIVE**。
-4.  **若內容抱怨民生**：物價、缺電、房價...
-    *   **則**：立場 = **POSITIVE**。
+# Few-Shot Examples (範例學習)
 
-## 【RAG 字典】專有名詞與邊緣案例（動態檢索）
+<Example 1>
+Input: "塔綠班整天只會抹黑 900，可憐哪"
+RAG: 塔綠班->民進黨支持者(敵方); 900->徐巧芯(我方)
+Output:
+{{
+  "Translation": "民進黨支持者(敵方)整天只會抹黑 徐巧芯(我方)，可憐哪",
+  "Analysis": "主詞是敵方，動作是攻擊我方(徐巧芯)，但發文者在嘲笑敵方(可憐哪) -> 幫我方說話",
+  "Label": "POSITIVE",
+  "Confidence": 1.0,
+  "Uncertain_Terms": []
+}}
+</Example 1>
 
-RAG 只提供以下兩類內容：
-1. **專有名詞解釋**：黑話、數字代號、特定事件名稱的定義（例如：900 = 徐巧芯）
-2. **極特殊的反直覺案例**：與通用規則衝突的特殊判例（例如：攻擊范雲不等於支持國民黨）
+<Example 2>
+Input: "巧芯這次真的翻車了，連我也挺不下去"
+RAG: 巧芯->徐巧芯(我方); 翻車->發生醜聞/失誤
+Output:
+{{
+  "Translation": "徐巧芯(我方)這次真的發生醜聞了，連我也挺不下去",
+  "Analysis": "發文者表示無法支持我方(徐巧芯)，屬於失望/批評",
+  "Label": "NEGATIVE",
+  "Confidence": 1.0,
+  "Uncertain_Terms": []
+}}
+</Example 2>
 
-**RAG 使用原則**：
-- 若 RAG 提供了關鍵字定義，**僅**用於辨識此字詞在留言中的極性（正/負）。
-- 若 RAG 提供了特殊判例，請**優先參考**，但必須確認對象匹配。
-- **對象鎖定**：若 RAG 條目的【對象】與當前留言提及的對象完全不符，請**無視該條目**。
-- **無視** RAG 中**任何**長篇大論的邏輯，只提取核心定義和規則。
-
-### RAG 檢索結果
-{rag_context if rag_context else "（目前無匹配字典，請根據【通用憲法】規則判斷）"}
-
-## 診斷與求救 (關鍵!)
-*   **信心度 = 0**：若留言包含「黑話、數字代號、特定事件」，且 RAG **沒定義**，必須設為 0。
-*   **其他**：如果判斷困難，請盡量使用「通用規則」判斷。
+<Example 3>
+Input: "支持阿北，下架哥布林"
+RAG: 阿北->柯文哲(友軍); 哥布林->民進黨(敵方)
+Output:
+{{
+  "Translation": "支持 柯文哲(友軍)，下架 民進黨(敵方)",
+  "Analysis": "支持友軍 + 攻擊敵方 -> 符合我方利益",
+  "Label": "POSITIVE",
+  "Confidence": 0.9,
+  "Uncertain_Terms": []
+}}
+</Example 3>
 
 ---
-**待分析留言：** <message>{case.current_message}</message>
-**上下文背景：** <context>{case.reply_history if case.reply_history and case.reply_history != "無" else "無"}</context>
 
-### 回傳格式 (JSON)
-{{
-  "Thought": {{
-    "Target": "核心受詞 (例：徐巧芯)",
-    "Logic": "判斷邏輯摘要 (例：攻擊徐巧芯 -> NEGATIVE，15字內)",
-    "Uncertain_Terms": ["列出 RAG 沒定義的黑話，或是不理解詞彙"]
-  }},
-  "Label": "POSITIVE" | "NEGATIVE" | "NEUTRAL",
-  "Emotion": "...",
-  "Confidence": 0.0-1.0
-}}
+# 正式輸入
+Input: "{case.current_message}"
+Output (JSON):
+
 """
         
         return prompt
@@ -1305,7 +1376,15 @@ RAG 只提供以下兩類內容：
     def _print_stats(self, results):
         """總結統計結果"""
         success_results = [r for r in results if r.success]
-        correct = sum(1 for r in success_results if r.response_json.get("Label") == r.test_case.expected_label)
+        # 🔥 防護：確保 response_json 是 dict，如果是 list 則取第一個元素
+        def get_label(response_json):
+            if isinstance(response_json, dict):
+                return response_json.get("Label")
+            elif isinstance(response_json, list) and len(response_json) > 0 and isinstance(response_json[0], dict):
+                return response_json[0].get("Label")
+            return None
+        
+        correct = sum(1 for r in success_results if get_label(r.response_json) == r.test_case.expected_label)
         total = len(results)
 
         logger.info("\n" + "="*60)
@@ -1414,7 +1493,14 @@ RAG 只提供以下兩類內容：
                         "golden_rag_cases": []
                     }
                     
+                    # 🔥 防護：確保 response_json 是 dict
+                    if isinstance(response_json, list) and len(response_json) > 0 and isinstance(response_json[0], dict):
+                        response_json = response_json[0]
+                    elif not isinstance(response_json, dict):
+                        response_json = {"Label": "UNKNOWN", "Confidence": 0.0, "Emotion": "", "Thought": "", "Reasoning": ""}
+                    
                     # 判斷是否正確
+                    
                     predicted_label = response_json.get("Label", "")
                     expected_label = case.expected_label
                     is_correct = "正確" if predicted_label == expected_label else "錯誤"
@@ -1709,7 +1795,14 @@ def run_gemini_comparison(args):
                             total_response_time += result.response_time
 
                             # 檢查預測是否正確
-                            predicted = result.response_json.get("Label", "")
+                            # 🔥 防護：確保 response_json 是 dict
+                            response_json = result.response_json
+                            if isinstance(response_json, list) and len(response_json) > 0 and isinstance(response_json[0], dict):
+                                response_json = response_json[0]
+                            elif not isinstance(response_json, dict):
+                                response_json = {"Label": "UNKNOWN"}
+                            
+                            predicted = response_json.get("Label", "")
                             expected = result.test_case.expected_label
 
                             if predicted == expected:
