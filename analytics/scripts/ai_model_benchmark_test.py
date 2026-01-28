@@ -468,8 +468,13 @@ class ModelTester:
             rag_context = self._retrieve_training_rag(case.current_message)
         
         # 1.2 檢索 Golden RAG（規則知識庫）- 優先級最高
+        # 🔥 V31.0：使用特徵標籤進行檢索（優化檢索鍵）
         if self.use_golden_rag and self.golden_rag_collection:
-            golden_context = self._retrieve_golden_rag(case.current_message)
+            # 生成特徵標籤（Subject, Action, Sentiment）
+            feature_tags = self._extract_feature_tags(case.current_message)
+            # 使用特徵標籤進行檢索（而不是原始留言）
+            retrieval_key = self._generate_retrieval_key(feature_tags)
+            golden_context = self._retrieve_golden_rag(retrieval_key, original_message=case.current_message)
             if golden_context:
                 # Golden RAG 命中時，清空一般 RAG（避免衝突）
                 rag_context = golden_context
@@ -665,17 +670,145 @@ class ModelTester:
         # 檢查是否有交集（至少有一個對象匹配）
         return bool(set(rag_objects) & set(message_objects))
     
-    def _retrieve_golden_rag(self, query_text: str) -> str:
+    def _extract_feature_tags(self, message: str) -> Dict[str, str]:
         """
-        檢索 Golden RAG（規則知識庫）- v30.1 受詞強制對齊版
+        從留言中提取特徵標籤（Subject, Action, Sentiment）
         
-        🔥 V30.1 優化重點：
-        - 混合檢索：關鍵字精確匹配 + 向量相似度
+        🔥 V31.0：優化檢索鍵 - 生成結構化特徵標籤，而不是用原始留言去搜
+        
+        Returns:
+            Dict[str, str]: {"subject": "...", "action": "...", "sentiment": "..."}
+        """
+        subject = "未知"
+        action = "未知"
+        sentiment = "未知"
+        
+        # 提取受詞（Subject）
+        objects = self._extract_objects_from_message(message)
+        if objects:
+            subject = "、".join(objects[:3])  # 最多取前3個
+        
+        # 提取動作（Action）
+        action_keywords = {
+            "攻擊": ["攻擊", "罵", "批評", "指責", "痛批", "痛罵", "譴責", "砲轟"],
+            "支持": ["支持", "讚", "讚美", "力挺", "聲援", "支持", "挺"],
+            "質疑": ["質疑", "懷疑", "問", "為什麼", "怎麼"],
+            "抱怨": ["抱怨", "不滿", "不爽", "討厭", "恨"]
+        }
+        
+        for action_type, keywords in action_keywords.items():
+            if any(kw in message for kw in keywords):
+                action = action_type
+                break
+        
+        # 提取情緒（Sentiment）
+        negative_keywords = ["爛", "垃圾", "無能", "廢物", "白癡", "智障", "誇張", "過分"]
+        positive_keywords = ["好", "棒", "讚", "優秀", "厲害", "支持"]
+        
+        if any(kw in message for kw in negative_keywords):
+            sentiment = "負面"
+        elif any(kw in message for kw in positive_keywords):
+            sentiment = "正面"
+        else:
+            sentiment = "中性"
+        
+        return {
+            "subject": subject,
+            "action": action,
+            "sentiment": sentiment
+        }
+    
+    def _generate_retrieval_key(self, feature_tags: Dict[str, str]) -> str:
+        """
+        根據特徵標籤生成檢索鍵
+        
+        🔥 V31.0：使用結構化特徵標籤進行檢索，而不是原始留言
+        
+        Returns:
+            str: 檢索鍵（例如："Subject: 徐巧芯, Action: 批評, Sentiment: 負面"）
+        """
+        return f"Subject: {feature_tags['subject']}, Action: {feature_tags['action']}, Sentiment: {feature_tags['sentiment']}"
+    
+    def _rerank_rag_results(self, query_text: str, results: Dict[str, Any], top_k: int = 3) -> List[Dict[str, Any]]:
+        """
+        Rerank RAG 檢索結果（Cross-Encoder 重排序）
+        
+        🔥 V31.0：引入 Rerank 機制 - 先用向量檢索抓回 Top-20，再用邏輯相關性重排序選 Top-3
+        
+        Args:
+            query_text: 原始查詢文本
+            results: ChromaDB 檢索結果
+            top_k: 最終返回的條目數量
+        
+        Returns:
+            List[Dict]: 重排序後的結果列表
+        """
+        if not results['documents'] or len(results['documents'][0]) == 0:
+            return []
+        
+        scored_results = []
+        
+        # 從原始留言中提取關鍵信息
+        query_objects = set(self._extract_objects_from_message(query_text))
+        query_keywords = set(re.findall(r'\d+|[a-zA-Z]+', query_text))  # 提取數字和英文關鍵字
+        
+        for idx in range(len(results['documents'][0])):
+            doc = results['documents'][0][idx]
+            metadata = results['metadatas'][0][idx]
+            dist = results['distances'][0][idx]
+            similarity = 1 - dist
+            
+            # 計算邏輯相關性分數
+            relevance_score = similarity  # 基礎分數：向量相似度
+            
+            # 對象匹配加分
+            doc_objects = set(self._extract_objects_from_message(doc))
+            if query_objects & doc_objects:  # 有交集
+                relevance_score += 0.2
+            
+            # 關鍵字匹配加分
+            doc_keywords = set(re.findall(r'\d+|[a-zA-Z]+', doc))
+            if query_keywords & doc_keywords:  # 有交集
+                relevance_score += 0.1
+            
+            # 重要性權重
+            importance = metadata.get('importance', 'medium')
+            if importance == 'high':
+                relevance_score += 0.1
+            elif importance == 'low':
+                relevance_score -= 0.1
+            
+            scored_results.append({
+                'document': doc,
+                'metadata': metadata,
+                'distance': dist,
+                'similarity': similarity,
+                'relevance_score': relevance_score,
+                'index': idx
+            })
+        
+        # 按相關性分數排序
+        scored_results.sort(key=lambda x: x['relevance_score'], reverse=True)
+        
+        # 返回 Top-K
+        return scored_results[:top_k]
+    
+    def _retrieve_golden_rag(self, query_text: str, original_message: str = None) -> str:
+        """
+        檢索 Golden RAG（規則知識庫）- v31.0 混合檢索與分層策略版
+        
+        🔥 V31.0 優化重點：
+        - 混合檢索：關鍵字精確匹配 + 向量相似度 + Rerank 重排序
         - 相似度門檻：45%+（更嚴格過濾）
         - 受詞強制對齊：檢查 RAG 條目的對象是否與留言的受詞匹配
-        - 對象鎖定：如果對象不符，直接丟棄該 RAG 條目
+        - Rerank 機制：Top-20 向量檢索 + 邏輯相關性重排序選 Top-3
+        - 優化檢索鍵：使用特徵標籤而不是原始留言
         """
         try:
+            # 如果沒有提供原始留言，使用查詢文本作為原始留言
+            if original_message is None:
+                original_message = query_text
+            
             # 清理查詢文本
             cleaned_query = self._clean_query_text(query_text)
             if not cleaned_query:
@@ -688,7 +821,7 @@ class ModelTester:
                 for match in keyword_matches:
                     doc = match['document']
                     # 🔥 V30.1：受詞強制對齊檢查
-                    if self._check_object_alignment(doc, query_text):
+                    if self._check_object_alignment(doc, original_message):
                         metadata = match['metadata']
                         label = metadata.get('label', 'UNKNOWN')
                         importance = metadata.get('importance', 'medium')
@@ -706,39 +839,42 @@ class ModelTester:
 """
                 # 如果所有關鍵字匹配都未通過對象對齊檢查，繼續向量檢索
             
-            # 🔥 V30.0：第二步 - 向量相似度檢索（關鍵字匹配失敗時使用）
-            # 限制檢索筆數：一次只給 2 條最相關的補丁
-            top_k = 2
+            # 🔥 V31.0：第二步 - 向量相似度檢索 + Rerank 重排序
+            # 先用向量檢索抓回 Top-20
+            top_k_initial = 20
             
             results = self.golden_rag_collection.query(
                 query_texts=[cleaned_query],
-                n_results=top_k,
+                n_results=top_k_initial,
                 include=['documents', 'metadatas', 'distances']
             )
             
             if not results['documents'] or len(results['documents'][0]) == 0:
                 return ""
             
-            # 🔥 V30.1：受詞強制對齊檢查
-            # 遍歷所有檢索結果，找到第一個通過對象對齊檢查的條目
-            for idx in range(len(results['documents'][0])):
-                doc = results['documents'][0][idx]
-                dist = results['distances'][0][idx]
-                similarity = 1 - dist
+            # 🔥 V31.0：Rerank 重排序 - 用邏輯相關性重排序選 Top-3
+            reranked_results = self._rerank_rag_results(original_message, results, top_k=3)
+            
+            # 從重排序結果中選擇最相關的條目
+            for result in reranked_results:
+                doc = result['document']
+                dist = result['distance']
+                similarity = result['similarity']
                 
                 # 🔥 V30.1：門檻收緊到 0.55（相似度 45%+），更嚴格過濾
                 if dist >= 0.55:  # 相似度低於 45%，過濾掉（嚴格過濾雜訊）
                     continue
                 
                 # 🔥 V30.1：受詞強制對齊檢查
-                if self._check_object_alignment(doc, query_text):
-                    metadata = results['metadatas'][0][idx]
+                if self._check_object_alignment(doc, original_message):
+                    metadata = result['metadata']
                     label = metadata.get('label', 'UNKNOWN')
                     importance = metadata.get('importance', 'medium')
                     
                     similarity_display = f"{similarity:.2f}"
+                    relevance_display = f"{result['relevance_score']:.2f}"
                     return f"""
-【系統偵測字典】(相似度：{similarity_display})：
+【系統偵測字典】(相似度：{similarity_display}，相關性：{relevance_display})：
 
 這是系統自動檢索出的權威政治字典，請參考使用。
 
@@ -893,21 +1029,24 @@ class ModelTester:
     
     def _build_core_prompt(self, case: TestCase, rag_context: str) -> str:
         """
-        構建核心提示詞 - v30.0 精簡核心邏輯版
+        構建核心提示詞 - v31.0 分層策略版
         
-        🔥 V30.0 優化重點：
-        - 精簡核心原則：RAG 輔助、受詞為王、二元立場
-        - 明確判定邏輯：5 條清晰規則
-        - RAG 運用重點：只用於辨識黑話，無視長篇大論
-        - 診斷與求救：明確信心度 = 0 的條件
+        🔥 V31.0 優化重點：
+        - 分層策略：核心規則常駐 Prompt（通用憲法），RAG 只檢索專有名詞和邊緣案例
+        - 明確區分：通用規則 vs 特殊案例
+        - RAG 定位：只用於辨識黑話和極特殊的反直覺案例
         """
         prompt = f"""# 任務：判斷該用戶留言對於台灣政治立場 (針對國民黨罷免案)
 
-1.  **RAG 輔助**：善用 RAG 字典，**只**用於辨識黑話與時事。
-2.  **受詞為王**：**以攻擊/支持的對象**，判斷立場，無視所有花俏說法。
-3.  **二元立場**：除非內容與政治**完全無關**，否則禁止 NEUTRAL。
+## 【通用憲法】核心規則（常駐，優先級最高）
 
-## 判定邏輯
+以下規則永遠適用，無需 RAG 輔助：
+
+### 核心原則
+1.  **受詞為王**：**以攻擊/支持的對象**，判斷立場，無視所有花俏說法。
+2.  **二元立場**：除非內容與政治**完全無關**，否則禁止 NEUTRAL。
+
+### 判定邏輯（通用規則）
 1.  **若留言者自稱**：罷免方、青鳥、割草、已簽名、表示支持罷免。
     *   **則**：立場 = **NEGATIVE**。
 2.  **若留言攻擊**：{self.target}、國民黨成員、藍營、或支持罷免的對象。
@@ -916,13 +1055,21 @@ class ModelTester:
     *   **則**：立場 = **POSITIVE**。
 4.  **若內容抱怨民生**：物價、缺電、房價...
     *   **則**：立場 = **POSITIVE**。
-5.  **RAG 運用 (重點!)**：
-    *   若 RAG 提供了關鍵字定義，例如 `900 = 徐巧芯`，**僅**用於辨識此字詞在留言中的極性（正/負）。
-    *   **無視** RAG 中**任何**長篇大論的邏輯。
-    *   **對象鎖定**：若 RAG 條目的【對象】與當前留言提及的對象完全不符，請**無視該條目**。
 
-## RAG 內容
-{rag_context if rag_context else "（目前無匹配字典，請根據通用規則判斷）"}
+## 【RAG 字典】專有名詞與邊緣案例（動態檢索）
+
+RAG 只提供以下兩類內容：
+1. **專有名詞解釋**：黑話、數字代號、特定事件名稱的定義（例如：900 = 徐巧芯）
+2. **極特殊的反直覺案例**：與通用規則衝突的特殊判例（例如：攻擊范雲不等於支持國民黨）
+
+**RAG 使用原則**：
+- 若 RAG 提供了關鍵字定義，**僅**用於辨識此字詞在留言中的極性（正/負）。
+- 若 RAG 提供了特殊判例，請**優先參考**，但必須確認對象匹配。
+- **對象鎖定**：若 RAG 條目的【對象】與當前留言提及的對象完全不符，請**無視該條目**。
+- **無視** RAG 中**任何**長篇大論的邏輯，只提取核心定義和規則。
+
+### RAG 檢索結果
+{rag_context if rag_context else "（目前無匹配字典，請根據【通用憲法】規則判斷）"}
 
 ## 診斷與求救 (關鍵!)
 *   **信心度 = 0**：若留言包含「黑話、數字代號、特定事件」，且 RAG **沒定義**，必須設為 0。
