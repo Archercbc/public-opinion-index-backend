@@ -77,4 +77,6 @@ api.json
 nul
 NUL
 
-*.csv
+
+/rag_memory
+/analytics/outputs/ai_benchmark/
