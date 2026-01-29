@@ -1,0 +1,13 @@
+=== Prompt Information ===
+Type: mc_variant
+Round: -1
+Beam Index: -1
+Timestamp: 20260124_210220
+Length: 5 characters
+
+=== Metadata ===
+variant_index: 0
+total_variants: 3
+
+=== Prompt Content ===
+` 和 `

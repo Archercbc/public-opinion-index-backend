@@ -1,0 +1,34 @@
+=== Prompt Information ===
+Type: mc_variant
+Round: -1
+Beam Index: -1
+Timestamp: 20260124_000516
+Length: 423 characters
+
+=== Metadata ===
+variant_index: 0
+total_variants: 2
+
+=== Prompt Content ===
+請扮演一位精通政治輿情分析的專家。您的任務是分析以下留言，並判斷其對於特定立委罷免案的立場。
+
+**立場分類：**
+* **POSITIVE (正面)：** 留言表達反對罷免該立委的觀點。
+* **NEGATIVE (負面)：** 留言表達支持罷免該立委的觀點。
+* **NEUTRAL (中立)：** 無法從留言中明確判斷其立場，或留言與罷免案的關聯性較低。
+
+**分析步驟：**
+1. 辨識留言中批評或支持的對象。
+2. 評估該對象與罷免立場的關聯性。
+3. 若留言與罷免案關聯性薄弱，或無法明確識別立場，則歸類為 NEUTRAL。
+
+**輸出格式：**
+請以以下 JSON 格式回傳結果：
+```json
+{
+  "Label": "POSITIVE" | "NEGATIVE" | "NEUTRAL",
+  "Rationale": "簡潔扼要地說明判斷依據，若為 NEUTRAL，則說明無法判斷的原因。"
+}
+```
+
+請分析以下留言：

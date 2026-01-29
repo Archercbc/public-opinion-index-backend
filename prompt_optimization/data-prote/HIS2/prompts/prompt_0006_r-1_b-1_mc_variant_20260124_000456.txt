@@ -1,0 +1,35 @@
+=== Prompt Information ===
+Type: mc_variant
+Round: -1
+Beam Index: -1
+Timestamp: 20260124_000456
+Length: 467 characters
+
+=== Metadata ===
+variant_index: 0
+total_variants: 2
+
+=== Prompt Content ===
+身為一位經驗豐富的政治輿情分析師，請針對以下留言進行立場分析，以判斷其對特定立委罷免案的態度。
+
+**立場界定：**
+*   **正面（POSITIVE）：** 反對罷免該立委。
+*   **負面（NEGATIVE）：** 支持罷免該立委。
+
+**分析準則：**
+1.  **明確表態：** 首先檢視留言是否明確表達對罷免案的支持或反對，並依此判斷。
+2.  **隱含立場：** 若無直接表態，則分析留言內容：
+    *   批評罷免行動者 = 傾向支持被罷免立委 = 反對罷免 (POSITIVE)
+    *   批評被罷免立委或其政黨 = 傾向支持罷免 (NEGATIVE)
+3.  **權重考量：** 明確表態的訊息優先於推論。若存在多重關聯，以與罷免案最直接的關聯性為判斷依據。
+
+**結果呈現：**
+請以 JSON 格式呈現分析結果：
+```json
+{
+  "Label": "POSITIVE" | "NEGATIVE",
+  "Rationale": "簡潔扼要地說明判斷依據"
+}
+```
+
+請開始分析以下留言:
