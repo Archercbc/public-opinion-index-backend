@@ -819,118 +819,74 @@ class ModelTester:
     
     def _retrieve_golden_rag(self, query_text: str, original_message: str = None) -> str:
         """
-        檢索 Golden RAG（規則知識庫）- v31.0 混合檢索與分層策略版
-        
-        🔥 V31.0 優化重點：
-        - 混合檢索：關鍵字精確匹配 + 向量相似度 + Rerank 重排序
-        - 相似度門檻：45%+（更嚴格過濾）
-        - 受詞強制對齊：檢查 RAG 條目的對象是否與留言的受詞匹配
-        - Rerank 機制：Top-20 向量檢索 + 邏輯相關性重排序選 Top-3
-        - 優化檢索鍵：使用特徵標籤而不是原始留言
+        檢索 Golden RAG（V34.0 Lite 強制命中版）
+
+        策略：
+        1. 關鍵字掃描（最優先）：若留言出現 RAG 字典的 Key，直接抓出，不看法向量分數。
+        2. 向量檢索（輔助）：關鍵字沒命中時，再使用向量相似度。
         """
         try:
-            # 如果沒有提供原始留言，使用查詢文本作為原始留言
             if original_message is None:
                 original_message = query_text
-            
-            # 清理查詢文本
-            cleaned_query = self._clean_query_text(query_text)
-            if not cleaned_query:
+
+            if not self.golden_rag_collection:
                 return ""
-            
-            # 🔥 V30.1：第一步 - 關鍵字精確匹配（優先級最高）+ 受詞強制對齊
-            keyword_matches = self._keyword_exact_match(cleaned_query)
-            if keyword_matches:
-                # 關鍵字匹配成功，檢查對象對齊
-                for match in keyword_matches:
-                    doc = match['document']
-                    # 🔥 V30.1：受詞強制對齊檢查
-                    if self._check_object_alignment(doc, original_message):
-                        metadata = match['metadata']
-                        label = metadata.get('label', 'UNKNOWN')
-                        importance = metadata.get('importance', 'medium')
-                        
-                        # 🔥 V34.0：極簡版 - RAG 只提供字典翻譯
-                        # 解析字典條目格式：【字典】關鍵字 -> 翻譯結果
-                        dict_match = re.search(r'【字典】([^->]+)->(.+)', doc)
-                        if dict_match:
-                            keyword = dict_match.group(1).strip()
-                            value = dict_match.group(2).strip()
-                            return f"""
-【外部字典】(關鍵字精確匹配)：
 
-這是系統自動檢索出的字典條目，請用於翻譯留言。
-
-- {keyword} -> {value}
-
-*注意：RAG 只提供字典翻譯，不提供規則或判斷結果。請在「步驟 1：翻譯」中使用這些字典條目。*
-"""
-                        else:
-                            # 兼容舊格式
-                            return f"""
-【外部字典】(關鍵字精確匹配)：
-
-這是系統自動檢索出的字典條目，請用於翻譯留言。
-
-- 字典條目：{doc}
-
-*注意：RAG 只提供字典翻譯，不提供規則或判斷結果。請在「步驟 1：翻譯」中使用這些字典條目。*
-"""
-                # 如果所有關鍵字匹配都未通過對象對齊檢查，繼續向量檢索
-            
-            # 🔥 V31.0：第二步 - 向量相似度檢索 + Rerank 重排序
-            # 先用向量檢索抓回 Top-20
-            top_k_initial = 20
-            
-            results = self.golden_rag_collection.query(
-                query_texts=[cleaned_query],
-                n_results=top_k_initial,
-                include=['documents', 'metadatas', 'distances']
-            )
-            
-            if not results['documents'] or len(results['documents'][0]) == 0:
-                return ""
-            
-            # 🔥 V31.0：Rerank 重排序 - 用邏輯相關性重排序選 Top-3
-            reranked_results = self._rerank_rag_results(original_message, results, top_k=3)
-            
-            # 🔥 V34.0：格式化輸出 - 解析【字典】格式並美化輸出
             formatted_context = []
             seen_terms = set()
-            
-            for result in reranked_results:
-                doc = result['document']
-                dist = result['distance']
-                similarity = result['similarity']
-                
-                # 🔥 V30.1：門檻收緊到 0.55（相似度 45%+），更嚴格過濾
-                if dist >= 0.55:  # 相似度低於 45%，過濾掉（嚴格過濾雜訊）
+
+            # --- 策略 A：關鍵字強制命中（解決人造詞向量分數低）---
+            all_data = self.golden_rag_collection.get(include=['metadatas', 'documents'])
+            metadatas = all_data.get('metadatas') or []
+            documents = all_data.get('documents') or []
+
+            for idx, meta in enumerate(metadatas):
+                keyword = (meta or {}).get('keyword', '')
+                value = (meta or {}).get('value', '')
+
+                if not keyword and idx < len(documents):
+                    doc_text = documents[idx] or ''
+                    match = re.search(r'【字典】\s*(.+?)\s*->\s*(.+)', doc_text)
+                    if match:
+                        keyword = match.group(1).strip()
+                        value = match.group(2).strip()
+
+                if not keyword or keyword in seen_terms:
                     continue
-                
-                # 🔥 V30.1：受詞強制對齊檢查
-                if self._check_object_alignment(doc, original_message):
-                    # 解析 V34.0 【字典】格式（優先）
-                    dict_match = re.search(r'【字典】(.+?)->(.+)', doc)
-                    if dict_match:
-                        term = dict_match.group(1).strip()
-                        meaning = dict_match.group(2).strip()
-                        if term not in seen_terms:
-                            formatted_context.append(f"- **{term}**: {meaning}")
-                            seen_terms.add(term)
-                    else:
-                        # 🔥 兼容舊格式【邏輯判例】（但僅用於分析，不作為字典使用）
-                        # 舊格式不應該出現在 V34.0 的知識庫中，但如果存在，記錄但不格式化
-                        logic_match = re.search(r'【邏輯判例】', doc)
-                        if logic_match:
-                            # 舊格式：記錄但不格式化（因為 V34.0 只使用字典格式）
-                            logger.debug(f"⚠️  檢索到舊格式【邏輯判例】，跳過（V34.0 只使用【字典】格式）")
-                            continue
-            
+                if keyword not in original_message:
+                    continue
+                if len(keyword) < 2 and not (len(keyword) == 1 and keyword.isdigit()):
+                    continue
+
+                formatted_context.append(f"- **{keyword}**: {value}")
+                seen_terms.add(keyword)
+                logger.debug(f"   🎯 RAG 強制命中: {keyword}")
+
+            # --- 策略 B：向量檢索（策略 A 無結果時使用）---
+            if not formatted_context:
+                cleaned_query = self._clean_query_text(query_text)
+                if cleaned_query:
+                    results = self.golden_rag_collection.query(
+                        query_texts=[cleaned_query],
+                        n_results=5,
+                        include=['documents', 'metadatas', 'distances']
+                    )
+                    if results.get('documents') and results['documents'][0]:
+                        for i, doc in enumerate(results['documents'][0]):
+                            dist = results['distances'][0][i]
+                            match = re.search(r'【字典】\s*(.+?)\s*->\s*(.+)', doc)
+                            if match and dist < 0.5:
+                                k = match.group(1).strip()
+                                v = match.group(2).strip()
+                                if k not in seen_terms:
+                                    formatted_context.append(f"- **{k}**: {v}")
+                                    seen_terms.add(k)
+
             if not formatted_context:
                 return ""
-            
+
             return "\n".join(formatted_context)
-            
+
         except Exception as e:
             logger.debug(f"Golden RAG 檢索失敗: {e}")
             return ""
