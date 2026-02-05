@@ -67,24 +67,53 @@ def parse_model_response(text, expected_count=None):
 def build_batch_prompt(users_batch, person_name, positive_party, negative_party):
     n_users = len(users_batch)
     lines = [f"請分析 {n_users} 位用戶對立委「{person_name}」罷免案的立場（label: POSITIVE/NEGATIVE）與情緒（emotion: anger, disgust, fear, surprise, joy, trust, anticipation, sadness）。", "回傳 JSON 格式: {\"results\": [{\"user\": \"...\", \"label\": \"...\", \"emotion\": \"...\"}]}"]
-    for idx, (user_name, content, _) in enumerate(users_batch, start=1):
-        lines.append(f"用戶 {idx}: {user_name}\n內容: {content[:800]}\n")
+    for idx, (user_name, user_info, _) in enumerate(users_batch, start=1):
+        # Extract content from user_info (which is the full dict)
+        content_list = [c.get('留言內容', '') for c in user_info.get('comments', [])]
+        content = "\n".join(content_list)[:800]
+        lines.append(f"用戶 {idx}: {user_name}\n內容: {content}\n")
     return "\n".join(lines)
 
 def analyze_users_batch_ollama(users_batch, person_name, positive_party, negative_party):
     prompt = build_batch_prompt(users_batch, person_name, positive_party, negative_party)
+    
+    analysis_results = []
+    # Default fail state
+    for u in users_batch:
+        analysis_results.append({"user": u[0], "label": "Failed", "emotion": "Failed", "original_data": u[1]})
+
     for _ in range(3):
         try:
             response = ollama.chat(model='qwen2.5', messages=[{'role': 'user', 'content': prompt}], options={'temperature': 0.1})
             text = response['message']['content'] if isinstance(response, dict) else response.message.content
-            return parse_model_response(text, len(users_batch))['results']
+            parsed = parse_model_response(text, len(users_batch))['results']
+            
+            # Merge results with original data and rename to Chinese
+            merged = []
+            for p_res in parsed:
+                # Find matching original user
+                orig = next((u for u in users_batch if u[0] == p_res.get('user')), None)
+                if orig:
+                    # Create new dict with Chinese keys
+                    chinese_res = {
+                        "使用者": p_res.get('user'),
+                        "情感標籤": p_res.get('label'),
+                        "情緒": p_res.get('emotion'),
+                        "原始資料": orig[1] # Store full original info
+                    }
+                    merged.append(chinese_res)
+            
+            if merged: return merged
         except: continue
-    return [{"user": u[0], "label": "Failed", "emotion": "Failed"} for u in users_batch]
+        
+    return [{"使用者": u[0], "情感標籤": "Failed", "情緒": "Failed", "原始資料": u[1]} for u in users_batch]
 
 def run_batch(batch_index, batch_data, person_name):
     users_list = list(batch_data.keys())
     results = []
+    # batch_data is now {user: full_info_dict}
     for i in range(0, len(users_list), MINI_BATCH_SIZE):
+        # Tuple: (user_name, full_info, empty_list_for_something_else?)
         batch = [(u, batch_data[u], []) for u in users_list[i:i+MINI_BATCH_SIZE]]
         results.extend(analyze_users_batch_ollama(batch, person_name, "KMT", "DPP"))
     
@@ -92,8 +121,10 @@ def run_batch(batch_index, batch_data, person_name):
     with open(output_file, 'w', encoding='utf-8') as f:
         json.dump(results, f, ensure_ascii=False, indent=2)
 
+PERSON_NAME = "黃國昌" # Default
+
 def main():
-    analyze_legislators_emotions(["黃國昌"])
+    analyze_legislators_emotions([PERSON_NAME])
 
 def analyze_legislators_emotions(legislators):
     for leg in legislators:
@@ -104,8 +135,8 @@ def analyze_legislators_emotions(legislators):
         
         batch_data = {}
         for user, info in data.items():
-            content = "\n".join([c.get('留言內容', '') for c in info.get('comments', [])])
-            batch_data[user] = content
+            # Pass the full info object (containing 'comments' list)
+            batch_data[user] = info
         
         run_batch(1, batch_data, leg)
 
