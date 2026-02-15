@@ -163,7 +163,14 @@ def run_rerun(source_csv: str, full: bool = False, limit: int = 0, workers: int 
     if merge:
         OUT_03.mkdir(parents=True, exist_ok=True)
         final_path = OUT_03 / f"Final_Unified_Result_{ts}.csv"
-        stats = _merge_fixed(source_csv, str(rerun_path), final_path)
+        merge_source = source_csv
+        src_path = Path(source_csv)
+        if "analysis_reports" in str(src_path) and src_path.name.startswith("failures_"):
+            full_name = src_path.name.replace("failures_", "", 1)
+            exp_file = src_path.parent.parent / full_name
+            if exp_file.exists():
+                merge_source = str(exp_file)
+        stats = _merge_fixed(merge_source, str(rerun_path), final_path)
         print(f"最終大表: {final_path}")
         print(f"正確率: {stats['correct']}/{stats['total']} = {stats['final_accuracy']:.1%} (回填 {stats['fixed_count']} 筆)")
 
@@ -181,10 +188,15 @@ if __name__ == "__main__":
     if args.csv and Path(args.csv).exists():
         csv_path = args.csv
     else:
-        exp_dir = BACKEND_DIR / "analytics" / "outputs" / "ai_benchmark" / "experiments"
-        candidates = list(exp_dir.glob("*agentic*.csv")) if exp_dir.exists() else []
+        analysis_dir = BACKEND_DIR / "analytics" / "outputs" / "ai_benchmark" / "experiments" / "analysis_reports"
+        candidates = list(analysis_dir.glob("*.csv")) if analysis_dir.exists() else []
+        if not candidates:
+            exp_dir = BACKEND_DIR / "analytics" / "outputs" / "ai_benchmark" / "experiments"
+            candidates = list(exp_dir.glob("*agentic*.csv")) if exp_dir.exists() else []
         csv_path = str(max(candidates, key=lambda p: p.stat().st_mtime)) if candidates else ""
     if not csv_path or not Path(csv_path).exists():
-        print("請指定 --csv 或於 experiments 下放置 *agentic*.csv")
+        print("請指定 --csv 或於 analysis_reports 下放置 failures_*.csv")
         exit(1)
+    if not args.csv:
+        print(f"偵測到最新錯題檔：{Path(csv_path).name}")
     run_rerun(csv_path, full=args.full, limit=args.limit, workers=args.workers, clean=args.clean, merge=args.merge)
