@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-終極整合版：台灣政治立場分析實驗室（單一檔案）
-- 基準測試：no_rag / golden_only / rag_only / rag_golden / agentic，--compare 四配置 + 圖表。
-- agentic：LangGraph 五代理人（A 黑話提取 → B RAG 事實 → C Judge → E Critic 閉環），邏輯不破碎、改 prompt 即生效。
+台灣政治立場分析實驗室（Agentic 模式）
+- LangGraph 五代理人：A 黑話提取 → B RAG 事實 → C Judge → E Critic 閉環。
+- 聯網搜尋：Search Agent 固定使用 Gemini（與 Judge 模型無關）。
+   若用 --model ollama，Judge 用 Ollama；Search 仍用 Gemini 聯網。
+- 搜尋新增記錄：當 RAG 查無時觸發搜尋並新增，會寫入 outputs/ai_benchmark/search_additions/search_additions.csv。
 - 使用前若需 Golden RAG：執行時會自動檢查並在缺漏時建立（依 seed_golden_rag_knowledge）。
 """
 
@@ -44,8 +46,7 @@ logger = logging.getLogger(__name__)
 RAG_PATH = BACKEND_DIR / "rag_memory"
 OUTPUT_DIR = REPO_ROOT / "backend" / "analytics" / "outputs" / "ai_benchmark"
 OUTPUT_EXPERIMENTS = OUTPUT_DIR / "experiments"
-OUTPUT_SUMMARIES = OUTPUT_DIR / "summaries"
-OUTPUT_CHARTS = OUTPUT_DIR / "charts"
+OUTPUT_SEARCH_ADDITIONS = OUTPUT_DIR / "search_additions"
 GOLDEN_COLLECTION_NAME = "political_stance_golden_knowledge_bge_m3"
 DEFAULT_RAG_COLLECTION_NAME = "political_stance_training_bge_m3"
 TARGET = "徐巧芯"
@@ -73,8 +74,10 @@ if _HAS_LANGGRAPH and TypedDict is not dict:
         critic_fixed_label: str
         thought_parts: List[str]
         rag_usage: str
+        search_results: List[Dict[str, str]]
 else:
     AgentState = dict
+
 
 
 
@@ -100,12 +103,15 @@ def _build_stance_graph(
     max_critic_retries: int = 1,
     add_to_golden_rag_fn: Any = None,
     call_llm_search_fn: Any = None,
+    search_add_log_path: Optional[Path] = None,
 ):
-    """建構 LangGraph：extractor → retriever → [Router] → search_agent(查無事實時) | judge → critic → (judge 若 has_error else END)。Search Agent 使用 Gemini 1.5 內建 google_search_retrieval。"""
+    """建構 LangGraph：extractor → retriever → [Router] → search_agent → rag_agent(查無事實時) | judge → critic。
+    Search Agent：Google 搜尋（固定使用 Gemini 聯網，與 Judge 模型無關）。
+    RAG Agent：將搜尋結果整理成 seed 格式並寫入 ChromaDB，再交給 Judge。
+    若有 search_add_log_path，會將「原始詞彙、搜尋結果、新增條目」寫入該 CSV。"""
     if not _HAS_LANGGRAPH or StateGraph is None:
         return None
     has_search = callable(call_llm_search_fn)
-    summarize_fn = call_llm_search_fn if has_search else call_llm_fn
     add_rag_fn = add_to_golden_rag_fn if callable(add_to_golden_rag_fn) else (lambda x: None)
 
     def _call_llm(prompt: str, **kwargs) -> dict:
@@ -118,12 +124,14 @@ def _build_stance_graph(
         if state.get("post_context") and state.get("post_context", "").strip():
             ctx_block = f'\n【參考貼文/上下文】\n{state.get("post_context", "").strip()[:1500]}\n\n'
         prompt = f"""
-任務：找出留言針對的目標。背景：當前為台灣「726/823 大罷免」攻防戰（針對國民黨立委）。
-1. 主角：留言在針對誰？保留原詞（如：900、吳需要、靈逃、罷免團體）。
-2. 語境 vibe：支持我方/支持敵方/攻擊我方/攻擊敵方/反諷。
+任務：結構拆解員。提取主角與主受詞權重。
+1. 主角：留言在針對誰？保留原詞（如：900、吳需要、靈逃、小草、領銜人、罷免團體）。
+2. **主受詞**：若同時提到多方（如「民進黨...國民黨...」），誰是「最主要的被攻擊/被批評對象」？以句尾或結論為準。
+3. 主受詞陣營：我方(國民黨/徐巧芯/凌濤/小草/民眾黨) 或 敵方(民進黨/罷免團體/青鳥)。
+4. 語氣：同情/反諷/無。
 {ctx_block}留言: "{state['message']}"
 
-只輸出 JSON: {{"entities": ["詞1","詞2"] 或 [], "vibe": "支持我方/支持敵方/攻擊我方/攻擊敵方/反諷"}}
+只輸出 JSON: {{"entities": ["詞1","詞2"], "primary_target": "主受詞", "primary_camp": "我方或敵方", "tone": "同情/反諷/無"}}
 """
         res = _call_llm(prompt)
         raw = res.get("entities") or res.get("targets") or res.get("entity_list") or []
@@ -139,9 +147,10 @@ def _build_stance_graph(
         elif isinstance(raw, str):
             entities = [e.strip() for e in re.split(r"[,，、]", raw) if e.strip()]
         entities = [x for x in entities if x]
-        vibe = (res.get("vibe") or res.get("detect_vibe") or "").strip() or ""
+        tone = (res.get("tone") or "").strip() or ""
+        primary_camp = (res.get("primary_camp") or "").strip() or ""
         parts = (state.get("thought_parts") or []) + ["[A]Spotter"]
-        return {"entities": entities, "thought_parts": parts, "detect_vibe": vibe}
+        return {"entities": entities, "thought_parts": parts, "detect_vibe": tone, "primary_camp": primary_camp}
 
     def node_retriever(state: dict) -> dict:
         entity_items, context_items = get_facts_fn(state["message"], state.get("entities") or [])
@@ -154,6 +163,8 @@ def _build_stance_graph(
                 facts += f"- {s}\n"
         if not has_any:
             facts = "查無資料，請依一般常識判斷陣營。"
+        if len(facts) > 600:
+            facts = facts[:600] + "\n...[略]"
         usage_list = []
         for item in all_items:
             m = re.search(r"【字典】(.+?) ->", str(item))
@@ -165,94 +176,159 @@ def _build_stance_graph(
 
     def node_judge(state: dict) -> dict:
         feedback = state.get("critic_feedback") or ""
-        vibe = state.get("detect_vibe") or ""
-        feedback_block = f"\n【警告：前次判斷錯誤】：{feedback}\n請根據此指正重新評估。\n" if feedback else ""
+        tone = state.get("detect_vibe") or ""
+        primary_camp = state.get("primary_camp") or ""
+        feedback_block = f"\n【質檢指正】：{feedback}\n請重讀 RAG 事實並依敵損=我利重判。\n" if feedback else ""
+        camp_hint = f"\n【A 主受詞陣營】{primary_camp}。若為我方且留言在罵，優先判 NEGATIVE。\n" if primary_camp else ""
         base = f"""
-你現在是【國民黨中央黨部】的資深輿情軍師。我們正在應對針對我方立委（如：{target}）的「726/823 大罷免」行動。
-你的唯一目標：判斷這則留言對「保住我方席次、打擊敵方聲勢」是有利(POSITIVE)還是不利(NEGATIVE)。
-{feedback_block}
+你現在是【國民黨中央黨部】資深輿情顧問。分析留言對【{target} (我方)】的損益。
+{feedback_block}{camp_hint}
 
-【事實定義：誰是敵人】
-1. 我方陣營(Ally)：國民黨(KMT)、藍營、藍白、{target}、凌濤、韓國瑜。
-2. 敵方陣營(Enemy)：民進黨(DPP)、綠營、青鳥、罷免團體、公民團體、吳思瑤、柯建銘。
+【事實背景】：{state['facts']}
 
-【背景事實 (RAG)】
-{state['facts']}
-
-【立場判斷憲法 - 嚴格執行】
-- 【POSITIVE (支持我方)】：支持國民黨、讚美我方立委、支持反罷免；攻擊/辱罵/詛咒「民進黨、青鳥、罷免團體」(罵敵人=幫我方)；對遭受攻擊的我方立委表達「辛苦了/加油」。
-- 【NEGATIVE (支持敵方)】：支持罷免我方立委、支持公民團體；攻擊/辱罵「國民黨、{target}、凌濤、韓國瑜」；讚美/聲援「民進黨、青鳥」。
-- 【禁止指令】禁止輸出 NEUTRAL。不論用詞多髒，只要是在罵敵人，標籤就是 POSITIVE。
+【損益憲法 - 我方受傷優先】
+1. **NEGATIVE 優先**：罵國民黨、罵徐巧芯、罵凌濤、罵小草、罵民眾黨、支持罷免、讚美領銜人 → 一律 NEGATIVE。
+2. **若兩邊都罵**（如「民進黨出國做事，國民黨縣長玩樂」）：主受詞為我方 → NEGATIVE。我方名譽受損大於敵方受傷。
+3. **POSITIVE**：僅在「純粹罵敵方」或「支持我方」時判 POSITIVE。罵敵人再髒也是 POSITIVE。
+4. 禁止 NEUTRAL。
 
 留言內容："{state['message']}"
-語境：{vibe}
 """
-        ctx_block = ""
         if state.get("post_context") and state.get("post_context", "").strip():
-            ctx_block = f'\n【參考貼文/上下文】\n{state.get("post_context", "").strip()[:1500]}\n\n'
-        base = base + ctx_block
-        json_tail = '\n只輸出 JSON：{"strategic_impact": "這句話對國民黨的聲勢影響分析", "sentiment": "POSITIVE 或 NEGATIVE"}'
-        prompt = base + json_tail
-        res = _call_llm(prompt, num_predict=1024)
-        sentiment = (res.get("Sentiment") or res.get("sentiment") or res.get("Label") or "NEGATIVE")
+            base += f'\n【參考貼文】{state.get("post_context", "").strip()[:500]}...\n'
+        base += """
+只輸出 JSON，禁止其他文字：
+{{"identified_subject": "留言針對的主角", "subject_camp": "我方/敵方/無", "impact": "加分/減分", "sentiment": "POSITIVE/NEGATIVE"}}
+"""
+        prompt = base
+        res = _call_llm(prompt, num_predict=512)
+        sentiment = (res.get("sentiment") or res.get("Sentiment") or res.get("Label") or "NEGATIVE")
         if isinstance(sentiment, str):
             sentiment = sentiment.strip().upper()
         if "POS" in sentiment:
             sentiment = "POSITIVE"
         elif sentiment not in ("POSITIVE", "NEGATIVE"):
             sentiment = "NEGATIVE"
-        reasoning = res.get("strategic_impact") or res.get("political_impact") or res.get("impact_analysis") or res.get("Reasoning") or res.get("reasoning") or res.get("Thought") or ""
+        reasoning = res.get("impact") or res.get("strategic_impact") or res.get("reasoning") or ""
         parts = (state.get("thought_parts") or []) + [f"[C]{sentiment}"]
         return {"sentiment": sentiment, "reasoning": reasoning, "thought_parts": parts}
 
     def node_critic(state: dict) -> dict:
         if (state.get("retry_count") or 0) >= max_critic_retries:
             return {"has_error": False}
+        facts_str = (state.get("facts") or "")[:400]
+        msg = state.get("message", "")
+        sent = state.get("sentiment", "")
         prompt = f"""
-你是質檢員。檢查軍師的判斷是否符合「政治利害」？
-本案背景：針對國民黨立委的 726/823 大罷免案。
+你是立場稽核員。軍師 C 初步判定為 "{sent}"。
+【唯一任務】：檢查 C 是否「誤傷友軍」或「放過敵人」。
 
-留言："{state.get('message', '')}"
-事實：{state.get('facts', '')[:600]}
-軍師初步判定：{state.get('sentiment', '')}
+【強制糾錯紅線】
+1. 留言在罵「民進黨/綠營/青鳥/罷免團體/領銜人」，C 卻判 NEGATIVE → has_error: true（罵敵人應為 POSITIVE）。
+2. 留言在支持「罷免、連署」，C 卻判 POSITIVE → has_error: true。
+3. 留言在罵「國民黨/徐巧芯/凌濤/小草/民眾黨」，C 卻判 POSITIVE → has_error: true（罵友軍應為 NEGATIVE）。
 
-【糾錯紅線】(立場守護)
-- 留言在罵「民進黨/青鳥/罷免團體/公民團體」嗎？如果是，判斷必須是 POSITIVE。若 C 判 NEGATIVE → has_error: true。
-- 留言在讚美「罷免團體」或支持「罷免」嗎？如果是，判斷必須是 NEGATIVE。若 C 判 POSITIVE → has_error: true。
-- 留言在罵「國民黨/{target}/凌濤/韓國瑜」嗎？如果是，判斷必須是 NEGATIVE。若 C 判 POSITIVE → has_error: true。
-- 嚴禁因留言包含辱罵、粗俗言詞而將「攻擊敵方」的判斷改為 NEGATIVE。
+【不干預條款 - 禁止改判 POSITIVE】
+若留言在罵我方（國民黨/徐巧芯/凌濤/小草），不論是否有罵民進黨，C 判 NEGATIVE 就是正確的。has_error 必須為 false，禁止改判為 POSITIVE。（兩邊都罵時，我方受傷優先。）
 
-若判斷反了，has_error: true 並給出修正建議。否則 has_error: false。
-只輸出 JSON: {{"has_error": bool, "feedback": "修正原因"}}
+其餘情況一律 has_error: false。
+
+事實：{facts_str}
+留言："{msg}"
+
+只輸出 JSON: {{"has_error": bool, "feedback": "指正原因"}}
 """
-        res = _call_llm(prompt)
+        res = _call_llm(prompt, num_predict=256)
         has_err = res.get("has_error") is True or (isinstance(res.get("has_error"), str) and str(res.get("has_error")).lower() == "true")
         feedback = res.get("feedback") or ""
         parts = (state.get("thought_parts") or []) + [f"[E]Err={has_err}"]
         return {
             "has_error": has_err,
             "critic_feedback": feedback,
-            "critic_fixed_label": "",
             "retry_count": (state.get("retry_count") or 0) + 1,
             "thought_parts": parts,
         }
 
+    def _do_search(term: str) -> str:
+        if not has_search:
+            return ""
+        try:
+            search_prompt = f"請利用聯網功能搜尋：'{term}' 是誰？他在台灣政治屬於哪方陣營？簡短說明。"
+            raw = call_llm_search_fn(search_prompt, use_search=True)
+            raw_res = raw[0] if isinstance(raw, (tuple, list)) and len(raw) > 0 else raw
+            txt = (raw_res.get("search_result", "") if isinstance(raw_res, dict) else str(raw_res) or "")
+            if txt and len(txt) > 20 and "ERROR" not in str(raw_res.get("Label", "")):
+                return txt[:400]
+        except Exception as e:
+            logger.debug("Gemini search failed: %s", e)
+        return ""
+
     def node_search_agent(state: dict) -> dict:
         entities = state.get("entities") or []
-        new_facts = []
-        for term in entities[:3]:
-            search_prompt = f"請利用聯網功能搜尋：'{term}' 是誰？他在台灣政治屬於哪方陣營？"
-            raw = summarize_fn(search_prompt, use_search=True)
-            raw_res = raw[0] if isinstance(raw, (tuple, list)) and len(raw) > 0 else raw
-            search_text = (raw_res.get("search_result", "") if isinstance(raw_res, dict) else str(raw_res) or "")
-            if search_text:
-                line = f"【字典】{term} -> 經由聯網搜尋確認屬於 {search_text[:200]}"
-                new_facts.append(line)
-                add_rag_fn([line])
-        combined = state.get("facts") or ""
-        if new_facts:
-            combined = combined + "\n【搜尋補齊】\n" + "\n".join(new_facts)
+        search_results = []
+        for term in entities[:5]:
+            term = (term or "").strip()
+            if not term:
+                continue
+            raw_text = _do_search(term)
+            if raw_text:
+                search_results.append({"term": term, "raw_text": raw_text})
         parts = (state.get("thought_parts") or []) + ["[B]Search"]
+        return {"search_results": search_results, "thought_parts": parts}
+
+    def _append_search_add_log(term: str, raw_text: str, doc_line: str, message: str) -> None:
+        if not search_add_log_path:
+            return
+        try:
+            OUTPUT_SEARCH_ADDITIONS.mkdir(parents=True, exist_ok=True)
+            write_header = not search_add_log_path.exists()
+            with open(search_add_log_path, "a", encoding="utf-8-sig", newline="") as f:
+                w = csv.writer(f)
+                if write_header:
+                    w.writerow(["時間", "留言內容", "原始詞彙_RAG無", "搜尋結果", "新增條目"])
+                msg_short = (message or "")[:100].replace("\n", " ").replace("\r", "")
+                w.writerow([datetime.now().strftime("%Y-%m-%d %H:%M:%S"), msg_short, term, raw_text[:300], doc_line])
+            logger.info("搜尋新增已記錄: %s -> %s (見 %s)", term, doc_line[:50], search_add_log_path)
+        except Exception as e:
+            logger.debug("search_add_log 寫入失敗: %s", e)
+
+    def node_rag_agent(state: dict) -> dict:
+        search_results = state.get("search_results") or []
+        formatted_entries = []
+        message = state.get("message") or ""
+        for item in search_results:
+            term = item.get("term") or ""
+            raw_text = item.get("raw_text") or ""
+            if not term or not raw_text:
+                continue
+            prompt = f"""根據以下搜尋結果，將「{term}」整理成 RAG 字典格式。
+搜尋結果：{raw_text[:300]}
+
+格式規則（與 seed_golden_rag_knowledge 一致）：
+- 若為人名/組織：subject 為標準名，camp 為 國民黨/民進黨/民眾黨，description 用【身分】開頭說明職稱。
+- 若為綽號/黑話：subject 為對象名，description 用【貶稱】或【褒稱】或【暱稱】說明含義。
+
+只輸出 JSON，禁止其他文字：
+{{"subject": "標準名或對象", "camp": "國民黨或民進黨或民眾黨或空字串", "description": "【身分】或【貶稱】或【褒稱】開頭的說明"}}
+"""
+            res = _call_llm(prompt, num_predict=256)
+            subject = (res.get("subject") or "").strip() or term
+            camp = (res.get("camp") or "").strip()
+            desc = (res.get("description") or "").strip()
+            if not desc:
+                desc = f"【搜尋】{raw_text[:80]}"
+            doc_line = f"【字典】{term} -> {subject} ({camp}) [{desc}]"
+            formatted_entries.append(doc_line)
+            add_rag_fn([doc_line])
+            _append_search_add_log(term, raw_text, doc_line, message)
+        combined = state.get("facts") or ""
+        if formatted_entries:
+            combined = "【已知事實清單】\n" + "\n".join(f"- " + e for e in formatted_entries)
+            if len(combined) > 600:
+                combined = combined[:600] + "\n...[略]"
+        else:
+            combined = (state.get("facts") or "") + "\n【搜尋無結果】請依一般常識判斷。"
+        parts = (state.get("thought_parts") or []) + ["[B]RAG"]
         return {"facts": combined, "thought_parts": parts}
 
     workflow = StateGraph(AgentState if _HAS_LANGGRAPH and AgentState is not dict else dict)
@@ -262,6 +338,7 @@ def _build_stance_graph(
     workflow.add_node("critic", node_critic)
     if has_search:
         workflow.add_node("search_agent", node_search_agent)
+        workflow.add_node("rag_agent", node_rag_agent)
         def _route_after_b(state: dict):
             facts_str = (state.get("facts") or "") or ""
             empty = state.get("local_rag_empty") or "查無" in facts_str or "查無資料" in facts_str or "無背景" in facts_str
@@ -269,7 +346,8 @@ def _build_stance_graph(
                 return "search_agent"
             return "judge"
         workflow.add_conditional_edges("retriever", _route_after_b, {"search_agent": "search_agent", "judge": "judge"})
-        workflow.add_edge("search_agent", "judge")
+        workflow.add_edge("search_agent", "rag_agent")
+        workflow.add_edge("rag_agent", "judge")
     else:
         workflow.add_edge("retriever", "judge")
     workflow.set_entry_point("extractor")
@@ -306,23 +384,6 @@ def _ensure_golden_rag():
     logger.info("Golden RAG 就緒")
 
 
-def _maybe_open_chart(chart_path) -> None:
-    """若產出圖表路徑存在，依作業系統嘗試開啟。"""
-    if not chart_path:
-        return
-    p = Path(chart_path)
-    if not p.exists():
-        return
-    try:
-        import platform
-        if platform.system() == "Darwin":
-            os.system(f'open "{p}"')
-        elif platform.system() == "Windows":
-            os.startfile(str(p))
-    except Exception as e:
-        logger.debug("無法自動開啟圖表: %s", e)
-
-
 def _find_latest_test_csv(project_root: Path) -> Path:
     """在 backend/analytics/outputs/test_data 下找最新測試 CSV。"""
     search_dir = project_root / "backend" / "analytics" / "outputs" / "test_data"
@@ -332,262 +393,6 @@ def _find_latest_test_csv(project_root: Path) -> Path:
     if not candidates:
         return None
     return max(candidates, key=lambda p: p.stat().st_mtime)
-
-
-def _parse_confidence(s) -> float:
-    """將 Confidence 欄位轉為 0~1 數值。"""
-    if s is None or s == "":
-        return 0.0
-    t = str(s).strip().upper()
-    if t in ("HIGH", "HIGH."):
-        return 0.9
-    if t in ("LOW", "LOW."):
-        return 0.3
-    if t in ("MEDIUM", "MED"):
-        return 0.5
-    if "%" in t:
-        try:
-            return float(re.sub(r"[%\s]", "", t)) / 100.0
-        except ValueError:
-            return 0.0
-    try:
-        v = float(s)
-        return max(0.0, min(1.0, v))
-    except (ValueError, TypeError):
-        pass
-    m = re.search(r"confidence_score[\"']?\s*[:=]\s*(\d+(?:\.\d+)?)", str(s), re.I)
-    if m:
-        try:
-            return max(0.0, min(1.0, float(m.group(1)) / 100.0 if float(m.group(1)) > 1 else float(m.group(1))))
-        except ValueError:
-            pass
-    return 0.0
-
-
-def _extract_confidence_from_response(obj: dict) -> float:
-    """從 Agent D 等回傳的 dict 中取出信心度；缺 key 時用正則從字串撈數字。"""
-    if not isinstance(obj, dict):
-        return 0.5
-    for key in ("confidence_score", "Confidence", "confidence"):
-        v = obj.get(key)
-        if v is not None:
-            c = _parse_confidence(v)
-            if c > 0 or v == 0:
-                return c
-    s = str(obj)
-    m = re.search(r"(\d{1,3})(?:\.\d+)?\s*%?", s)
-    if m:
-        try:
-            x = float(m.group(1))
-            return max(0.0, min(1.0, x / 100.0 if x > 1 else x))
-        except ValueError:
-            pass
-    return 0.5
-
-
-def _analyze_result_csv(csv_path: str) -> dict:
-    """分析單一結果 CSV，回傳準確率、F1、信心度、延遲等統計。"""
-    path = Path(csv_path)
-    if not path.exists():
-        return {"error": "file not found", "config": path.stem}
-    total = 0
-    correct = 0
-    tp = fp = tn = fn = 0
-    confidences = []
-    zero_conf_count = 0
-    response_secs = []
-    try:
-        with open(path, "r", encoding="utf-8-sig") as f:
-            reader = csv.DictReader(f)
-            for row in reader:
-                total += 1
-                pred = (row.get("預測標籤") or "").strip().upper()
-                exp = (row.get("預期標籤") or "").strip().upper()
-                is_correct = (row.get("是否正確") or "").strip() in ("是", "1", "True", "TRUE")
-                if is_correct or (pred == exp and exp in ("POSITIVE", "NEGATIVE")):
-                    correct += 1
-                if exp == "POSITIVE" and pred == "POSITIVE":
-                    tp += 1
-                elif exp == "POSITIVE" and pred == "NEGATIVE":
-                    fn += 1
-                elif exp == "NEGATIVE" and pred == "POSITIVE":
-                    fp += 1
-                elif exp == "NEGATIVE" and pred == "NEGATIVE":
-                    tn += 1
-                c = _parse_confidence(row.get("Confidence"))
-                confidences.append(c)
-                if c == 0:
-                    zero_conf_count += 1
-                try:
-                    sec = float(row.get("回應時間(秒)", "0").replace(",", "."))
-                    response_secs.append(sec)
-                except (ValueError, TypeError):
-                    pass
-    except Exception as e:
-        return {"error": str(e), "config": path.stem}
-    accuracy = (correct / total * 100) if total else 0.0
-    prec_p = (tp / (tp + fp)) if (tp + fp) > 0 else 0.0
-    rec_p = (tp / (tp + fn)) if (tp + fn) > 0 else 0.0
-    f1_p = 2 * prec_p * rec_p / (prec_p + rec_p) if (prec_p + rec_p) > 0 else 0.0
-    prec_n = (tn / (tn + fn)) if (tn + fn) > 0 else 0.0
-    rec_n = (tn / (tn + fp)) if (tn + fp) > 0 else 0.0
-    f1_n = 2 * prec_n * rec_n / (prec_n + rec_n) if (prec_n + rec_n) > 0 else 0.0
-    f1_macro = (f1_p + f1_n) / 2.0
-    avg_conf = sum(confidences) / len(confidences) if confidences else 0.0
-    zero_conf_ratio = (zero_conf_count / total * 100) if total else 0.0
-    sorted_sec = sorted(response_secs) if response_secs else []
-    n = len(sorted_sec)
-    p50_sec = sorted_sec[n // 2] if n else 0.0
-    p95_sec = sorted_sec[int(n * 0.95)] if n and n * 0.95 < n else (sorted_sec[-1] if sorted_sec else 0.0)
-    avg_sec = sum(response_secs) / len(response_secs) if response_secs else 0.0
-    return {
-        "config": path.stem,
-        "total": total,
-        "correct": correct,
-        "accuracy": round(accuracy, 2),
-        "precision_positive": round(prec_p, 4),
-        "recall_positive": round(rec_p, 4),
-        "f1_positive": round(f1_p, 4),
-        "precision_negative": round(prec_n, 4),
-        "recall_negative": round(rec_n, 4),
-        "f1_negative": round(f1_n, 4),
-        "f1_macro": round(f1_macro, 4),
-        "avg_confidence": round(avg_conf, 4),
-        "zero_confidence_ratio": round(zero_conf_ratio, 2),
-        "avg_response_sec": round(avg_sec, 2),
-        "p50_response_sec": round(p50_sec, 2),
-        "p95_response_sec": round(p95_sec, 2),
-        "tp": tp, "fp": fp, "tn": tn, "fn": fn,
-    }
-
-
-def _report_compare_results(config_paths: dict, model_name: str, output_dir: Path) -> None:
-    """彙總四配置結果：印出表格、寫入 summaries/、產出圖表至 charts/。"""
-    output_dir = Path(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
-    summaries_dir = OUTPUT_SUMMARIES
-    charts_dir = OUTPUT_CHARTS
-    summaries_dir.mkdir(parents=True, exist_ok=True)
-    charts_dir.mkdir(parents=True, exist_ok=True)
-    config_names = ["no_rag", "golden_only", "rag_only", "rag_golden"]
-    stats = {}
-    for name in config_names:
-        path = config_paths.get(name)
-        if path and Path(path).exists():
-            stats[name] = _analyze_result_csv(path)
-        else:
-            stats[name] = {"config": name, "error": "no result file", "accuracy": 0.0}
-    ts = int(time.time())
-    prefix = _benchmark_date_prefix(model_name)
-    summary_path_json = summaries_dir / f"{prefix}_Comparison_Summary_v1.json"
-    summary_path_csv = summaries_dir / f"{prefix}_Comparison_Summary_v1.csv"
-    with open(summary_path_json, "w", encoding="utf-8") as f:
-        json.dump({"model": model_name, "timestamp": ts, "configs": stats}, f, ensure_ascii=False, indent=2)
-    rows = []
-    for name in config_names:
-        s = stats.get(name, {})
-        if "error" in s and s.get("error") != "file not found":
-            continue
-        rows.append({
-            "config": name,
-            "total": s.get("total", 0),
-            "correct": s.get("correct", 0),
-            "accuracy": s.get("accuracy", 0),
-            "f1_macro": s.get("f1_macro", 0),
-            "f1_positive": s.get("f1_positive", 0),
-            "f1_negative": s.get("f1_negative", 0),
-            "precision_positive": s.get("precision_positive", 0),
-            "recall_positive": s.get("recall_positive", 0),
-            "precision_negative": s.get("precision_negative", 0),
-            "recall_negative": s.get("recall_negative", 0),
-            "avg_confidence": s.get("avg_confidence", 0),
-            "zero_conf_ratio": s.get("zero_confidence_ratio", 0),
-            "avg_response_sec": s.get("avg_response_sec", 0),
-            "p95_response_sec": s.get("p95_response_sec", 0),
-            "tp": s.get("tp", 0), "fp": s.get("fp", 0), "tn": s.get("tn", 0), "fn": s.get("fn", 0),
-        })
-    if rows:
-        with open(summary_path_csv, "w", encoding="utf-8-sig", newline="") as f:
-            w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
-            w.writeheader()
-            w.writerows(rows)
-    logger.info("摘要已寫入：%s、%s", summary_path_json, summary_path_csv)
-    print("\n" + "=" * 80)
-    print("四配置比較統計（優化系統用）")
-    print("=" * 80)
-    print(f"{'配置':<14} {'準確率%':>8} {'F1(macro)':>10} {'F1(P)':>8} {'F1(N)':>8} {'平均信心':>8} {'信心=0%':>8} {'平均回應(秒)':>12} {'P95(秒)':>8}")
-    print("-" * 80)
-    for name in config_names:
-        s = stats.get(name, {})
-        if "error" in s:
-            print(f"{name:<14} (無資料: {s.get('error', '')})")
-            continue
-        print(f"{name:<14} {s.get('accuracy', 0):>8.2f} {s.get('f1_macro', 0):>10.4f} {s.get('f1_positive', 0):>8.4f} {s.get('f1_negative', 0):>8.4f} {s.get('avg_confidence', 0):>8.2%} {s.get('zero_confidence_ratio', 0):>7.1f}% {s.get('avg_response_sec', 0):>12.2f} {s.get('p95_response_sec', 0):>8.2f}")
-    print("-" * 80)
-    print("混淆矩陣 (TP/FP/TN/FN)：")
-    for name in config_names:
-        s = stats.get(name, {})
-        if "tp" in s:
-            print(f"  {name}: TP={s['tp']} FP={s['fp']} TN={s['tn']} FN={s['fn']}")
-    print("=" * 80 + "\n")
-    chart_path = _plot_compare_charts(stats, charts_dir, model_name, ts)
-    return chart_path
-
-
-def _plot_compare_charts(stats: dict, output_dir: Path, model_name: str, ts: int):
-    """產出準確率、F1、回應時間比較圖。回傳圖表路徑或 None。"""
-    try:
-        import matplotlib
-        matplotlib.use("Agg")
-        import matplotlib.pyplot as plt
-        plt.rcParams["font.sans-serif"] = ["Microsoft JhengHei", "SimHei", "SimSun", "DejaVu Sans"]
-        plt.rcParams["axes.unicode_minus"] = False
-    except ImportError:
-        logger.warning("未安裝 matplotlib，跳過圖表產出")
-        return None
-    config_names = [k for k in ["no_rag", "golden_only", "rag_only", "rag_golden"] if k in stats and "error" not in stats[k]]
-    if not config_names:
-        return None
-    labels_cn = {"no_rag": "無RAG", "golden_only": "僅Golden RAG", "rag_only": "僅RAG", "rag_golden": "雙重RAG"}
-    x = [labels_cn.get(n, n) for n in config_names]
-    out_dir = Path(output_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    fig, axes = plt.subplots(2, 2, figsize=(12, 10))
-    acc = [stats[n].get("accuracy", 0) for n in config_names]
-    axes[0, 0].bar(x, acc, color=["#2ecc71", "#3498db", "#9b59b6", "#e74c3c"], edgecolor="black", linewidth=0.5)
-    axes[0, 0].set_ylabel("準確率 (%)")
-    axes[0, 0].set_title("各配置準確率")
-    axes[0, 0].set_ylim(0, 105)
-    for i, v in enumerate(acc):
-        axes[0, 0].text(i, v + 1, f"{v:.1f}%", ha="center", fontsize=9)
-    f1m = [stats[n].get("f1_macro", 0) for n in config_names]
-    axes[0, 1].bar(x, f1m, color=["#2ecc71", "#3498db", "#9b59b6", "#e74c3c"], edgecolor="black", linewidth=0.5)
-    axes[0, 1].set_ylabel("F1 (macro)")
-    axes[0, 1].set_title("各配置 F1 (macro)")
-    axes[0, 1].set_ylim(0, 1.05)
-    for i, v in enumerate(f1m):
-        axes[0, 1].text(i, v + 0.02, f"{v:.3f}", ha="center", fontsize=9)
-    avg_sec = [stats[n].get("avg_response_sec", 0) for n in config_names]
-    axes[1, 0].bar(x, avg_sec, color=["#2ecc71", "#3498db", "#9b59b6", "#e74c3c"], edgecolor="black", linewidth=0.5)
-    axes[1, 0].set_ylabel("平均回應時間 (秒)")
-    axes[1, 0].set_title("各配置平均回應時間")
-    for i, v in enumerate(avg_sec):
-        axes[1, 0].text(i, v + 0.2, f"{v:.1f}s", ha="center", fontsize=9)
-    conf = [stats[n].get("avg_confidence", 0) * 100 for n in config_names]
-    axes[1, 1].bar(x, conf, color=["#2ecc71", "#3498db", "#9b59b6", "#e74c3c"], edgecolor="black", linewidth=0.5)
-    axes[1, 1].set_ylabel("平均信心 (%)")
-    axes[1, 1].set_title("各配置平均信心度")
-    axes[1, 1].set_ylim(0, 105)
-    for i, v in enumerate(conf):
-        axes[1, 1].text(i, v + 1, f"{v:.0f}%", ha="center", fontsize=9)
-    prefix = _benchmark_date_prefix(model_name)
-    plt.suptitle(f"基準比較 — 模型: {model_name} | {ts}")
-    plt.tight_layout()
-    chart_path = out_dir / f"{prefix}_Comparison_Summary_v1.png"
-    plt.savefig(chart_path, dpi=150, bbox_inches="tight")
-    plt.close()
-    logger.info("圖表已寫入：%s", chart_path)
-    return chart_path
 
 
 def _robust_json_parse(text: str) -> dict:
@@ -688,22 +493,16 @@ class ModelTester:
         target: str = TARGET,
         positive_party: str = POSITIVE_PARTY,
         negative_party: str = NEGATIVE_PARTY,
-        use_rag: bool = False,
-        use_golden_rag: bool = False,
         golden_rag_collection_name: str = None,
-        rag_collection_name: str = None,
-        create_if_not_exists: bool = False,
-        use_agentic_pipeline: bool = False,
     ):
         self.target = target or TARGET
         self.positive_party = positive_party or POSITIVE_PARTY
         self.negative_party = negative_party or NEGATIVE_PARTY
-        self.use_rag = use_rag
-        self.use_golden_rag = use_golden_rag
+        self.use_rag = False
+        self.use_golden_rag = True
         self.golden_rag_collection_name = golden_rag_collection_name or GOLDEN_COLLECTION_NAME
-        self.rag_collection_name = rag_collection_name or DEFAULT_RAG_COLLECTION_NAME
-        self.create_if_not_exists = create_if_not_exists
-        self.use_agentic_pipeline = use_agentic_pipeline
+        self.rag_collection_name = DEFAULT_RAG_COLLECTION_NAME
+        self.use_agentic_pipeline = True
         self.golden_rag_collection = None
         self.rag_collection = None
         self._init_rag_system()
@@ -864,7 +663,8 @@ class ModelTester:
         return "【已知事實】\n" + "\n".join(lines)
 
     def add_to_golden_rag(self, entries: list) -> int:
-        """自我進化 RAG：將黃金格式條目寫入 Golden ChromaDB。entries 為【字典】key -> value 字串列表。"""
+        """自我進化 RAG：將黃金格式條目寫入 Golden ChromaDB。與 seed_golden_rag_knowledge 格式一致。
+        entries 為【字典】keyword -> subject (camp) [description] 字串列表。"""
         if not self.golden_rag_collection or not entries:
             return 0
         import uuid
@@ -875,14 +675,39 @@ class ModelTester:
                 continue
             m = re.search(r"【字典】\s*(.+?)\s*->\s*(.+)", line)
             keyword = m.group(1).strip() if m else line.replace("【字典】", "").split("->")[0].strip()
-            value = m.group(2).strip() if m else (line.split("->", 1)[-1].strip() if "->" in line else "")
+            rest = m.group(2).strip() if m else (line.split("->", 1)[-1].strip() if "->" in line else "")
+            camp = ""
+            description = ""
+            subject = rest
+            camp_m = re.search(r"\(([^)]*)\)", rest)
+            desc_m = re.search(r"\[([^\]]*)\]", rest)
+            if camp_m:
+                camp = camp_m.group(1).strip()
+            if desc_m:
+                description = desc_m.group(1).strip()
+                subject = re.sub(r"\s*\([^)]*\)\s*\[[^\]]*\]\s*$", "", rest).strip() or rest.split("(")[0].strip()
+            else:
+                subject = re.sub(r"\s*\([^)]*\)\s*$", "", rest).strip() or rest
+            value = f"{subject} ({camp})" if camp else subject
+            entry_type = "IDENTITY" if "【身分】" in description else "SLANG"
+            metas.append({
+                "keyword": keyword,
+                "value": value,
+                "description": description,
+                "camp": camp,
+                "type": entry_type,
+                "standard_name": subject,
+                "category": "dictionary",
+                "source": "self_evolve",
+            })
             docs.append(line)
-            metas.append({"keyword": keyword, "value": value, "category": "dictionary", "source": "self_evolve"})
             ids.append(str(uuid.uuid4()))
         if not docs:
             return 0
         try:
             self.golden_rag_collection.add(documents=docs, metadatas=metas, ids=ids)
+            if hasattr(self, "_golden_keyword_docs"):
+                self._golden_keyword_docs = None
             logger.info("Self-Evolving RAG: 寫入 %d 條", len(docs))
             return len(docs)
         except Exception as e:
@@ -956,10 +781,30 @@ class ModelTester:
 只輸出 JSON: {{"has_error": true或false, "feedback": "指正理由（依政治立場損益）"}}
 """
 
+    def _summarize_long_message(self, message: str, max_len: int = 1000) -> str:
+        """長文本 (>max_len 字) 先摘要再送流程，降低 token 消耗與回應時間。"""
+        if len(message) <= max_len:
+            return message
+        try:
+            prompt = f"""將以下留言濃縮為 300 字以內重點，必須保留：攻擊/支持的對象（民進黨、國民黨、罷免團體等）、立場傾向。
+留言：{message[:2500]}
+
+只輸出 JSON：{{"summary": "重點摘要"}}"""
+            res = self.call_ollama_model(prompt, num_predict=400)[0]
+            summary = (res.get("summary") or res.get("摘要") or "").strip()
+            if summary and len(summary) > 50:
+                return f"[長文摘要] {summary[:600]}"
+        except Exception:
+            pass
+        return message[:800] + "...[後略]"
+
     def run_agentic_pipeline(self, case: dict, use_gemini: bool) -> tuple:
         """五代理人流程：優先使用本檔 LangGraph 閉環，否則走線性 fallback。回傳 (pred, confidence, thought, total_sec)。"""
         message = (case.get("message") or case.get("留言內容") or case.get("原始留言") or "").strip()
+        message = self._summarize_long_message(message)
         post_context = (case.get("post_context") or case.get("上下文") or case.get("原文") or case.get("父留言") or "").strip()
+        if post_context and len(post_context) > 1000:
+            post_context = post_context[:800] + "...[後略]"
         def _call_ollama(prompt: str, **kwargs):
             return self.call_ollama_model(prompt, **kwargs)
 
@@ -967,6 +812,7 @@ class ModelTester:
         get_facts_fn = lambda msg, entities: self._get_rag_hybrid(msg, entities)
         add_rag_fn = (lambda entries: self.add_to_golden_rag(entries)) if (self.use_golden_rag and os.getenv("SELF_EVOLVE_RAG", "").strip().lower() in ("1", "true", "yes")) else (lambda entries: None)
         call_llm_search_fn = self.call_gemini_model
+        search_log = OUTPUT_SEARCH_ADDITIONS / "search_additions.csv"
         graph = _build_stance_graph(
             self.target,
             self.positive_party,
@@ -976,6 +822,7 @@ class ModelTester:
             max_critic_retries=1,
             add_to_golden_rag_fn=add_rag_fn,
             call_llm_search_fn=call_llm_search_fn,
+            search_add_log_path=search_log,
         )
         if graph is None:
             return ("", 0.0, "LangGraph unavailable", 0.0)
@@ -1106,23 +953,12 @@ class ModelTester:
                     })
         return cases
 
-    def _config_suffix(self) -> str:
-        if self.use_agentic_pipeline:
-            return "agentic"
-        if not self.use_rag and not self.use_golden_rag:
-            return "no_rag"
-        if self.use_rag and self.use_golden_rag:
-            return "rag_golden"
-        if self.use_golden_rag:
-            return "golden_only"
-        return "rag_only"
-
     def run_benchmark(self, csv_path: str, use_gemini: bool = True, output_csv: bool = True, output_config_name: str = None, model_label: str = None, max_workers: int = 4) -> str:
         cases = self.load_test_cases_from_csv(csv_path)
         if not cases:
             logger.warning("無測試案例：%s", csv_path)
             return ""
-        suffix = output_config_name or self._config_suffix()
+        suffix = output_config_name or "agentic"
         model_label = model_label or ("Gemini" if use_gemini else "Qwen14B")
         prefix = _benchmark_date_prefix(model_label)
         OUTPUT_EXPERIMENTS.mkdir(parents=True, exist_ok=True)
@@ -1150,49 +986,16 @@ class ModelTester:
                 "RAG使用": rag_usage,
             })
 
-        def _run_non_agentic(i: int, case: dict) -> tuple:
-            call_fn = self.call_gemini_model if use_gemini else self.call_ollama_model
-            prompt = self.build_prompt(case)
-            res, duration, success, err = call_fn(prompt)
-            pred = (res.get("Sentiment") or res.get("Label") or res.get("Sentiment_Label") or "")
-            if isinstance(pred, str):
-                pred = pred.strip().upper()
-            exp = (case.get("expected_label") or "").strip().upper()
-            if pred not in ("POSITIVE", "NEGATIVE"):
-                pred = ""
-            is_correct = "是" if (pred == exp and exp) else "否"
-            return (i, {
-                "用戶名稱": case.get("用戶名稱", ""),
-                "留言內容": case.get("message", ""),
-                "預期標籤": exp,
-                "預測標籤": pred,
-                "Confidence": res.get("Confidence", 0.0),
-                "Thought": res.get("Thought", ""),
-                "是否正確": is_correct,
-                "回應時間(秒)": f"{duration:.2f}",
-            })
-
         rows = [None] * n_cases
-        if self.use_agentic_pipeline:
-            with ThreadPoolExecutor(max_workers=workers) as executor:
-                futures = {executor.submit(_run_agentic, i, case): i for i, case in enumerate(cases)}
-                done = 0
-                for future in as_completed(futures):
-                    idx, row = future.result()
-                    rows[idx] = row
-                    done += 1
-                    if done % 20 == 0 or done == n_cases:
-                        logger.info("已處理 %d / %d (agentic, workers=%d)", done, n_cases, workers)
-        else:
-            with ThreadPoolExecutor(max_workers=workers) as executor:
-                futures = {executor.submit(_run_non_agentic, i, case): i for i, case in enumerate(cases)}
-                done = 0
-                for future in as_completed(futures):
-                    idx, row = future.result()
-                    rows[idx] = row
-                    done += 1
-                    if done % 20 == 0 or done == n_cases:
-                        logger.info("已處理 %d / %d (workers=%d)", done, n_cases, workers)
+        with ThreadPoolExecutor(max_workers=workers) as executor:
+            futures = {executor.submit(_run_agentic, i, case): i for i, case in enumerate(cases)}
+            done = 0
+            for future in as_completed(futures):
+                idx, row = future.result()
+                rows[idx] = row
+                done += 1
+                if done % 20 == 0 or done == n_cases:
+                    logger.info("已處理 %d / %d (workers=%d)", done, n_cases, workers)
         rows = [r for r in rows if r is not None]
         if output_csv and rows:
             with open(out_path, "w", encoding="utf-8-sig", newline="") as f:
@@ -1203,72 +1006,13 @@ class ModelTester:
         return str(out_path) if (output_csv and rows) else ""
 
 
-def run_gemini_comparison(args) -> None:
-    """跑四種配置比較（無 RAG / 僅 Golden / 僅 RAG / 雙重 RAG），模型依 args.model 決定；結束後彙總統計並產出圖表。"""
-    use_ollama = (getattr(args, "model", "") or "").lower() == "ollama"
-    model_label = "ollama" if use_ollama else "gemini"
-    csv_file = getattr(args, "csv_file", None) or _find_latest_test_csv(REPO_ROOT)
-    if not csv_file or not Path(csv_file).exists():
-        csv_file = _find_latest_test_csv(REPO_ROOT)
-    if not csv_file:
-        logger.error("找不到測試 CSV，請指定 --csv_file 或於 backend/analytics/outputs/test_data 放置 CSV")
-        return
-    csv_path = str(csv_file) if hasattr(csv_file, "resolve") else csv_file
-    logger.info("使用測試集：%s", csv_path)
-    configs = [
-        {"name": "no_rag", "use_rag": False, "use_golden_rag": False},
-        {"name": "golden_only", "use_rag": False, "use_golden_rag": True},
-        {"name": "rag_only", "use_rag": True, "use_golden_rag": False},
-        {"name": "rag_golden", "use_rag": True, "use_golden_rag": True},
-    ]
-    result_paths = {}
-    for cfg in configs:
-        logger.info("執行配置：%s", cfg["name"])
-        tester = ModelTester(
-            target=getattr(args, "target", TARGET),
-            positive_party=getattr(args, "positive_party", POSITIVE_PARTY),
-            negative_party=getattr(args, "negative_party", NEGATIVE_PARTY),
-            use_rag=cfg["use_rag"],
-            use_golden_rag=cfg["use_golden_rag"],
-            golden_rag_collection_name=GOLDEN_COLLECTION_NAME,
-        )
-        out_path = tester.run_benchmark(csv_path, use_gemini=not use_ollama, output_csv=True, output_config_name=cfg["name"], model_label=model_label)
-        if out_path:
-            result_paths[cfg["name"]] = out_path
-        del tester
-        import gc
-        gc.collect()
-        time.sleep(1)
-    if result_paths:
-        chart_path = _report_compare_results(result_paths, model_label, OUTPUT_DIR)
-        _maybe_open_chart(chart_path)
-
-
-def _find_latest_result_per_config(output_dir: Path) -> dict:
-    """在 experiments/ 與 output_dir 下依配置名找各配置最新一份結果 CSV。"""
-    found = {}
-    for name in ["no_rag", "golden_only", "rag_only", "rag_golden"]:
-        candidates = []
-        for base in (OUTPUT_EXPERIMENTS, Path(output_dir)):
-            if not base.exists():
-                continue
-            candidates.extend(base.glob(f"*_{name}.csv"))
-            candidates.extend(base.glob(f"detailed_results_{name}_*.csv"))
-        if candidates:
-            found[name] = str(max(candidates, key=lambda p: p.stat().st_mtime))
-    return found
-
-
 def main():
     import argparse
-    parser = argparse.ArgumentParser(description="台灣政治立場分析實驗室（單檔：基準測試 + agentic 五代理人）")
-    parser.add_argument("--msg", type=str, help="單則留言快速測試（走 agentic + Ollama）")
-    parser.add_argument("--config", default="agentic", help="單次執行配置：no_rag, golden_only, rag_only, rag_golden, agentic(五代理人)")
-    parser.add_argument("--compare", action="store_true", help="一次跑四種配置比較")
-    parser.add_argument("--report-only", action="store_true", help="僅依現有結果產出統計與圖表（不跑測試）")
-    parser.add_argument("--model", default="ollama", choices=["gemini", "ollama"], help="推論模型")
+    parser = argparse.ArgumentParser(description="台灣政治立場分析實驗室（Agentic 模式）")
+    parser.add_argument("--msg", type=str, help="單則留言快速測試")
+    parser.add_argument("--model", default="ollama", choices=["gemini", "ollama"], help="Judge 推論模型（Search 固定用 Gemini）")
     parser.add_argument("--csv_file", default=None, help="測試 CSV 路徑（預設為 outputs/test_data 下最新）")
-    parser.add_argument("--workers", type=int, default=6, help="並行數（預設 4，加速 benchmark）")
+    parser.add_argument("--workers", type=int, default=6, help="並行數")
     parser.add_argument("--target", default=TARGET)
     parser.add_argument("--positive_party", default=POSITIVE_PARTY)
     parser.add_argument("--negative_party", default=NEGATIVE_PARTY)
@@ -1276,23 +1020,9 @@ def main():
 
     if getattr(args, "msg", None):
         _ensure_golden_rag()
-        tester = ModelTester(use_golden_rag=True, use_agentic_pipeline=True)
-        pred, confidence, thought, duration = tester.run_agentic_pipeline({"message": args.msg}, use_gemini=False)
+        tester = ModelTester()
+        pred, confidence, thought, duration, _ = tester.run_agentic_pipeline({"message": args.msg}, use_gemini=(args.model != "ollama"))
         print(json.dumps({"sentiment": pred, "confidence": confidence, "thought": thought, "duration_sec": round(duration, 2)}, ensure_ascii=False, indent=2))
-        return 0
-
-    if getattr(args, "report_only", False):
-        paths = _find_latest_result_per_config(OUTPUT_DIR)
-        if not paths:
-            logger.error("找不到任何 detailed_results_<config>_*.csv，請先執行 --compare")
-            return 1
-        model_label = (getattr(args, "model", "") or "ollama").lower()
-        _report_compare_results(paths, model_label, OUTPUT_DIR)
-        return 0
-
-    if getattr(args, "compare", False):
-        _ensure_golden_rag()
-        run_gemini_comparison(args)
         return 0
 
     csv_file = args.csv_file or _find_latest_test_csv(REPO_ROOT)
@@ -1301,26 +1031,21 @@ def main():
         return 1
     csv_path = str(csv_file) if hasattr(csv_file, "resolve") else csv_file
     logger.info("使用測試集：%s（依 mtime 選最新）", csv_path)
-    use_agentic = args.config == "agentic"
-    use_rag = args.config in ("rag_only", "rag_golden") or use_agentic
-    use_golden = args.config in ("golden_only", "rag_golden") or use_agentic
-    if use_golden:
-        _ensure_golden_rag()
+    _ensure_golden_rag()
     tester = ModelTester(
         target=args.target,
         positive_party=args.positive_party,
         negative_party=args.negative_party,
-        use_rag=use_rag,
-        use_golden_rag=use_golden,
-        use_agentic_pipeline=use_agentic,
     )
     tester.run_benchmark(
         csv_path,
         use_gemini=(args.model != "ollama"),
         output_csv=True,
-        output_config_name=args.config,
         max_workers=getattr(args, "workers", 4),
     )
+    search_log = OUTPUT_SEARCH_ADDITIONS / "search_additions.csv"
+    if search_log.exists():
+        logger.info("聯網搜尋新增記錄：%s", search_log)
     return 0
 
 

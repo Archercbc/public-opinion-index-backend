@@ -107,5 +107,5 @@ def analyze_csv_results(input_path: str):
 
 if __name__ == "__main__":
     # 請在此輸入你的 CSV 路徑
-    TARGET_CSV = r"D:\GitHub\social-media-analize\backend\analytics\outputs\ai_benchmark\experiments\20260213_Qwen14B_agentic.csv"
+    TARGET_CSV = r"D:\GitHub\social-media-analize\backend\analytics\outputs\ai_benchmark\experiments\20260214_Qwen14B_agentic.csv"
     analyze_csv_results(TARGET_CSV)
