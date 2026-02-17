@@ -69,7 +69,8 @@ api.json
 !tsconfig*.json
 !angular.json
 !legislators_statistics.json
-
+!0215-data-py/*.json
+!0215-data-py/**/*.json
 # Log files
 *.log
 
