@@ -3,6 +3,11 @@
 """
 重新分析 data/legislators_json 中的資料
 使用現有的提示詞 (knowledge_r5_acc_0.8400.txt)
+
+邏輯：以「用戶」為單位，每位用戶一次 API 呼叫。
+- 輸入：按 用戶 分組，每組包含該用戶所有留言
+- 處理：將該用戶所有留言合併成一個 prompt，呼叫 Gemini 得到一個 Label
+- 輸出：每位用戶一筆結果 (使用者, 情感標籤, 判斷依據, ...)
 """
 
 import os
@@ -49,22 +54,30 @@ def reanalyze_legislator(legislator_name, model='gemini-2.0-flash', batch_size=5
         max_users: 最大用戶數(測試用)
     """
     
-    # 載入環境變數
-    load_dotenv()
-    api_key = os.getenv('GEMINI_API_KEY')
-    
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    for cand in [
+        os.path.normpath(os.path.join(script_dir, "..", "..", ".env")),
+        os.path.normpath(os.path.join(script_dir, "..", ".env")),
+        os.path.join(os.getcwd(), ".env"),
+    ]:
+        if os.path.isfile(cand):
+            load_dotenv(cand)
+            break
+    else:
+        load_dotenv()
+
+    raw = os.getenv('GEMINI_API_KEY') or os.getenv('GEMINI_API_KEYS', '')
+    api_key = (raw.split(',')[0] if raw else '').strip().strip('"\'')
     if not api_key:
-        print("[FAIL] 找不到 GEMINI_API_KEY")
+        print("[FAIL] 找不到 GEMINI_API_KEY 或 GEMINI_API_KEYS")
         return
+    if len(api_key) != 39:
+        print(f"[WARN] API key 長度異常 ({len(api_key)} 字元)，正常應為 39 字元，請檢查 .env 是否有多餘字元或多個 key 未正確分隔")
+    print(f"[INFO] API key 已載入 ({len(api_key)} 字元)")
     
     # 設定 API
     genai.configure(api_key=api_key)
     client = genai.GenerativeModel(model)
-    
-    # 自動偵測路徑
-    # 如果在 fbb gemunu aba/py 中執行,往上兩層找資料
-    script_dir = os.path.dirname(os.path.abspath(__file__))
-    
     
     base_dir = os.path.join(script_dir, "..")
     input_file = os.path.join(base_dir, "data", "legislators_json", f"{legislator_name}.json")
