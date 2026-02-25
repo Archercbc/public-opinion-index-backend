@@ -70,7 +70,7 @@ api.json
 !angular.json
 !legislators_statistics.json
 !0215-data-py/*.json
-!0215-data-py/**/*.json
+0215-data-py/data/
 # Log files
 *.log
 
