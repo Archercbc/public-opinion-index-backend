@@ -108,3 +108,4 @@ NUL
 *.ai
 *.psd
 /crawler/chrome_profiles/
+/outputs/event_charts/
