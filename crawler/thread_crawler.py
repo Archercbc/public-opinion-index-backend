@@ -35,8 +35,35 @@ try:
 except ImportError:
     from webdriver_pool import WebDriverPool
 
+try:
+    import undetected_chromedriver as uc
+    UC_AVAILABLE = True
+except ImportError:
+    UC_AVAILABLE = False
+
 THREADS_EMAIL = os.environ.get('THREADS_EMAIL')
 THREADS_PASSWORD = os.environ.get('THREADS_PASSWORD')
+
+INITIAL_CUTOFF_DATE = datetime(2025, 1, 1).date()
+INITIAL_CUTOFF_DAYS = 90
+CONSECUTIVE_OLD_POSTS_TO_STOP = 3
+BATCH_REST_MINUTES = 30
+
+def _resolve_cutoff_date(cutoff_date=None, days=None):
+    base = None
+    if cutoff_date:
+        if isinstance(cutoff_date, str):
+            base = datetime.fromisoformat(cutoff_date).date()
+        elif isinstance(cutoff_date, datetime):
+            base = cutoff_date.date()
+        elif hasattr(cutoff_date, 'year'):
+            base = cutoff_date
+    if days and days > 0:
+        d = (datetime.now() - timedelta(days=days)).date()
+        base = d if base is None else max(base, d)
+    if base is None:
+        return INITIAL_CUTOFF_DATE
+    return max(base, INITIAL_CUTOFF_DATE) if INITIAL_CUTOFF_DATE else base
 
 def parse_threads_time(time_str):
     """解析 Threads 時間格式，支援兩種格式：
@@ -216,6 +243,61 @@ def initialize_driver(headless=False, thread_id=None, retries=3):
                 raise
             time.sleep(3)  # 增加等待時間
 
+def initialize_driver_stealth(headless=False, profile_name="threads_user_1", thread_id=None):
+    """使用 undetected-chromedriver 並綁定固定 Profile，降低被偵測風險"""
+    if not UC_AVAILABLE:
+        print("⚠️ undetected-chromedriver 未安裝，回退至 initialize_driver")
+        return initialize_driver(headless=headless, thread_id=thread_id)
+    try:
+        options = uc.ChromeOptions()
+        options.add_argument("--disable-blink-features=AutomationControlled")
+        options.add_argument("--mute-audio")
+        options.add_argument("--disable-notifications")
+        if headless:
+            options.add_argument("--headless=new")
+        current_dir = os.path.dirname(os.path.abspath(__file__))
+        profile_dir = os.path.join(current_dir, "chrome_profiles", profile_name)
+        os.makedirs(profile_dir, exist_ok=True)
+        driver = uc.Chrome(options=options, user_data_dir=profile_dir)
+        driver.set_page_load_timeout(30)
+        try:
+            print(f"✅ 成功啟動隱形瀏覽器 (Profile: {profile_name})")
+        except (ValueError, OSError):
+            pass
+        return driver
+    except Exception as e:
+        try:
+            print(f"⚠️ undetected-chromedriver 啟動失敗: {e}，回退至 initialize_driver")
+        except (ValueError, OSError):
+            pass
+        return initialize_driver(headless=headless, thread_id=thread_id)
+
+def inject_api_interceptor(driver):
+    """在瀏覽器中注入 fetch 攔截器，側錄 Threads GraphQL API 回應"""
+    js_code = """
+    if (!window.apiInterceptorInjected) {
+        window.capturedThreadsData = [];
+        const originalFetch = window.fetch;
+        window.fetch = async function() {
+            const response = await originalFetch.apply(this, arguments);
+            const clone = response.clone();
+            const url = arguments[0] instanceof Request ? arguments[0].url : arguments[0];
+            if (url && url.includes('graphql')) {
+                clone.json().then(data => {
+                    window.capturedThreadsData.push(data);
+                }).catch(e => console.error("JSON parse error", e));
+            }
+            return response;
+        };
+        window.apiInterceptorInjected = true;
+    }
+    """
+    driver.execute_script(js_code)
+    try:
+        print("✅ 成功注入 GraphQL API 攔截器")
+    except (ValueError, OSError):
+        pass
+
 def login_to_threads(driver, username, password):
     """登入 Threads 平台 - 優化版本，增加人類化行為"""
     # 🔥 使用更自然的視窗大小
@@ -383,22 +465,14 @@ def scrape_post_urls_with_time(driver, max_scroll_attempts=None, cutoff_date=Non
     start_time = time.time()
     max_duration = 2 * 60 * 60  # 最多兩小時（秒）
     
-    # 轉換 cutoff_date 為 date 對象
-    if cutoff_date:
-        if isinstance(cutoff_date, str):
-            cutoff_date = datetime.fromisoformat(cutoff_date).date()
-        elif isinstance(cutoff_date, datetime):
-            cutoff_date = cutoff_date.date()
-        elif not isinstance(cutoff_date, date):
-            print(f"⚠️ 無效的 cutoff_date 類型: {type(cutoff_date)}")
-            cutoff_date = None
+    effective_cutoff = _resolve_cutoff_date(cutoff_date)
+    cutoff_date = effective_cutoff
     
     if max_scroll_attempts is None:
         print(f"🔍 開始收集 Threads 貼文（持續滾動到底部），最多抓取 {max_duration//3600} 小時")
     else:
         print(f"🔍 開始收集 Threads 貼文，最多下滑 {max_scroll_attempts} 次，最多抓取 {max_duration//3600} 小時")
-    if cutoff_date:
-        print(f"📅 日期過濾：只收集 {cutoff_date} 之後的貼文")
+    print(f"📅 絕對停損日期：只收集 {effective_cutoff} 之後的貼文（觸及即停止）")
     
     # 日期檢查機制
     consecutive_old_posts = 0  # 連續超出日期的貼文數量
@@ -610,22 +684,14 @@ def scrape_posts_from_profile(driver, username, cutoff_date=None):
         driver.get(profile_url)
         time.sleep(5)  # 等待頁面載入
         
-        # 轉換 cutoff_date 為 date 對象
-        if cutoff_date:
-            if isinstance(cutoff_date, str):
-                cutoff_date = datetime.fromisoformat(cutoff_date).date()
-            elif isinstance(cutoff_date, datetime):
-                cutoff_date = cutoff_date.date()
-            elif not isinstance(cutoff_date, date):
-                print(f"⚠️ 無效的 cutoff_date 類型: {type(cutoff_date)}")
-                cutoff_date = None
+        effective_cutoff = _resolve_cutoff_date(cutoff_date)
         
         post_data = []
         processed_urls = set()
+        consecutive_old_posts = 0
         
         print(f"🔍 開始從個人檔案收集貼文（持續滾動到底部）")
-        if cutoff_date:
-            print(f"📅 日期過濾：只收集 {cutoff_date} 之後的貼文")
+        print(f"📅 絕對停損日期：只收集 {effective_cutoff} 之後的貼文（觸及即停止）")
         
         # 🔥 減少滾動距離，避免被封禁
         scroll_distances = [300, 500, 700, 800]  # 小幅度滾動，模擬人類行為
@@ -731,24 +797,34 @@ def scrape_posts_from_profile(driver, username, cutoff_date=None):
                 new_posts = driver.execute_script(js_code)
                 new_urls_count = 0
                 
+                old_posts_this_round = 0
                 for post in new_posts:
                     url = post['url']
                     if url in processed_urls:
                         continue
                     processed_urls.add(url)
                     
-                    # 日期檢查
-                    if cutoff_date and post['time']:
+                    if post['time']:
                         try:
                             post_date = parse_threads_time(post['time'])
-                            if post_date and post_date < cutoff_date:
-                                print(f"⏰ 貼文超出日期範圍: {url} ({post['time']}) - 跳過")
+                            if post_date and post_date < effective_cutoff:
+                                print(f"⏰ 貼文超出停損日期: {url} ({post['time']}) - 跳過")
+                                old_posts_this_round += 1
                                 continue
                         except Exception as e:
                             print(f"⚠️ 解析貼文時間失敗: {post['time']}, 錯誤: {e}")
                     
                     post_data.append(post)
                     new_urls_count += 1
+                
+                if old_posts_this_round > 0:
+                    consecutive_old_posts += 1
+                    print(f"📅 第 {i} 次滾動：{old_posts_this_round} 則超出日期（連續 {consecutive_old_posts}/{CONSECUTIVE_OLD_POSTS_TO_STOP}）")
+                    if consecutive_old_posts >= CONSECUTIVE_OLD_POSTS_TO_STOP:
+                        print(f"🛑 觸及絕對停損日期，標記「首次初始化完成」並停止")
+                        break
+                else:
+                    consecutive_old_posts = 0
                 
                 # 🔥 檢查是否有新內容，如果沒有則增加計數器
                 if new_urls_count > 0:
@@ -820,6 +896,135 @@ def extract_post_id_from_url(url):
         return None
     except Exception as e:
         print(f"⚠️ 從URL提取貼文ID失敗: {e}")
+        return None
+
+def extract_post_nodes_from_json(obj):
+    """遞迴搜尋 JSON，提取 Threads 貼文節點（post.caption、user、like_count、taken_at）"""
+    found_nodes = []
+    if isinstance(obj, dict):
+        if "post" in obj and isinstance(obj["post"], dict):
+            post_obj = obj["post"]
+            caption = post_obj.get("caption")
+            text = None
+            if isinstance(caption, dict) and caption.get("text"):
+                text = caption["text"]
+            elif isinstance(caption, str) and len(caption) > 10:
+                text = caption
+            if text and post_obj.get("user"):
+                found_nodes.append({
+                    "text": text,
+                    "user": post_obj["user"],
+                    "like_count": post_obj.get("like_count", 0),
+                    "taken_at": post_obj.get("taken_at", 0)
+                })
+        for key, value in obj.items():
+            found_nodes.extend(extract_post_nodes_from_json(value))
+    elif isinstance(obj, list):
+        for item in obj:
+            found_nodes.extend(extract_post_nodes_from_json(item))
+    return found_nodes
+
+def parse_threads_graphql_data(captured_json_list, original_url, post_id):
+    """解析攔截的 GraphQL JSON，轉為與現有 post_data 相容的格式"""
+    current_scrape_time = datetime.now()
+    main_post = None
+    comments = []
+    seen_content = set()
+    for packet in captured_json_list:
+        try:
+            for item in extract_post_nodes_from_json(packet):
+                text = (item.get("text") or "").strip()
+                if not text or len(text) < 3:
+                    continue
+                user_obj = item.get("user") or {}
+                if isinstance(user_obj, dict):
+                    username = user_obj.get("username") or user_obj.get("full_name") or ""
+                else:
+                    username = str(user_obj)
+                likes = item.get("like_count", 0)
+                try:
+                    likes = int(likes)
+                except (TypeError, ValueError):
+                    likes = 0
+                ts = item.get("taken_at", 0)
+                try:
+                    post_time = datetime.fromtimestamp(int(ts)).strftime("%Y-%m-%d %H:%M:%S") if ts else current_scrape_time.strftime("%Y-%m-%d %H:%M:%S")
+                except (TypeError, ValueError, OSError):
+                    post_time = current_scrape_time.strftime("%Y-%m-%d %H:%M:%S")
+                content_key = f"{username}:{text[:100]}"
+                if content_key in seen_content:
+                    continue
+                seen_content.add(content_key)
+                formatted = {"用戶": username, "內容": text, "按讚數": likes, "時間": post_time}
+                if main_post is None:
+                    main_post = formatted
+                else:
+                    comments.append(formatted)
+        except Exception:
+            continue
+    main_time = main_post["時間"][:10] if main_post else current_scrape_time.strftime("%Y-%m-%d")
+    replies_with_ids = []
+    for i, c in enumerate(comments):
+        reply_id = f"{post_id}-{c['用戶']}-{current_scrape_time.strftime('%Y%m%d%H%M%S')}" if post_id and c["用戶"] else None
+        replies_with_ids.append({
+            "threads_comment_id": reply_id,
+            "用戶": c["用戶"],
+            "留言": c["內容"],
+            "按讚數": c["按讚數"],
+            "時間": c.get("時間", main_time),
+        })
+    post_data = {
+        "source": "threads",
+        "threads_post_id": post_id,
+        "threads_post_url": original_url,
+        "主貼文": {
+            "用戶": main_post["用戶"] if main_post else "",
+            "時間": main_time,
+            "相對時間": "now",
+            "內容": main_post["內容"] if main_post else ""
+        },
+        "回覆": replies_with_ids,
+        "抓取時間": current_scrape_time.strftime("%Y-%m-%d %H:%M:%S")
+    }
+    return post_data
+
+def crawl_post_fast_and_complete(driver, url, max_scrolls=5):
+    """透過滾動觸發 GraphQL，從攔截的 JSON 取得完整貼文與回覆"""
+    try:
+        print(f"🚀 開始 API 攔截爬取: {url}")
+        driver.get(url)
+        time.sleep(2)
+        inject_api_interceptor(driver)
+        try:
+            driver.execute_script("window.capturedThreadsData = [];")
+        except Exception:
+            pass
+        last_height = driver.execute_script("return document.body.scrollHeight")
+        for i in range(max_scrolls):
+            driver.execute_script("window.scrollTo(0, document.body.scrollHeight);")
+            time.sleep(random.uniform(1.5, 3.0))
+            new_height = driver.execute_script("return document.body.scrollHeight")
+            if new_height == last_height:
+                break
+            last_height = new_height
+        captured_data = driver.execute_script("return window.capturedThreadsData || [];")
+        if not captured_data:
+            return None
+        post_id = extract_post_id_from_url(url)
+        post_data = parse_threads_graphql_data(captured_data, url, post_id)
+        main_content = (post_data.get("主貼文") or {}).get("內容", "").strip()
+        if not main_content:
+            return None
+        try:
+            print(f"🎉 API 攔截解析完成：1 篇主文，{len(post_data.get('回覆', []))} 則回覆")
+        except (ValueError, OSError):
+            pass
+        return post_data
+    except Exception as e:
+        try:
+            print(f"⚠️ API 攔截爬取失敗: {e}")
+        except (ValueError, OSError):
+            pass
         return None
 
 def extract_post_time(driver):
@@ -1872,10 +2077,13 @@ def record_failed_url(log_path, name, url, error):
 
 def single_thread_crawl_posts(post_urls, cookies, output_path, driver, name=None, 
                        last_crawled_time=None, processed_post_ids=None, batch_save_size=10,
-                       delay_min=15.0, delay_max=25.0, batch_rest=60.0, batch_size=5):
+                       delay_min=15.0, delay_max=25.0, batch_rest=60.0, batch_size=5,
+                       use_api_intercept=False):
     """簡化單執行緒爬取貼文 - 每則貼文爬完立即儲存，支援批次儲存"""
     start_time = time.time()
     print(f"🚀 開始簡化單執行緒爬取，使用單個 WebDriver")
+    if use_api_intercept:
+        print(f"🔌 模式: API 攔截（GraphQL）優先，失敗時回退至 DOM 解析")
     print(f"💾 儲存策略: 每則貼文爬完立即儲存（節省記憶體）")
     print(f"📦 批次儲存: 每 {batch_save_size} 筆資料批次儲存一次")
     
@@ -1932,9 +2140,13 @@ def single_thread_crawl_posts(post_urls, cookies, output_path, driver, name=None
                 else:
                     print("🎉 最後一個URL處理完成，無需延遲")
 
-                # 使用傳入的 driver 爬取單個 URL
-                # 🔥 使用新的爬取策略：通過個人資料頁面來爬取貼文
-                post_data, error = crawl_single_url_via_profile(driver, url, cookies, name)
+                if use_api_intercept:
+                    post_data = crawl_post_fast_and_complete(driver, url)
+                    error = None if post_data else "API 攔截未取得資料"
+                    if not post_data:
+                        post_data, error = crawl_single_url_via_profile(driver, url, cookies, name)
+                else:
+                    post_data, error = crawl_single_url_via_profile(driver, url, cookies, name)
                 
                 if post_data:
                     # 檢查是否需要過濾舊資料
@@ -2077,7 +2289,7 @@ def single_thread_crawl_posts(post_urls, cookies, output_path, driver, name=None
     
     return current_results
 
-def crawl_threads_all_in_one(name, output_dir=None, headless=False, num_threads=1, last_crawled_time=None, ext_driver=None, ext_cookies=None, skip_url_collection=False, keywords=None, target_type="legislator", custom_urls_file=None, custom_urls_list=None, profile_username=None, delay_min=15.0, delay_max=25.0, batch_rest=60.0, batch_size=5, rotate_driver_every=20, url_only=False):
+def crawl_threads_all_in_one(name, output_dir=None, headless=False, num_threads=1, last_crawled_time=None, ext_driver=None, ext_cookies=None, skip_url_collection=False, keywords=None, target_type="legislator", custom_urls_file=None, custom_urls_list=None, profile_username=None, delay_min=15.0, delay_max=25.0, batch_rest=60.0, batch_size=5, rotate_driver_every=20, url_only=False, use_api_intercept=False, use_stealth_driver=False, use_pydoll=False):
     """
     Threads 爬蟲主函數 - 單執行緒登入版本，支援自定義URL和個人檔案抓取
     
@@ -2101,6 +2313,9 @@ def crawl_threads_all_in_one(name, output_dir=None, headless=False, num_threads=
         batch_size: 每處理 N 個 URL 後休息一次（預設：5）
         rotate_driver_every: 每處理 N 個 URL 後更換瀏覽器實例（預設：20，設為 0 則不更換）
         url_only: 是否只收集 URL，不爬取內容（預設：False）
+        use_api_intercept: 是否優先使用 GraphQL API 攔截爬取（預設：False）
+        use_stealth_driver: 是否使用 undetected-chromedriver（預設：False）
+        use_pydoll: 是否使用 Pydoll（CDP 無 WebDriver）爬取內容（預設：False）
         
     返回:
         dict: 爬取結果
@@ -2173,9 +2388,8 @@ def crawl_threads_all_in_one(name, output_dir=None, headless=False, num_threads=
                 cookies = ext_cookies
                 print("✅ 使用外部傳入的瀏覽器和 cookies，跳過初始化步驟")
             else:
-                # 創建新的瀏覽器實例
                 print("🔐 初始化瀏覽器並登入 Threads...")
-                driver = initialize_driver(headless=headless, thread_id=1)
+                driver = initialize_driver_stealth(headless=headless, thread_id=1) if use_stealth_driver else initialize_driver(headless=headless, thread_id=1)
                 
                 if ext_cookies is None:
                     print("🔐 使用帳號 REDACTED 登入 Threads...")
@@ -2330,11 +2544,49 @@ def crawl_threads_all_in_one(name, output_dir=None, headless=False, num_threads=
                 'count': 0  # URL 收集階段不爬取內容
             }
 
+        if use_pydoll:
+            try:
+                from .threads_pydoll import crawl_threads_pydoll, PYDOLL_AVAILABLE
+            except ImportError:
+                from threads_pydoll import crawl_threads_pydoll, PYDOLL_AVAILABLE
+            if not PYDOLL_AVAILABLE:
+                print("❌ use_pydoll=True 但未安裝 pydoll-python，請執行: pip install pydoll-python")
+                return {
+                    'name': name,
+                    'platform': 'threads',
+                    'url_count': len(post_urls),
+                    'video_count': 0,
+                    'status': 'error',
+                    'error': '未安裝 pydoll-python'
+                }
+            if driver and not ext_driver:
+                try:
+                    driver.quit()
+                    driver = None
+                except Exception:
+                    pass
+            print(f"🔌 使用 Pydoll（CDP 無 WebDriver）爬取 {len(post_urls)} 個貼文...")
+            result_list = crawl_threads_pydoll(
+                post_urls,
+                os.path.join(data_dir, f"{name}.json"),
+                name=name,
+                last_crawled_time=last_crawled_time,
+                delay_min=delay_min,
+                delay_max=delay_max,
+                headless=headless,
+            )
+            print(f"🎉 Pydoll 爬取完成！成功抓取 {len(result_list)} 筆資料")
+            return {
+                'name': name,
+                'platform': 'threads',
+                'url_count': len(post_urls),
+                'video_count': len(result_list),
+                'status': 'success',
+                'result': result_list
+            }
+
         # 步驟3: 使用單執行緒登入模式爬取內容（重用現有driver）
         print(f"🚀 開始單執行緒登入爬取 {len(post_urls)} 個貼文內容...")
-        
-        # 如果沒有driver，需要重新初始化（例如從文件讀取URL的情況）
-        # 🔥 但如果傳入了 ext_driver，應該已經在上面設置了，這裡不應該重新創建
         if not driver:
             # 檢查是否傳入了 ext_driver（但可能因為某些原因沒有設置）
             if ext_driver is not None and ext_cookies is not None:
@@ -2343,7 +2595,7 @@ def crawl_threads_all_in_one(name, output_dir=None, headless=False, num_threads=
                 print("✅ 使用外部傳入的瀏覽器和 cookies（資料爬取階段）")
             else:
                 print("🔐 重新初始化瀏覽器並登入 Threads...")
-                driver = initialize_driver(headless=headless, thread_id=1)
+                driver = initialize_driver_stealth(headless=headless, thread_id=1) if use_stealth_driver else initialize_driver(headless=headless, thread_id=1)
                 cookies = login_to_threads(driver, "REDACTED", "REDACTED")
                 if not cookies:
                     print("❌ 登入失敗，無法獲取 cookies")
@@ -2392,7 +2644,8 @@ def crawl_threads_all_in_one(name, output_dir=None, headless=False, num_threads=
                 delay_min=delay_min,
                 delay_max=delay_max,
                 batch_rest=batch_rest,
-                batch_size=batch_size
+                batch_size=batch_size,
+                use_api_intercept=use_api_intercept
             )
         except Exception as e:
             print(f"❌ 內容抓取失敗: {e}")
@@ -2405,16 +2658,15 @@ def crawl_threads_all_in_one(name, output_dir=None, headless=False, num_threads=
                 'error': f'內容抓取失敗: {e}'
             }
 
-        # 統計爬取結果
-        print(f"🎉 單執行緒登入爬取完成！共處理 {len(post_urls)} 個URL，成功抓取 {post_count} 筆資料")
-
+        result_list = post_count if isinstance(post_count, list) else []
+        print(f"🎉 單執行緒登入爬取完成！共處理 {len(post_urls)} 個URL，成功抓取 {len(result_list)} 筆資料")
         return {
             'name': name,
             'platform': 'threads',
             'url_count': len(post_urls),
-            'video_count': video_count,
+            'video_count': len(result_list),
             'status': 'success',
-            'result': result
+            'result': result_list
         }
 
     except Exception as e:
@@ -2581,19 +2833,17 @@ def crawl_multiple_legislators_threads_single_login(legislator_names, output_dir
                 
                 print(f"📝 {name}: 開始爬取 {len(post_urls)} 個 URL 的資料...")
                 
-                # 爬取資料
-                post_count = single_thread_crawl_posts(
-                    post_urls, 
-                    cookies, 
+                result_list = single_thread_crawl_posts(
+                    post_urls,
+                    cookies,
                     os.path.join(current_dir, 'data', 'threads', target_type, f"{name}.json"),
                     driver,
                     name=name,
                     last_crawled_time=last_crawled_time
                 )
-                
+                post_count = len(result_list) if isinstance(result_list, list) else 0
                 total_posts += post_count
                 print(f"✅ {name}: 爬取到 {post_count} 個貼文")
-                
                 if name in results:
                     results[name]['post_count'] = post_count
                     results[name]['status'] = 'completed'
@@ -2603,7 +2853,6 @@ def crawl_multiple_legislators_threads_single_login(legislator_names, output_dir
                         'url_count': len(post_urls),
                         'post_count': post_count
                     }
-                    
             except Exception as e:
                 print(f"❌ 爬取 {name} 資料失敗: {e}")
                 if name in results:

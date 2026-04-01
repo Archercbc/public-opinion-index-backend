@@ -5,6 +5,7 @@
 智能流程：爬蟲 → 數據整合 → MongoDB智能更新 → Gemini分析 → 結果更新 → 統計
 """
 
+import io
 import os
 import sys
 import json
@@ -35,7 +36,9 @@ except ImportError as e:
     print(f"❌ 模組導入失敗: {e}")
     sys.exit(1)
 
-# 設置日誌
+# 設置日誌（Windows 下重定向 stdout 為 utf-8 避免 cp950 無法輸出 emoji）
+if sys.platform == 'win32':
+    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', errors='replace')
 logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
@@ -264,26 +267,25 @@ class IntelligentSocialMediaAnalyzer:
             logger.error(f"❌ 解析事件關鍵詞失敗: {e}")
             return {}
     
-    def validate_setup(self) -> bool:
-        """驗證系統設定"""
+    def validate_setup(self, skip_api_key_check: bool = False) -> bool:
+        """驗證系統設定。skip_api_key_check=True 時跳過 API 檢查（用於 backup-only 等不需 Gemini 的模式）"""
         try:
-            # 檢查API keys
-            has_api_key = False
+            if not skip_api_key_check:
+                has_api_key = False
+                if os.getenv('GEMINI_API_KEY'):
+                    has_api_key = True
+                elif os.path.exists('api.json'):
+                    try:
+                        with open('api.json', 'r', encoding='utf-8') as f:
+                            api_data = json.load(f)
+                            if api_data.get('api_keys') and len(api_data['api_keys']) > 0:
+                                has_api_key = True
+                    except Exception as e:
+                        logger.warning(f"⚠️ 讀取api.json失敗: {e}")
 
-            if os.getenv('GEMINI_API_KEY'):
-                has_api_key = True
-            elif os.path.exists('api.json'):
-                try:
-                    with open('api.json', 'r', encoding='utf-8') as f:
-                        api_data = json.load(f)
-                        if api_data.get('api_keys') and len(api_data['api_keys']) > 0:
-                            has_api_key = True
-                except Exception as e:
-                    logger.warning(f"⚠️ 讀取api.json失敗: {e}")
-
-            if not has_api_key:
-                logger.error("❌ 缺少GEMINI_API_KEY，請設置環境變數或配置api.json")
-                return False
+                if not has_api_key:
+                    logger.error("❌ 缺少GEMINI_API_KEY，請設置環境變數或配置api.json")
+                    return False
                 
             # 檢查必要目錄
             required_dirs = ['crawler/processed', 'crawler/processed/alldata', 
@@ -299,10 +301,30 @@ class IntelligentSocialMediaAnalyzer:
             logger.error(f"❌ 驗證失敗: {e}")
             return False
 
+    def clear_ptt_mongodb(self, targets: List[str] = None, target_type: str = "legislator") -> bool:
+        """清空 MongoDB crawler_data 中 platform=ptt 的資料"""
+        try:
+            from pymongo import MongoClient
+            client = MongoClient('mongodb://localhost:27017/')
+            db = client['legislator_recall']
+            coll = db['crawler_data']
+            query = {'platform': 'ptt', 'target_type': target_type}
+            if targets:
+                query['target'] = {'$in': targets}
+            result = coll.delete_many(query)
+            client.close()
+            logger.info(f"🗑️ 已刪除 MongoDB PTT 資料: {result.deleted_count} 筆")
+            return True
+        except Exception as e:
+            logger.error(f"❌ 清空 PTT MongoDB 失敗: {e}")
+            return False
+
     def run_crawling_stage(self, days: int = None, platforms: List[str] = None, 
                           targets: List[str] = None, target_type: str = "legislator", use_proxy: bool = True,
                           skip_url_collection: bool = False, url_collection_platforms: List[str] = None,
-                          event_keywords: Dict[str, List[str]] = None, threads_urls: Dict[str, str] = None) -> bool:
+                          event_keywords: Dict[str, List[str]] = None, threads_urls: Dict[str, str] = None,
+                          ptt_start_date: str = None, ptt_end_date: str = None,
+                          clear_ptt_mongodb: bool = False, full_reset: bool = True) -> bool:
         """
         第一階段：爬蟲數據收集
         
@@ -333,6 +355,10 @@ class IntelligentSocialMediaAnalyzer:
         if target_type == "event" and event_keywords:
             logger.info(f"📝 使用事件關鍵詞進行爬取: {event_keywords}")
         
+        if clear_ptt_mongodb and 'ptt' in (platforms or []):
+            logger.info("🗑️ 爬取前清空 MongoDB PTT 資料...")
+            self.clear_ptt_mongodb(targets=targets, target_type=target_type)
+        
         try:
             # 初始化爬蟲管理器
             self.crawler_manager = SimpleCrawlerManager()
@@ -347,7 +373,10 @@ class IntelligentSocialMediaAnalyzer:
                 use_proxy=True,
                 target_type=target_type,  # 傳入目標類型
                 event_keywords=event_keywords,  # 傳入事件關鍵詞（用於 YouTube）
-                threads_urls=threads_urls  # 傳入 Threads 個人檔案（如果有，直接從個人檔案抓取；否則使用關鍵字搜尋）
+                threads_urls=threads_urls,  # 傳入 Threads 個人檔案（如果有，直接從個人檔案抓取；否則使用關鍵字搜尋）
+                ptt_start_date=ptt_start_date,
+                ptt_end_date=ptt_end_date,
+                full_reset=full_reset
             )
             
             if result:
@@ -364,6 +393,7 @@ class IntelligentSocialMediaAnalyzer:
     def scan_available_data_files(self, target_type: str = "legislator") -> List[str]:
         """
         掃描現有的數據文件，獲取可用的目標列表
+        來源：crawler/data（各平台）+ crawler/processed/final_data
         
         Args:
             target_type: 目標類型，"legislator"、"politician" 或 "event"
@@ -371,37 +401,34 @@ class IntelligentSocialMediaAnalyzer:
         Returns:
             List[str]: 可用的目標列表
         """
-        data_dir = os.path.join(self.base_dir, "crawler", "data")
         available_targets = set()
-        
-        if not os.path.exists(data_dir):
-            logger.warning(f"⚠️ 數據目錄不存在: {data_dir}")
-            return []
-        
-        # 掃描各平台的數據文件（支援新的資料夾結構）
-        platforms = ['youtube', 'ptt', 'threads', 'facebook']
-        for platform in platforms:
-            platform_dir = os.path.join(data_dir, platform)
-            if os.path.exists(platform_dir):
-                # 檢查是否有新的子資料夾結構
-                target_type_dir = os.path.join(platform_dir, target_type)
-                if os.path.exists(target_type_dir):
-                    # 新結構：platform/target_type/*.json
-                    for filename in os.listdir(target_type_dir):
-                        if filename.endswith('.json'):
-                            target_name = filename.replace('.json', '')
-                            available_targets.add(target_name)
-                else:
-                    # 舊結構：platform/*.json（向後兼容）
-                    for filename in os.listdir(platform_dir):
-                        if filename.endswith('.json'):
-                            target_name = filename.replace('.json', '')
-                            available_targets.add(target_name)
-        
-        # 不再依賴MongoDB過濾，直接返回掃描到的所有目標
-        # 這樣可以處理所有現有的資料檔案，不管是否在MongoDB中
+
+        # 1. 掃描 crawler/data 各平台
+        data_dir = os.path.join(self.base_dir, "crawler", "data")
+        if os.path.exists(data_dir):
+            platforms = ['youtube', 'ptt', 'threads', 'facebook']
+            for platform in platforms:
+                platform_dir = os.path.join(data_dir, platform)
+                if os.path.exists(platform_dir):
+                    target_type_dir = os.path.join(platform_dir, target_type)
+                    if os.path.exists(target_type_dir):
+                        for filename in os.listdir(target_type_dir):
+                            if filename.endswith('.json'):
+                                available_targets.add(filename.replace('.json', ''))
+                    else:
+                        for filename in os.listdir(platform_dir):
+                            if filename.endswith('.json'):
+                                available_targets.add(filename.replace('.json', ''))
+
+        # 2. 掃描 crawler/processed/final_data（僅有 final_data 時也能備份）
+        final_data_dir = os.path.join(self.base_dir, "crawler", "processed", "final_data", target_type)
+        if os.path.exists(final_data_dir):
+            for filename in os.listdir(final_data_dir):
+                if filename.endswith('.json'):
+                    available_targets.add(filename.replace('.json', ''))
+
         logger.info(f"📁 掃描到 {len(available_targets)} 個 {target_type} 目標")
-        return list(available_targets)
+        return sorted(available_targets)
 
     def run_data_integration_stage(self, targets: List[str] = None, target_type: str = "legislator") -> bool:
         """
@@ -2045,19 +2072,29 @@ class IntelligentSocialMediaAnalyzer:
                 self.crawler_manager = SimpleCrawlerManager()
             
             # 使用批次間異步並行爬取方法，包含完整的爬蟲流程
+            ptt_start = getattr(self, 'ptt_start_date', None)
+            ptt_end = getattr(self, 'ptt_end_date', None)
+            ptt_reset = getattr(self, 'full_reset', True)
+            
             if batch.target_type == "legislator":
                 result = self.crawler_manager.crawl_all_legislators_batch_async(
                     legislators=batch.targets,
                     days=batch.days,
                     platforms=batch.platforms,
-                    target_type="legislator"
+                    target_type="legislator",
+                    ptt_start_date=ptt_start,
+                    ptt_end_date=ptt_end,
+                    full_reset=ptt_reset
                 )
             elif batch.target_type == "politician":
                 result = self.crawler_manager.crawl_all_legislators_batch_async(
                     legislators=batch.targets,
                     days=batch.days,
                     platforms=batch.platforms,
-                    target_type="politician"
+                    target_type="politician",
+                    ptt_start_date=ptt_start,
+                    ptt_end_date=ptt_end,
+                    full_reset=ptt_reset
                 )
             elif batch.target_type == "event":
                 result = self.crawler_manager.crawl_all_legislators_batch_async(
@@ -2065,7 +2102,10 @@ class IntelligentSocialMediaAnalyzer:
                     days=batch.days,
                     platforms=batch.platforms,
                     target_type="event",
-                    event_keywords=batch.event_keywords
+                    event_keywords=batch.event_keywords,
+                    ptt_start_date=ptt_start,
+                    ptt_end_date=ptt_end,
+                    full_reset=ptt_reset
                 )
             else:
                 logger.error(f"❌ 未知的目標類型: {batch.target_type}")
@@ -2402,6 +2442,7 @@ def parse_arguments():
   python main.py --days 30                           # 完整智能流程（30天）
   python main.py --platforms ptt youtube             # 指定平台順序
   python main.py --legislators 高虹安 牛煦庭          # 指定立委
+  python main.py --legislators --platforms ptt --ptt-start-date 2025-01-01 --ptt-end-date 2025-08-31 --clear-ptt-mongodb --ptt-full-reset  # 重新爬取所有立委 PTT (2025/1/1~8/31)
   python main.py --events 罷免案 選舉事件             # 指定事件
   python main.py --no-proxy                          # 不使用代理
   python main.py --skip-url-collection               # 跳過URL收集
@@ -2410,6 +2451,9 @@ def parse_arguments():
   python main.py --platforms threads --threads-no-login                    # 使用不登入多執行緒爬取Threads
   python main.py --platforms threads --threads-no-login --threads-threads 12  # 使用12個執行緒
   python main.py --platforms threads --threads-no-login                        # 使用預設6個執行緒
+  
+# PTT 重新整理（指定日期範圍、清空重爬）：
+  python main.py --legislators --platforms ptt --ptt-start-date 2025-01-01 --ptt-end-date 2025-08-31 --clear-ptt-mongodb --ptt-full-reset
   
 # 數據處理模式（三種選擇）：
   python main.py --process-only                      # 統計crawler/data資料並轉換成gemini格式插入MongoDB
@@ -2503,6 +2547,16 @@ GPU加速選項：
                        help='Threads爬蟲執行緒數（預設：6）')
     parser.add_argument('--network-protection', action='store_true',
                        help='啟用網路保護模式（更長的延遲，避免網路斷開）')
+    
+    # PTT 專用選項（重新整理留言與關係、指定日期範圍）
+    parser.add_argument('--ptt-start-date', type=str, default=None,
+                       help='PTT 爬取起始日期，格式 2025-01-01')
+    parser.add_argument('--ptt-end-date', type=str, default=None,
+                       help='PTT 爬取結束日期，格式 2025-08-31')
+    parser.add_argument('--clear-ptt-mongodb', action='store_true',
+                       help='爬取前清空 MongoDB crawler_data 中的 PTT 資料')
+    parser.add_argument('--no-full-reset', action='store_true',
+                       help='不於爬取前清除 data、href、processed（預設：爬取前會清除，適用所有平台）')
     
     parser.add_argument('--base-dir', default='.',
                        help='基礎目錄（預設：當前目錄）')
@@ -2642,6 +2696,25 @@ def run_async_mode(args):
         logger.error("❌ 沒有添加任何批次")
         return 1
     
+    # 設置 PTT 專用參數（供異步爬蟲使用）
+    analyzer.ptt_start_date = getattr(args, 'ptt_start_date', None)
+    analyzer.ptt_end_date = getattr(args, 'ptt_end_date', None)
+    analyzer.full_reset = not getattr(args, 'no_full_reset', False)
+    
+    # 爬取前清空 MongoDB PTT 資料（若指定）
+    if getattr(args, 'clear_ptt_mongodb', False) and 'ptt' in platforms:
+        logger.info("🗑️ 爬取前清空 MongoDB PTT 資料...")
+        all_targets = []
+        if args.legislators is not None:
+            all_targets.extend(args.legislators if args.legislators else analyzer.legislators)
+        if args.politicians is not None:
+            all_targets.extend(args.politicians if args.politicians else analyzer.politicians)
+        if args.events is not None:
+            all_targets.extend(args.events if args.events else analyzer.events)
+        if args.event and event_keywords:
+            all_targets.extend(event_keywords.keys())
+        analyzer.clear_ptt_mongodb(targets=all_targets if all_targets else None, target_type="legislator")
+    
     # 設置跳過Gemini分析選項
     analyzer.skip_gemini = args.skip_gemini if hasattr(args, 'skip_gemini') else False
     if analyzer.skip_gemini:
@@ -2682,6 +2755,14 @@ def run_async_mode(args):
         
         # 打印最終狀態
         analyzer.print_batch_status()
+        
+        # 爬取與處理完成後自動執行備份
+        if not args.no_backup:
+            logger.info("💾 異步處理完成，執行備份...")
+            if analyzer.run_backup_management(no_backup=False, reset_youtube=False):
+                logger.info("✅ 備份完成")
+            else:
+                logger.warning("⚠️ 備份失敗")
         
         logger.info("🎉 異步處理完成")
         return 0
@@ -2846,9 +2927,10 @@ def main():
                 logger.error(traceback.format_exc())
                 return 1
         
-        # 驗證設定
+        # 驗證設定（備份模式跳過 API 檢查，因不需呼叫 Gemini）
         logger.info("驗證系統設定...")
-        if not analyzer.validate_setup():
+        skip_api = getattr(args, 'backup_only', False)
+        if not analyzer.validate_setup(skip_api_key_check=skip_api):
             logger.error("系統設定驗證失敗，請檢查環境配置")
             input("按 Enter 鍵退出...")
             return 1

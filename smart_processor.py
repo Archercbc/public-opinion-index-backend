@@ -10,6 +10,7 @@ import sys
 import json
 import logging
 import re
+import uuid
 from typing import List, Dict, Any, Optional
 from datetime import datetime, timedelta
 import pymongo
@@ -200,19 +201,15 @@ class SmartDataProcessor:
             with open(gemini_file, 'r', encoding='utf-8') as f:
                 gemini_data = json.load(f)
             
-            # 優化：預先載入該目標的所有現有數據到記憶體
             logger.info(f"  📊 預先載入 {target} 的現有數據...")
-            existing_data = self._load_existing_target_data_thread_safe(target, thread_collection)
+            existing_data, parent_comment_map = self._load_existing_target_data_thread_safe(target, thread_collection)
             logger.info(f"  📊 載入完成，共 {len(existing_data)} 條現有記錄")
             
-            # 處理每個用戶
             user_count = 0
             for user_name, user_data in gemini_data.items():
                 try:
-                    # 構建用戶數據
                     user_record = self.build_user_record(target, user_name, user_data)
-                    # 使用記憶體中的數據進行比對，避免重複查詢
-                    if self._smart_update_user_record_thread_safe(user_record, existing_data, thread_collection):
+                    if self._smart_update_user_record_thread_safe(user_record, existing_data, parent_comment_map, thread_collection):
                         user_count += 1
                     
                 except Exception as e:
@@ -231,7 +228,7 @@ class SmartDataProcessor:
                 except Exception as e:
                     logger.error(f"❌ 關閉 {target} 的 MongoDB 連接失敗: {e}")
     
-    def _load_existing_target_data_thread_safe(self, target: str, collection) -> Dict[str, Dict]:
+    def _load_existing_target_data_thread_safe(self, target: str, collection) -> tuple:
         """
         預先載入該目標的所有現有數據到記憶體（多執行緒安全版本）
         
@@ -240,31 +237,36 @@ class SmartDataProcessor:
             collection: 執行緒專用的 MongoDB collection
             
         Returns:
-            Dict: 以 "user_name:platform" 為鍵的現有數據字典
+            tuple: (existing_data by user_name, parent_comment_map: user_name -> first_comment_id)
         """
         try:
-            # 只查詢該目標的數據，大幅減少查詢範圍
             cursor = collection.find(
                 {"target": target},
                 {
+                    "_id": 1,
                     "user_name": 1,
                     "platform": 1,
                     "情感標籤": 1,
                     "情緒": 1,
-                    "_id": 0
+                    "comments_history": {"$slice": [0, 1]}
                 }
             )
-            
             existing_data = {}
+            parent_comment_map = {}
             for record in cursor:
-                key = f"{record['user_name']}:{record['platform']}"
+                uname = record.get("user_name", "")
+                key = f"{uname}:{record.get('platform', '')}"
                 existing_data[key] = record
-            
-            return existing_data
-            
+                if uname not in parent_comment_map:
+                    ch = record.get("comments_history", [])
+                    if ch and isinstance(ch[0], dict):
+                        cid = ch[0].get("comment_id")
+                        if cid:
+                            parent_comment_map[uname] = cid
+            return (existing_data, parent_comment_map)
         except Exception as e:
             logger.error(f"❌ 載入 {target} 現有數據失敗: {e}")
-            return {}
+            return ({}, {})
     
     def _find_parent_comment_id(self, target: str, parent_user: str, parent_content: str, collection) -> Optional[str]:
         """
@@ -303,65 +305,34 @@ class SmartDataProcessor:
             logger.debug(f"  ⚠️ 查找父留言 comment_id 失敗: {e}")
             return None
     
-    def _smart_update_user_record_thread_safe(self, user_record: Dict, existing_data: Dict[str, Dict], collection) -> bool:
+    def _smart_update_user_record_thread_safe(self, user_record: Dict, existing_data: Dict[str, Dict], parent_comment_map: Dict[str, str], collection) -> bool:
         """
-        多執行緒安全的智能更新用戶記錄（使用記憶體中的數據比對）
-        
-        Args:
-            user_record: 用戶記錄
-            existing_data: 現有數據字典
-            collection: 執行緒專用的 MongoDB collection
-            
-        Returns:
-            bool: 更新是否成功
+        多執行緒安全的智能更新用戶記錄（使用記憶體中的數據，避免 per-user MongoDB 查詢）
         """
         try:
-            # 使用記憶體中的數據進行比對，避免重複查詢
             key = f"{user_record['user_name']}:{user_record['platform']}"
             existing_record = existing_data.get(key)
-            
-            # 檢查現有記錄的情感標籤和情緒狀態
+            if not existing_record:
+                for k, v in existing_data.items():
+                    if k.startswith(f"{user_record['user_name']}:"):
+                        existing_record = v
+                        break
             existing_sentiment = existing_record.get("情感標籤", "") if existing_record else ""
             existing_emotion = existing_record.get("情緒", "") if existing_record else ""
-            has_sentiment = existing_sentiment and existing_sentiment.strip() and existing_sentiment not in ["", "null", None]
-            has_emotion = existing_emotion and existing_emotion.strip() and existing_emotion not in ["", "null", None]
+            has_sentiment = existing_sentiment and str(existing_sentiment).strip() and existing_sentiment not in ["", "null", None]
+            has_emotion = existing_emotion and str(existing_emotion).strip() and existing_emotion not in ["", "null", None]
             
-            # 🔥 查找現有記錄：使用更寬鬆的查詢條件（不包含 platform）
-            existing_record = collection.find_one({
-                "target": user_record["target"],
-                "user_name": user_record["user_name"]
-            })
-            
-            # 如果找不到，再嘗試包含 platform 的查詢（向後兼容）
-            if not existing_record:
-                existing_record = collection.find_one({
-                    "target": user_record["target"],
-                    "user_name": user_record["user_name"],
-                    "platform": user_record.get("platform", "")
-                })
-            
-            # 🔥 填充 comments_history 中 reply_path 的 comment_id（跨用戶情況）
             comments_history = user_record.get("comments_history", [])
             for comment in comments_history:
                 reply_path = comment.get("reply_path", [])
                 if reply_path:
                     for path_item in reply_path:
-                        # 如果 reply_path 中缺少 comment_id，嘗試查找
                         if "comment_id" not in path_item or not path_item.get("comment_id"):
                             parent_user = path_item.get("user_name", "")
                             if parent_user and parent_user != user_record["user_name"]:
-                                # 跨用戶情況：查詢 MongoDB 獲取父留言的 comment_id
-                                # 注意：這裡我們無法獲取 parent_content，所以只能查詢第一個匹配的留言
-                                # 這是一個限制，但可以通過後續的遷移腳本來完善
-                                parent_doc = collection.find_one({
-                                    "target": user_record["target"],
-                                    "user_name": parent_user
-                                })
-                                if parent_doc:
-                                    parent_comments = parent_doc.get("comments_history", [])
-                                    if parent_comments:
-                                        # 使用第一個留言的 comment_id（這是一個簡化處理）
-                                        path_item["comment_id"] = parent_comments[0].get("comment_id")
+                                cid = parent_comment_map.get(parent_user)
+                                if cid:
+                                    path_item["comment_id"] = cid
             
             # 準備更新資料，包含 recall_group（如果有）
             update_data = {

@@ -42,33 +42,7 @@ def build_enhanced_prompt(combined_content, user_name, person_name, positive_par
     except FileNotFoundError:
         # 如果找不到知識庫,使用備用提示詞
         print("[警告] 找不到知識庫檔案,使用備用提示詞")
-        knowledge_prompt = """你是一位專業的政治立場分析師，專門解析留言對特定立委罷免案的態度。
-
-**態度分類：**
-
-*   **反對罷免 (POSITIVE)：** 留言意在維持現狀，反對罷免該立委。
-*   **支持罷免 (NEGATIVE)：** 留言意在推動罷免，贊成罷免該立委。
-
-**分析流程：**
-
-請根據下列使用者的所有留言內容，判斷：
-1. 該使用者的整體立場（Label）：是否支持罷免{person_name}（{positive_party}立委）？
-2. 說明判斷依據（Rationale）：簡潔說明判斷依據，包含語氣和修辭分析。若判斷為諷刺或反語，請務必說明判斷依據。
-
-**立場分類規則：**
-- NEGATIVE：留言表達支持罷免{person_name}，或批評{positive_party}、{person_name}本人，支持{negative_party}或其立場。
-- POSITIVE：留言反對罷免{person_name}，或批評{negative_party}、支持{positive_party}、或{person_name}本人。
-- 若留言內容模糊或無法判斷，請以語氣傾向與上下文意圖推論最可能立場。
-
-請務必以以下 JSON Schema 格式回傳：
-{{
-  "Label": "POSITIVE" | "NEGATIVE",
-  "Rationale": "簡潔說明判斷依據，包含語氣和修辭分析。若判斷為諷刺或反語，請務必說明判斷依據。"
-}}
-
-JSON Response:
-整合留言內容：{combined_content}
-"""
+       
     
     # 替換提示詞中的變數
     prompt = knowledge_prompt.replace("{person_name}", person_name)
