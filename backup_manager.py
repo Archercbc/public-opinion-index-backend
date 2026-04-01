@@ -243,17 +243,8 @@ class BackupManager:
             target_name, 
             timestamp_filename
         )
-        
-        # 2. 備份 href 目錄 - 增量式備份
-        backup_paths['href'] = self._backup_platform_data(
-            self.original_href_dir, 
-            self.href_history_dir, 
-            target_name, 
-            timestamp_filename
-        )
 
-        
-        # 4. 備份 final_data - 增量式備份
+        # 2. 備份 final_data（href 不備份）
         backup_paths['processed'] = self._backup_processed_data(
             target_name, 
             timestamp_filename
@@ -322,42 +313,37 @@ class BackupManager:
         return ", ".join(backup_files) if backup_files else "無資料"
     
     def _backup_processed_data(self, target_name: str, timestamp_filename: str) -> str:
-        """備份處理後的資料（processed）- 支援新的資料夾結構"""
+        """
+        備份 final_data  only（crawler/processed/final_data/legislator|politician|event/*.json）
+        不再備份 alldata、user_data、gemini_format
+        """
         backup_files = []
-        
-        # 備份 processed 資料（支援新的target_type子資料夾結構）
-        processed_subdirs = ['alldata', 'final_data', 'user_data']
-        
-        for subdir in processed_subdirs:
-            subdir_path = self.original_processed_dir / subdir
-            if not subdir_path.exists():
-                continue
-                
-            # 支援新的資料夾結構：subdir/target_type/*.json
-            target_file = None
-            for target_type in ['legislator', 'politician', 'event']:
-                target_type_dir = subdir_path / target_type
-                if target_type_dir.exists():
-                    potential_file = target_type_dir / f"{target_name}.json"
-                    if potential_file.exists():
-                        target_file = potential_file
-                        break
-            
-            # 如果新結構沒找到，嘗試舊結構
-            if target_file is None:
-                target_file = subdir_path / f"{target_name}.json"
-            
-            if target_file.exists():
-                # 使用簡單檔案名，不使用時間戳
-                backup_file = self.processed_history_dir / f"{target_name}_{subdir}.json"
-                try:
-                    # 直接複製，不使用增量式備份避免檔案名混亂
-                    shutil.copy2(target_file, backup_file)
-                    backup_files.append(str(backup_file))
-                    print(f"  ✅ 備份 {subdir}/{target_name}.json 到 {backup_file.name}")
-                except Exception as e:
-                    print(f"  ❌ 備份 {subdir}/{target_name}.json 失敗: {e}")
-        
+        subdir = 'final_data'
+        subdir_path = self.original_processed_dir / subdir
+        if not subdir_path.exists():
+            return "無資料"
+
+        target_file = None
+        for target_type in ['legislator', 'politician', 'event']:
+            target_type_dir = subdir_path / target_type
+            if target_type_dir.exists():
+                potential_file = target_type_dir / f"{target_name}.json"
+                if potential_file.exists():
+                    target_file = potential_file
+                    break
+
+        if target_file is None:
+            target_file = subdir_path / f"{target_name}.json"
+
+        if target_file.exists():
+            backup_file = self.processed_history_dir / f"{target_name}_final_data.json"
+            try:
+                shutil.copy2(target_file, backup_file)
+                backup_files.append(str(backup_file))
+                print(f"  ✅ 備份 final_data/{target_name}.json 到 {backup_file.name}")
+            except Exception as e:
+                print(f"  ❌ 備份 final_data/{target_name}.json 失敗: {e}")
+
         return ", ".join(backup_files) if backup_files else "無資料"
     
     def _incremental_backup_json(self, source_file: Path, backup_file: Path):

@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
 簡化爬蟲管理器
@@ -76,7 +76,11 @@ class SimpleCrawlerManager:
                             process_only: bool = False, skip_url_collection: bool = False, 
                             use_proxy: bool = False, url_collection_platforms: List[str] = None, 
                             target_type: str = "legislator", event_keywords: Dict[str, List[str]] = None,
-                            threads_urls: Dict[str, str] = None) -> Dict:
+                            threads_urls: Dict[str, str] = None,
+                            ptt_start_date: str = None, ptt_end_date: str = None,
+                            full_reset: bool = True,
+                            threads_batch_size: int = 5, threads_batch_rest_minutes: int = 30,
+                            threads_resume: bool = True, threads_reset_state: bool = False) -> Dict:
         """
         執行完整的爬蟲流程 - 簡化版本
 
@@ -109,6 +113,21 @@ class SimpleCrawlerManager:
             self.logger.info("SKIP: 跳過爬蟲階段，直接執行數據處理...")
             return self._process_data_only(targets, platforms, target_type)
 
+        if full_reset:
+            self.logger.info("🔄 全量重置模式：爬取前清除 data、href、processed（適用所有平台）")
+            self._clear_local_data(targets, target_type, platforms)
+
+        self.threads_batch_size = threads_batch_size
+        self.threads_batch_rest_minutes = threads_batch_rest_minutes
+        self.threads_resume = threads_resume
+        if threads_reset_state:
+            try:
+                from .threads_state import reset_threads_crawl_state
+            except ImportError:
+                from threads_state import reset_threads_crawl_state
+            reset_threads_crawl_state(target_type)
+            self.logger.info("Threads: 已重置斷點續傳狀態")
+
         # 並行爬蟲流程：所有平台同時處理
         self.logger.info("CRAWL: 開始並行爬蟲流程...")
         all_results = []
@@ -121,11 +140,18 @@ class SimpleCrawlerManager:
                 self.logger.info(f"📝 提交 {platform} 平台任務...")
                 
                 if platform == 'ptt':
-                    future = executor.submit(self._crawl_ptt_platform, targets, days, target_type, skip_url_collection, event_keywords)
+                    future = executor.submit(self._crawl_ptt_platform, targets, days, target_type, skip_url_collection, event_keywords, ptt_start_date, ptt_end_date, full_reset)
                 elif platform == 'youtube':
                     future = executor.submit(self._crawl_youtube_platform, targets, days, target_type, skip_url_collection, event_keywords)
                 elif platform == 'threads':
-                    future = executor.submit(self._crawl_threads_platform, targets, days, target_type, skip_url_collection, event_keywords, threads_urls)
+                    future = executor.submit(
+                        self._crawl_threads_platform,
+                        targets, days, target_type, skip_url_collection,
+                        event_keywords, threads_urls,
+                        batch_size=getattr(self, 'threads_batch_size', 5),
+                        batch_rest_minutes=getattr(self, 'threads_batch_rest_minutes', 30),
+                        resume=getattr(self, 'threads_resume', True)
+                    )
                 else:
                     self.logger.warning(f"不支援的平台: {platform}")
                     continue
@@ -154,25 +180,28 @@ class SimpleCrawlerManager:
         # 階段3-6: 数据处理流程
         return self._complete_data_processing(targets, platforms, all_results, target_type)
 
-    def _crawl_ptt_platform(self, targets: List[str], days: int, target_type: str, skip_url_collection: bool = False) -> List[Dict]:
+    def _crawl_ptt_platform(self, targets: List[str], days: int, target_type: str, skip_url_collection: bool = False, event_keywords=None,
+                            ptt_start_date: str = None, ptt_end_date: str = None, full_reset: bool = True) -> List[Dict]:
         """PTT 平台處理：批次並行收集URL + 順序處理每個政治人物爬取資料"""
         results = []
         
         self.logger.info(f"PTT: 開始處理 {len(targets)} 個目標...")
+        if ptt_start_date or ptt_end_date:
+            self.logger.info(f"PTT: 日期範圍 {ptt_start_date or '不限'} ~ {ptt_end_date or '不限'}")
         
-        # 1. 批次並行收集所有目標的 PTT URL
-        if not skip_url_collection:
+        # 1. 批次並行收集所有目標的 PTT URL（full_reset 時強制重新收集）
+        if not skip_url_collection or full_reset:
             self.logger.info("PTT: 批次並行收集所有目標的 URL...")
             self._collect_ptt_urls_batch_parallel(targets, days, target_type)
         
-        # 2. 順序處理每個目標的資料爬取（保持原有邏輯）
+        # 2. 順序處理每個目標的資料爬取
         for i, target in enumerate(targets, 1):
             self.logger.info(f"PTT: 處理第 {i}/{len(targets)} 個目標: {target}")
             
             try:
-                # 爬取該目標的 PTT 資料
                 self.logger.info(f"PTT: 爬取 {target} 的資料...")
-                result = crawl_ptt(name=target, num_threads=self.max_ptt_threads, skip_url_collection=True, target_type=target_type)
+                result = crawl_ptt(name=target, num_threads=self.max_ptt_threads, skip_url_collection=skip_url_collection and not full_reset,
+                                  target_type=target_type, last_crawled_time=ptt_start_date, end_crawled_time=ptt_end_date)
                 
                 if isinstance(result, dict) and result.get('success'):
                     count = result.get('count', 0)
@@ -204,6 +233,58 @@ class SimpleCrawlerManager:
         
         self.logger.info(f"PTT: 完成處理 {len(targets)} 個目標")
         return results
+
+    def _clear_local_data(self, targets: List[str], target_type: str, platforms: List[str]) -> None:
+        """清除指定目標的 data、href、processed（適用所有平台）"""
+        current_dir = os.path.dirname(os.path.abspath(__file__))
+        processed_dir = os.path.join(current_dir, "processed")
+
+        platform_paths = {
+            "ptt": (("data", "ptt", target_type), ("href", "ptt")),
+            "youtube": (("data", "youtube", target_type), ("href", "youtube", target_type)),
+            "threads": (("data", "threads", target_type), ("href", "threads", target_type)),
+            "facebook": (("data", "facebook", target_type), ("href", "facebook", target_type)),
+        }
+
+        for platform in platforms:
+            if platform not in platform_paths:
+                continue
+            data_parts, href_parts = platform_paths[platform]
+            data_dir = os.path.join(current_dir, *data_parts)
+            href_dir = os.path.join(current_dir, *href_parts)
+            for target in targets:
+                data_file = os.path.join(data_dir, f"{target}.json")
+                href_file = os.path.join(href_dir, f"{target}.json")
+                for fp in [data_file, href_file]:
+                    if os.path.exists(fp):
+                        try:
+                            os.remove(fp)
+                            self.logger.info(f"已清除 {platform} {fp}")
+                        except Exception as e:
+                            self.logger.warning(f"清除 {fp} 失敗: {e}")
+
+        subdirs = ["alldata", "user_data", "final_data"]
+        for target in targets:
+            for subdir in subdirs:
+                subdir_path = os.path.join(processed_dir, subdir)
+                if not os.path.exists(subdir_path):
+                    continue
+                target_file = None
+                target_type_dir = os.path.join(subdir_path, target_type)
+                if os.path.exists(target_type_dir):
+                    potential = os.path.join(target_type_dir, f"{target}.json")
+                    if os.path.exists(potential):
+                        target_file = potential
+                if target_file is None:
+                    potential = os.path.join(subdir_path, f"{target}.json")
+                    if os.path.exists(potential):
+                        target_file = potential
+                if target_file:
+                    try:
+                        os.remove(target_file)
+                        self.logger.info(f"已清除 processed {target_file}")
+                    except Exception as e:
+                        self.logger.warning(f"清除 processed {target_file} 失敗: {e}")
 
     def _crawl_youtube_platform(self, targets: List[str], days: int, target_type: str, skip_url_collection: bool = False, event_keywords: Dict[str, List[str]] = None) -> List[Dict]:
         """YouTube 平台處理：批次並行收集URL + 批次並行處理每個政治人物爬取資料"""
@@ -278,7 +359,7 @@ class SimpleCrawlerManager:
         self.logger.info(f"YouTube: 完成處理 {len(targets)} 個目標")
         return results
     
-    def _crawl_threads_platform(self, targets: List[str], days: int, target_type: str, skip_url_collection: bool = False, event_keywords: Dict[str, List[str]] = None, threads_urls: Dict[str, str] = None) -> List[Dict]:
+    def _crawl_threads_platform(self, targets: List[str], days: int, target_type: str, skip_url_collection: bool = False, event_keywords: Dict[str, List[str]] = None, threads_urls: Dict[str, str] = None, batch_size: int = 5, batch_rest_minutes: int = 30, resume: bool = True) -> List[Dict]:
         """Threads 平台處理：單一登入收集所有URL + 分批次並行爬取資料
         
         Args:
@@ -295,20 +376,27 @@ class SimpleCrawlerManager:
         self.logger.info(f"Threads: 開始處理 {len(targets)} 個目標...")
         
         try:
-            # 1. 單一登入收集所有目標的 Threads URL
             if not skip_url_collection:
-                self.logger.info("Threads: 單一登入收集所有目標的 URL...")
-                driver = self._collect_threads_urls_single_login(targets, days, target_type, event_keywords, threads_urls)
+                self.logger.info("Threads: 單一登入收集所有目標的 URL（支援斷點續傳）...")
+                driver = self._collect_threads_urls_single_login(targets, days, target_type, event_keywords, threads_urls, resume=resume)
             
-            # 2. 多執行緒爬取資料（不登入，使用 cookies）
-            self.logger.info("Threads: 多執行緒爬取資料（不登入，使用 cookies）...")
+            try:
+                from threads_state import get_pending_for_content_crawl, mark_content_crawl_done
+            except ImportError:
+                from .threads_state import get_pending_for_content_crawl, mark_content_crawl_done
+            to_crawl = get_pending_for_content_crawl(targets, target_type) if resume else targets
+            if not to_crawl:
+                self.logger.info("Threads: 所有目標的內容已爬取完成（斷點續傳）")
+            else:
+                self.logger.info(f"Threads: 待爬取 {len(to_crawl)} 個目標，分 {max(1, (len(to_crawl) + batch_size - 1) // batch_size)} 批執行")
             
-            # 使用多執行緒爬取所有目標的資料
+            batches = [to_crawl[i:i + batch_size] for i in range(0, len(to_crawl), batch_size)]
+            
             try:
                 from thread_crawler import crawl_threads_content_multithreaded
             except ImportError:
-                self.logger.error("Threads: 無法導入 crawl_threads_content_multithreaded，請確保 thread_crawler.py 已恢復")
-                for target in targets:
+                self.logger.error("Threads: 無法導入 crawl_threads_content_multithreaded")
+                for target in to_crawl:
                     results.append({
                         'legislator': target,
                         'platform': 'threads',
@@ -323,64 +411,62 @@ class SimpleCrawlerManager:
             data_dir = os.path.join(current_dir, "data", "threads", target_type)
             os.makedirs(data_dir, exist_ok=True)
             
-            # 為每個目標爬取資料
-            for target in targets:
-                try:
-                    self.logger.info(f"Threads: 開始多執行緒爬取 {target} 的資料...")
-                    
-                    # 讀取 URL 文件
-                    href_dir = os.path.join(current_dir, "href", "threads", target_type)
-                    href_file = os.path.join(href_dir, f"{target}.json")
-                    
-                    if not os.path.exists(href_file):
-                        self.logger.warning(f"Threads: {target} 沒有 URL 文件，跳過")
+            for batch_idx, batch in enumerate(batches, 1):
+                if batch_idx > 1 and batch_rest_minutes > 0:
+                    self.logger.info(f"Threads: 批次間休息 {batch_rest_minutes} 分鐘...")
+                    time.sleep(batch_rest_minutes * 60)
+                self.logger.info(f"Threads: 執行第 {batch_idx}/{len(batches)} 批（{len(batch)} 人）")
+                for target in batch:
+                    try:
+                        self.logger.info(f"Threads: 開始爬取 {target} 的資料...")
+                        href_dir = os.path.join(current_dir, "href", "threads", target_type)
+                        href_file = os.path.join(href_dir, f"{target}.json")
+                        if not os.path.exists(href_file):
+                            self.logger.warning(f"Threads: {target} 沒有 URL 文件，跳過")
+                            results.append({
+                                'legislator': target,
+                                'platform': 'threads',
+                                'count': 0,
+                                'status': 'no_urls'
+                            })
+                            continue
+                        post_count = crawl_threads_content_multithreaded(
+                            target=target,
+                            target_type=target_type,
+                            cookies=self._threads_cookies,
+                            num_threads=3,
+                            data_dir=data_dir
+                        )
+                        if post_count > 0:
+                            results.append({
+                                'legislator': target,
+                                'platform': 'threads',
+                                'count': post_count,
+                                'status': 'success'
+                            })
+                            mark_content_crawl_done(target, target_type)
+                            self.logger.info(f"Threads: {target} 完成 {post_count} 條資料")
+                        else:
+                            results.append({
+                                'legislator': target,
+                                'platform': 'threads',
+                                'count': 0,
+                                'status': 'no_data'
+                            })
+                            self.logger.warning(f"Threads: {target} 未獲取到資料")
+                    except Exception as e:
+                        self.logger.error(f"Threads: {target} 處理失敗: {e}")
+                        import traceback
+                        self.logger.error(traceback.format_exc())
                         results.append({
                             'legislator': target,
                             'platform': 'threads',
                             'count': 0,
-                            'status': 'no_urls'
+                            'status': 'error',
+                            'error': str(e)
                         })
-                        continue
-                    
-                    # 使用多執行緒爬取（不登入，使用 cookies）
-                    post_count = crawl_threads_content_multithreaded(
-                        target=target,
-                        target_type=target_type,
-                        cookies=self._threads_cookies,  # 使用已登入的 cookies
-                        num_threads=3,  # 3 個執行緒並行爬取
-                        data_dir=data_dir
-                    )
-                    
-                    if post_count > 0:
-                        results.append({
-                            'legislator': target,
-                            'platform': 'threads',
-                            'count': post_count,
-                            'status': 'success'
-                        })
-                        self.logger.info(f"Threads: {target} 完成 {post_count} 條資料")
-                    else:
-                        results.append({
-                            'legislator': target,
-                            'platform': 'threads',
-                            'count': 0,
-                            'status': 'no_data'
-                        })
-                        self.logger.warning(f"Threads: {target} 未獲取到資料")
-                        
-                except Exception as e:
-                    self.logger.error(f"Threads: {target} 處理失敗: {e}")
-                    import traceback
-                    self.logger.error(traceback.format_exc())
-                    results.append({
-                        'legislator': target,
-                        'platform': 'threads',
-                        'count': 0,
-                        'status': 'error',
-                        'error': str(e)
-                    })
             
-            self.logger.info(f"Threads: 完成處理 {len(targets)} 個目標")
+            self.logger.info(f"Threads: 完成處理 {len(to_crawl)} 個目標")
                     
         except Exception as e:
             self.logger.error(f"Threads: 處理失敗: {e}")
@@ -428,7 +514,7 @@ class SimpleCrawlerManager:
             self.logger.error(f"Threads: 爬取 {target} 失敗: {e}")
             return 0
 
-    def _collect_threads_urls_single_login(self, targets: List[str], days: int, target_type: str = "legislator", event_keywords: Dict[str, List[str]] = None, threads_urls: Dict[str, str] = None):
+    def _collect_threads_urls_single_login(self, targets: List[str], days: int, target_type: str = "legislator", event_keywords: Dict[str, List[str]] = None, threads_urls: Dict[str, str] = None, resume: bool = True):
         """單一登入收集所有目標的 Threads URL - 優化版本（支援直接從個人檔案抓取）
         
         Args:
@@ -481,9 +567,15 @@ class SimpleCrawlerManager:
                     self.logger.info("Threads: 登入 Threads...")
                     cookies = login_to_threads(driver, "a102358575@gmail.com", "A1B2C3D4E5F6G7H8I9")
 
-                # 3. 批次收集所有目標的 URL
+                try:
+                    from .threads_state import get_pending_for_url_collection, mark_url_collection_done
+                except ImportError:
+                    from threads_state import get_pending_for_url_collection, mark_url_collection_done
+                to_process = get_pending_for_url_collection(targets, target_type) if resume else targets
+                if not to_process:
+                    self.logger.info("Threads: 所有目標的 URL 已收集完成（斷點續傳）")
                 all_results = {}
-                for target_idx, target in enumerate(targets, 1):
+                for target_idx, target in enumerate(to_process, 1):
                     self.logger.info(f"Threads: 收集第 {target_idx}/{len(targets)} 個目標: {target}")
 
                     try:
@@ -516,23 +608,39 @@ class SimpleCrawlerManager:
                                 search_terms = [target]
                                 self.logger.info(f"🔍 Threads: {target} 使用立委名稱搜尋: {search_terms}")
                             
-                            # 使用關鍵字搜尋
-                            from thread_crawler import search_in_threads, scrape_post_urls_with_time
-                            for search_term in search_terms:
-                                self.logger.info(f"Threads: 搜尋關鍵字: {search_term}")
-                                search_in_threads(driver, search_term)
-                                
-                                keyword_urls = scrape_post_urls_with_time(
-                                    driver,
-                                    max_scroll_attempts=30,
-                                    cutoff_date=cutoff_date
+                            # 使用 Pydoll 關鍵字搜尋（取代 Selenium search_in_threads + scrape_post_urls_with_time）
+                            try:
+                                from .threads_pydoll import collect_threads_urls_pydoll_sync
+                                import os
+                                threads_email = os.environ.get("THREADS_EMAIL")
+                                threads_password = os.environ.get("THREADS_PASSWORD")
+                                keyword_urls = collect_threads_urls_pydoll_sync(
+                                    search_terms=search_terms,
+                                    cutoff_date=cutoff_date,
+                                    max_scrolls_per_search=30,
+                                    threads_email=threads_email,
+                                    threads_password=threads_password,
+                                    headless=True,
                                 )
-                                
                                 if keyword_urls:
                                     target_urls.extend(keyword_urls)
-                                    self.logger.info(f"Threads: 關鍵字 '{search_term}' 收集到 {len(keyword_urls)} 個 URL")
+                                    self.logger.info(f"Threads: Pydoll 搜尋收集到 {len(keyword_urls)} 個 URL")
                                 else:
-                                    self.logger.warning(f"Threads: 關鍵字 '{search_term}' 未收集到 URL")
+                                    self.logger.warning(f"Threads: Pydoll 搜尋未收集到 URL")
+                            except ImportError as e:
+                                self.logger.warning(f"Threads: Pydoll 未安裝，改用 Selenium 搜尋: {e}")
+                                from thread_crawler import search_in_threads, scrape_post_urls_with_time
+                                for search_term in search_terms:
+                                    self.logger.info(f"Threads: 搜尋關鍵字: {search_term}")
+                                    search_in_threads(driver, search_term)
+                                    keyword_urls = scrape_post_urls_with_time(
+                                        driver,
+                                        max_scroll_attempts=30,
+                                        cutoff_date=cutoff_date,
+                                    )
+                                    if keyword_urls:
+                                        target_urls.extend(keyword_urls)
+                                        self.logger.info(f"Threads: 關鍵字 '{search_term}' 收集到 {len(keyword_urls)} 個 URL")
 
                         # 去重複（如果是字典列表，需要特殊處理）
                         if target_urls:
@@ -557,11 +665,13 @@ class SimpleCrawlerManager:
                             self.logger.warning(f"Threads: {target} 未收集到 URL")
                             all_results[target] = []
 
+                        self._save_threads_urls_to_files({target: all_results.get(target, [])}, target_type)
+                        mark_url_collection_done(target, target_type)
+
                     except Exception as e:
                         self.logger.error(f"Threads: {target} URL 收集失敗: {e}")
                         all_results[target] = []
 
-                # 4. 保存所有結果到檔案
                 self._save_threads_urls_to_files(all_results, target_type)
 
                 # 5. 保存 driver 和 cookies 供後續資料爬取階段使用（避免重複登入）
@@ -797,7 +907,9 @@ class SimpleCrawlerManager:
 
     def crawl_all_legislators_batch_async(self, legislators: List[str], days: int = None, platforms: List[str] = None, 
                                          skip_url_collection: bool = False, url_collection_platforms: List[str] = None, 
-                                         target_type: str = "legislator", event_keywords: Dict[str, List[str]] = None) -> Dict:
+                                         target_type: str = "legislator", event_keywords: Dict[str, List[str]] = None,
+                                         ptt_start_date: str = None, ptt_end_date: str = None,
+                                         full_reset: bool = True) -> Dict:
         """批次異步爬蟲 - 向後兼容函數"""
         return self.crawl_all_legislators(
             targets=legislators,
@@ -807,7 +919,10 @@ class SimpleCrawlerManager:
             skip_url_collection=skip_url_collection,
             url_collection_platforms=url_collection_platforms,
             target_type=target_type,
-            event_keywords=event_keywords
+            event_keywords=event_keywords,
+            ptt_start_date=ptt_start_date,
+            ptt_end_date=ptt_end_date,
+            full_reset=full_reset
         )
 
     def crawl_only(self, targets: List[str], days: int = None, platforms: List[str] = None, 

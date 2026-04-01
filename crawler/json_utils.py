@@ -203,7 +203,7 @@ def append_href_data(platform: str, legislator: str, urls: List[str]) -> bool:
     
     return append_json_data(file_path, url_data, unique_key="url")
 
-def append_crawler_data(platform: str, legislator: str, data: List[Dict]) -> bool:
+def append_crawler_data(platform: str, legislator: str, data: List[Dict], target_type: str = "legislator") -> bool:
     """
     Append爬蟲資料（根據平台處理不同的數據結構）
 
@@ -211,6 +211,7 @@ def append_crawler_data(platform: str, legislator: str, data: List[Dict]) -> boo
         platform: 平台名稱 (youtube, ptt, threads, facebook)
         legislator: 立委名稱
         data: 數據列表（YouTube是影片數據，其他是留言數據）
+        target_type: 目標類型 (legislator/politician/event)，用於區分儲存路徑
 
     Returns:
         操作是否成功
@@ -219,7 +220,10 @@ def append_crawler_data(platform: str, legislator: str, data: List[Dict]) -> boo
         return True
 
     current_dir = os.path.dirname(os.path.abspath(__file__))
-    file_path = os.path.join(current_dir, "data", platform, f"{legislator}.json")
+    if target_type:
+        file_path = os.path.join(current_dir, "data", platform, target_type, f"{legislator}.json")
+    else:
+        file_path = os.path.join(current_dir, "data", platform, f"{legislator}.json")
 
     # 確保目錄存在
     os.makedirs(os.path.dirname(file_path), exist_ok=True)

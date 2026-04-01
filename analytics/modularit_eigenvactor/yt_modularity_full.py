@@ -186,8 +186,10 @@ except ImportError:
 
 # 取得專案根目錄（backend 的上一層）
 _current_file = Path(__file__).resolve()
-# 從 backend/analytics/scripts/yt_modularity_full.py 往上 4 層到專案根目錄
-_project_root = _current_file.parent.parent.parent.parent  # scripts -> analytics -> backend -> project_root
+# 從 backend/analytics/modularit_eigenvactor/yt_modularity_full.py 往上 4 層到專案根目錄
+_project_root = _current_file.parent.parent.parent.parent
+# 0215 資料源：backend/labeled/yt（立委.json，格式：使用者、情感標籤、立委）
+DATA_0215_YT = _project_root / "backend" / "labeled" / "yt"
 
 try:
     import networkx as nx
@@ -220,8 +222,9 @@ class YouTubeModularityAnalyzerFull:
         backup_dir: Optional[str] = None,
         mongo_uri: str = "mongodb://localhost:27017/",
         db_name: str = "legislator_recall",
-        use_parallel: bool = True,  # 預設啟用並行處理
-        max_workers: Optional[int] = 6,  # 預設使用 6 個工作進程
+        use_parallel: bool = True,
+        max_workers: Optional[int] = 6,
+        use_0215_yt_data: bool = True,
     ) -> None:
         """
         初始化分析器
@@ -269,6 +272,10 @@ class YouTubeModularityAnalyzerFull:
         # 並行處理設定
         self.use_parallel = use_parallel
         self.max_workers = max_workers
+
+        # 0215 模式：從 backend/labeled/yt 載入用戶與情感，僅以此用戶集與 MongoDB 比對建圖
+        self.use_0215_yt_data = use_0215_yt_data
+        self._allowed_users: Set[str] = set()
         
         # 文本相似度檢測（使用 TF-IDF，不需要預載模型）
         if SKLEARN_AVAILABLE:
@@ -368,6 +375,65 @@ class YouTubeModularityAnalyzerFull:
                 count += 1
 
         logger.info(f"載入 {count} 個用戶的情感標籤")
+
+    def _load_0215_yt_data(
+        self,
+        targets: Optional[List[str]] = None,
+    ) -> Tuple[Dict[str, str], Dict[str, Dict[str, Any]], Set[str]]:
+        """
+        從 backend/labeled/yt/*.json 載入用戶與情感標籤。
+        格式：每筆為 {使用者, 情感標籤, 立委, 總留言數, ...}
+        
+        回傳：(user_sentiments, user_attributes, legislators)
+        """
+        data_dir = DATA_0215_YT
+        if not data_dir.exists():
+            logger.warning(f"0215 資料目錄不存在: {data_dir}")
+            return {}, {}, set()
+
+        user_sentiments: Dict[str, str] = {}
+        user_attributes: Dict[str, Dict[str, Any]] = {}
+        legislators: Set[str] = set()
+
+        json_files = list(data_dir.glob("*.json"))
+        if targets:
+            json_files = [f for f in json_files if f.stem in targets]
+        if not json_files:
+            json_files = list(data_dir.glob("*.json"))
+
+        for json_file in json_files:
+            legislator_name = json_file.stem
+            if legislator_name in {"excel_structure", "final_analysis_events"}:
+                continue
+            try:
+                with open(json_file, "r", encoding="utf-8") as f:
+                    records = json.load(f)
+                if not isinstance(records, list):
+                    records = [records] if records else []
+                for r in records:
+                    if not isinstance(r, dict):
+                        continue
+                    user_raw = (r.get("使用者") or "").strip()
+                    user = self._normalize_username(user_raw)
+                    if not user:
+                        continue
+                    sentiment = (r.get("情感標籤") or "").strip().upper()
+                    if sentiment not in ("POSITIVE", "NEGATIVE", "NEUTRAL"):
+                        continue
+                    user_sentiments[user] = sentiment
+                    legislators.add(legislator_name)
+                    if user not in user_attributes:
+                        user_attributes[user] = {"legislators": set(), "sentiment": sentiment}
+                    user_attributes[user]["legislators"].add(legislator_name)
+            except Exception as e:
+                logger.error(f"讀取 {json_file} 失敗: {e}")
+
+        for ua in user_attributes.values():
+            ua["legislators"] = list(ua["legislators"])
+
+        self._allowed_users = set(user_sentiments.keys())
+        logger.info(f"0215 載入完成: {len(user_sentiments)} 用戶, {len(legislators)} 立委")
+        return user_sentiments, user_attributes, legislators
 
     def _normalize_username(self, username: str) -> str:
         """
@@ -966,7 +1032,9 @@ class YouTubeModularityAnalyzerFull:
         digraph: nx.DiGraph,
         node_sentiments: Dict[str, str],
         user_comment_stats: Dict[str, Dict[str, Any]],
-        video_to_legislator: Dict[str, str]
+        video_to_legislator: Dict[str, str],
+        allowed_users: Optional[Set[str]] = None,
+        node_sentiments_override: Optional[Dict[str, str]] = None,
     ) -> None:
         """
         從 MongoDB comments_history 建立回復圖（有向圖）
@@ -976,13 +1044,16 @@ class YouTubeModularityAnalyzerFull:
             node_sentiments: 情感標籤字典（會修改）
             user_comment_stats: 用戶統計字典（會修改）
             video_to_legislator: 影片到立委的映射（用於過濾）
+            allowed_users: 若提供，僅加入此集合內的用戶作為節點與邊的端點
+            node_sentiments_override: 若提供（通常來自 0215），優先使用此情感，不從 MongoDB 取
         """
         if self.db is None:
             return
         
         coll = self.db["crawler_data"]
-        
-        # 🔥 按立委分組處理（優化版本：批量查詢）
+        use_allowed = allowed_users is not None and len(allowed_users) > 0
+        use_override = node_sentiments_override is not None
+
         legislators = set(video_to_legislator.values()) if video_to_legislator else set()
         
         # 🔥 優化：批量查詢所有立委的資料（減少查詢次數）
@@ -1013,15 +1084,18 @@ class YouTubeModularityAnalyzerFull:
                 current_user = self._normalize_username(user_name)
                 if not current_user:
                     continue
-                
-                # 載入情感標籤
-                sentiment = doc.get("情感標籤", "").strip().upper()
-                if sentiment in ["POSITIVE", "NEGATIVE", "NEUTRAL"]:
-                    node_sentiments[current_user] = sentiment
+                if use_allowed and current_user not in allowed_users:
+                    continue
+
+                # 載入情感標籤：優先使用 0215 覆寫
+                if use_override and current_user in node_sentiments_override:
+                    sentiment = node_sentiments_override[current_user]
                 else:
-                    node_sentiments[current_user] = self._get_user_sentiment(user_name) or "未知"
-                
-                # 所有用戶都加入圖中作為節點
+                    sentiment = doc.get("情感標籤", "").strip().upper()
+                    if sentiment not in ["POSITIVE", "NEGATIVE", "NEUTRAL"]:
+                        sentiment = self._get_user_sentiment(user_name) or "未知"
+                node_sentiments[current_user] = sentiment
+
                 if not digraph.has_node(current_user):
                     digraph.add_node(current_user)
                 
@@ -1047,26 +1121,58 @@ class YouTubeModularityAnalyzerFull:
                             if parent_user_name:
                                 parent_user = self._normalize_username(parent_user_name)
                                 if parent_user and parent_user != current_user:
-                                    # 載入父用戶的情感標籤
+                                    if use_allowed and parent_user not in allowed_users:
+                                        continue
                                     if parent_user not in node_sentiments:
-                                        node_sentiments[parent_user] = self._get_user_sentiment(parent_user_name) or "未知"
-                                    
-                                    # 所有父用戶都加入圖中作為節點
+                                        if use_override and parent_user in node_sentiments_override:
+                                            node_sentiments[parent_user] = node_sentiments_override[parent_user]
+                                        else:
+                                            node_sentiments[parent_user] = self._get_user_sentiment(parent_user_name) or "未知"
                                     if not digraph.has_node(parent_user):
                                         digraph.add_node(parent_user)
-                                    
-                                    # 建立回復邊（有向：只建立直接父回復的邊，即 i == 0）
-                                    # 對於更深層的回復，我們只建立與直接父回復的邊
                                     if i == 0:
                                         if digraph.has_edge(current_user, parent_user):
                                             digraph[current_user][parent_user]["weight"] += 1
                                         else:
                                             digraph.add_edge(current_user, parent_user, weight=1)
-                                        
-                                        # 統計回覆對象和次數
                                         user_comment_stats[current_user]["comment_targets"].add(parent_user)
                                         user_comment_stats[current_user]["comment_count"] += 1
                                         user_comment_stats[current_user]["valid_comment_count"] += 1
+
+    def _build_reply_graph_mongodb_only(
+        self,
+        legislators: Set[str],
+        allowed_users: Set[str],
+        node_sentiments_from_0215: Dict[str, str],
+    ) -> Tuple[nx.Graph, Dict[str, str], Dict[str, Dict[str, Any]]]:
+        """
+        僅從 MongoDB 建立回覆圖，節點與邊限於 allowed_users（來自 0215）。
+        情感標籤使用 0215 的 node_sentiments_from_0215。
+        """
+        from collections import defaultdict
+        digraph = nx.DiGraph()
+        node_sentiments: Dict[str, str] = {}
+        user_comment_stats: Dict[str, Dict[str, Any]] = defaultdict(
+            lambda: {"comment_targets": set(), "comment_count": 0, "valid_comment_count": 0}
+        )
+        video_to_legislator = {f"_{l}": l for l in legislators} if legislators else {}
+        self._build_reply_graph_from_mongodb(
+            digraph, node_sentiments, user_comment_stats, video_to_legislator,
+            allowed_users=allowed_users,
+            node_sentiments_override=node_sentiments_from_0215,
+        )
+        graph = nx.Graph()
+        for u, v, data in digraph.edges(data=True):
+            weight = data.get("weight", 1)
+            if graph.has_edge(u, v):
+                graph[u][v]["weight"] += weight
+            else:
+                graph.add_edge(u, v, weight=weight)
+        graph.add_nodes_from(digraph.nodes())
+        for user, stats in user_comment_stats.items():
+            stats["comment_targets"] = list(stats["comment_targets"])
+        logger.info(f"MongoDB 回覆圖（0215 用戶篩選）：{graph.number_of_nodes()} 節點，{graph.number_of_edges()} 邊")
+        return graph, node_sentiments, dict(user_comment_stats)
 
     def _build_bipartite_graph(
         self,
@@ -1568,11 +1674,72 @@ class YouTubeModularityAnalyzerFull:
             logger.debug(traceback.format_exc())
             return 0.0, 0.0, 0.0, {}, {}
 
+    def _analyze_all_legislators_0215_mode(
+        self,
+        targets: Optional[List[str]] = None,
+        target_type: str = "legislator",
+    ) -> Optional[Dict[str, Any]]:
+        """
+        0215 模式：從 backend/labeled/yt 載入用戶與情感，
+        僅以此用戶集與 MongoDB comments_history 比對建回覆圖。
+        """
+        logger.info("使用 0215 資料源：backend/labeled/yt")
+        user_sentiments, user_attributes, legislators = self._load_0215_yt_data(targets)
+        if not user_sentiments or not self._allowed_users:
+            logger.warning("0215 無用戶資料，無法分析")
+            return None
+
+        self.user_sentiments = user_sentiments
+        self.connect()
+        logger.info("從 MongoDB 建立回覆圖（僅 0215 用戶）...")
+        reply_graph, node_sentiments_reply, user_comment_stats = self._build_reply_graph_mongodb_only(
+            legislators, self._allowed_users, user_sentiments
+        )
+        if reply_graph.number_of_nodes() == 0 or reply_graph.number_of_edges() == 0:
+            logger.warning("MongoDB 回覆圖無邊，無法計算 Q 值")
+            return None
+
+        modularity_value, matrix_density, _, communities, edge_distribution = self._compute_modularity_by_sentiment(
+            reply_graph, node_sentiments_reply
+        )
+        logger.info(f"0215 模式 Q 值 = {modularity_value:.6f}")
+
+        cocomment_graph = nx.Graph()
+        cocomment_graph.add_nodes_from(reply_graph.nodes())
+        for ua in user_attributes.values():
+            ua["legislators"] = list(ua["legislators"]) if isinstance(ua.get("legislators"), set) else ua.get("legislators", [])
+
+        return {
+            "modularity": modularity_value,
+            "modularity_no_filter": modularity_value,
+            "num_nodes": reply_graph.number_of_nodes(),
+            "num_edges": reply_graph.number_of_edges(),
+            "total_weight_m": sum(d.get("weight", 1) for _, _, d in reply_graph.edges(data=True)),
+            "matrix_density": matrix_density,
+            "matrix_density_no_filter": matrix_density,
+            "communities": communities,
+            "communities_no_filter": communities,
+            "edge_distribution": edge_distribution,
+            "edge_distribution_no_filter": edge_distribution,
+            "user_attributes": user_attributes,
+            "node_sentiments": node_sentiments_reply,
+            "node_sentiments_no_filter": node_sentiments_reply,
+            "user_comment_stats": user_comment_stats,
+            "cocomment_graph": cocomment_graph,
+            "reply_graph": reply_graph,
+            "reply_graph_no_filter": reply_graph,
+            "spam_stats": {
+                "total_comments": 0, "valid_comments": 0, "total_replies": 0, "valid_replies": 0,
+                "total_users": len(self._allowed_users), "valid_users": len(self._allowed_users),
+                "filtered_users": 0, "filtered_similar_comments": 0,
+            },
+        }
+
     def analyze_all_legislators_combined(
         self,
         targets: Optional[List[str]] = None,
         target_type: str = "legislator",
-    ) -> Dict[str, Any]:
+    ) -> Optional[Dict[str, Any]]:
         """
         全立委總網路分析：整合所有立委的資料 + 「大罷免」事件，建立一張大網路
         
@@ -1581,24 +1748,18 @@ class YouTubeModularityAnalyzerFull:
         - target_type: 目標類型
         
         返回：
-        - 包含全網路分析結果的字典：
-          - modularity: 總 Q 值（1 個，包含所有立委 + 大罷免事件）
-          - num_nodes: 總節點數
-          - num_edges: 總邊數
-          - communities: 社群分佈
-          - edge_distribution: 邊分佈統計
+        - 包含全網路分析結果的字典
         """
         logger.info("="*60)
         logger.info("開始全立委總網路分析（包含「大罷免」事件）...")
         logger.info("="*60)
-        
+
+        if self.use_0215_yt_data:
+            return self._analyze_all_legislators_0215_mode(targets, target_type)
+
         # 1. 自動包含「大罷免」事件
         include_events = ["大罷免"]
-        
-        # 2. 載入用戶情感標籤（包含立委和事件）
         self._load_user_sentiments(targets, include_events)
-        
-        # 3. 讀取立委資料
         all_data, file_to_legislator = self._load_youtube_json_files(targets, target_type)
         
         # 4. 自動包含「大罷免」事件資料
@@ -1831,6 +1992,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--db-name", default="legislator_recall", help="MongoDB 資料庫名稱")
     parser.add_argument("--no-parallel", action="store_true", help="不使用多進程並行處理（預設：使用 6 個工作進程）")
     parser.add_argument("--max-workers", type=int, default=6, help="最大工作進程數（預設：6）")
+    parser.add_argument("--no-0215", action="store_true", help="不使用 0215 資料源（預設：使用 backend/labeled/yt）")
     return parser.parse_args()
 
 
@@ -3792,14 +3954,15 @@ def main() -> None:
     # 解析命令行參數
     args = parse_args()
     
-    # 建立分析器物件（預設使用並行處理和 6 個工作進程）
-    use_parallel = not getattr(args, 'no_parallel', False)  # 預設啟用，除非使用 --no-parallel
+    use_parallel = not getattr(args, 'no_parallel', False)
+    use_0215 = not getattr(args, 'no_0215', False)
     analyzer = YouTubeModularityAnalyzerFull(
-        args.backup_dir, 
-        args.mongo_uri, 
+        args.backup_dir,
+        args.mongo_uri,
         args.db_name,
         use_parallel=use_parallel,
-        max_workers=args.max_workers
+        max_workers=args.max_workers,
+        use_0215_yt_data=use_0215,
     )
     
     try:

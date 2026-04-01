@@ -18,19 +18,16 @@ from selenium.webdriver.support import expected_conditions as EC
 from selenium.common.exceptions import TimeoutException, NoSuchElementException
 from webdriver_manager.chrome import ChromeDriverManager
 try:
-    from .json_utils import append_json_data, read_json_file, append_href_data, append_crawler_data
+    from .json_utils import append_json_data, read_json_file, append_href_data
 except ImportError:
     try:
-        from json_utils import append_json_data, read_json_file, append_href_data, append_crawler_data
+        from json_utils import append_json_data, read_json_file, append_href_data
     except ImportError:
-        # 如果都失敗，創建空的函數
         def append_json_data(*args, **kwargs):
             pass
         def read_json_file(*args, **kwargs):
             return []
         def append_href_data(*args, **kwargs):
-            pass
-        def append_crawler_data(*args, **kwargs):
             pass
 
 def setup_driver(headless=True, retries=3, thread_id=None):
@@ -371,7 +368,9 @@ def fetch_ptt_links(driver, search_term):
     print(f"開始搜尋PTT關鍵字: {search_term}")
     try:
         # 導航到PTT並執行搜尋
-        driver.get("https://www.ptt.cc/bbs/Gossiping/index.html")
+        #driver.get("https://www.ptt.cc/bbs/Gossiping/index.html")
+        driver.get("https://www.ptt.cc/bbs/HatePolitics/index.html")
+        #https://www.ptt.cc/bbs/HatePolitics/index.html黑話政治
         print("開啟PTT頁面，等待載入...")
         time.sleep(10)
 
@@ -496,6 +495,39 @@ def read_urls_from_json(json_filename):
     print(f"📊 PTT: 總共讀取到 {len(unique_urls)} 個唯一 URL")
     return unique_urls
 
+def _merge_consecutive_same_user_comments(raw_comments):
+    """
+    合併同一使用者在同一文章的連續留言為一筆。
+    PTT 會將同用戶多則留言分段顯示，例如：
+    → piggybill: 還好吧...  12/31 09:59
+    → piggybill: 還不錯  12/31 09:59
+    應合併為一筆：comment_content = "還好吧...還不錯"（無空格）
+    """
+    def _norm(s):
+        return re.sub(r'\s+', '', (s or '').strip())
+
+    if not raw_comments:
+        return []
+    merged = []
+    for r in raw_comments:
+        author = r.get("comment_author", "")
+        content = _norm(r.get("comment_content") or "")
+        if not content:
+            continue
+        if merged and merged[-1]["comment_author"] == author:
+            merged[-1]["comment_content"] = (merged[-1].get("comment_content") or "") + content
+            if r.get("comment_timestamp") and (not merged[-1].get("comment_timestamp") or r["comment_timestamp"] > merged[-1].get("comment_timestamp", 0)):
+                merged[-1]["comment_date"] = r.get("comment_date")
+                merged[-1]["comment_timestamp"] = r.get("comment_timestamp")
+        else:
+            c = r.copy()
+            c["comment_content"] = content
+            merged.append(c)
+    for m in merged:
+        m["comment_content"] = _norm(m.get("comment_content") or "")
+    return merged
+
+
 def scrape_ptt_comments_with_title(driver, url):
     try:
         # 載入頁面
@@ -580,16 +612,19 @@ def scrape_ptt_comments_with_title(driver, url):
                 if not post_year:
                     post_year = current_year
                     
-                # 如果找不到貼文日期，設為當前日期
-                if not post_date:
-                    post_date = datetime.now()
-                
-                # 3. 處理推文 - 使用 WebDriverWait 等待推文元素
-                push_elements = wait.until(
-                    EC.presence_of_all_elements_located((By.CSS_SELECTOR, ".push"))
-                )
-                
-                for push_element in push_elements:
+            # 如果找不到貼文日期，設為當前日期
+            if not post_date:
+                post_date = datetime.now()
+            
+            current_date = datetime.now()
+            
+            # 2. 處理推文（僅執行一次，不在 meta 迴圈內）
+            push_elements = wait.until(
+                EC.presence_of_all_elements_located((By.CSS_SELECTOR, ".push"))
+            )
+            
+            raw_comments = []
+            for push_element in push_elements:
                     try:
                         user_elements = push_element.find_elements(By.CSS_SELECTOR, ".f3.hl.push-userid")
                         context_elements = push_element.find_elements(By.CSS_SELECTOR, ".f3.push-content")
@@ -601,7 +636,7 @@ def scrape_ptt_comments_with_title(driver, url):
                         ):
                             tag_text = tag_element.text
                             user_text = user_element.text
-                            content_text = context_element.text
+                            content_text = re.sub(r'^\s*:\s*', '', context_element.text or '').strip()
                             time_text = time_element.text
                             
                             # 4. 解析日期 - 格式通常是 "IP 月/日 時:分"
@@ -643,13 +678,8 @@ def scrape_ptt_comments_with_title(driver, url):
                                     print(f"日期解析錯誤: {date_error}")
                                     continue
                             
-                            # 建立資料結構
-                            # 生成唯一的留言ID：post_id + comment_author + comment_timestamp
-                            ptt_comment_id = f"{ptt_post_id}_{user_text}_{int(comment_timestamp) if comment_timestamp else 0}"
-                            
-                            comment_data = {
+                            raw_comments.append({
                                 "platform": "PTT",
-                                "ptt_comment_id": ptt_comment_id,  # 添加唯一鍵
                                 "post_id": ptt_post_id,
                                 "post_title": title,
                                 "post_author": author,
@@ -662,20 +692,23 @@ def scrape_ptt_comments_with_title(driver, url):
                                 "comment_timestamp": comment_timestamp,
                                 "url": url,
                                 "crawl_time": datetime.now().isoformat()
-                            }
-                            
-                            data_list.append(comment_data)
+                            })
                     except Exception as push_e:
                         print(f"處理推文時發生錯誤: {push_e}")
                         continue
-                
-                # 如果成功獲取資料，返回結果
-                if data_list:
-                    print(f"成功抓取 {len(data_list)} 條留言")
-                    return data_list
-                else:
-                    print("未找到任何留言資料")
-                    return []
+
+            merged = _merge_consecutive_same_user_comments(raw_comments)
+            for i, m in enumerate(merged):
+                ts = m.get("comment_timestamp") or 0
+                m["ptt_comment_id"] = f"{ptt_post_id}_{m.get('comment_author','')}_{int(ts)}_{i}"
+                data_list.append(m)
+
+            if data_list:
+                print(f"成功抓取 {len(data_list)} 條留言（合併前 {len(raw_comments)} 則）")
+                return data_list
+            else:
+                print("未找到任何留言資料")
+                return []
                     
         except TimeoutException as timeout_e:
             print(f"頁面載入超時: {timeout_e}")
@@ -935,10 +968,8 @@ def scrape_and_save_ptt_data(urls, search_term, output_dir=None, num_threads=4, 
     except KeyboardInterrupt:
         print("\n收到中斷信號，正在安全退出...")
     finally:
-        # 使用新的JSON工具函數保存最終結果
         if combined_data:
-            # 使用append模式保存新抓取的留言
-            append_success = append_crawler_data("ptt", search_term, combined_data)
+            append_success = append_json_data(output_path, combined_data, unique_key='ptt_comment_id')
             if append_success:
                 print(f"PTT爬蟲完成，新增 {len(combined_data)} 條記錄")
             else:
@@ -948,14 +979,34 @@ def scrape_and_save_ptt_data(urls, search_term, output_dir=None, num_threads=4, 
         
     return output_path
 
-def crawl_ptt(name, num_threads=5, last_crawled_time=None, headless=True, keywords=None, skip_url_collection=False, target_type="legislator"):
+def _parse_date_to_timestamp(date_input, desc="日期"):
+    """將日期字串或 datetime 轉為時間戳記，支援 end_date 時回傳當日 23:59:59"""
+    if not date_input:
+        return None
+    if isinstance(date_input, datetime):
+        return date_input.timestamp()
+    for fmt in ['%Y-%m-%d', '%Y/%m/%d', '%m/%d/%Y', '%d/%m/%Y', '%Y%m%d']:
+        try:
+            dt = datetime.strptime(date_input, fmt)
+            return dt.timestamp()
+        except ValueError:
+            continue
+    try:
+        dt = datetime.fromisoformat(date_input)
+        return dt.timestamp()
+    except Exception:
+        return None
+
+
+def crawl_ptt(name, num_threads=5, last_crawled_time=None, end_crawled_time=None, headless=True, keywords=None, skip_url_collection=False, target_type="legislator"):
     """
     爬取 PTT 特定關鍵字的文章和留言，支援增量式更新和多關鍵字搜尋（新邏輯：讀取現有資料並去重）
     
     參數:
         name: 主要搜尋關鍵字
         num_threads: 使用的執行緒數量
-        last_crawled_time: 上次爬取的時間點 (datetime 物件)，如果提供，只爬取此時間後的文章
+        last_crawled_time: 起始日期，只爬取此日期之後的文章 (格式: 2025-01-01)
+        end_crawled_time: 結束日期，只爬取此日期之前的文章 (格式: 2025-08-31)
         headless: 是否使用無頭模式 (預設為True)
         keywords: 額外的搜尋關鍵字列表
     
@@ -1034,8 +1085,29 @@ def crawl_ptt(name, num_threads=5, last_crawled_time=None, headless=True, keywor
             last_timestamp = last_crawled_time.timestamp()
             print(f"使用提供的 datetime 物件作為日期篩選: {last_crawled_time.strftime('%Y-%m-%d')}")
     
-    if last_timestamp:
-        print(f"將篩選時間戳記 {last_timestamp} ({datetime.fromtimestamp(last_timestamp).strftime('%Y-%m-%d')}) 之後的文章")
+    end_timestamp = None
+    if end_crawled_time:
+        ts = _parse_date_to_timestamp(end_crawled_time)
+        if ts:
+            end_dt = datetime.fromtimestamp(ts)
+            end_dt = end_dt.replace(hour=23, minute=59, second=59, microsecond=999999)
+            end_timestamp = end_dt.timestamp()
+            print(f"結束日期篩選: {end_dt.strftime('%Y-%m-%d %H:%M:%S')}")
+    
+    def _in_date_range(pt):
+        if last_timestamp and pt <= last_timestamp:
+            return False
+        if end_timestamp and pt > end_timestamp:
+            return False
+        return True
+
+    if last_timestamp or end_timestamp:
+        range_desc = []
+        if last_timestamp:
+            range_desc.append(f"之後 {datetime.fromtimestamp(last_timestamp).strftime('%Y-%m-%d')}")
+        if end_timestamp:
+            range_desc.append(f"之前 {datetime.fromtimestamp(end_timestamp).strftime('%Y-%m-%d')}")
+        print(f"將篩選文章: {' 且 '.join(range_desc)}")
     else:
         print("未指定日期篩選，將爬取所有文章")
     
@@ -1145,9 +1217,9 @@ def crawl_ptt(name, num_threads=5, last_crawled_time=None, headless=True, keywor
         print(f"找到 {len(urls_to_check)} 個未處理過的URL，準備檢查日期...")
         
         # 如果指定了日期篩選，需要檢查URL的發布時間
-        if last_timestamp and urls_to_check:
+        if (last_timestamp or end_timestamp) and urls_to_check:
             print(f"需要檢查 {len(urls_to_check)} 個URL的發布時間")
-            
+            url_data_file = f"{href_dir}/{name}.json"
             # 在 skip_url_collection 模式下，url_data 已經讀取過了
             if not skip_url_collection:
                 # 讀取現有的URL資料檔案
@@ -1172,33 +1244,48 @@ def crawl_ptt(name, num_threads=5, last_crawled_time=None, headless=True, keywor
                 if 'url' in item and 'post_time' in item:
                     url_to_date[item['url']] = item['post_time']
             
-            # 檢查URL資料中是否已有日期資訊
+            def _try_timestamp_from_url(u):
+                """從 PTT URL 格式 M.{timestamp}.A.{id}.html 提取時間戳記"""
+                m = re.search(r'M\.(\d+)\.A\.', u)
+                if m:
+                    return int(m.group(1))
+                return None
+
             urls_need_date_check = []
             for url, post_id in urls_to_check:
-                if url in url_to_date:
-                    # URL資料中已有日期資訊，直接使用
-                    post_time_str = url_to_date[url]
+                post_timestamp = None
+                post_time_str = url_to_date.get(url) if url in url_to_date else None
+
+                if post_time_str and post_time_str.strip():
                     try:
-                        # 處理日期格式：可能是 "2025-07-27" 或 "2025-07-27 12:00:00"
                         if ' ' in post_time_str:
                             post_time = datetime.strptime(post_time_str, "%Y-%m-%d %H:%M:%S")
                         else:
                             post_time = datetime.strptime(post_time_str, "%Y-%m-%d")
                         post_timestamp = post_time.timestamp()
-                        if post_timestamp > last_timestamp:
-                            print(f"URL {url} 發布於 {post_time.strftime('%Y-%m-%d')}，符合篩選條件（來自URL資料）")
-                            filtered_urls.append(url)
-                        else:
-                            print(f"URL {url} 發布於 {post_time.strftime('%Y-%m-%d')}，早於篩選日期，跳過（來自URL資料）")
-                    except Exception as e:
-                        print(f"解析URL資料日期失敗: {e}，需要重新檢查")
-                        urls_need_date_check.append((url, post_id))
+                    except Exception:
+                        pass
+
+                if post_timestamp is None:
+                    ts = _try_timestamp_from_url(url)
+                    if ts:
+                        post_timestamp = float(ts)
+
+                if post_timestamp is not None:
+                    if _in_date_range(post_timestamp):
+                        dt = datetime.fromtimestamp(post_timestamp)
+                        print(f"URL {url} 發布於 {dt.strftime('%Y-%m-%d')}，符合篩選條件")
+                        filtered_urls.append(url)
+                    else:
+                        dt = datetime.fromtimestamp(post_timestamp)
+                        print(f"URL {url} 發布於 {dt.strftime('%Y-%m-%d')}，不在篩選日期範圍，跳過")
                 else:
-                    # URL資料中沒有日期資訊，需要檢查
                     urls_need_date_check.append((url, post_id))
             
-            print(f"URL資料中已有 {len(urls_to_check) - len(urls_need_date_check)} 個URL的日期資訊")
-            print(f"需要檢查 {len(urls_need_date_check)} 個URL的發布時間，建立日期檢查瀏覽器")
+            resolved = len(urls_to_check) - len(urls_need_date_check)
+            print(f"已從 href 或 URL 格式判定 {resolved} 個URL的日期，無需開頁")
+            if urls_need_date_check:
+                print(f"需開頁檢查 {len(urls_need_date_check)} 個URL的發布時間")
             
             # 使用分批處理來減少瀏覽器實例的生命週期
             batch_size = 5  # 進一步減少每批處理的URL數量
@@ -1299,12 +1386,11 @@ def crawl_ptt(name, num_threads=5, last_crawled_time=None, headless=True, keywor
                                         })
                                     
                                     post_timestamp = post_time.timestamp()
-                                    # 判斷文章是否在篩選日期之後（使用 > 而不是 >=）
-                                    if post_timestamp > last_timestamp:
+                                    if _in_date_range(post_timestamp):
                                         print(f"URL {url} 發布於 {post_time.strftime('%Y-%m-%d')}，符合篩選條件")
                                         filtered_urls.append(url)
                                     else:
-                                        print(f"URL {url} 發布於 {post_time.strftime('%Y-%m-%d')}，早於或等於篩選日期，跳過")
+                                        print(f"URL {url} 發布於 {post_time.strftime('%Y-%m-%d')}，不在篩選日期範圍，跳過")
                                 else:
                                     print(f"無法解析 URL {url} 的發布時間，跳過此URL")
                                     # 不再預設處理，而是跳過無法解析時間的URL
@@ -1880,33 +1966,20 @@ def get_url_stats(legislator: str) -> dict:
         return {'total': 0, 'completed': 0, 'pending': 0}
 
 if __name__ == "__main__":
-    # 測試 PTT 爬蟲功能
-    print("🚀 開始測試 PTT 爬蟲...")
-    
-    # 測試參數
-    test_name = "鄭麗文"
-    test_threads = 1
-    test_headless = True
-    
-    print(f"📊 測試參數:")
-    print(f"   目標: {test_name}")
-    print(f"   執行緒數: {test_threads}")
-    print(f"   無頭模式: {test_headless}")
-    
+    test_url = "https://www.ptt.cc/bbs/HatePolitics/M.1767146237.A.C65.html"
+    print(f"🚀 測試單一文章抓取: {test_url}")
+    print("=" * 60)
     try:
-        # 執行爬蟲
-        result = crawl_ptt(
-            name=test_name,
-            num_threads=test_threads,
-            headless=test_headless,
-            skip_url_collection=False,
-            target_type="legislator"
-        )
-        
-        print(f"✅ PTT 爬蟲測試完成")
-        print(f"📄 結果: {result}")
-        
+        driver = setup_driver(headless=True)
+        data = scrape_ptt_comments_with_title(driver, test_url)
+        driver.quit()
+        if data:
+            print(f"共 {len(data)} 筆留言（合併後）")
+            print("\n儲存格式預覽:")
+            print(json.dumps(data, ensure_ascii=False, indent=2))
+        else:
+            print("未取得任何留言")
     except Exception as e:
-        print(f"❌ PTT 爬蟲測試失敗: {e}")
+        print(f"❌ 測試失敗: {e}")
         import traceback
         traceback.print_exc()
