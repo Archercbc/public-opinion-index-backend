@@ -12,7 +12,9 @@ PTT Modularity 計算模組（各立委獨立建圖，嚴格情感策略）
   - 原始爬蟲：backend/backups/data/ptt/legislator/{立委}.json
       欄位：post_id, post_author, comment_author, comment_content, comment_tag ...
   - Gemini 情感標籤：backend/labeled/ptt/{立委}.json
-      欄位：使用者, 情感標籤 (POSITIVE/NEGATIVE/NEUTRAL)
+      巢狀（每篇一筆）：post_author + 頂層「情感標籤」＝發文者；
+      「留言情感」陣列內每筆：使用者、情感標籤（POSITIVE/NEGATIVE/NEUTRAL）
+      舊版扁平：頂層 使用者 + 情感標籤（仍支援）
 
 【設計原則】
   1. 各立委獨立建圖：只讀該立委的 0215 標籤，不跨立委混用
@@ -296,6 +298,11 @@ class PTTModularityAnalyzer:
     def _load_gemini_sentiments(self, legislator: str) -> Dict[str, str]:
         """
         讀取單一立委的 Gemini 情感標籤。
+
+        巢狀格式（每元素為一篇）：post_author 對應頂層「情感標籤」；
+        「留言情感」內為該篇留言者之「使用者」「情感標籤」。
+        扁平格式：頂層「使用者」「情感標籤」（舊檔相容）。
+
         回傳：{正規化用戶名: "POSITIVE"/"NEGATIVE"}（已多數決聚合，排除 UNKNOWN）
         """
         f = self.sentiment_dir / f"{legislator}.json"
@@ -311,10 +318,24 @@ class PTTModularityAnalyzer:
             for r in data:
                 if not isinstance(r, dict):
                     continue
-                user  = _normalize_author(r.get("使用者") or "")
-                label = (r.get("情感標籤") or "").strip().upper()
-                if user and label:
-                    raw_labels[user].append(label)
+                nested = r.get("留言情感")
+                if isinstance(nested, list):
+                    pa = _normalize_author(r.get("post_author") or "")
+                    label_pa = (r.get("情感標籤") or "").strip().upper()
+                    if pa and label_pa:
+                        raw_labels[pa].append(label_pa)
+                    for c in nested:
+                        if not isinstance(c, dict):
+                            continue
+                        user = _normalize_author(c.get("使用者") or "")
+                        label = (c.get("情感標籤") or "").strip().upper()
+                        if user and label:
+                            raw_labels[user].append(label)
+                else:
+                    user = _normalize_author(r.get("使用者") or "")
+                    label = (r.get("情感標籤") or "").strip().upper()
+                    if user and label:
+                        raw_labels[user].append(label)
         except Exception as e:
             logger.error(f"[{legislator}] 讀取 Gemini 標籤失敗：{e}")
             return {}
@@ -759,7 +780,7 @@ def generate_readme(results: Dict[str, Dict[str, Any]], md_path: str) -> None:
 | 類型 | 路徑 | 說明 |
 |------|------|------|
 | 原始爬蟲 | `backend/backups/data/ptt/legislator/{{立委}}.json` | PTT 留言 flat 格式，每筆含 post_author、comment_author 等欄位 |
-| Gemini 情感標籤 | `backend/labeled/ptt/{{立委}}.json` | LLM 對每用戶在**該立委脈絡下**的立場判斷，各立委獨立標注，標籤不跨立委通用 |
+| Gemini 情感標籤 | `backend/labeled/ptt/{{立委}}.json` | 每篇：`post_author`＋頂層「情感標籤」為發文者；「留言情感」內為各留言者之標籤。亦相容舊版扁平 `使用者` 列 |
 
 ---
 
