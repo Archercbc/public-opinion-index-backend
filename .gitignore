@@ -109,3 +109,6 @@ NUL
 *.psd
 /crawler/chrome_profiles/
 /outputs/event_charts/
+legislators_info/
+/analytics/outputs/legislator_monthly_charts/
+/analytics/outputs/ptt_district_report/
