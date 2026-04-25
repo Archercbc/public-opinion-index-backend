@@ -30,6 +30,11 @@ except ImportError:
         def append_href_data(*args, **kwargs):
             pass
 
+# 多執行緒同時呼叫 ChromeDriverManager().install() 時，Windows 上會競爭
+# %USERPROFILE%\.wdm\ 內檔案而出現 PermissionError／WinError 5
+_chromedriver_install_lock = threading.Lock()
+
+
 def setup_driver(headless=True, retries=3, thread_id=None):
     """初始化PTT專用的Chrome瀏覽器驅動"""
     options = webdriver.ChromeOptions()
@@ -130,22 +135,34 @@ def setup_driver(headless=True, retries=3, thread_id=None):
         "profile.default_content_setting_values.media_stream": 2,
     })
     
-    try:
-        service = Service(ChromeDriverManager().install())
-        driver = webdriver.Chrome(service=service, options=options)
-        
-        # 優化超時設定
-        driver.set_page_load_timeout(30)  # 減少到30秒
-        driver.implicitly_wait(5)  # 隱式等待5秒
-        
-        if not headless:
-            driver.maximize_window()
-            driver.set_window_size(1920, 1080)
-            
-        return driver
-    except Exception as e:
-        print(f"初始化瀏覽器失敗: {e}")
-        raise
+    attempts = max(1, retries)
+    for attempt in range(attempts):
+        try:
+            # install() 必須互斥；路徑就緒後 webdriver.Chrome 可並行建立
+            with _chromedriver_install_lock:
+                driver_path = ChromeDriverManager().install()
+            service = Service(driver_path)
+            driver = webdriver.Chrome(service=service, options=options)
+            driver.set_page_load_timeout(30)
+            driver.implicitly_wait(5)
+            if not headless:
+                driver.maximize_window()
+                driver.set_window_size(1920, 1080)
+            return driver
+        except (PermissionError, OSError) as e:
+            win = getattr(e, "winerror", None)
+            if win in (5, 13) and attempt + 1 < attempts:
+                delay = 0.4 * (attempt + 1)
+                print(
+                    f"初始化瀏覽器時檔案鎖定（嘗試 {attempt + 1}/{attempts}），{delay:.1f}s 後重試…"
+                )
+                time.sleep(delay)
+                continue
+            print(f"初始化瀏覽器失敗: {e}")
+            raise
+        except Exception as e:
+            print(f"初始化瀏覽器失敗: {e}")
+            raise
 
 def handle_age_verification(driver):
     try:
@@ -519,6 +536,9 @@ def _merge_consecutive_same_user_comments(raw_comments):
             if r.get("comment_timestamp") and (not merged[-1].get("comment_timestamp") or r["comment_timestamp"] > merged[-1].get("comment_timestamp", 0)):
                 merged[-1]["comment_date"] = r.get("comment_date")
                 merged[-1]["comment_timestamp"] = r.get("comment_timestamp")
+            # 合併連續推文時，comment_ip 取「最後一段有出現的非空 IP」（與時間取最新段一致）
+            if r.get("comment_ip"):
+                merged[-1]["comment_ip"] = r["comment_ip"]
         else:
             c = r.copy()
             c["comment_content"] = content
@@ -642,9 +662,13 @@ def scrape_ptt_comments_with_title(driver, url):
                             # 4. 解析日期 - 格式通常是 "IP 月/日 時:分"
                             date_match = re.search(r'(\d{1,2})/(\d{1,2})', time_text)
                             time_match = re.search(r'(\d{1,2}):(\d{1,2})', time_text)
+                            ip_match = re.search(r'(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})', time_text)
                             
                             comment_date = None
                             comment_timestamp = None
+                            comment_ip = None
+                            if ip_match:
+                                comment_ip = ip_match.group(1)
                             if date_match:
                                 month, day = int(date_match.group(1)), int(date_match.group(2))
                                 
@@ -687,6 +711,7 @@ def scrape_ptt_comments_with_title(driver, url):
                                 "post_timestamp": post_date.timestamp() if post_date else None,
                                 "comment_author": user_text,
                                 "comment_content": content_text,
+                                "comment_ip": comment_ip,
                                 "comment_tag": tag_text,
                                 "comment_date": comment_date.isoformat() if comment_date else None,
                                 "comment_timestamp": comment_timestamp,

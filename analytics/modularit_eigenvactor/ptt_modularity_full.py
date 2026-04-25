@@ -15,6 +15,9 @@ PTT Modularity 計算模組（各立委獨立建圖，嚴格情感策略）
       巢狀（每篇一筆）：post_author + 頂層「情感標籤」＝發文者；
       「留言情感」陣列內每筆：使用者、情感標籤（POSITIVE/NEGATIVE/NEUTRAL）
       舊版扁平：頂層 使用者 + 情感標籤（仍支援）
+  - （可選／預留）留言地理與選區：爬蟲 enrich 後之 ip城市、ip行政區（見 crawler/ptt_enrich_ip.py）；
+      與 backend/legislators_info/legislators_district.json（立委→縣市→選區→鄉鎮區）併用，
+      可延伸統計「該立委相關留言集中於哪些行政區／是否在選區內」。
 
 【設計原則】
   1. 各立委獨立建圖：只讀該立委的 0215 標籤，不跨立委混用
@@ -91,6 +94,10 @@ _current_file  = Path(__file__).resolve()
 _project_root  = _current_file.parent.parent.parent.parent
 PTT_BACKUP_DIR = _project_root / "backend" / "backups" / "data" / "ptt"
 DATA_0215_PTT  = _project_root / "backend" / "labeled" / "ptt"
+# 立委選區鄉鎮列表（與留言 ip行政區 對照用；預留地理集中度分析）
+LEGISLATORS_DISTRICT_JSON = (
+    _project_root / "backend" / "legislators_info" / "legislators_district.json"
+)
 DEFAULT_OUTPUT = "D:/GitHub/social-media-analize/backend/analytics/outputs/modularity/ptt_modularity_results.xlsx"
 
 logger = logging.getLogger(__name__)
