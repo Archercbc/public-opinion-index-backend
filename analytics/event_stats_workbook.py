@@ -27,6 +27,10 @@ from typing import Any
 from urllib.parse import unquote
 
 import pandas as pd
+from openpyxl import Workbook
+from openpyxl.styles import Alignment
+from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.worksheet import Worksheet
 
 _BACKEND_ROOT = Path(__file__).resolve().parent.parent
 if str(_BACKEND_ROOT) not in sys.path:
@@ -47,6 +51,7 @@ from analytics.legislator_platform_monthly_charts import (  # noqa: E402
 from analytics.legislator_platform_monthly_charts import (  # noqa: E402
     _ptt_backup_date_index,
 )
+from analytics.yt_channel_type_classifier import classify_channel_name  # noqa: E402
 
 _YT_VIDEO_RE = re.compile(
     r"(?:youtube\.com/watch\?v=|youtu\.be/)([a-zA-Z0-9_-]{11})",
@@ -136,8 +141,14 @@ def _extract_yt_videos_and_channels(text: str) -> tuple[set[str], list[str]]:
     return vids, chans
 
 
-def _yt_row_is_news_channel(vids: set[str], channels: list[str]) -> bool:
-    return bool(channels) and any("新聞" in c for c in channels)
+def _yt_row_is_news_focus(vids: set[str], channels: list[str]) -> bool:
+    """
+    與 PTT「[新聞]」對齊：從留言內容解析出的 ab_channel 名稱，若關鍵字分類為
+    news_media（新聞媒體頻道），則該則加權留言計入 YT 新聞焦點。
+    """
+    if not channels:
+        return False
+    return any(classify_channel_name(c) == "news_media" for c in channels)
 
 
 def build_ptt_month_buckets(leg: str) -> dict[tuple[int, int], MonthPTTBucket]:
@@ -218,7 +229,7 @@ def build_yt_month_buckets(leg: str, yt_ref: date) -> dict[tuple[int, int], Mont
         w = max(1, int(r.get("總留言數") or 1))
         content = str(r.get("整合留言內容") or "")
         vids, chans = _extract_yt_videos_and_channels(content)
-        is_news = _yt_row_is_news_channel(vids, chans)
+        is_news = _yt_row_is_news_focus(vids, chans)
 
         mk = (dt.year, dt.month)
         b = out[mk]
@@ -265,7 +276,7 @@ def _impact_summary_en(
     if ptt_uq_news > 0:
         news_bits.append(f"PTT carried {ptt_uq_news} distinct [新聞] topic(s) in-title threads")
     if yt_news_c > 0:
-        news_bits.append("Some YouTube traffic links to channels with 「新聞」 in the channel name")
+        news_bits.append("Some YouTube traffic linked to videos whose ab_channel classifies as news_media")
     news_s = "; ".join(news_bits) if news_bits else "No PTT news-title threads; no YouTube news-channel signal in parsed links"
     return f"In {month_s}, {dom}. {news_s}."
 
@@ -428,6 +439,275 @@ def legislator_month_rows(
     return month_rows, event_registry
 
 
+def transform_to_long_format(comparison_df: pd.DataFrame) -> pd.DataFrame:
+    """將寬格式資料轉換成長格式（每列 = 立委 × 月份 × 平台）"""
+    # PTT 資料
+    ptt_df = comparison_df[['立委', '月份', '事件類型', '事件名稱', 
+                             'ptt_comments', 'ptt_users', 'ptt_positive_ratio', 
+                             'ptt_negative_ratio', 'ptt_positive_count', 
+                             'ptt_negative_count', 'ptt_threads', 'ptt_focus_ratio']].copy()
+    ptt_df['platform'] = 'PTT'
+    ptt_df.rename(columns={
+        'ptt_comments': 'total_comments',
+        'ptt_users': 'total_users',
+        'ptt_positive_ratio': 'positive_ratio',
+        'ptt_negative_ratio': 'negative_ratio',
+        'ptt_positive_count': 'support',
+        'ptt_negative_count': 'oppose',
+        'ptt_focus_ratio': 'focus_ratio',
+        'ptt_threads': 'threads'
+    }, inplace=True)
+
+    # YT 資料（新聞占比：與 PTT 相同概念，以 news_media 頻道之相異影片數／總相異影片數）
+    yt_df = comparison_df[['立委', '月份', '事件類型', '事件名稱',
+                            'yt_comments', 'yt_users', 'yt_positive_ratio',
+                            'yt_negative_ratio', 'yt_positive_count',
+                            'yt_negative_count', 'yt_videos', 'yt_focus_ratio']].copy()
+    yt_df['platform'] = 'YT'
+    yt_df.rename(columns={
+        'yt_comments': 'total_comments',
+        'yt_users': 'total_users',
+        'yt_positive_ratio': 'positive_ratio',
+        'yt_negative_ratio': 'negative_ratio',
+        'yt_positive_count': 'support',
+        'yt_negative_count': 'oppose',
+        'yt_videos': 'videos',
+        'yt_focus_ratio': 'focus_ratio',
+    }, inplace=True)
+    yt_df['threads'] = None
+
+    # 合併
+    long_df = pd.concat([ptt_df, yt_df], ignore_index=True)
+    long_df.sort_values(['立委', '月份', 'platform'], inplace=True)
+    long_df.reset_index(drop=True, inplace=True)
+
+    return long_df
+
+
+def add_event_ids(long_df: pd.DataFrame) -> pd.DataFrame:
+    """新增 event_id 欄位（按立委+月份順序）"""
+    unique_events = long_df[['立委', '月份']].drop_duplicates().sort_values(['立委', '月份']).reset_index(drop=True)
+    unique_events['event_id'] = unique_events.index.map(lambda x: f'E{x+1:03d}')
+    
+    long_df = long_df.merge(unique_events, on=['立委', '月份'], how='left')
+    
+    # 調整欄位順序，將 event_id 放到最前面
+    cols = ['event_id'] + [col for col in long_df.columns if col != 'event_id']
+    long_df = long_df[cols]
+    
+    # 重新命名欄位為英文（for regression）
+    long_df.rename(columns={
+        '立委': 'legislator',
+        '月份': 'month',
+        '事件類型': 'event_type',
+        '事件名稱': 'event_name'
+    }, inplace=True)
+    
+    return long_df
+
+
+def generate_quality_report(long_df: pd.DataFrame) -> pd.DataFrame:
+    """生成資料品質檢查報告"""
+    quality_checks = []
+    
+    # 1. 平台完整性檢查
+    leg_month_platform = long_df.groupby(['legislator', 'month'])['platform'].apply(set).reset_index()
+    missing_platform = leg_month_platform[leg_month_platform['platform'].apply(lambda x: len(x) < 2)]
+    platform_completeness = 100.0 * (1 - len(missing_platform) / len(leg_month_platform))
+    
+    quality_checks.append({
+        '檢查項目': '平台完整性',
+        '通過率': f'{platform_completeness:.1f}%',
+        '問題數': len(missing_platform),
+        '詳細': f'有 {len(missing_platform)} 個立委×月份組合缺少平台資料' if len(missing_platform) > 0 else '所有立委×月份都有完整的 PTT 和 YT 資料'
+    })
+    
+    # 2. negative_ratio 範圍檢查
+    def check_neg_ratio(x):
+        if pd.isna(x) or x == '' or x is None:
+            return True  # 空值視為有效
+        try:
+            val = float(x)
+            return 0 <= val <= 1
+        except (ValueError, TypeError):
+            return False
+    
+    neg_ratio_valid = long_df['negative_ratio'].apply(check_neg_ratio)
+    neg_ratio_pass_rate = 100.0 * neg_ratio_valid.sum() / len(long_df)
+    neg_ratio_issues = (~neg_ratio_valid).sum()
+    
+    quality_checks.append({
+        '檢查項目': 'negative_ratio 範圍檢查 [0,1]',
+        '通過率': f'{neg_ratio_pass_rate:.1f}%',
+        '問題數': int(neg_ratio_issues),
+        '詳細': f'有 {neg_ratio_issues} 筆資料的 negative_ratio 超出範圍' if neg_ratio_issues > 0 else '所有 negative_ratio 都在正常範圍內'
+    })
+    
+    # 3. total_comments > 0 檢查
+    comments_valid = long_df['total_comments'] > 0
+    comments_pass_rate = 100.0 * comments_valid.sum() / len(long_df)
+    comments_issues = (~comments_valid).sum()
+    
+    quality_checks.append({
+        '檢查項目': 'total_comments > 0',
+        '通過率': f'{comments_pass_rate:.1f}%',
+        '問題數': int(comments_issues),
+        '詳細': f'有 {comments_issues} 筆資料的 total_comments <= 0' if comments_issues > 0 else '所有資料都有留言數'
+    })
+    
+    # 4. total_users > 0 檢查
+    users_valid = long_df['total_users'] > 0
+    users_pass_rate = 100.0 * users_valid.sum() / len(long_df)
+    users_issues = (~users_valid).sum()
+    
+    quality_checks.append({
+        '檢查項目': 'total_users > 0',
+        '通過率': f'{users_pass_rate:.1f}%',
+        '問題數': int(users_issues),
+        '詳細': f'有 {users_issues} 筆資料的 total_users <= 0' if users_issues > 0 else '所有資料都有參與用戶'
+    })
+    
+    # 5. 平台差異分析
+    ptt_data = long_df[long_df['platform'] == 'PTT'][['legislator', 'month', 'negative_ratio']].rename(
+        columns={'negative_ratio': 'ptt_neg_ratio'}
+    )
+    yt_data = long_df[long_df['platform'] == 'YT'][['legislator', 'month', 'negative_ratio']].rename(
+        columns={'negative_ratio': 'yt_neg_ratio'}
+    )
+    
+    platform_diff = ptt_data.merge(yt_data, on=['legislator', 'month'], how='inner')
+    platform_diff['neg_ratio_delta'] = (
+        pd.to_numeric(platform_diff['ptt_neg_ratio'], errors='coerce') - 
+        pd.to_numeric(platform_diff['yt_neg_ratio'], errors='coerce')
+    ).abs()
+    
+    avg_delta = platform_diff['neg_ratio_delta'].mean()
+    high_diff_count = (platform_diff['neg_ratio_delta'] > 0.15).sum()
+    
+    quality_checks.append({
+        '檢查項目': '平台負面率差異',
+        '通過率': '—',
+        '問題數': int(high_diff_count),
+        '詳細': f'平均差異: {avg_delta:.3f}；有 {high_diff_count} 個月份差異 > 0.15（立場分裂）'
+    })
+    
+    # 6. 月份連續性檢查
+    expected_months = ['2025-01', '2025-02', '2025-03', '2025-04', '2025-05', '2025-06', '2025-07', '2025-08']
+    legislators = long_df['legislator'].unique()
+    incomplete_legs = []
+    
+    for leg in legislators:
+        leg_months = long_df[long_df['legislator'] == leg]['month'].unique()
+        if len(leg_months) < len(expected_months):
+            missing = set(expected_months) - set(leg_months)
+            incomplete_legs.append(f'{leg}(缺{len(missing)}月)')
+    
+    month_completeness = 100.0 * (1 - len(incomplete_legs) / len(legislators))
+    
+    quality_checks.append({
+        '檢查項目': '月份連續性',
+        '通過率': f'{month_completeness:.1f}%',
+        '問題數': len(incomplete_legs),
+        '詳細': f'有 {len(incomplete_legs)} 位立委月份不完整: {", ".join(incomplete_legs[:5])}...' if len(incomplete_legs) > 0 else '所有立委都有完整月份資料'
+    })
+    
+    return pd.DataFrame(quality_checks)
+
+
+# 第1列：英文欄名＋中文簡稱；第2列：中文說明（儲存格 wrap_text，便於閱讀）
+EVENT_COMPARISON_COL_SPECS: list[tuple[str, str, str]] = [
+    ("event_id", "event_id（事件編號）", "依立委與事件月排序之流水號；同一編號對應 PTT、YT 兩筆觀測。"),
+    ("legislator", "legislator（立委）", "被觀測立法委員姓名。"),
+    ("month", "month（事件月）", "YYYY-MM，與事件清單歸月份一致。"),
+    ("event_type", "event_type（事件類型）", "個人事件、共同事件或兩者並存之彙總類型。"),
+    ("event_name", "event_name（事件名稱）", "該月事件敘述；多個事件以 | 分隔。"),
+    ("platform", "platform（平台）", "PTT 或 YouTube（YT）。"),
+    ("total_comments", "total_comments（加權留言量）", "該月該平台納入統計之 POSITIVE／NEGATIVE 加權留言總量。"),
+    ("support", "support（正面加權量）", "情感標籤 POSITIVE 之加權量。"),
+    ("oppose", "oppose（負面加權量）", "情感標籤 NEGATIVE 之加權量。"),
+    ("negative_ratio", "negative_ratio（負面率）", "oppose ÷ total_comments；無有效分母時為空。"),
+    ("positive_ratio", "positive_ratio（正面率）", "support ÷ total_comments；無有效分母時為空。"),
+    ("total_users", "total_users（不重複使用者數）", "該月該平台至少出現過一次留言之帳號數。"),
+    (
+        "focus_ratio",
+        "focus_ratio（新聞焦點占比）",
+        "PTT：標題含[新聞]之討論串數÷總串數。YT：連結解析出之頻道名經分類為新聞媒體時，計入該則影片；占比为相異『新聞媒體』影片數÷該月相異影片數。",
+    ),
+    ("threads", "threads（PTT串數）", "該月相異貼文（串）數；YT 列留空。"),
+    ("videos", "videos（YT影片數）", "留言連結中相異影片 id 數；PTT 列留空。"),
+]
+
+QUALITY_SHEET_SPECS: list[tuple[str, str, str]] = [
+    ("檢查項目", "check_item（檢查項目）", "資料品質檢查項目名稱。"),
+    ("通過率", "pass_rate（通過率）", "通過比例；無法量化之項顯示為 —。"),
+    ("問題數", "issue_count（問題數）", "異常或待注意件數。"),
+    ("詳細", "detail（詳細說明）", "結果摘要與補充。"),
+]
+
+
+def _excel_cell_value(v: Any) -> Any:
+    if v is None:
+        return None
+    try:
+        if pd.isna(v):
+            return None
+    except (TypeError, ValueError):
+        pass
+    if hasattr(v, "item"):  # numpy scalar
+        try:
+            return v.item()
+        except Exception:
+            pass
+    return v
+
+
+def _apply_wrap_top_sheet(ws: Worksheet, nrows: int, ncols: int) -> None:
+    """標題＋資料：自動換行、靠上（Excel 依內容折行；列高可於軟體內再調整）。"""
+    align = Alignment(wrap_text=True, vertical="top")
+    for r in range(1, nrows + 1):
+        for c in range(1, ncols + 1):
+            ws.cell(row=r, column=c).alignment = align
+
+
+def write_event_stats_workbook(out_path: Path, long_df: pd.DataFrame, quality_df: pd.DataFrame) -> None:
+    wb = Workbook()
+    # --- EventComparison ---
+    ws1 = wb.active
+    ws1.title = "EventComparison"
+    keys1 = [k for k, _, _ in EVENT_COMPARISON_COL_SPECS]
+    for j, (_, h1, h2) in enumerate(EVENT_COMPARISON_COL_SPECS, start=1):
+        ws1.cell(1, j, h1)
+        ws1.cell(2, j, h2)
+    data1 = long_df.reindex(columns=keys1)
+    for r_i, row in enumerate(data1.itertuples(index=False), start=3):
+        for c_j, val in enumerate(row, start=1):
+            ws1.cell(r_i, c_j, _excel_cell_value(val))
+    nrows1 = max(2, len(long_df) + 2)
+    _apply_wrap_top_sheet(ws1, nrows1, len(keys1))
+    ws1.freeze_panes = "A3"
+    for c in range(1, len(keys1) + 1):
+        ws1.column_dimensions[get_column_letter(c)].width = 22
+
+    # --- Data Quality Report ---
+    ws2 = wb.create_sheet("Data Quality Report")
+    keys2 = [k for k, _, _ in QUALITY_SHEET_SPECS]
+    for j, (_, h1, h2) in enumerate(QUALITY_SHEET_SPECS, start=1):
+        ws2.cell(1, j, h1)
+        ws2.cell(2, j, h2)
+    data2 = quality_df.reindex(columns=keys2)
+    for r_i, row in enumerate(data2.itertuples(index=False), start=3):
+        for c_j, val in enumerate(row, start=1):
+            ws2.cell(r_i, c_j, _excel_cell_value(val))
+    nrows2 = max(2, len(quality_df) + 2)
+    _apply_wrap_top_sheet(ws2, nrows2, len(keys2))
+    ws2.freeze_panes = "A3"
+    for c in range(1, len(keys2) + 1):
+        ws2.column_dimensions[get_column_letter(c)].width = 30
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    wb.save(out_path)
+
+
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Build Event_Stats.xlsx for thesis tables.")
     p.add_argument("--legislators", nargs="+", default=None)
@@ -468,123 +748,162 @@ def main() -> None:
         ptt_path = LABELED_ROOT / "ptt" / f"{leg}.json"
         yt_path = LABELED_ROOT / "yt" / f"{leg}.json"
         if not ptt_path.is_file() and not yt_path.is_file():
-            print(f"[skip] {leg}: no labeled ptt/yt", flush=True)
+            print(f"[skip] no labeled ptt/yt for legislator", flush=True)
             continue
         month_rows, _registry_rows = legislator_month_rows(leg, months, events_xlsx, yt_ref)
         if not month_rows:
-            print(f"[skip] {leg}: no events in range from xlsx", flush=True)
+            print(f"[skip] no events in range from xlsx", flush=True)
             continue
         month_level_rows.extend(month_rows)
-        print(f"[ok] {leg}: {len(month_rows)} month rows", flush=True)
+        print(f"[ok] processed {len(month_rows)} month rows", flush=True)
 
     out_path = Path(args.output)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     month_df = pd.DataFrame(month_level_rows)
 
+    # 處理空資料情況
     if month_df.empty:
-        comparison_df = pd.DataFrame(
+        empty_df = pd.DataFrame(
             [{"info": "no rows — check legislators, date range, and events xlsx"}]
         )
-    else:
-        month_df["total_volume"] = month_df["ptt_comments"] + month_df["yt_comments"]
-        month_df["ptt_neutral_num"] = (month_df["ptt_comments"] - month_df["ptt_support"] - month_df["ptt_oppose"]).clip(lower=0)
-        month_df["yt_neutral_num"] = (month_df["yt_comments"] - month_df["yt_support"] - month_df["yt_oppose"]).clip(lower=0)
-        month_df["ptt_focus_ratio"] = (
-            pd.to_numeric(month_df["ptt_news_threads"], errors="coerce")
-            / pd.to_numeric(month_df["ptt_threads"], errors="coerce")
-        )
-        month_df["ptt_oppose_ratio_num"] = pd.to_numeric(month_df["ptt_oppose_ratio"], errors="coerce")
-        month_df["yt_oppose_ratio_num"] = pd.to_numeric(month_df["yt_oppose_ratio"], errors="coerce")
-        month_df["combined_oppose_ratio_num"] = pd.to_numeric(month_df["combined_oppose_ratio"], errors="coerce")
-        month_df["ptt_yt_oppose_delta_num"] = pd.to_numeric(month_df["ptt_yt_oppose_delta"], errors="coerce")
-        month_df["split_level"] = month_df["ptt_yt_oppose_delta_num"].apply(_split_level)
-        month_df["dominant_platform"] = month_df.apply(
-            lambda r: "PTT 主導"
-            if r["ptt_comments"] > r["yt_comments"]
-            else "YT 主導"
-            if r["yt_comments"] > r["ptt_comments"]
-            else "雙平台均衡",
-            axis=1,
-        )
-        month_df["event_type"] = month_df.apply(
-            lambda r: "個人+共同"
-            if (r["has_personal_event"] == 1 and r["has_common_event"] == 1)
-            else "個人事件"
-            if r["has_personal_event"] == 1
-            else "共同事件"
-            if r["has_common_event"] == 1
-            else "—",
-            axis=1,
-        )
-        month_df["event_name"] = month_df.apply(
-            lambda r: " | ".join(
-                [x for x in [str(r.get("personal_events", "")).strip(), str(r.get("common_events", "")).strip()] if x and x != "nan"]
-            ),
-            axis=1,
-        )
+        with pd.ExcelWriter(out_path, engine="openpyxl") as writer:
+            empty_df.to_excel(writer, sheet_name="EventComparison", index=False)
+        print(f"Wrote {out_path} (no data)", flush=True)
+        return
+    
+    # ... (原有的資料處理邏輯在 else 中)
+    month_df["total_volume"] = month_df["ptt_comments"] + month_df["yt_comments"]
+    month_df["ptt_neutral_num"] = (month_df["ptt_comments"] - month_df["ptt_support"] - month_df["ptt_oppose"]).clip(lower=0)
+    month_df["yt_neutral_num"] = (month_df["yt_comments"] - month_df["yt_support"] - month_df["yt_oppose"]).clip(lower=0)
+    month_df["ptt_focus_ratio"] = (
+        pd.to_numeric(month_df["ptt_news_threads"], errors="coerce")
+        / pd.to_numeric(month_df["ptt_threads"], errors="coerce")
+    )
+    month_df["yt_focus_ratio"] = month_df.apply(
+        lambda r: (float(r["yt_news_videos"]) / float(r["yt_videos"]))
+        if int(r["yt_videos"] or 0) > 0
+        else float("nan"),
+        axis=1,
+    )
+    month_df["ptt_oppose_ratio_num"] = pd.to_numeric(month_df["ptt_oppose_ratio"], errors="coerce")
+    month_df["yt_oppose_ratio_num"] = pd.to_numeric(month_df["yt_oppose_ratio"], errors="coerce")
+    month_df["combined_oppose_ratio_num"] = pd.to_numeric(month_df["combined_oppose_ratio"], errors="coerce")
+    month_df["ptt_yt_oppose_delta_num"] = pd.to_numeric(month_df["ptt_yt_oppose_delta"], errors="coerce")
+    month_df["split_level"] = month_df["ptt_yt_oppose_delta_num"].apply(_split_level)
+    month_df["dominant_platform"] = month_df.apply(
+        lambda r: "PTT 主導"
+        if r["ptt_comments"] > r["yt_comments"]
+        else "YT 主導"
+        if r["yt_comments"] > r["ptt_comments"]
+        else "雙平台均衡",
+        axis=1,
+    )
+    month_df["event_type"] = month_df.apply(
+        lambda r: "個人+共同"
+        if (r["has_personal_event"] == 1 and r["has_common_event"] == 1)
+        else "個人事件"
+        if r["has_personal_event"] == 1
+        else "共同事件"
+        if r["has_common_event"] == 1
+        else "—",
+        axis=1,
+    )
+    month_df["event_name"] = month_df.apply(
+        lambda r: " | ".join(
+            [x for x in [str(r.get("personal_events", "")).strip(), str(r.get("common_events", "")).strip()] if x and x != "nan"]
+        ),
+        axis=1,
+    )
+    
+    comparison_df = month_df[
+        [
+            "legislator",
+            "month",
+            "event_type",
+            "event_name",
+            "ptt_comments",
+            "ptt_users",
+            "ptt_positive_ratio",
+            "ptt_oppose_ratio",
+            "ptt_support",
+            "ptt_oppose",
+            "ptt_threads",
+            "ptt_focus_ratio",
+            "yt_comments",
+            "yt_users",
+            "yt_positive_ratio",
+            "yt_oppose_ratio",
+            "yt_support",
+            "yt_oppose",
+            "yt_videos",
+            "yt_focus_ratio",
+            "ptt_vs_yt_share_line",
+            "dominant_platform",
+            "cross_platform_sentiment",
+            "split_level",
+            "ptt_yt_oppose_delta",
+            "combined_oppose_ratio",
+        ]
+    ].rename(
+        columns={
+            "legislator": "立委",
+            "month": "月份",
+            "event_type": "事件類型",
+            "event_name": "事件名稱",
+            "ptt_comments": "ptt_comments",
+            "ptt_users": "ptt_users",
+            "ptt_positive_ratio": "ptt_positive_ratio",
+            "ptt_oppose_ratio": "ptt_negative_ratio",
+            "ptt_support": "ptt_positive_count",
+            "ptt_oppose": "ptt_negative_count",
+            "ptt_threads": "ptt_threads",
+            "ptt_focus_ratio": "ptt_focus_ratio",
+            "yt_comments": "yt_comments",
+            "yt_users": "yt_users",
+            "yt_positive_ratio": "yt_positive_ratio",
+            "yt_oppose_ratio": "yt_negative_ratio",
+            "yt_support": "yt_positive_count",
+            "yt_oppose": "yt_negative_count",
+            "yt_videos": "yt_videos",
+            "yt_focus_ratio": "yt_focus_ratio",
+            "ptt_vs_yt_share_line": "ptt_vs_yt_share_line",
+            "dominant_platform": "主導平台",
+            "cross_platform_sentiment": "cross_platform_sentiment",
+            "split_level": "立場分裂判定",
+            "ptt_yt_oppose_delta": "negative_ratio_delta",
+            "combined_oppose_ratio": "combined_oppose_ratio",
+        }
+    )
+    
+    # 轉換成長格式
+    print("[Transform] Converting to long format...", flush=True)
+    long_df = transform_to_long_format(comparison_df)
+    print(f"[Transform] Wide format: {len(comparison_df)} rows → Long format: {len(long_df)} rows", flush=True)
+    
+    # 新增 event_id
+    print("[Transform] Adding event IDs...", flush=True)
+    long_df = add_event_ids(long_df)
+    
+    # 生成資料品質檢查報告
+    print("[Quality Check] Generating quality report...", flush=True)
+    quality_df = generate_quality_report(long_df)
+    
+    # 調整欄位順序，符合論文需求
+    final_columns = [
+        'event_id', 'legislator', 'month', 'event_type', 'event_name', 'platform',
+        'total_comments', 'support', 'oppose', 'negative_ratio', 'positive_ratio',
+        'total_users', 'focus_ratio', 'threads', 'videos'
+    ]
+    # 只保留存在的欄位
+    final_columns = [col for col in final_columns if col in long_df.columns]
+    long_df = long_df[final_columns]
 
-        comparison_df = month_df[
-            [
-                "legislator",
-                "month",
-                "event_type",
-                "event_name",
-                "ptt_comments",
-                "ptt_users",
-                "ptt_positive_ratio",
-                "ptt_oppose_ratio",
-                "ptt_support",
-                "ptt_oppose",
-                "ptt_threads",
-                "ptt_focus_ratio",
-                "yt_comments",
-                "yt_users",
-                "yt_positive_ratio",
-                "yt_oppose_ratio",
-                "yt_support",
-                "yt_oppose",
-                "yt_videos",
-                "ptt_vs_yt_share_line",
-                "dominant_platform",
-                "cross_platform_sentiment",
-                "split_level",
-                "ptt_yt_oppose_delta",
-                "combined_oppose_ratio",
-            ]
-        ].rename(
-            columns={
-                "legislator": "立委",
-                "month": "月份",
-                "event_type": "事件類型",
-                "event_name": "事件名稱",
-                "ptt_comments": "ptt_comments",
-                "ptt_users": "ptt_users",
-                "ptt_positive_ratio": "ptt_positive_ratio",
-                "ptt_oppose_ratio": "ptt_negative_ratio",
-                "ptt_support": "ptt_positive_count",
-                "ptt_oppose": "ptt_negative_count",
-                "ptt_threads": "ptt_threads",
-                "ptt_focus_ratio": "ptt_focus_ratio",
-                "yt_comments": "yt_comments",
-                "yt_users": "yt_users",
-                "yt_positive_ratio": "yt_positive_ratio",
-                "yt_oppose_ratio": "yt_negative_ratio",
-                "yt_support": "yt_positive_count",
-                "yt_oppose": "yt_negative_count",
-                "yt_videos": "yt_videos",
-                "ptt_vs_yt_share_line": "ptt_vs_yt_share_line",
-                "dominant_platform": "主導平台",
-                "cross_platform_sentiment": "cross_platform_sentiment",
-                "split_level": "立場分裂判定",
-                "ptt_yt_oppose_delta": "negative_ratio_delta",
-                "combined_oppose_ratio": "combined_oppose_ratio",
-            }
-        )
+    # 輸出 Excel：雙列標題（中英＋說明）＋換行
+    write_event_stats_workbook(out_path, long_df, quality_df)
 
-    with pd.ExcelWriter(out_path, engine="openpyxl") as writer:
-        comparison_df.to_excel(writer, sheet_name="EventComparison", index=False)
-
-    print(f"Wrote {out_path} (rows: {len(month_level_rows)})", flush=True)
+    print(f"Wrote {out_path}", flush=True)
+    print(f"  - EventComparison sheet: {len(long_df)} rows", flush=True)
+    print(f"  - Data Quality Report sheet: {len(quality_df)} quality checks", flush=True)
 
 
 if __name__ == "__main__":
