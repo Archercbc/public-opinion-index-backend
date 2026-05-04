@@ -308,13 +308,22 @@ def 寫入ptt使用者地圖html(
     user_geo: dict[str, tuple[str | None, bool]],
     lab_by_u: dict[str, list[dict[str, Any]]],
     district_map: dict[str, Any],
+    *,
+    english: bool = False,
+    panels: str = "both",
 ) -> bool:
-    """輸出單一 PNG：左全台縣市圖；右本命縣市行政區放大圖。"""
+    """輸出 PNG：左全台縣市；右本命縣市。panels: both | discussion | home。"""
     try:
         import matplotlib.pyplot as plt
     except ImportError:
         print("[warn] 未安裝 matplotlib，略過地圖 PNG。pip install matplotlib", file=sys.stderr)
         return False
+
+    if panels not in ("both", "discussion", "home"):
+        panels = "both"
+
+    def T(zh: str, en: str) -> str:
+        return en if english else zh
 
     town_map, county_map = _load_tw_centroids()
     home_counties = _get_leg_home_counties(立委, district_map)
@@ -377,8 +386,10 @@ def 寫入ptt使用者地圖html(
         c_colors.append(_sentiment_color(st["pos"], st["neg"]))
         c_names.append(cname)
         c_texts.append(
-            f"<b>{cname}</b>{' ★本命選區' if cname in home_counties else ''}<br>"
-            f"留言者:{total}人<br>POS:{st['pos']} NEG:{st['neg']} 未標:{st['neu']}"
+            f"<b>{cname}</b>"
+            f"{T(' ★本命選區', ' ★Home district') if cname in home_counties else ''}<br>"
+            f"{T(f'留言者:{total}人', f'Comment count: {total}')}<br>"
+            f"POS:{st['pos']} NEG:{st['neg']} {T('未標', 'Unlabeled')}:{st['neu']}"
         )
 
     # 右圖：本命縣市鄉鎮（名稱全顯示；人數僅有資料者）
@@ -404,7 +415,8 @@ def 寫入ptt使用者地圖html(
         d_names.append(st["行政區"])
         d_texts.append(
             f"<b>{st['縣市']} {st['行政區']}</b><br>"
-            f"留言者:{total}人<br>POS:{st['pos']} NEG:{st['neg']} 未標:{st['neu']}"
+            f"{T(f'留言者:{total}人', f'Comment count: {total}')}<br>"
+            f"POS:{st['pos']} NEG:{st['neg']} {T('未標', 'Unlabeled')}:{st['neu']}"
         )
 
     if not c_lats:
@@ -423,115 +435,165 @@ def 寫入ptt使用者地圖html(
         return False
 
     _zh_font()
-    fig, (ax_l, ax_r) = plt.subplots(1, 2, figsize=(16, 8))
+    ax_l = ax_r = None
+    if panels == "both":
+        fig, (ax_l, ax_r) = plt.subplots(1, 2, figsize=(16, 8))
+    elif panels == "discussion":
+        fig, ax_l = plt.subplots(1, 1, figsize=(11, 9))
+    else:
+        fig, ax_r = plt.subplots(1, 1, figsize=(12, 10))
 
     # 左：台灣全縣市黑白邊界
-    for ft in county_geo.get("features", []):
-        _plot_feature_boundary(ax_l, ft, color="#444444", lw=0.8)
-    ax_l.set_xlim(119.0, 122.5)
-    ax_l.set_ylim(21.8, 25.5)
-    ax_l.set_aspect("equal")
-    ax_l.set_xticks([])
-    ax_l.set_yticks([])
-    ax_l.set_title("台灣縣市分布（全縣市）")
-
-    for cname, ll in county_map.items():
-        lon = ll[1]
-        lat = ll[0]
-        st = county_stats.get(cname, {"total": 0, "pos": 0, "neg": 0})
-        total = st.get("total", 0)
-        ax_l.text(lon, lat, f"{cname}\n{total}", fontsize=7, ha="center", va="center", color="black", zorder=5)
-        if total > 0:
-            sz = max(20, total * 4)
-            marker = "*" if cname in home_counties else "o"
-            ax_l.scatter([lon], [lat], s=sz, c=[_sentiment_color(st.get("pos", 0), st.get("neg", 0))], marker=marker, edgecolors="black", linewidths=0.5, zorder=4)
-
-    # 右：本命縣市所有行政區黑白邊界 + 本命選區行政區高亮
-    selected_keys = set()
-    for c, ds in home_dists_map.items():
-        for d in ds:
-            selected_keys.add((c, d))
-    for c in whole_county:
-        selected_keys.add((c, "__ALL__"))
-
-    right_features: list[dict[str, Any]] = []
-    right_names: list[tuple[str, str, float, float]] = []
-    for ft in town_geo.get("features", []):
-        c, d = _extract_city_dist_from_feature(ft)
-        if c in home_counties:
-            right_features.append(ft)
-            is_sel = (c, "__ALL__") in selected_keys or (c, d) in selected_keys
-            _plot_feature_boundary(ax_r, ft, color=("#D32F2F" if is_sel else "#666666"), lw=(2.0 if is_sel else 0.7))
-            ll = _lookup_town_latlon(c, d, town_map, county_map)
-            if ll is not None:
-                right_names.append((c, d, ll[1], ll[0]))
-
-    # 右圖：所有行政區名稱（灰）
-    for _, d, lon, lat in right_names:
-        ax_r.text(
-            lon,
-            lat,
-            d,
-            fontsize=6.5,
-            color="#666666",
-            ha="center",
-            va="center",
-            zorder=2,
-            alpha=0.9,
+    if ax_l is not None:
+        for ft in county_geo.get("features", []):
+            _plot_feature_boundary(ax_l, ft, color="#444444", lw=0.8)
+        ax_l.set_xlim(119.0, 122.5)
+        ax_l.set_ylim(21.8, 25.5)
+        ax_l.set_aspect("equal")
+        ax_l.set_xticks([])
+        ax_l.set_yticks([])
+        ax_l.set_title(
+            T("台灣縣市分布（全縣市）", "Discussion distribution — County / City (commenters)")
         )
 
-    if d_lats:
-        for lon, lat, size, color, name, text in zip(d_lons, d_lats, d_sizes, d_colors, d_names, d_texts):
-            ax_r.scatter([lon], [lat], s=max(18, size * 2.2), c=[color], edgecolors="black", linewidths=0.5, zorder=4)
-            m = re.search(r"留言者:(\\d+)人", text)
-            ntxt = m.group(1) if m else ""
+        for cname, ll in county_map.items():
+            lon = ll[1]
+            lat = ll[0]
+            st = county_stats.get(cname, {"total": 0, "pos": 0, "neg": 0})
+            total = st.get("total", 0)
+            ax_l.text(
+                lon, lat, f"{cname}\n{total}", fontsize=7, ha="center", va="center", color="black", zorder=5
+            )
+            if total > 0:
+                sz = max(20, total * 4)
+                marker = "*" if cname in home_counties else "o"
+                ax_l.scatter(
+                    [lon],
+                    [lat],
+                    s=sz,
+                    c=[_sentiment_color(st.get("pos", 0), st.get("neg", 0))],
+                    marker=marker,
+                    edgecolors="black",
+                    linewidths=0.5,
+                    zorder=4,
+                )
+
+    # 右：本命縣市所有行政區黑白邊界 + 本命選區行政區高亮
+    if ax_r is not None:
+        selected_keys = set()
+        for c, ds in home_dists_map.items():
+            for d in ds:
+                selected_keys.add((c, d))
+        for c in whole_county:
+            selected_keys.add((c, "__ALL__"))
+
+        right_features: list[dict[str, Any]] = []
+        right_names: list[tuple[str, str, float, float]] = []
+        for ft in town_geo.get("features", []):
+            c, d = _extract_city_dist_from_feature(ft)
+            if c in home_counties:
+                right_features.append(ft)
+                is_sel = (c, "__ALL__") in selected_keys or (c, d) in selected_keys
+                _plot_feature_boundary(ax_r, ft, color=("#D32F2F" if is_sel else "#666666"), lw=(2.0 if is_sel else 0.7))
+                ll = _lookup_town_latlon(c, d, town_map, county_map)
+                if ll is not None:
+                    right_names.append((c, d, ll[1], ll[0]))
+
+        for _, d, lon, lat in right_names:
             ax_r.text(
                 lon,
                 lat,
-                f"{name}\n{ntxt}",
-                fontsize=7.2,
+                d,
+                fontsize=6.5,
+                color="#666666",
                 ha="center",
                 va="center",
-                color="black",
-                zorder=6,
-                bbox=dict(facecolor="white", edgecolor="black", boxstyle="round,pad=0.15", alpha=0.72),
+                zorder=2,
+                alpha=0.9,
             )
 
-    # 右圖視窗範圍
-    if right_features:
-        xs: list[float] = []
-        ys: list[float] = []
-        for ft in right_features:
-            geom = ft.get("geometry", {})
-            gtype = geom.get("type")
-            coords = geom.get("coordinates", [])
-            if gtype == "Polygon":
-                polys = [coords]
-            elif gtype == "MultiPolygon":
-                polys = coords
-            else:
-                polys = []
-            for poly in polys:
-                for ring in poly:
-                    for pt in ring:
-                        if isinstance(pt, list) and len(pt) >= 2:
-                            xs.append(pt[0]); ys.append(pt[1])
-        if xs and ys:
-            xpad = max(0.08, (max(xs) - min(xs)) * 0.08)
-            ypad = max(0.08, (max(ys) - min(ys)) * 0.08)
-            ax_r.set_xlim(min(xs) - xpad, max(xs) + xpad)
-            ax_r.set_ylim(min(ys) - ypad, max(ys) + ypad)
-    ax_r.set_aspect("equal")
-    ax_r.set_xticks([])
-    ax_r.set_yticks([])
-    ax_r.set_title("本命縣市行政區（紅線=立委正式選區）")
+        if d_lats:
+            count_pat = re.compile(r"(?:留言者:|Comment count:)\s*(\d+)")
+            for lon, lat, size, color, name, text in zip(d_lons, d_lats, d_sizes, d_colors, d_names, d_texts):
+                ax_r.scatter(
+                    [lon],
+                    [lat],
+                    s=max(18, size * 2.2),
+                    c=[color],
+                    edgecolors="black",
+                    linewidths=0.5,
+                    zorder=4,
+                )
+                m = count_pat.search(text)
+                ntxt = m.group(1) if m else ""
+                ax_r.text(
+                    lon,
+                    lat,
+                    f"{name}\n{ntxt}",
+                    fontsize=7.2,
+                    ha="center",
+                    va="center",
+                    color="black",
+                    zorder=6,
+                    bbox=dict(facecolor="white", edgecolor="black", boxstyle="round,pad=0.15", alpha=0.72),
+                )
 
-    fig.suptitle(
-        f"{立委} — 留言者地圖分布（PNG）\n選區：{district_desc}",
-        fontsize=13,
-        y=0.98,
-    )
-    fig.tight_layout(rect=[0, 0, 1, 0.94])
+        if right_features:
+            xs: list[float] = []
+            ys: list[float] = []
+            for ft in right_features:
+                geom = ft.get("geometry", {})
+                gtype = geom.get("type")
+                coords = geom.get("coordinates", [])
+                if gtype == "Polygon":
+                    polys = [coords]
+                elif gtype == "MultiPolygon":
+                    polys = coords
+                else:
+                    polys = []
+                for poly in polys:
+                    for ring in poly:
+                        for pt in ring:
+                            if isinstance(pt, list) and len(pt) >= 2:
+                                xs.append(pt[0])
+                                ys.append(pt[1])
+            if xs and ys:
+                xpad = max(0.08, (max(xs) - min(xs)) * 0.08)
+                ypad = max(0.08, (max(ys) - min(ys)) * 0.08)
+                ax_r.set_xlim(min(xs) - xpad, max(xs) + xpad)
+                ax_r.set_ylim(min(ys) - ypad, max(ys) + ypad)
+        ax_r.set_aspect("equal")
+        ax_r.set_xticks([])
+        ax_r.set_yticks([])
+        ax_r.set_title(
+            T("本命縣市行政區（紅線=立委正式選區）", "Home district — County / City (official constituency in red)")
+        )
+
+    if panels == "both":
+        fig.suptitle(
+            T(
+                f"{立委} — 留言者地圖分布（PNG）\n選區：{district_desc}",
+                f"{立委} — PTT commenters geographic distribution\nConstituency: {district_desc}",
+            ),
+            fontsize=13,
+            y=0.98,
+        )
+    elif panels == "discussion" and ax_l is not None:
+        ax_l.set_title(
+            T(
+                ax_l.get_title(),
+                f"{立委} — Discussion volume (commenters by county / city)",
+            )
+        )
+    elif panels == "home" and ax_r is not None:
+        ax_r.set_title(
+            T(
+                ax_r.get_title(),
+                f"{立委} — Home district map (comment count)",
+            )
+        )
+
+    fig.tight_layout(rect=[0, 0, 1, 0.94] if panels == "both" else [0, 0, 1, 1])
     out_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out_path, dpi=180, bbox_inches="tight")
     plt.close(fig)
@@ -742,7 +804,12 @@ def _pie_autopct(總計: int) -> Callable[[float], str]:
     return _fmt
 
 
-def run(立委: str, out_dir: Path, no_html_map: bool = False) -> dict[str, Any]:
+def run(
+    立委: str,
+    out_dir: Path,
+    no_html_map: bool = False,
+    english_maps: bool = False,
+) -> dict[str, Any]:
     leg_path = PTT_LEGISLATOR_DIR / f"{立委}.json"
     lab_path = PTT_LABELED_DIR / f"{立委}.json"
     if not leg_path.is_file():
@@ -922,6 +989,28 @@ def run(立委: str, out_dir: Path, no_html_map: bool = False) -> dict[str, Any]
     elif not 寫入ptt使用者地圖html(立委, p_map, leg_by_u, user_geo, lab_by_u, district_map):
         p_map = None
 
+    if english_maps and not no_html_map:
+        寫入ptt使用者地圖html(
+            立委,
+            out_dir / f"{立委}_discussion_distribution_en.png",
+            leg_by_u,
+            user_geo,
+            lab_by_u,
+            district_map,
+            english=True,
+            panels="discussion",
+        )
+        寫入ptt使用者地圖html(
+            立委,
+            out_dir / f"{立委}_home_district_en.png",
+            leg_by_u,
+            user_geo,
+            lab_by_u,
+            district_map,
+            english=True,
+            panels="home",
+        )
+
     指標: dict[str, Any] = {
         "立委": 立委,
         "留言者總人數": 總人數,
@@ -951,6 +1040,9 @@ def run(立委: str, out_dir: Path, no_html_map: bool = False) -> dict[str, Any]
     _outs = [p_png.name, p_json.name]
     if p_map is not None:
         _outs.insert(1, p_map.name)
+    if english_maps and not no_html_map:
+        _outs.append(f"{立委}_discussion_distribution_en.png")
+        _outs.append(f"{立委}_home_district_en.png")
     print(f"已輸出：{', '.join(_outs)}")
     print(f"目錄：{out_dir}")
     return 指標
@@ -976,6 +1068,11 @@ def main() -> None:
         action="store_true",
         help="不產生地圖 PNG",
     )
+    ap.add_argument(
+        "--english-maps",
+        action="store_true",
+        help="Also write English PNGs: discussion_distribution_en + home_district_en",
+    )
     args = ap.parse_args()
     out = Path(args.out_dir)
     if args.all:
@@ -987,14 +1084,14 @@ def main() -> None:
         for p in files:
             name = p.stem
             try:
-                run(name, out, no_html_map=args.no_html_map)
+                run(name, out, no_html_map=args.no_html_map, english_maps=args.english_maps)
                 ok += 1
             except FileNotFoundError as e:
                 print(f"[skip] {name}：{e}", file=sys.stderr)
         print(f"=== 完成 {ok}/{len(files)} 位立委 ===")
         return
     try:
-        run(args.legislator.strip(), out, no_html_map=args.no_html_map)
+        run(args.legislator.strip(), out, no_html_map=args.no_html_map, english_maps=args.english_maps)
     except FileNotFoundError as e:
         print(e, file=sys.stderr)
         sys.exit(1)
