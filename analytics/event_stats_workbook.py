@@ -53,8 +53,11 @@ from analytics.legislator_platform_monthly_charts import (  # noqa: E402
 )
 from analytics.yt_channel_type_classifier import classify_channel_name  # noqa: E402
 
-_YT_VIDEO_RE = re.compile(
-    r"(?:youtube\.com/watch\?v=|youtu\.be/)([a-zA-Z0-9_-]{11})",
+# 備份 raw：依使用者＋留言內容還原所屬影片與頻道名稱（優先於留言內裸連結）
+YT_BACKUP_LEGISLATOR_DIR = _BACKEND_ROOT / "backups" / "data" / "youtube" / "legislator"
+
+_YT_VIDEO_ID_RE = re.compile(
+    r"(?:youtube\.com/watch\?v=|youtu\.be/|youtube\.com/(?:shorts|live)/)([a-zA-Z0-9_-]{11})",
     re.I,
 )
 _AB_CHANNEL_RE = re.compile(r"ab_channel=([^&\s#]+)", re.I)
@@ -134,21 +137,105 @@ class MonthYTBucket:
 
 def _extract_yt_videos_and_channels(text: str) -> tuple[set[str], list[str]]:
     s = text or ""
-    vids = set(_YT_VIDEO_RE.findall(s))
+    vids = set(_YT_VIDEO_ID_RE.findall(s))
     chans: list[str] = []
     for m in _AB_CHANNEL_RE.finditer(s):
         chans.append(unquote(m.group(1).replace("+", " ")).strip())
     return vids, chans
 
 
+def _yt_channel_type_is_news_or_talk(channel_name: str) -> bool:
+    """新聞媒體或政論／談話節目頻道，對齊你說的『新聞、評論』來源。"""
+    t = classify_channel_name(channel_name or "")
+    return t in ("news_media", "political_talk")
+
+
 def _yt_row_is_news_focus(vids: set[str], channels: list[str]) -> bool:
     """
-    與 PTT「[新聞]」對齊：從留言內容解析出的 ab_channel 名稱，若關鍵字分類為
-    news_media（新聞媒體頻道），則該則加權留言計入 YT 新聞焦點。
+    無備份比對時：從留言內 ab_channel 還原頻道名，再交由關鍵字分類。
+    （舊版僅 news_media；政論節目亦具新聞議題性，一併納入。）
     """
     if not channels:
         return False
-    return any(classify_channel_name(c) == "news_media" for c in channels)
+    return any(_yt_channel_type_is_news_or_talk(c) for c in channels)
+
+
+def _norm_yt_lookup_text(s: str) -> str:
+    t = str(s or "").strip()
+    t = re.sub(r"\s+", " ", t)
+    return t.lower()
+
+
+def _yt_video_id_from_backup_url(url: str) -> str:
+    m = _YT_VIDEO_ID_RE.search(str(url or ""))
+    return str(m.group(1)) if m else ""
+
+
+def _build_yt_backup_user_content_index(
+    videos: list[Any],
+) -> dict[tuple[str, str], list[tuple[str, str]]]:
+    """
+    主留言／回覆各建一鍵：(用戶名小寫, 正規化留言) → [(video_id, 頻道名稱), ...]。
+    """
+    ix: dict[tuple[str, str], list[tuple[str, str]]] = defaultdict(list)
+    for video in videos:
+        if not isinstance(video, dict):
+            continue
+        vid = _yt_video_id_from_backup_url(str(video.get("影片網址") or ""))
+        if not vid:
+            continue
+        ch_name = str(video.get("頻道名稱") or "").strip()
+        for item in video.get("留言資料") or []:
+            if not isinstance(item, dict):
+                continue
+            main = item.get("主留言")
+            if isinstance(main, dict):
+                u = str(main.get("用戶名") or "").strip().lower()
+                c = _norm_yt_lookup_text(main.get("留言內容") or "")
+                if u and c:
+                    ix[(u, c)].append((vid, ch_name))
+            for rep in item.get("回覆") or []:
+                if not isinstance(rep, dict):
+                    continue
+                u = str(rep.get("回覆留言用戶") or "").strip().lower()
+                c = _norm_yt_lookup_text(rep.get("回覆留言內容") or "")
+                if u and c:
+                    ix[(u, c)].append((vid, ch_name))
+    return {k: list(v) for k, v in ix.items()}
+
+
+def _yt_integrated_content_snippets(integrated: str) -> list[str]:
+    """從整合留言拆成可與備份單則留言比對的片段（多行、同一行以 | 分隔的子串）。"""
+    out: list[str] = []
+    for raw_line in str(integrated or "").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        line = re.sub(r"^\[[^\]]+\]\s*", "", line)
+        for part in re.split(r"\s*\|\s*", line):
+            p = part.strip()
+            if p.startswith("↳"):
+                p = p[1:].strip()
+            if len(p) >= 2:
+                out.append(p)
+    return out
+
+
+def _lookup_yt_backup_videos_channels(
+    user: str,
+    integrated: str,
+    index: dict[tuple[str, str], list[tuple[str, str]]],
+) -> list[tuple[str, str]]:
+    u = str(user or "").strip().lower()
+    found: list[tuple[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for snip in _yt_integrated_content_snippets(integrated):
+        key = (u, _norm_yt_lookup_text(snip))
+        for pair in index.get(key, ()):
+            if pair not in seen:
+                seen.add(pair)
+                found.append(pair)
+    return found
 
 
 def build_ptt_month_buckets(leg: str) -> dict[tuple[int, int], MonthPTTBucket]:
@@ -214,6 +301,16 @@ def build_yt_month_buckets(leg: str, yt_ref: date) -> dict[tuple[int, int], Mont
     if not isinstance(data, list):
         data = [data] if data else []
 
+    backup_ix: dict[tuple[str, str], list[tuple[str, str]]] = {}
+    backup_path = YT_BACKUP_LEGISLATOR_DIR / f"{leg}.json"
+    if backup_path.is_file():
+        try:
+            raw_b = json.loads(backup_path.read_text(encoding="utf-8"))
+            vlist = raw_b if isinstance(raw_b, list) else ([raw_b] if raw_b else [])
+            backup_ix = _build_yt_backup_user_content_index(vlist)
+        except (json.JSONDecodeError, OSError):
+            backup_ix = {}
+
     for r in data:
         if not isinstance(r, dict):
             continue
@@ -228,8 +325,26 @@ def build_yt_month_buckets(leg: str, yt_ref: date) -> dict[tuple[int, int], Mont
             continue
         w = max(1, int(r.get("總留言數") or 1))
         content = str(r.get("整合留言內容") or "")
-        vids, chans = _extract_yt_videos_and_channels(content)
-        is_news = _yt_row_is_news_focus(vids, chans)
+        uid = str(r.get("使用者") or "").strip().lower()
+
+        vids: set[str] = set()
+        news_vids: set[str] = set()
+        news_row_weight = False
+        if backup_ix and uid:
+            matched = _lookup_yt_backup_videos_channels(uid, content, backup_ix)
+            if matched:
+                for vid, ch in matched:
+                    if vid:
+                        vids.add(vid)
+                        if _yt_channel_type_is_news_or_talk(ch):
+                            news_vids.add(vid)
+                if news_vids:
+                    news_row_weight = True
+        if not vids:
+            vids, chans = _extract_yt_videos_and_channels(content)
+            if _yt_row_is_news_focus(vids, chans):
+                news_row_weight = True
+                news_vids = set(vids)
 
         mk = (dt.year, dt.month)
         b = out[mk]
@@ -238,13 +353,12 @@ def build_yt_month_buckets(leg: str, yt_ref: date) -> dict[tuple[int, int], Mont
             b.support += w
         else:
             b.oppose += w
-        uid = str(r.get("使用者") or "").strip().lower()
         if uid:
             b.users.add(uid)
         b.videos.update(vids)
-        if is_news:
+        if news_row_weight:
             b.news_comments += w
-            b.news_videos.update(vids)
+            b.news_videos.update(news_vids)
 
     return dict(out)
 
@@ -631,10 +745,10 @@ EVENT_COMPARISON_COL_SPECS: list[tuple[str, str, str]] = [
     (
         "focus_ratio",
         "focus_ratio（新聞焦點占比）",
-        "PTT：標題含[新聞]之討論串數÷總串數。YT：連結解析出之頻道名經分類為新聞媒體時，計入該則影片；占比为相異『新聞媒體』影片數÷該月相異影片數。",
+        "PTT：標題含[新聞]之討論串數÷總串數。YT：優先以 backups/…/youtube/legislator 備份檔，用使用者＋留言內容還原影片後取頻道名稱分類；無則退回留言內連結。分子為該月相異影片中屬『新聞媒體』或『政論／談話』頻道者；分母為該月相異影片 id 數。",
     ),
     ("threads", "threads（PTT串數）", "該月相異貼文（串）數；YT 列留空。"),
-    ("videos", "videos（YT影片數）", "留言連結中相異影片 id 數；PTT 列留空。"),
+    ("videos", "videos（YT影片數）", "該月若可比對備份則為相異影片 id（來自 影片網址）；否則為留言文字內解析之 id（含 watch／youtu.be／shorts／live）；PTT 列留空。"),
 ]
 
 QUALITY_SHEET_SPECS: list[tuple[str, str, str]] = [
