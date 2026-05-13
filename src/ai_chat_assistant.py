@@ -12,7 +12,7 @@ from typing import Dict, Any, Optional
 import re
 import sys
 sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
-from rate_limiter import GeminiRateLimiter
+from crawler.pipeline.rate_limiter import GeminiRateLimiter
 
 # 創建藍圖
 ai_chat_bp = Blueprint('ai-chat', __name__, url_prefix='/api/ai')

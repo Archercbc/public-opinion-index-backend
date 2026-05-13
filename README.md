@@ -56,7 +56,7 @@
 backend/
 ├── app.py                          # Flask 應用主文件
 ├── config.py                       # 配置管理
-├── main.py                         # 爬蟲主程式
+├── crawler/main.py                 # 爬蟲主程式
 ├── requirements.txt                # Python 依賴
 │
 ├── src/                            # API 源代碼
@@ -72,16 +72,16 @@ backend/
 │
 ├── crawler/                        # 爬蟲模組
 │   ├── simple_crawler_manager.py  # 爬蟲管理器
-│   ├── yt_crawler.py              # YouTube 爬蟲
-│   ├── ptt_crawler.py             # PTT 爬蟲
-│   ├── thread_crawler.py          # Threads 爬蟲
-│   ├── url_collector.py           # URL 收集器
-│   ├── webdriver_pool.py          # WebDriver 池
+│   ├── yt/yt_crawler.py           # YouTube 爬蟲
+│   ├── ptt/ptt_crawler.py         # PTT 爬蟲
+│   ├── threads/thread_crawler.py  # Threads 爬蟲
+│   ├── pipeline/url_collector.py  # URL 收集器
+│   ├── pipeline/webdriver_pool.py # WebDriver 池
 │   ├── data/                      # 爬取原始資料
 │   ├── href/                      # URL 收集資料
 │   └── processed/                 # 處理後資料
 │
-├── analytics/                      # 分析模組
+../research/analytics/              # 研究分析模組
 │   └── scripts/                    # 分析腳本
 │
 ├── scripts/                        # 工具腳本
@@ -346,7 +346,7 @@ manager.crawl_legislators(
 
 ### 3. 資料處理系統
 
-#### 資料整合器 (`data_integrator.py`)
+#### 資料整合器 (`crawler/pipeline/data_integrator.py`)
 
 **功能**:
 - 整合多平台爬取資料
@@ -438,7 +438,7 @@ result = analyzer.analyze_sentiment(text="留言內容")
 
 ## 🕷️ 爬蟲系統詳解
 
-### YouTube 爬蟲 (`yt_crawler.py`)
+### YouTube 爬蟲 (`crawler/yt/yt_crawler.py`)
 
 **功能**:
 - 關鍵字搜尋影片
@@ -451,7 +451,7 @@ result = analyzer.analyze_sentiment(text="留言內容")
 - 智能展開回覆
 - 多線程並行處理
 
-### PTT 爬蟲 (`ptt_crawler.py`)
+### PTT 爬蟲 (`crawler/ptt/ptt_crawler.py`)
 
 **功能**:
 - 多看板搜尋（Gossiping、HatePolitics 等）
@@ -464,7 +464,7 @@ result = analyzer.analyze_sentiment(text="留言內容")
 - 自動處理分頁
 - 錯誤恢復機制
 
-### Threads 爬蟲 (`thread_crawler.py`)
+### Threads 爬蟲 (`crawler/threads/thread_crawler.py`)
 
 **功能**:
 - 關鍵字搜尋貼文
@@ -637,7 +637,7 @@ def crawl_new_platform(name, days=7, headless=True):
 
 2. **整合到爬蟲管理器**:
 ```python
-# crawler/simple_crawler_manager.py
+# crawler/pipeline/simple_crawler_manager.py
 from crawler.new_platform_crawler import crawl_new_platform
 
 PLATFORM_CRAWLERS = {
@@ -669,16 +669,16 @@ generate_legislators_statistics('葉元之')
 
 ```bash
 # 基本使用
-python main.py --legislators 葉元之 --days 7
+python crawler/main.py --legislators 葉元之 --days 7
 
 # 指定平台
-python main.py --legislators 葉元之 --platforms youtube ptt --days 14
+python crawler/main.py --legislators 葉元之 --platforms youtube ptt --days 14
 
 # 多立委批次處理
-python main.py --legislators 葉元之 江啟臣 徐欣瑩 --days 7
+python crawler/main.py --legislators 葉元之 江啟臣 徐欣瑩 --days 7
 
 # 除錯模式
-python main.py --legislators 葉元之 --debug-browser
+python crawler/main.py --legislators 葉元之 --debug-browser
 ```
 
 ## 🚀 部署說明
