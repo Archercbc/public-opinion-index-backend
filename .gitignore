@@ -87,6 +87,8 @@ NUL
 *.xlsx
 *.xls
 *.txt
+!requirements.txt
+!requirements-*.txt
 *.pdf
 *.docx
 *.doc
