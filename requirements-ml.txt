@@ -1,0 +1,18 @@
+# =============================================================================
+# 本機 AI 標註（Ollama / Chroma / SentenceTransformers）
+# 僅在本機或有 GPU/足夠磁碟的機器安裝；Render API 不需要
+# =============================================================================
+# 建議先裝 CPU 版 torch，避免拉 NVIDIA CUDA（數 GB）：
+#   pip install torch==2.7.1 --index-url https://download.pytorch.org/whl/cpu
+# 再執行：
+#   pip install -r requirements-ml.txt
+# =============================================================================
+
+-r requirements-crawler.txt
+
+ollama==0.6.1
+chromadb==1.4.0
+sentence-transformers==5.1.2
+onnxruntime==1.23.2
+# torch / transformers 通常由 sentence-transformers 帶入；
+# 若未先裝 CPU torch，pip 可能改下 CUDA 版，請留意磁碟空間。
