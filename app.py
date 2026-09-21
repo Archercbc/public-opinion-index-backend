@@ -5,6 +5,7 @@ import requests
 import threading
 import time
 from flask_cors import CORS
+
 from src.legislator import legislator_app
 from src.events import events_app  # 導入事件API藍圖
 from src.politicians import politicians_app
@@ -54,7 +55,6 @@ CORS(app,
      allow_headers=['Content-Type', 'Authorization', 'Accept', 'Origin', 'X-Requested-With'],
      supports_credentials=False)  # 改為False避免credentials問題
 
-
 app.register_blueprint(legislator_app, url_prefix='/api/legislators')
 
 # 註冊事件API藍圖
@@ -63,7 +63,7 @@ app.register_blueprint(events_app, url_prefix='/api/events')
 # 註冊政治人物API藍圖
 app.register_blueprint(politicians_app, url_prefix='/api/politicians')
 
-# 註冊選舉分析API藍圖
+# 註冊選舉分析API藍圖 (對應 src/election.py)
 app.register_blueprint(election_app, url_prefix='/api/election')
 
 # 註冊訪問統計藍圖
