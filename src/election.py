@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 from flask import Blueprint, request, jsonify
-from src.politicians import db  # 💡 核心修改：直接引入學長專案已建立的資料庫連線
+from src.accessories import db  # 立委／政治人物仍用 legislator_recall
+from src import accessories as _accessories
 import time
 from datetime import datetime, timedelta
 import os
@@ -12,8 +13,10 @@ election_app = Blueprint('election', __name__)
 # ============================================================
 # 【新增功能區】動態選舉分析邏輯 (你的新功能)
 # ============================================================
-COLLECTION_NAME = "mayoral_comments"  # 你的逐筆留言資料表
-TIME_SERIES_START_DATE = "2026-06-01"
+# 縣市長資料在 Atlas 的 election 庫，不是 legislator_recall
+ELECTION_DB_NAME = os.environ.get("ELECTION_MONGODB_DBNAME", "election")
+COLLECTION_NAME = os.environ.get("ELECTION_COLLECTION", "mayoral_candidates")
+TIME_SERIES_START_DATE = "2023-01-01"
 
 FIELD = {
     "source_id": "source_id",
@@ -76,154 +79,170 @@ def normalize_date(date_val) -> str:
 def is_neutral(stance: str) -> bool:
     return (not stance) or (stance in NEUTRAL_STANCES)
 
+def _pn_from_emotion(emotion) -> tuple:
+    """把 emotion 計數字典折成正／負／中立。"""
+    emotion = emotion or {}
+    pos = sum(int(emotion.get(k, 0) or 0) for k in POSITIVE_EMOTIONS)
+    neg = sum(int(emotion.get(k, 0) or 0) for k in NEGATIVE_EMOTIONS)
+    total = sum(int(v or 0) for v in emotion.values() if isinstance(v, (int, float)))
+    neu = max(0, total - pos - neg)
+    return pos, neg, neu
+
+def get_election_collection():
+    """選舉頁專用：election.mayoral_candidates，不改動全站 legislator_recall。"""
+    mongo_client = getattr(_accessories, "client", None)
+    if mongo_client is None:
+        return None
+    return mongo_client[ELECTION_DB_NAME][COLLECTION_NAME]
+
 def calculate_all_data(db_col, candidate_names, days):
+    """讀 election.mayoral_candidates 的彙整文件，組成前端既有的 analysis JSON。"""
     try:
         days_int = int(days)
-        cutoff = datetime.now() - timedelta(days=days_int)
     except (TypeError, ValueError):
-        cutoff = datetime(2000, 1, 1)
+        days_int = 365
+    cutoff = (datetime.now() - timedelta(days=days_int)).strftime("%Y-%m-%d")
 
-    query = {FIELD["date"]: {"$ne": None, "$gte": cutoff}}
-    projection = {
-        "_id": 0, FIELD["source_id"]: 1, FIELD["userid"]: 1, FIELD["username"]: 1,
-        FIELD["platform"]: 1, FIELD["target"]: 1, FIELD["stance"]: 1,
-        FIELD["date"]: 1, FIELD["emotion"]: 1, FIELD["county"]: 1,
-    }
+    id_to_name = {v: k for k, v in CANDIDATE_NAME_TO_ID.items()}
+    requested = []
+    for raw in (candidate_names or []):
+        name = strip_brackets(raw)
+        if name:
+            requested.append(id_to_name.get(name, name))
+    requested = list(dict.fromkeys(requested))
 
-    cursor = db_col.find(query, projection).sort([(FIELD["date"], 1)])
+    docs = list(db_col.find({}, {"_id": 0}))
+    docs_by_name = {strip_brackets(d.get("name")): d for d in docs if d.get("name")}
+
+    if requested:
+        selected_names = requested
+    else:
+        selected_names = sorted(docs_by_name.keys())
 
     county_stance_comments = defaultdict(lambda: defaultdict(int))
     county_total_comments = defaultdict(int)
-    candidate_to_county = {}
-
-    platform_target_voters = defaultdict(lambda: defaultdict(lambda: {"positive": 0, "negative": 0, "neutral": 0}))
-    platform_support_users = defaultdict(lambda: defaultdict(set))
-    platform_id_basis = defaultdict(lambda: defaultdict(lambda: defaultdict(int)))  
-    emotion_stats = defaultdict(lambda: {"positive": 0, "negative": 0, "neutral": 0})
-    by_candidate_day = defaultdict(lambda: defaultdict(lambda: {"total_comments": 0, "positive": 0, "negative": 0, "neutral": 0, "new_users": 0}))
-
-    global_users = set()                                              
-    seen_users_per_candidate = defaultdict(set)                       
     total_area_comments = 0
 
-    for doc in cursor:
-        total_area_comments += 1
-
-        stance_raw = strip_brackets(doc.get(FIELD["stance"]))
-        target_raw = strip_brackets(doc.get(FIELD["target"]))
-        county = strip_brackets(doc.get(FIELD["county"])) or "未知縣市"
-        platform = str(doc.get(FIELD["platform"]) or "unknown").strip().lower()
-        emotion = str(doc.get(FIELD["emotion"]) or "neutral").strip().lower()
-        date_str = normalize_date(doc.get(FIELD["date"]))
-
-        uid = doc.get(FIELD["userid"])
-        sid = doc.get(FIELD["source_id"])
-        id_basis = "user_id" if uid else ("document_id" if sid else None)
-        identity = uid or sid
-        user_key = f"{platform}::{identity}" if identity else None
-        
-        if user_key: global_users.add(user_key)
-
-        sentiment = "positive" if emotion in POSITIVE_EMOTIONS else "negative" if emotion in NEGATIVE_EMOTIONS else "neutral"
-        stance_cand = "中立/其他" if is_neutral(stance_raw) else stance_raw
-
-        county_stance_comments[county][stance_cand] += 1
-        county_total_comments[county] += 1
-
-        if target_raw:
-            candidate_to_county.setdefault(target_raw, county)
-            platform_target_voters[target_raw][platform][sentiment] += 1
-            emotion_stats[target_raw][sentiment] += 1
-
-            if date_str and date_str >= TIME_SERIES_START_DATE:
-                bucket = by_candidate_day[target_raw][date_str]
-                bucket["total_comments"] += 1
-                bucket[sentiment] += 1
-                if user_key and user_key not in seen_users_per_candidate[target_raw]:
-                    seen_users_per_candidate[target_raw].add(user_key)
-                    bucket["new_users"] += 1
-
-        if not is_neutral(stance_raw) and user_key:
-            platform_support_users[stance_raw][platform].add(user_key)
-            platform_id_basis[stance_raw][platform][id_basis] += 1
+    for doc in docs:
+        county = strip_brackets(doc.get("constituency")) or "未知縣市"
+        stance_map = doc.get("stance_stats") or {}
+        for stance_name, cnt in stance_map.items():
+            n = int(cnt or 0)
+            county_stance_comments[county][strip_brackets(stance_name) or "中立/其他"] += n
+            county_total_comments[county] += n
+            total_area_comments += n
 
     county_breakdown_result = {}
     for county_name, stance_map in county_stance_comments.items():
         tot_c = county_total_comments.get(county_name, 0)
         breakdown = [
-            {"candidate_name": cand if cand != "中立/其他" else "中立 / 未表態", "count": cnt, "percentage": round(cnt / tot_c * 100, 1) if tot_c else 0.0}
+            {
+                "candidate_name": cand if cand != "中立/其他" else "中立 / 未表態",
+                "count": cnt,
+                "percentage": round(cnt / tot_c * 100, 1) if tot_c else 0.0,
+            }
             for cand, cnt in stance_map.items()
         ]
         breakdown.sort(key=lambda x: x["count"], reverse=True)
         county_breakdown_result[county_name] = breakdown
 
-    id_to_name = {v: k for k, v in CANDIDATE_NAME_TO_ID.items()}
-    target_candidates = []
-    for c in (candidate_names or []):
-        c = strip_brackets(c)
-        if c: target_candidates.append(id_to_name.get(c, c))
-    target_candidates = sorted(set(target_candidates))
-
-    if not target_candidates:
-        all_cands = set(emotion_stats) | set(platform_target_voters)
-        target_candidates = sorted(c for c in all_cands if c and not is_neutral(c))
-
     candidates_payload = []
-    for name in target_candidates:
-        em = emotion_stats.get(name, {"positive": 0, "negative": 0, "neutral": 0})
-        pos, neg, neu = em["positive"], em["negative"], em["neutral"]
+    for name in selected_names:
+        doc = docs_by_name.get(name) or docs_by_name.get(name.replace("溫", "温")) or {}
+        pos = int(doc.get("positive") or 0)
+        neg = int(doc.get("negative") or 0)
+        neu = int(doc.get("neutral") or 0)
+        if not doc:
+            em_pos, em_neg, em_neu = 0, 0, 0
+        else:
+            em_pos, em_neg, em_neu = _pn_from_emotion(doc.get("emotion_stats"))
+            pos = pos or em_pos
+            neg = neg or em_neg
+            neu = neu or em_neu
         cand_total = pos + neg + neu
-        cand_county = candidate_to_county.get(name, "未知縣市")
+        cand_county = strip_brackets(doc.get("constituency")) or "未知縣市"
         county_tot = county_total_comments.get(cand_county, 0)
-        support_cnt = county_stance_comments.get(cand_county, {}).get(name, 0)
-        p_voters = platform_target_voters.get(name, {})
+        support_cnt = int((doc.get("stance_stats") or {}).get(name) or 0)
 
-        def _platform_stat(p_key):
-            d = p_voters.get(p_key, {})
-            p_pos, p_neg, p_neu = d.get("positive", 0), d.get("negative", 0), d.get("neutral", 0)
-            return {"positive": p_pos, "negative": p_neg, "neutral": p_neu, "count": p_pos + p_neg + p_neu}
-
-        p_breakdown_flat = {p: _platform_stat(p) for p in PLATFORMS}
-        p_list = [{"platform": p, **_platform_stat(p)} for p in PLATFORMS]
-
+        p_breakdown_flat = {}
         platform_user_counts = {}
-        platform_count_basis = {}  
+        by_platform = {}
+        for item in (doc.get("platform_stats") or []):
+            p = str(item.get("platform") or "").strip().lower()
+            if not p:
+                continue
+            p_pos, p_neg, p_neu = _pn_from_emotion(item.get("emotion"))
+            by_platform[p] = {
+                "positive": p_pos,
+                "negative": p_neg,
+                "neutral": p_neu,
+                "count": int(item.get("total") or (p_pos + p_neg + p_neu)),
+            }
+            platform_user_counts[p] = int(item.get("unique_users") or 0)
         for p in PLATFORMS:
-            platform_user_counts[p] = len(platform_support_users.get(name, {}).get(p, set()))
-            basis_counter = platform_id_basis.get(name, {}).get(p, {})
-            platform_count_basis[p] = max(basis_counter, key=basis_counter.get) if basis_counter else "none"
+            p_breakdown_flat[p] = by_platform.get(p, {"positive": 0, "negative": 0, "neutral": 0, "count": 0})
+            platform_user_counts.setdefault(p, 0)
+        p_list = [{"platform": p, **p_breakdown_flat[p]} for p in PLATFORMS]
 
-        pn_total = pos + neg
-        day_map = by_candidate_day.get(name, {})
         stats_points = []
-        run_comments = run_pos = run_neg = run_users = 0
-        for day in sorted(day_map):
-            d = day_map[day]
-            run_comments += d["total_comments"]
-            run_pos += d["positive"]
-            run_neg += d["negative"]
-            run_users += d["new_users"]
+        run_comments = run_pos = run_neg = 0
+        rows = sorted(doc.get("time_series_stats") or [], key=lambda r: normalize_date(r.get("date")))
+        for row in rows:
+            day = normalize_date(row.get("date"))
+            if not day or day < cutoff or day < TIME_SERIES_START_DATE:
+                continue
+            d_pos, d_neg, _d_neu = _pn_from_emotion(row.get("emotion"))
+            daily = int(row.get("total") or (d_pos + d_neg + _d_neu))
+            run_comments += daily
+            run_pos += d_pos
+            run_neg += d_neg
             stats_points.append({
-                "date": day, "total_count": run_comments, "unique_user_count": run_users,
-                "positive": run_pos, "negative": run_neg, "neutral": run_comments - run_pos - run_neg,
-                "daily_comments": d["total_comments"], "daily_users": d["new_users"],
+                "date": day,
+                "total_count": run_comments,
+                "unique_user_count": 0,
+                "positive": run_pos,
+                "negative": run_neg,
+                "neutral": max(0, run_comments - run_pos - run_neg),
+                "daily_comments": daily,
+                "daily_users": 0,
+                "sentiment_counts": {"positive": run_pos, "negative": run_neg},
             })
 
+        pn_total = pos + neg
         candidates_payload.append({
             "id": CANDIDATE_NAME_TO_ID.get(name, name),
-            "name": name, "county": cand_county, "positive": pos, "negative": neg, "neutral": neu, "total": cand_total,
-            "net_sentiment": pos - neg, "positive_rate": round(pos / pn_total * 100, 1) if pn_total else 0,
-            "support_count": support_cnt, "oppose_count": max(0, county_tot - support_cnt),
-            "area_total_stance": county_tot, "support_rate": round(support_cnt / county_tot * 100, 1) if county_tot else 0,
-            "platform_breakdown": p_breakdown_flat, "platforms": p_list, "platform_user_counts": platform_user_counts,
-            "platform_count_basis": platform_count_basis, "platform_support_total": sum(platform_user_counts.values()),
-            "time_series": stats_points, "visible": True,
+            "name": name,
+            "county": cand_county,
+            "positive": pos,
+            "negative": neg,
+            "neutral": neu,
+            "total": cand_total or int(doc.get("total_posts") or 0),
+            "net_sentiment": pos - neg,
+            "positive_rate": round(pos / pn_total * 100, 1) if pn_total else 0,
+            "support_count": support_cnt,
+            "oppose_count": max(0, county_tot - support_cnt),
+            "area_total_stance": county_tot,
+            "support_rate": round(support_cnt / county_tot * 100, 1) if county_tot else 0,
+            "platform_breakdown": p_breakdown_flat,
+            "platforms": p_list,
+            "platform_user_counts": platform_user_counts,
+            "platform_count_basis": {p: "unique_users" for p in PLATFORMS},
+            "platform_support_total": sum(platform_user_counts.values()),
+            "time_series": stats_points,
+            "time_series_stats": {"stats_points": stats_points},
+            "visible": True,
         })
 
     return {
-        "status": "success", "success": True, "data": candidates_payload,
+        "status": "success",
+        "success": True,
+        "data": candidates_payload,
         "county_stance_breakdown": county_breakdown_result,
-        "statistics": {"total_candidates": len(candidates_payload), "total_area_comments": total_area_comments, "total_area_users": len(global_users)},
+        "statistics": {
+            "total_candidates": len(candidates_payload),
+            "total_area_comments": total_area_comments,
+            "total_area_users": 0,
+        },
     }
 
 # 💡 你的新功能 API
@@ -233,12 +252,9 @@ def dynamic_election_analysis():
         return jsonify({}), 200
     request_start = time.time()
     try:
-        # 使用專案原本建立好的 db 連線
-        if db is None:
+        collection_new = get_election_collection()
+        if collection_new is None:
             return jsonify({"status": "error", "success": False, "message": "資料庫連線不可用", "data": []}), 500
-
-        # 取出專案留言的 Collection
-        collection_new = db[COLLECTION_NAME]
 
         if request.method == "POST":
             body = request.get_json(force=True, silent=True) or {}
