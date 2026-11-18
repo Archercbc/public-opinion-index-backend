@@ -1,6 +1,6 @@
 import re
 import time
-from datetime import datetime, date, timedelta
+from datetime import datetime, date, timedelta, timezone
 from collections import defaultdict
 from flask import Blueprint, request, jsonify
 
@@ -17,6 +17,16 @@ election_app = Blueprint('election', __name__, url_prefix='/api/election')
 # 這裡放入你 election_backend_2.py 的常數與輔助函式
 # ============================================================
 TIME_SERIES_START_DATE = "2026-06-01"
+
+# 2026 縣市長選舉民調封關：投票日前十日起，至投票結束（台灣時間）
+TW_TZ = timezone(timedelta(hours=8))
+POLL_BLACKOUT_START = datetime(2026, 11, 18, 0, 0, tzinfo=TW_TZ)
+POLL_BLACKOUT_END = datetime(2026, 11, 29, 0, 0, tzinfo=TW_TZ)
+
+
+def is_poll_blackout():
+    now = datetime.now(TW_TZ)
+    return POLL_BLACKOUT_START <= now < POLL_BLACKOUT_END
 
 FIELD = {
     "target": "target",
@@ -352,6 +362,14 @@ def get_election_analysis_data():
     """獲取選舉分析數據 - 完整重構版整合"""
     if request.method == 'OPTIONS':
         return jsonify({}), 200
+
+    if is_poll_blackout():
+        return jsonify({
+            "success": False,
+            "error": "2026 縣市長選舉民調封關中，相關數據暫不公開",
+            "code": "POLL_BLACKOUT",
+            "blackout_end": POLL_BLACKOUT_END.isoformat()
+        }), 403
 
     try:
         api_start_time = time.time()
