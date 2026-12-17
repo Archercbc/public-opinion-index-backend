@@ -1,7 +1,8 @@
 # 社交媒體分析系統 - 後端
 
+![Backend CI](https://github.com/Archercbc/public-opinion-index-backend/actions/workflows/ci.yml/badge.svg?branch=main)
 ![專案狀態](https://img.shields.io/badge/狀態-活躍開發-green)
-![Python版本](https://img.shields.io/badge/Python-3.8+-blue)
+![Python版本](https://img.shields.io/badge/Python-3.12-blue)
 ![Flask版本](https://img.shields.io/badge/Flask-3.1.1-green)
 ![授權](https://img.shields.io/badge/授權-MIT-green)
 
@@ -17,6 +18,7 @@
 - [API 文件](#api-文件)
 - [安裝指南](#安裝指南)
 - [開發指南](#開發指南)
+- [CI 與分支規則](#ci-與分支規則)
 - [部署說明](#部署說明)
 
 ## 🎯 專案概述
@@ -534,7 +536,7 @@ GET /api/legislators/葉元之?time_range=30
 
 ### 系統需求
 
-- **Python**: 3.8 或更高版本
+- **Python**: 3.12（版本以 `.python-version` 為準，CI 同步使用）
 - **MongoDB**: 4.4+ 或 MongoDB Atlas
 - **Chrome**: 瀏覽器（用於 Selenium）
 - **記憶體**: 建議 8GB 以上
@@ -757,15 +759,71 @@ logger.info("訊息")
 logger.error("錯誤", exc_info=True)
 ```
 
-### 測試
+### 測試與 Lint（本機）
+
+與 CI 跑的指令完全相同，push 前建議先在本機跑過：
 
 ```bash
-# 執行測試（如有）
-python -m pytest tests/
+cd backend
+pip install -r requirements-ci.txt   # = requirements.txt + pytest + ruff
 
-# API 測試
-python scripts/test_api_simple.py
+ruff check .                          # lint（規則見 ruff.toml）
+python -m compileall -q app.py config.py src crawler tests   # 語法檢查
+pytest -v                             # 測試（tests/）
 ```
+
+## 🔁 CI 與分支規則
+
+### 分支規則（GitHub Ruleset：`main-protect`）
+
+- **禁止直接 push 到 `main`**，包含 repo 擁有者，一律開分支 → 發 Pull Request → 合併。
+- 禁止 force push 與刪除 `main`。
+- PR 必須通過 `lint`、`test` 兩個檢查才能合併。
+- 不要求他人 approve（單人開發，避免自己卡住自己）。
+
+建議流程：
+
+```bash
+git switch -c feature/xxx
+# ...修改...
+git push -u origin feature/xxx
+gh pr create --base main
+```
+
+### GitHub Actions（`.github/workflows/ci.yml`）
+
+觸發時機：**任何分支 push** 與 **對 `main` 的 PR**。
+
+| Job | 做什麼 | 失敗代表 |
+|------|------|------|
+| `lint` | `ruff check .` + `compileall` | 語法錯誤、使用未定義的變數/函式 |
+| `test` | 安裝 `requirements-ci.txt` 後跑 `pytest` | API 無法啟動、`/health` 異常、前端依賴的路由被改名或移除 |
+
+設計原則：
+
+- **CI 不連 MongoDB、不呼叫 Gemini、不跑爬蟲**，也不提供任何 secret。測試只驗證 Flask app 能載入與路由契約。
+- 只安裝 `requirements.txt`（與 Render 部署相同），不裝爬蟲 / ML 套件，所以 CI 只 import API 層。
+- `crawler/` 只做 lint 與語法檢查，不執行。
+
+### Lint 規則說明（`ruff.toml`）
+
+只擋「執行時一定會壞」的問題：`E9`（語法）、`F63`（錯誤比較）、`F7`（語法層級錯誤）、`F82`（未定義名稱）。
+未使用 import、bare except 等風格問題暫不擋。
+
+已知技術債：以下檔案有既有的「未定義名稱」問題，目前在 `ruff.toml` 的 `per-file-ignores` 暫時豁免，修好後請刪掉對應行：
+
+| 檔案 | 位置 |
+|------|------|
+| `crawler/main.py` | `event_keywords`（約 2822 行） |
+| `crawler/pipeline/gemini_analyzer.py` | `record`（約 337 行）、`self`（約 2108、2125 行） |
+| `crawler/pipeline/simple_crawler_manager.py` | `e`（約 855 行） |
+| `crawler/threads/thread_crawler.py` | `target_type`（約 2845 行） |
+
+### 新增測試
+
+- 測試放在 `tests/`，檔名 `test_*.py`。
+- 新增或修改 API 路徑時，同步更新 `tests/test_app_smoke.py` 的 `EXPECTED_ROUTES`，並檢查前端 `src/app/services/`。
+- 需要資料庫的測試請用 mock，不可在 CI 連真實 MongoDB。
 
 ## 🔗 相關資源
 
