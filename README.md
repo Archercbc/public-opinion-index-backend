@@ -777,6 +777,7 @@ pip install -r requirements-ci.txt   # = requirements.txt + pytest + ruff + mong
 ruff check .                          # lint（規則見 ruff.toml）
 python -W error -m compileall -q app.py config.py src crawler tests   # 語法檢查（警告也算錯）
 pytest -v                             # 測試（tests/），不會連任何資料庫
+python scripts/ci_guard.py            # 機密、5MB 上限、AI 署名
 ```
 
 ## 🔁 CI 與分支規則
@@ -785,7 +786,7 @@ pytest -v                             # 測試（tests/），不會連任何資�
 
 - **禁止直接 push 到 `main`**，包含 repo 擁有者，一律開分支 → 發 Pull Request → 合併。
 - 禁止 force push 與刪除 `main`。
-- PR 必須通過 `lint`、`test` 兩個檢查才能合併。
+- PR 必須通過 `guard`、`lint`、`test` 三個檢查才能合併。
 - 不要求他人 approve（單人開發，避免自己卡住自己）。
 
 建議流程：
@@ -803,6 +804,7 @@ gh pr create --base main
 
 | Job | 做什麼 | 失敗代表 |
 |------|------|------|
+| `guard` | `scripts/ci_guard.py` | 檔案含 API key、帳號、寫死密碼、MongoDB 帳密 URI、私鑰；單檔超過 5MB；commit 有 Cursor / Grok 署名 |
 | `lint` | `ruff check .` + `compileall` | 語法錯誤、語法警告、使用未定義的變數/函式 |
 | `test` | 安裝 `requirements-ci.txt` 後跑 `pytest` | API 無法啟動、`/health` 異常、前端依賴的路由被改名或移除 |
 
@@ -812,6 +814,7 @@ gh pr create --base main
 - `tests/conftest.py` 在 import app 前把 `pymongo.MongoClient` 換成 `mongomock`（記憶體資料庫）。因為 `src/visitor_counter.py` 在 import 時就會建立索引，沒有替換會去連真實 MongoDB；本機有 `.env` 時甚至會連到 Atlas。
 - 只安裝 `requirements.txt`（與 Render 部署相同），不裝爬蟲 / ML 套件，所以 CI 只 import API 層。
 - `crawler/` 只做 lint 與語法檢查，不執行。
+- `guard` 會擋下 Google / OpenAI / GitHub / AWS 金鑰、Gmail 帳號、寫死的密碼、帶帳密的 MongoDB URI、私鑰，以及單檔超過 5MB。帳密只放 `.env`（已被 gitignore）。notebook 讀 `GEMINI_API_KEY`、`NEWSAPI_KEY`。
 
 ### Lint 規則說明（`ruff.toml`）
 

@@ -1,6 +1,6 @@
 name: Backend CI
 
-# 任何分支 push、以及對 main 的 PR 都會跑；main 的 ruleset 要求 lint + test 通過才能合併
+# 任何分支 push、以及對 main 的 PR 都會跑；main 的 ruleset 要求 guard + lint + test 通過才能合併
 on:
   push:
     branches: ["**"]
@@ -60,3 +60,20 @@ jobs:
 
       - name: Pytest
         run: pytest -v
+
+  guard:
+    name: guard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # 要看得到這次 push 的前一個 commit，才能檢查 commit message
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      # 機密特徵、單檔 5MB 上限、commit 裡的 AI 署名（Cursor / Grok / cursor.com）
+      - name: Secrets, size, AI signature
+        run: python scripts/ci_guard.py
