@@ -306,6 +306,11 @@ def inject_api_interceptor(driver):
 
 def login_to_threads(driver, username, password):
     """登入 Threads 平台 - 優化版本，增加人類化行為"""
+    # 帳密只從環境變數 THREADS_EMAIL / THREADS_PASSWORD 取得，不可寫死在程式碼
+    if not username or not password:
+        print("❌ 未設定 THREADS_EMAIL / THREADS_PASSWORD 環境變數，無法登入 Threads")
+        return None
+
     # 🔥 使用更自然的視窗大小
     driver.set_window_size(1920, 1080)
     
@@ -2398,8 +2403,8 @@ def crawl_threads_all_in_one(name, output_dir=None, headless=False, num_threads=
                 driver = initialize_driver_stealth(headless=headless, thread_id=1) if use_stealth_driver else initialize_driver(headless=headless, thread_id=1)
                 
                 if ext_cookies is None:
-                    print("🔐 使用帳號 REDACTED 登入 Threads...")
-                    cookies = login_to_threads(driver, "REDACTED", "REDACTED")
+                    print("🔐 使用 THREADS_EMAIL 帳號登入 Threads...")
+                    cookies = login_to_threads(driver, THREADS_EMAIL, THREADS_PASSWORD)
                     if not cookies:
                         print("❌ 登入失敗，無法獲取 cookies")
                         if driver:
@@ -2602,7 +2607,7 @@ def crawl_threads_all_in_one(name, output_dir=None, headless=False, num_threads=
             else:
                 print("🔐 重新初始化瀏覽器並登入 Threads...")
                 driver = initialize_driver_stealth(headless=headless, thread_id=1) if use_stealth_driver else initialize_driver(headless=headless, thread_id=1)
-                cookies = login_to_threads(driver, "REDACTED", "REDACTED")
+                cookies = login_to_threads(driver, THREADS_EMAIL, THREADS_PASSWORD)
                 if not cookies:
                     print("❌ 登入失敗，無法獲取 cookies")
                     if driver:
@@ -2739,7 +2744,7 @@ def crawl_multiple_legislators_threads_single_login(legislator_names, output_dir
             # 初始化 WebDriver 並登入
             print("🔐 初始化 WebDriver 並登入 Threads...")
             driver = initialize_driver(headless=headless, thread_id=1)
-            cookies = login_to_threads(driver, "REDACTED", "REDACTED")
+            cookies = login_to_threads(driver, THREADS_EMAIL, THREADS_PASSWORD)
             
             if not cookies:
                 print("❌ 登入失敗，無法繼續")
@@ -2803,7 +2808,7 @@ def crawl_multiple_legislators_threads_single_login(legislator_names, output_dir
         if not driver or not cookies:
             print("🔐 初始化 WebDriver 並登入 Threads...")
             driver = initialize_driver(headless=headless, thread_id=1)
-            cookies = login_to_threads(driver, "REDACTED", "REDACTED")
+            cookies = login_to_threads(driver, THREADS_EMAIL, THREADS_PASSWORD)
             
             if not cookies:
                 print("❌ 登入失敗，無法繼續")
@@ -2842,7 +2847,7 @@ def crawl_multiple_legislators_threads_single_login(legislator_names, output_dir
                 result_list = single_thread_crawl_posts(
                     post_urls,
                     cookies,
-                    os.path.join(current_dir, 'data', 'threads', target_type, f"{name}.json"),
+                    os.path.join(current_dir, 'data', 'threads', 'legislator', f"{name}.json"),
                     driver,
                     name=name,
                     last_crawled_time=last_crawled_time
@@ -3684,7 +3689,7 @@ def extract_threads_post_content(driver, url):
                                document.querySelector('[aria-label*="Like"]');
             if (likeElement) {
                 const likeText = likeElement.getAttribute('aria-label') || '';
-                const likeMatch = likeText.match(/(\d+)/);
+                const likeMatch = likeText.match(/(\\d+)/);
                 if (likeMatch) {
                     result.likes = parseInt(likeMatch[1]) || 0;
                 }

@@ -1,0 +1,14 @@
+# Ruff lint 設定（CI 與本機共用）：ruff check .
+target-version = "py312"
+
+# notebook 屬實驗用途，不納入 production lint
+extend-exclude = ["ipynb", "*.ipynb"]
+
+[lint]
+# 只擋「執行時一定會壞」的問題：
+#   E9  語法 / IO 錯誤
+#   F63 錯誤的比較（例如 is 比字面值）
+#   F7  語法層級錯誤（break 在迴圈外等）
+#   F82 未定義名稱（F821/F822/F823）
+# 風格類規則（未使用 import、bare except 等）暫不擋，避免舊程式一次全紅。
+select = ["E9", "F63", "F7", "F82"]

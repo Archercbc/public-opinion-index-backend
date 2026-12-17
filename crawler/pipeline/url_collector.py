@@ -147,7 +147,7 @@ def collect_threads_urls(legislator: str, days: int = None, keywords: List[str] 
             logger.info(f"📅 Threads URL收集: {legislator}, 爬取所有天數")
         
         # 只收集URL，不爬取內容
-        from crawler.threads.thread_crawler import initialize_driver, login_to_threads, search_in_threads, scrape_post_urls_with_time
+        from crawler.threads.thread_crawler import initialize_driver, login_to_threads, search_in_threads, scrape_post_urls_with_time, THREADS_EMAIL, THREADS_PASSWORD
         
         driver = None
         try:
@@ -155,7 +155,7 @@ def collect_threads_urls(legislator: str, days: int = None, keywords: List[str] 
             driver = initialize_driver(headless=True, thread_id=1)
             
             # 登入Threads
-            cookies = login_to_threads(driver, "REDACTED", "REDACTED")
+            cookies = login_to_threads(driver, THREADS_EMAIL, THREADS_PASSWORD)
             
             # 准备搜索关键字列表
             # 如果有提供關鍵字（例如罷團名稱），優先使用關鍵字，否則使用立委名稱

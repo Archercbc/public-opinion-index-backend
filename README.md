@@ -1,7 +1,8 @@
 # 社交媒體分析系統 - 後端
 
+![Backend CI](https://github.com/Archercbc/public-opinion-index-backend/actions/workflows/ci.yml/badge.svg?branch=main)
 ![專案狀態](https://img.shields.io/badge/狀態-活躍開發-green)
-![Python版本](https://img.shields.io/badge/Python-3.8+-blue)
+![Python版本](https://img.shields.io/badge/Python-3.12-blue)
 ![Flask版本](https://img.shields.io/badge/Flask-3.1.1-green)
 ![授權](https://img.shields.io/badge/授權-MIT-green)
 
@@ -17,6 +18,7 @@
 - [API 文件](#api-文件)
 - [安裝指南](#安裝指南)
 - [開發指南](#開發指南)
+- [CI 與分支規則](#ci-與分支規則)
 - [部署說明](#部署說明)
 
 ## 🎯 專案概述
@@ -534,7 +536,7 @@ GET /api/legislators/葉元之?time_range=30
 
 ### 系統需求
 
-- **Python**: 3.8 或更高版本
+- **Python**: 3.12（部署版本以 `.python-version` 為準；CI 使用 runner 上最新的 3.12）
 - **MongoDB**: 4.4+ 或 MongoDB Atlas
 - **Chrome**: 瀏覽器（用於 Selenium）
 - **記憶體**: 建議 8GB 以上
@@ -590,7 +592,14 @@ SECRET_KEY=your_secret_key_here
 
 # 應用 URL（用於自我 ping）
 APP_URL=https://your-app-url.onrender.com
+
+# 爬蟲用（僅本機執行爬蟲時需要；未設定時對應爬蟲會停止並提示）
+THREADS_EMAIL=your_threads_login_email
+THREADS_PASSWORD=your_threads_password
+YOUTUBE_API_KEY=your_youtube_data_api_key
 ```
+
+> 帳號、密碼、API key 一律放 `.env` 或部署平台的環境變數，**不得寫死在程式碼**（repo 為 public）。
 
 ### 資料庫初始化
 
@@ -757,15 +766,66 @@ logger.info("訊息")
 logger.error("錯誤", exc_info=True)
 ```
 
-### 測試
+### 測試與 Lint（本機）
+
+與 CI 跑的指令完全相同，push 前建議先在本機跑過：
 
 ```bash
-# 執行測試（如有）
-python -m pytest tests/
+cd backend
+pip install -r requirements-ci.txt   # = requirements.txt + pytest + ruff + mongomock
 
-# API 測試
-python scripts/test_api_simple.py
+ruff check .                          # lint（規則見 ruff.toml）
+python -W error -m compileall -q app.py config.py src crawler tests   # 語法檢查（警告也算錯）
+pytest -v                             # 測試（tests/），不會連任何資料庫
+python scripts/ci_guard.py            # 機密、5MB 上限、AI 署名
 ```
+
+## 🔁 CI 與分支規則
+
+### 分支規則（GitHub Ruleset：`main-protect`）
+
+- **禁止直接 push 到 `main`**，包含 repo 擁有者，一律開分支 → 發 Pull Request → 合併。
+- 禁止 force push 與刪除 `main`。
+- PR 必須通過 `guard`、`lint`、`test` 三個檢查才能合併。
+- 不要求他人 approve（單人開發，避免自己卡住自己）。
+
+建議流程：
+
+```bash
+git switch -c feature/xxx
+# ...修改...
+git push -u origin feature/xxx
+gh pr create --base main
+```
+
+### GitHub Actions（`.github/workflows/ci.yml`）
+
+觸發時機：**任何分支 push** 與 **對 `main` 的 PR**。
+
+| Job | 做什麼 | 失敗代表 |
+|------|------|------|
+| `guard` | `scripts/ci_guard.py` | 檔案含 API key、帳號、寫死密碼、MongoDB 帳密 URI、私鑰；單檔超過 5MB；commit 有 Cursor / Grok 署名 |
+| `lint` | `ruff check .` + `compileall` | 語法錯誤、語法警告、使用未定義的變數/函式 |
+| `test` | 安裝 `requirements-ci.txt` 後跑 `pytest` | API 無法啟動、`/health` 異常、前端依賴的路由被改名或移除 |
+
+設計原則：
+
+- **CI 不連 MongoDB、不呼叫 Gemini、不跑爬蟲**，也不提供任何 secret。測試只驗證 Flask app 能載入與路由契約。
+- `tests/conftest.py` 在 import app 前把 `pymongo.MongoClient` 換成 `mongomock`（記憶體資料庫）。因為 `src/visitor_counter.py` 在 import 時就會建立索引，沒有替換會去連真實 MongoDB；本機有 `.env` 時甚至會連到 Atlas。
+- 只安裝 `requirements.txt`（與 Render 部署相同），不裝爬蟲 / ML 套件，所以 CI 只 import API 層。
+- `crawler/` 只做 lint 與語法檢查，不執行。
+- `guard` 會擋下 Google / OpenAI / GitHub / AWS 金鑰、Gmail 帳號、寫死的密碼、帶帳密的 MongoDB URI、私鑰，以及單檔超過 5MB。帳密只放 `.env`（已被 gitignore）。notebook 讀 `GEMINI_API_KEY`、`NEWSAPI_KEY`。
+
+### Lint 規則說明（`ruff.toml`）
+
+只擋「執行時一定會壞」的問題：`E9`（語法）、`F63`（錯誤比較）、`F7`（語法層級錯誤）、`F82`（未定義名稱），範圍涵蓋 API 與 `crawler/` 全部程式，無例外豁免。
+未使用 import、bare except 等風格問題暫不擋。`ipynb/` 與 `*.ipynb` 屬實驗用途，不納入 lint。
+
+### 新增測試
+
+- 測試放在 `tests/`，檔名 `test_*.py`。
+- 新增或修改 API 路徑時，同步更新 `tests/test_app_smoke.py` 的 `EXPECTED_ROUTES`，並檢查前端 `src/app/services/`。
+- 需要資料庫的測試直接操作 mongomock（`conftest.py` 已自動替換），不可在 CI 連真實 MongoDB。
 
 ## 🔗 相關資源
 

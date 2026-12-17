@@ -1,0 +1,79 @@
+name: Backend CI
+
+# 任何分支 push、以及對 main 的 PR 都會跑；main 的 ruleset 要求 guard + lint + test 通過才能合併
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# 同一分支連續 push 時，取消舊的那次執行
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          # ubuntu-latest 沒有 .python-version 指定修補版（3.12.11）的預編譯檔，取可用的最新 3.12
+          python-version: "3.12"
+
+      - name: Install ruff
+        run: pip install ruff==0.17.7
+
+      # 規則見 ruff.toml：只擋語法錯誤與未定義名稱
+      - name: Ruff
+        run: ruff check . --output-format=github
+
+      # 用真實 Python 版本編譯一次，抓 ruff 沒涵蓋的語法問題；SyntaxWarning（如無效跳脫字元）也視為錯誤
+      - name: Syntax check (compileall)
+        run: python -W error -m compileall -q app.py config.py src crawler tests
+
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    env:
+      # 不給任何 secret：測試不得依賴 MongoDB / Gemini
+      FLASK_CONFIG: development
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-ci.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements-ci.txt
+
+      - name: Pytest
+        run: pytest -v
+
+  guard:
+    name: guard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # 要看得到這次 push 的前一個 commit，才能檢查 commit message
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      # 機密特徵、單檔 5MB 上限、commit 裡的 AI 署名（Cursor / Grok / cursor.com）
+      - name: Secrets, size, AI signature
+        run: python scripts/ci_guard.py

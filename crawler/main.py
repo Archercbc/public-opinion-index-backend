@@ -2819,7 +2819,8 @@ def main():
         targets = args.politicians
         target_type = "politician"
     elif args.event:
-        targets = list(event_keywords.keys())
+        # 格式同 parse_event_keywords："事件名:關鍵詞1,關鍵詞2;事件名2:..."，這裡只取事件名
+        targets = [part.split(':', 1)[0].strip() for part in args.event.split(';') if part.split(':', 1)[0].strip()]
         target_type = "event"
     elif args.events:  # 向後兼容
         targets = args.events

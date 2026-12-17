@@ -15,7 +15,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from itertools import cycle
 import google.generativeai as genai
-from typing import Dict, List, Any
+from typing import Dict, List, Any, Optional
 import pymongo
 from pymongo import MongoClient
 from crawler.pipeline.json_utils import append_json_data, read_json_file
@@ -310,8 +310,12 @@ class GeminiAnalyzer:
     
     def analyze_user_comments(self, model, user_name: str, combined_content: str, 
                              target: str, positive_party: str, negative_party: str,
-                             output_path: str, log_path: str, max_retries: int = 2, mode: str = "legislators") -> Dict[str, Any]:
-        """分析單一使用者的留言內容"""
+                             output_path: str, log_path: str, max_retries: int = 2, mode: str = "legislators",
+                             platform_hint: Optional[str] = None) -> Dict[str, Any]:
+        """分析單一使用者的留言內容
+
+        platform_hint: 呼叫端從留言資料取得的平台名稱；沒有時改從留言內容解析
+        """
         prompt = self.build_prompt(combined_content, user_name, target, positive_party, negative_party, mode)
         
         safety_settings = [
@@ -333,8 +337,8 @@ class GeminiAnalyzer:
             }
         ]
 
-        # 從MongoDB記錄中獲取平台信息
-        platform = record.get('platform', 'unknown')
+        # 從MongoDB記錄中獲取平台信息（由呼叫端傳入）
+        platform = platform_hint or 'unknown'
         if not platform or platform == 'unknown':
             # 如果MongoDB中沒有平台信息，嘗試從留言內容中提取
             platform_match = re.search(r'平台：([^\n]+)', combined_content)
@@ -462,10 +466,13 @@ class GeminiAnalyzer:
                     combined_content += "---\n"
                 
                 if combined_content.strip():
+                    # 取第一則有平台欄位的留言作為該使用者的平台
+                    platform_hint = next((c.get('platform') for c in comments if c.get('platform')), None)
                     future = executor.submit(
                         self.analyze_user_comments,
                         model, user_name, combined_content, target, 
-                        positive_party, negative_party, output_path, log_path, 2, mode
+                        positive_party, negative_party, output_path, log_path, 2, mode,
+                        platform_hint
                     )
                     futures.append((user_name, future))
             
@@ -2105,7 +2112,7 @@ def analyze_legislators_emotions(legislators: List[str] = None, batch_size: int 
     
     if not legislators:
         # 如果沒有指定立委，從 user_data 目錄讀取所有立委
-        user_data_dir = os.path.join(self.crawler_dir, "processed", "user_data")
+        user_data_dir = os.path.join(analyzer.crawler_dir, "processed", "user_data")
         if os.path.exists(user_data_dir):
             user_files = [f for f in os.listdir(user_data_dir) if f.endswith('_gemini_format.json')]
             legislators = [f.replace('_gemini_format.json', '') for f in user_files]
@@ -2122,7 +2129,7 @@ def analyze_legislators_emotions(legislators: List[str] = None, batch_size: int 
     for legislator in legislators:
         try:
             # 載入用戶數據
-            user_data_file = os.path.join(self.crawler_dir, "processed", "user_data", f"{legislator}_gemini_format.json")
+            user_data_file = os.path.join(analyzer.crawler_dir, "processed", "user_data", f"{legislator}_gemini_format.json")
             if not os.path.exists(user_data_file):
                 logger.warning(f"⚠️ {user_data_file} 不存在，跳過")
                 continue
