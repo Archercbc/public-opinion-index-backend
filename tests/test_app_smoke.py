@@ -2,7 +2,7 @@
 API smoke test：不連 MongoDB、不呼叫外部 API。
 
 只確認 Flask app 能啟動、健康檢查正常、前端依賴的路由都有註冊。
-MongoClient 是 lazy 連線，import 時不會真的連資料庫。
+MongoClient 已在 conftest.py 換成 mongomock（記憶體資料庫）。
 """
 import pytest
 

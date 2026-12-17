@@ -7,3 +7,4 @@
 
 pytest==9.2.0
 ruff==0.17.7
+mongomock==4.3.0   # 測試用記憶體版 MongoDB，CI 不連真實資料庫

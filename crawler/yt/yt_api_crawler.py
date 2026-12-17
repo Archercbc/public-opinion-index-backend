@@ -152,7 +152,7 @@ def crawl_videos_by_api(
     
     # 獲取 API 金鑰
     if api_key is None:
-        api_key = "REDACTED"
+        api_key = os.environ.get("YOUTUBE_API_KEY")
         if not api_key:
             # 嘗試從檔案讀取
             api_key_file = os.path.join(os.path.dirname(__file__), "youtube_api_key.txt")

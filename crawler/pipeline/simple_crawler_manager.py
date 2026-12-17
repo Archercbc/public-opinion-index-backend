@@ -529,7 +529,7 @@ class SimpleCrawlerManager:
             threads_urls: Threads 個人檔案 username 字典 {target: username}
         """
         try:
-            from crawler.threads.thread_crawler import initialize_driver, login_to_threads, scrape_posts_from_profile
+            from crawler.threads.thread_crawler import initialize_driver, login_to_threads, scrape_posts_from_profile, THREADS_EMAIL, THREADS_PASSWORD
             import json
             import os
 
@@ -569,7 +569,7 @@ class SimpleCrawlerManager:
 
                     # 單一登入
                     self.logger.info("Threads: 登入 Threads...")
-                    cookies = login_to_threads(driver, "REDACTED", "REDACTED")
+                    cookies = login_to_threads(driver, THREADS_EMAIL, THREADS_PASSWORD)
 
                 try:
                     from crawler.threads.threads_state import get_pending_for_url_collection, mark_url_collection_done
@@ -850,7 +850,8 @@ class SimpleCrawlerManager:
                 
         except Exception as e:
             self.logger.error(f"PROCESS: 數據處理失敗: {e}")
-        return {
+            # 必須在 except 內回傳：離開 except 後 e 會被刪除
+            return {
                 'success': False,
                 'error': str(e),
                 'message': '數據處理失敗'

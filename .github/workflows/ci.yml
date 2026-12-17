@@ -34,9 +34,9 @@ jobs:
       - name: Ruff
         run: ruff check . --output-format=github
 
-      # 用真實 Python 版本編譯一次，抓 ruff 沒涵蓋的語法問題
+      # 用真實 Python 版本編譯一次，抓 ruff 沒涵蓋的語法問題；SyntaxWarning（如無效跳脫字元）也視為錯誤
       - name: Syntax check (compileall)
-        run: python -m compileall -q app.py config.py src crawler tests
+        run: python -W error -m compileall -q app.py config.py src crawler tests
 
   test:
     name: test

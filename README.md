@@ -592,7 +592,14 @@ SECRET_KEY=your_secret_key_here
 
 # 應用 URL（用於自我 ping）
 APP_URL=https://your-app-url.onrender.com
+
+# 爬蟲用（僅本機執行爬蟲時需要；未設定時對應爬蟲會停止並提示）
+THREADS_EMAIL=your_threads_login_email
+THREADS_PASSWORD=your_threads_password
+YOUTUBE_API_KEY=your_youtube_data_api_key
 ```
+
+> 帳號、密碼、API key 一律放 `.env` 或部署平台的環境變數，**不得寫死在程式碼**（repo 為 public）。
 
 ### 資料庫初始化
 
@@ -765,11 +772,11 @@ logger.error("錯誤", exc_info=True)
 
 ```bash
 cd backend
-pip install -r requirements-ci.txt   # = requirements.txt + pytest + ruff
+pip install -r requirements-ci.txt   # = requirements.txt + pytest + ruff + mongomock
 
 ruff check .                          # lint（規則見 ruff.toml）
-python -m compileall -q app.py config.py src crawler tests   # 語法檢查
-pytest -v                             # 測試（tests/）
+python -W error -m compileall -q app.py config.py src crawler tests   # 語法檢查（警告也算錯）
+pytest -v                             # 測試（tests/），不會連任何資料庫
 ```
 
 ## 🔁 CI 與分支規則
@@ -796,34 +803,26 @@ gh pr create --base main
 
 | Job | 做什麼 | 失敗代表 |
 |------|------|------|
-| `lint` | `ruff check .` + `compileall` | 語法錯誤、使用未定義的變數/函式 |
+| `lint` | `ruff check .` + `compileall` | 語法錯誤、語法警告、使用未定義的變數/函式 |
 | `test` | 安裝 `requirements-ci.txt` 後跑 `pytest` | API 無法啟動、`/health` 異常、前端依賴的路由被改名或移除 |
 
 設計原則：
 
 - **CI 不連 MongoDB、不呼叫 Gemini、不跑爬蟲**，也不提供任何 secret。測試只驗證 Flask app 能載入與路由契約。
+- `tests/conftest.py` 在 import app 前把 `pymongo.MongoClient` 換成 `mongomock`（記憶體資料庫）。因為 `src/visitor_counter.py` 在 import 時就會建立索引，沒有替換會去連真實 MongoDB；本機有 `.env` 時甚至會連到 Atlas。
 - 只安裝 `requirements.txt`（與 Render 部署相同），不裝爬蟲 / ML 套件，所以 CI 只 import API 層。
 - `crawler/` 只做 lint 與語法檢查，不執行。
 
 ### Lint 規則說明（`ruff.toml`）
 
-只擋「執行時一定會壞」的問題：`E9`（語法）、`F63`（錯誤比較）、`F7`（語法層級錯誤）、`F82`（未定義名稱）。
-未使用 import、bare except 等風格問題暫不擋。
-
-已知技術債：以下檔案有既有的「未定義名稱」問題，目前在 `ruff.toml` 的 `per-file-ignores` 暫時豁免，修好後請刪掉對應行：
-
-| 檔案 | 位置 |
-|------|------|
-| `crawler/main.py` | `event_keywords`（約 2822 行） |
-| `crawler/pipeline/gemini_analyzer.py` | `record`（約 337 行）、`self`（約 2108、2125 行） |
-| `crawler/pipeline/simple_crawler_manager.py` | `e`（約 855 行） |
-| `crawler/threads/thread_crawler.py` | `target_type`（約 2845 行） |
+只擋「執行時一定會壞」的問題：`E9`（語法）、`F63`（錯誤比較）、`F7`（語法層級錯誤）、`F82`（未定義名稱），範圍涵蓋 API 與 `crawler/` 全部程式，無例外豁免。
+未使用 import、bare except 等風格問題暫不擋。`ipynb/` 與 `*.ipynb` 屬實驗用途，不納入 lint。
 
 ### 新增測試
 
 - 測試放在 `tests/`，檔名 `test_*.py`。
 - 新增或修改 API 路徑時，同步更新 `tests/test_app_smoke.py` 的 `EXPECTED_ROUTES`，並檢查前端 `src/app/services/`。
-- 需要資料庫的測試請用 mock，不可在 CI 連真實 MongoDB。
+- 需要資料庫的測試直接操作 mongomock（`conftest.py` 已自動替換），不可在 CI 連真實 MongoDB。
 
 ## 🔗 相關資源
 
