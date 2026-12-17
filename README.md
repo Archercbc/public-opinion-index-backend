@@ -536,7 +536,7 @@ GET /api/legislators/葉元之?time_range=30
 
 ### 系統需求
 
-- **Python**: 3.12（版本以 `.python-version` 為準，CI 同步使用）
+- **Python**: 3.12（部署版本以 `.python-version` 為準；CI 使用 runner 上最新的 3.12）
 - **MongoDB**: 4.4+ 或 MongoDB Atlas
 - **Chrome**: 瀏覽器（用於 Selenium）
 - **記憶體**: 建議 8GB 以上
